@@ -17,6 +17,7 @@ pub mod ctrl;
 pub mod modulate;
 pub mod pn;
 pub mod profile;
+pub mod report;
 pub mod rx;
 pub mod superframe;
 

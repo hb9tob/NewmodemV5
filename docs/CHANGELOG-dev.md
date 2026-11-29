@@ -232,3 +232,15 @@ into `crates/v5-dsp/src/acquisition/`.
   per profile (CTRL blocks 3.5-4.6 dB, codeword region 4.7-6.9 dB, lead-in
   4.2-5.1 dB; pilots/CTRL at R_out are +0 to +2.4 dB above the data mean
   symbol power).
+
+### Spec appendix A (on request)
+- `v5-phy::report::profile_table_markdown` + binary `v5-profile-table`
+  generate the per-profile table (L_CW, L_CW_META, N, L_SF in symbols and
+  seconds, overhead, net bit rate without META and with META <= 16 s);
+  appended to docs/V5_FRAME_SPEC.md as appendix A. A test fails if the
+  spec table is stale, another checks the section 9 references within 2 %:
+  ULTRA +0.12 %, ROBUST +0.05 %, NORMAL +0.01 %, HIGH +0.00 %,
+  HIGH++ +0.01 %.
+- With META at most every 16 s the long-run rate drops by 5-7 % for the
+  1500 Bd profiles, 9.7 % for ROBUST and 18.6 % for ULTRA (one META
+  codeword is as long as ULTRA's single DATA codeword).
