@@ -35,7 +35,9 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 [LEAD-IN][SF 0][SF 1]...[SF n-1][EOT]
 - LEAD-IN: LEAD_IN_MS = 400 ms of random QPSK symbols at the profile's Rs
   (fixed seed), at unit radius (the mean power of the Es = 1 data
-  constellations). Only purpose: open the repeater, settle squelch/AGC.
+  constellations). Its content is informative: the RX never uses it; it
+  must not correlate with the detection template (the reference TX uses
+  the PN sequence of tag 0x1EAD, section 5). Only purpose: open the repeater, settle squelch/AGC.
   Never used for synchronisation.
 - EOT: one CTRL block with flag EOT, sent twice back to back, no codewords.
   Its base_esi is the next unsent ESI (base_esi of the last SF + N) and its
@@ -48,7 +50,8 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
   data symbols ceil(2304 / bps), then after every d data symbols p pilot
   symbols (last group padded to d with padding symbols). Padding symbols
   carry PN bits (bps bits per symbol, MSB first) mapped with the
-  constellation of their codeword; the padding PN sequence restarts at
+  constellation of their codeword; the padding PN sequence (section 5,
+  tag 0xFA11) restarts at
   every SF and is indexed by the padding symbol's index k inside the SF
   (META included). Only 32APSK has padding (461 data symbols in 15 groups
   of 32: 19 padding symbols per codeword).
@@ -63,11 +66,24 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
   META SFs therefore never exceeds 16 s, and META is not sent more often.
 
 ## 5. Pilots (the synchronisation carrier)
-- Pilot symbols are QPSK exp(j*(pi/4 + q*pi/2)), q from a PN generator
-  (xorshift64*, documented) seeded by (profile_index) and indexed by the
-  pilot's absolute index k inside the SF (k = 0 at the first pilot after
-  CTRL; k runs across all codewords of the SF, META included). The sequence restarts at every SF: the pilot pattern of one SF is a
-  fixed template per profile.
+- PN generator: xorshift64* (state update x ^= x >> 12; x ^= x << 25;
+  x ^= x >> 27; output x * 0x2545F4914F6CDD1D mod 2^64). Each output i gives
+  q_i = output_i >> 62 (two most significant bits) and the QPSK symbol
+  R * exp(j*(pi/4 + q_i*pi/2)).
+- Seeding: the sequence named (profile_index, tag) starts from the state
+  splitmix64((tag << 8) | profile_index), with splitmix64(v):
+  z = v + 0x9E3779B97F4A7C15; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EB; result z ^ (z >> 31)
+  (all mod 2^64). Tags: frame sequence 0, group padding 0xFA11 (section 4;
+  one bit per output, the most significant), lead-in 0x1EAD (informative).
+- Frame sequence (tag 0): outputs 0..31 are the CTRL sync symbols
+  (section 6); pilot k of the SF is output 32 + k (k = 0 at the first pilot
+  after CTRL; k runs across all codewords of the SF, META included). The
+  sequence restarts at every CTRL block: the CTRL sync + pilot pattern of
+  one SF is a fixed template per profile, and the group padding keeps every
+  pilot on the d+p grid so the same template matches SFs with META. No seed
+  optimisation: Monte Carlo measurements show the template sidelobes are
+  set by the unknown data, not by the seed.
 - Pilot and CTRL symbols are emitted at the outer-ring radius R_out of the
   data constellation. Every constellation has outer-ring points at the four
   QPSK angles, so pilots coincide with data points:
@@ -78,8 +94,8 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 - No periodic pattern anywhere (no n mod 4 pilots).
 
 ## 6. CTRL block (128 QPSK symbols)
-- 32 sync symbols: PN QPSK seeded by (profile_index, 0xC781). Part of the
-  detection template.
+- 32 sync symbols: outputs 0..31 of the profile's frame sequence
+  (section 5), at R_out. Part of the detection template.
 - 96 payload symbols: 12 bytes, Golay(24,12) x 8 -> 192 bits -> 96 QPSK.
   Layout (big-endian):
     fmt_version 1 B (= 5) | profile_index 1 B | flags 1 B |

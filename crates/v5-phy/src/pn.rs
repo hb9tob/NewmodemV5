@@ -21,17 +21,17 @@
 //!   state0 = z ^ (z >> 31)
 //! ```
 //! which decorrelates neighbouring profile indices and is never 0 for the
-//! tags used here (checked by a test). Tags: pilots `0` (spec: seeded by
-//! `profile_index`), CTRL sync `0xC781` (spec section 6), lead-in `0x1EAD`,
-//! group padding `0xFA11`.
+//! tags used here (checked by a test). Tags: the frame sequence `0` (CTRL
+//! sync and pilots, spec sections 5-6), lead-in `0x1EAD`, group padding
+//! `0xFA11`.
 //!
 //! # Symbols
 //! Output `i` of a sequence gives the QPSK quarter `q_i = out_i >> 62` (the
 //! two most significant bits, the best ones of xorshift64*), and the symbol
-//! `r * exp(j (pi/4 + q_i pi/2))`. Pilot `k` of a superframe (k = 0 at the
-//! first pilot after CTRL) is output `k` of the pilot sequence, restarted at
-//! every superframe; CTRL sync symbol `i` is output `i` of the CTRL sync
-//! sequence.
+//! `r * exp(j (pi/4 + q_i pi/2))`. One frame sequence per profile, restarted
+//! at every CTRL block: CTRL sync symbol `i` (0..32) is output `i`, pilot `k`
+//! of the superframe (k = 0 at the first pilot after CTRL) is output
+//! `32 + k`.
 
 use std::f64::consts::PI;
 
@@ -39,10 +39,8 @@ use v5_dsp::types::Complex64;
 
 use crate::profile::{Profile, CTRL_SYNC_SYMS};
 
-/// Tag of the pilot sequence.
-pub const PILOT_TAG: u16 = 0;
-/// Tag of the CTRL sync sequence (spec section 6).
-pub const CTRL_SYNC_TAG: u16 = 0xC781;
+/// Tag of the frame sequence (CTRL sync, then pilots).
+pub const FRAME_TAG: u16 = 0;
 /// Tag of the lead-in sequence.
 pub const LEAD_IN_TAG: u16 = 0x1EAD;
 /// Tag of the codeword group-padding bit sequence.
@@ -111,7 +109,9 @@ pub fn pn_qpsk(profile: &Profile, tag: u16, count: usize, r: f64) -> Vec<Complex
 /// The first `count` pilot symbols of a superframe (pilot k = index k),
 /// at the outer-ring radius.
 pub fn pilot_sequence(profile: &Profile, count: usize) -> Vec<Complex64> {
-    pn_qpsk(profile, PILOT_TAG, count, profile.r_out())
+    let mut seq = pn_qpsk(profile, FRAME_TAG, CTRL_SYNC_SYMS + count, profile.r_out());
+    seq.drain(..CTRL_SYNC_SYMS);
+    seq
 }
 
 /// Pilot symbols of one superframe without META (the fixed per-profile
@@ -124,7 +124,7 @@ pub fn pilot_symbols(profile: &Profile) -> Vec<Complex64> {
 
 /// The 32 CTRL sync symbols of a profile, at the outer-ring radius.
 pub fn ctrl_sync(profile: &Profile) -> Vec<Complex64> {
-    pn_qpsk(profile, CTRL_SYNC_TAG, CTRL_SYNC_SYMS, profile.r_out())
+    pn_qpsk(profile, FRAME_TAG, CTRL_SYNC_SYMS, profile.r_out())
 }
 
 /// Burst lead-in: `LEAD_IN_MS` of PN QPSK at unit radius (the mean power of
@@ -167,29 +167,20 @@ mod tests {
     #[test]
     fn golden_seeds() {
         assert_eq!(splitmix64(0), 0xe220_a839_7b1d_cdaf);
-        assert_eq!(
-            splitmix64((CTRL_SYNC_TAG as u64) << 8),
-            0x58ca_15c2_6feb_7125
-        );
     }
 
     #[test]
     fn golden_quarters() {
-        let cases: [(u8, u16, [u8; 16]); 3] = [
+        let cases: [(u8, u16, [u8; 16]); 2] = [
             (
                 0,
-                PILOT_TAG,
+                FRAME_TAG,
                 [1, 3, 2, 3, 1, 1, 1, 0, 3, 2, 3, 2, 1, 1, 3, 3],
             ),
             (
                 7,
-                PILOT_TAG,
+                FRAME_TAG,
                 [0, 1, 1, 2, 2, 2, 1, 2, 2, 1, 1, 0, 2, 1, 3, 1],
-            ),
-            (
-                0,
-                CTRL_SYNC_TAG,
-                [0, 2, 0, 0, 0, 2, 0, 0, 3, 1, 2, 2, 1, 0, 0, 1],
             ),
         ];
         for (pi, tag, want) in cases {
@@ -203,7 +194,7 @@ mod tests {
     fn seeds_are_non_zero_and_distinct() {
         let mut seen = std::collections::HashSet::new();
         for p in &PROFILES {
-            for tag in [PILOT_TAG, CTRL_SYNC_TAG, LEAD_IN_TAG, PAD_TAG] {
+            for tag in [FRAME_TAG, LEAD_IN_TAG, PAD_TAG] {
                 let s = splitmix64(((tag as u64) << 8) | p.index as u64);
                 assert_ne!(s, 0);
                 assert!(seen.insert(s));
@@ -226,6 +217,15 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_sync_then_pilots_form_one_sequence() {
+        for p in &PROFILES {
+            let all = pn_qpsk(p, FRAME_TAG, CTRL_SYNC_SYMS + 64, p.r_out());
+            assert_eq!(ctrl_sync(p), all[..CTRL_SYNC_SYMS]);
+            assert_eq!(pilot_sequence(p, 64), all[CTRL_SYNC_SYMS..]);
+        }
+    }
+
+    #[test]
     fn pilot_sequence_is_a_prefix_family() {
         let p = &PROFILES[3];
         let long = pilot_sequence(p, 500);
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn quarters_are_balanced() {
-        let mut g = Xorshift64Star::new(2, PILOT_TAG);
+        let mut g = Xorshift64Star::new(2, FRAME_TAG);
         let mut hist = [0usize; 4];
         for _ in 0..40_000 {
             hist[g.next_quarter() as usize] += 1;

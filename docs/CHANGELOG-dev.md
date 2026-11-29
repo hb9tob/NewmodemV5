@@ -261,3 +261,19 @@ into `crates/v5-dsp/src/acquisition/`.
 - Section 7: AppHeader.mode_code = profile_index, hash_short = low 16 bits
   of the envelope CRC-32.
 - Still open: PN seeding and bit extraction (section 5), under discussion.
+
+### PN sequences (decided 2026-11-29, spec on request)
+- Monte Carlo study (40 data/noise realisations, symbol level): template
+  sidelobes are set by the unknown data; the best of 3000 seeds gains
+  +-0.3 dB, i.e. nothing. No seed optimisation; detection margin scales
+  with the known-symbol energy (count x R_out^2).
+- One frame sequence per profile (tag 0): outputs 0..31 = CTRL sync,
+  pilot k = output 32 + k. The CTRL sync tag 0xC781 is gone.
+- Spec section 5 now defines the generator, the splitmix64 seeding, the
+  q = two-MSB rule and the tags (frame 0, padding 0xFA11, lead-in 0x1EAD);
+  section 6 takes the CTRL sync from the frame sequence; the lead-in
+  content is informative.
+- Group padding kept: it keeps every pilot on the d+p grid, so one
+  template matches SFs with and without META (the previous modem did not
+  pad and its RX skipped the pilots of a short last group).
+- Lead-in kept; whether to repeat it per SF is to be decided later.
