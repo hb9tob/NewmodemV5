@@ -19,9 +19,9 @@
 //!
 //! Each stage carries its own state across `feed_audio` calls and **no sample is
 //! ever re-processed**: `baseband` is the single delay line (trimmed behind the
-//! consumption point), and the fused stage's read position advances as a phase
-//! ACCUMULATOR so the timing loop can slew the rate every symbol with no phase
-//! jump. The MF edge-garbage and resample sub-sample-phase wobble of the old
+//! consumption point), and output `n` of the fused stage reads at the audio
+//! position `n·d_fse·(1 + drift_ppm·1e-6)`, so an SFO hint is applied without
+//! any resampling pass of its own. The MF edge-garbage and resample sub-sample-phase wobble of the old
 //! "rebuild from the full buffer each chunk" model are gone because each stage
 //! emits samples once, at fixed state-dependent positions.
 
@@ -108,21 +108,11 @@ fn poly_bank_cached(beta: f64, sps: usize, span_sym: usize) -> PolyBank {
 pub struct StreamingDsp {
     sps: usize,
     fc: f64,
-    /// Carrier-frequency-offset correction folded into the downmix NCO, as a
-    /// phase-continuous frequency RAMP: the instantaneous offset at absolute
-    /// audio index `m` is `cfo0_hz + cfo_rate_hz_s·(m − cfo_anchor_abs)/Fs` (Hz),
-    /// and the CFO phase is its closed-form integral (a chirp in `m − anchor`)
-    /// plus the carried `cfo_phase0`. All-zero (the default) makes the downmix
-    /// bit-identical to `fc` alone. [`set_cfo_hz`](Self::set_cfo_hz) writes a
-    /// STATIC offset (rate 0, anchor 0) at a reset boundary;
-    /// [`advance_cfo_ramp`](Self::advance_cfo_ramp) slews the ramp mid-`feed_audio`
-    /// with NO phase jump so the continuous drift tracker can follow the LNB.
-    /// Kept a pure function of the absolute index `m` so `rewind_to`/replay
-    /// reproduces the baseband exactly.
-    cfo0_hz: f64,
-    cfo_rate_hz_s: f64,
-    cfo_anchor_abs: u64,
-    cfo_phase0: f64,
+    /// Static carrier-frequency-offset correction (Hz) folded into the downmix
+    /// NCO. 0.0 (the default) makes the downmix bit-identical to `fc` alone.
+    /// The NCO phase is a pure function of the absolute audio index, so
+    /// `rewind_to`/replay reproduces the baseband exactly.
+    cfo_hz: f64,
 
     /// Index of the next T/2 fse output sample the fused stage will emit
     /// (cumulative since construction).
@@ -142,25 +132,12 @@ pub struct StreamingDsp {
     /// `sym_buffer` carries `pitch_fse = sps / d_fse` samples per symbol
     /// (T/d_fse fractional spacing — T/2 for tau = 1). The on-symbol subsamples
     /// land at fse index `s * pitch_fse` (audio position `s * pitch`); the extra
-    /// subsamples give the downstream `StreamingFfe` the fractional resolution
+    /// subsamples give a downstream FFE the fractional resolution
     /// it needs to correct sub-symbol timing.
     d_fse: usize,
     pitch_fse: usize,
     sym_buffer: Vec<Complex64>,
     sym_buffer_start_abs: u64,
-
-    // --- Continuous timing recovery (timing loop) ---
-    // When `timing_enabled`, the fused stage advances its read position as a
-    // phase ACCUMULATOR (`resample_pos += d_fse * resample_step`) so a slow
-    // timing loop can slew the rate every symbol with NO phase jump. OFF uses
-    // the multiply form `P = next_tx * d_fse * (1 + drift_ppm·1e-6)`.
-    timing_enabled: bool,
-    /// AUDIO position of the next T/2 fse output's window right edge
-    /// (accumulator; advances by `d_fse * resample_step` per output).
-    resample_pos: f64,
-    /// Input samples per output sample (= 1 + residual_ppm·1e-6). The timing
-    /// loop slews this; nominal 1.0 (RX clock == TX clock).
-    resample_step: f64,
 
     /// Fused RRC bank (resample ⊛ RRC MF ⊛ decimate in ONE dot product per T/2
     /// output — 16-48× fewer MACs than a 48 kHz MF), shared via the cache.
@@ -181,10 +158,7 @@ impl StreamingDsp {
         Self {
             sps,
             fc: center_freq_hz,
-            cfo0_hz: 0.0,
-            cfo_rate_hz_s: 0.0,
-            cfo_anchor_abs: 0,
-            cfo_phase0: 0.0,
+            cfo_hz: 0.0,
             resampler_next_tx: 0,
             last_drift_ppm: 0.0,
             downmix_next_abs: 0,
@@ -194,108 +168,22 @@ impl StreamingDsp {
             pitch_fse,
             sym_buffer: Vec::new(),
             sym_buffer_start_abs: 0,
-            timing_enabled: false,
-            resample_pos: 0.0,
-            resample_step: 1.0,
             poly_bank,
         }
-    }
-
-    /// Enable the continuous-timing-loop read position (phase-accumulator form).
-    /// While enabled the `drift_ppm` argument to [`feed_audio`](Self::feed_audio)
-    /// is IGNORED — the rate is owned by [`set_resample_step`](Self::set_resample_step),
-    /// seeded by [`timing_seed`](Self::timing_seed). Default OFF = the multiply
-    /// form driven by `drift_ppm`.
-    pub fn timing_enable(&mut self, on: bool) {
-        self.timing_enabled = on;
-    }
-
-    pub fn timing_enabled(&self) -> bool {
-        self.timing_enabled
-    }
-
-    /// Seed the accumulator state from an external timing estimate: `rate` =
-    /// 1 + slope_ppm·1e-6 (velocity), `pos` = the AUDIO position of the next fse
-    /// output's window right edge (the fractional timing phase τ₀). Only
-    /// meaningful with the timing loop enabled and at a (re)start boundary.
-    pub fn timing_seed(&mut self, rate: f64, pos: f64) {
-        self.resample_step = rate;
-        self.resample_pos = pos;
-    }
-
-    /// Current resampler rate (input samples per output). The timing loop reads
-    /// this to add its correction; [`set_resample_step`](Self::set_resample_step)
-    /// writes the updated value.
-    pub fn resample_step(&self) -> f64 {
-        self.resample_step
-    }
-
-    pub fn set_resample_step(&mut self, rate: f64) {
-        self.resample_step = rate;
-    }
-
-    /// AUDIO position of the next fse output's window right edge (accumulator
-    /// read pointer).
-    pub fn resample_pos(&self) -> f64 {
-        self.resample_pos
     }
 
     pub fn sps(&self) -> usize {
         self.sps
     }
 
-    /// Set a STATIC carrier-frequency-offset correction (Hz), anchored at index
-    /// 0 (rate 0) — the coarse commit / reset-boundary form. `0.0` is a true
-    /// no-op (downmix bit-identical to `fc`). Resets the ramp: for a
-    /// phase-continuous mid-stream slew use [`advance_cfo_ramp`](Self::advance_cfo_ramp).
+    /// Set the static carrier-frequency-offset correction (Hz). `0.0` is a true
+    /// no-op (downmix bit-identical to `fc`).
     pub fn set_cfo_hz(&mut self, hz: f64) {
-        self.cfo0_hz = hz;
-        self.cfo_rate_hz_s = 0.0;
-        self.cfo_anchor_abs = 0;
-        self.cfo_phase0 = 0.0;
-    }
-
-    /// Instantaneous NCO offset frequency (Hz) at the current downmix position
-    /// (`cfo0_hz + rate·(m − anchor)/Fs`). The drift loop reads this to form the
-    /// new offset before slewing.
-    pub fn cfo_freq_now(&self) -> f64 {
-        let dm = self.downmix_next_abs as f64 - self.cfo_anchor_abs as f64;
-        self.cfo0_hz + self.cfo_rate_hz_s * dm / (AUDIO_RATE as f64)
-    }
-
-    /// Slew the CFO ramp to `(cfo0_hz at now, rate_hz_s)` WITHOUT a phase jump:
-    /// the accumulated NCO CFO-phase at the current downmix index is carried into
-    /// `cfo_phase0` and the anchor re-seated there, so only the frequency slope
-    /// changes. Safe mid-`feed_audio` (unlike [`set_cfo_hz`](Self::set_cfo_hz),
-    /// which re-slopes the whole ramp back to index 0 and thus steps the phase).
-    pub fn advance_cfo_ramp(&mut self, cfo0_hz: f64, rate_hz_s: f64) {
-        let anchor_new = self.downmix_next_abs;
-        let two_pi = 2.0 * std::f64::consts::PI;
-        let fs = AUDIO_RATE as f64;
-        let dm = anchor_new as f64 - self.cfo_anchor_abs as f64;
-        // Phase the OLD ramp has reached at `anchor_new` — carry it so the new
-        // ramp starts from the same phase (continuity).
-        self.cfo_phase0 -=
-            two_pi / fs * (self.cfo0_hz * dm + 0.5 * (self.cfo_rate_hz_s / fs) * dm * dm);
-        self.cfo_anchor_abs = anchor_new;
-        self.cfo0_hz = cfo0_hz;
-        self.cfo_rate_hz_s = rate_hz_s;
+        self.cfo_hz = hz;
     }
 
     pub fn cfo_hz(&self) -> f64 {
-        self.cfo0_hz
-    }
-
-    /// Current CFO ramp rate (Hz/s) — the drift loop's velocity state.
-    pub fn cfo_rate_hz_s(&self) -> f64 {
-        self.cfo_rate_hz_s
-    }
-
-    /// Absolute audio index the CFO ramp is anchored at (the previous slew
-    /// point). The drift loop uses `downmix_next_abs − anchor` to time its
-    /// rate update.
-    pub fn cfo_anchor_abs(&self) -> u64 {
-        self.cfo_anchor_abs
+        self.cfo_hz
     }
 
     /// Absolute audio index of the next raw sample the downmix will consume.
@@ -332,10 +220,9 @@ impl StreamingDsp {
 
     /// Rewind the pipeline's READ POSITION to absolute input sample `abs_input`
     /// so the next `feed_audio` re-produces the stream FROM there — WITHOUT
-    /// rebuilding the NCO / RRC bank (those are kept). Used by the
-    /// backward-flywheel late-entry recovery to re-process an earlier region of
-    /// the SAME rolling buffer in place, carrying the (separately-seeded) FFE
-    /// taps. This is a cursor move + delay-line clear, NOT a reset.
+    /// rebuilding the NCO / RRC bank (those are kept), to re-process an earlier
+    /// region of the same rolling buffer in place. This is a cursor move +
+    /// delay-line clear, NOT a reset.
     ///
     /// Re-seats the fse output counter on the next ON-SYMBOL grid point (fse
     /// index a multiple of pitch_fse) whose input maps to `abs_input`, and clears
@@ -348,15 +235,7 @@ impl StreamingDsp {
     /// outputs are convolved against zero state. The NCO phase is reconstructed
     /// exactly from the absolute index, so the downmix stays phase-continuous.
     pub fn rewind_to(&mut self, abs_input: u64, drift_ppm: f64) {
-        // While the timing loop owns the rate, rewind against the live
-        // `resample_step` (the loop's current velocity), not the `drift_ppm`
-        // argument, and re-seat the accumulator on the mapped input position so
-        // the replayed stream stays phase-continuous.
-        let ratio = if self.timing_enabled {
-            self.resample_step
-        } else {
-            1.0 + drift_ppm * 1e-6
-        };
+        let ratio = 1.0 + drift_ppm * 1e-6;
         let d = self.d_fse as f64;
         // fse output index whose window right edge maps to `abs_input`.
         let n_raw = ((abs_input as f64) / (d * ratio)).floor() as u64;
@@ -366,9 +245,6 @@ impl StreamingDsp {
         self.sym_buffer.clear();
         self.sym_buffer_start_abs = dec_n;
         let p = dec_n as f64 * d * ratio; // audio pos of that output's right edge
-        if self.timing_enabled {
-            self.resample_pos = p;
-        }
         let l = self.poly_bank[0].len() as i64;
         let win_left = (p.floor() as i64 - (l - 1)).max(0) as u64;
         self.downmix_next_abs = win_left;
@@ -395,9 +271,8 @@ impl StreamingDsp {
     /// first sample is at absolute index `audio_drained_samples`.
     ///
     /// `drift_ppm` is applied to NEW output samples (multiply form); already-
-    /// emitted output retains the ratio it was computed at. Ignored while the
-    /// timing loop owns the rate. The caller can adjust drift between chunks
-    /// without rewinding.
+    /// emitted output retains the ratio it was computed at. The caller can
+    /// adjust drift between chunks without rewinding.
     ///
     /// Returns the number of new symbols appended to `sym_buffer`.
     pub fn feed_audio(
@@ -434,11 +309,7 @@ impl StreamingDsp {
         // margin samples behind the current consumption position (the next
         // output's window right edge) so `run_poly_rrc_decimate` never loses
         // live left context.
-        let consume_pos = if self.timing_enabled {
-            self.resample_pos.floor() as u64
-        } else {
-            self.resampler_next_tx * self.d_fse as u64
-        };
+        let consume_pos = self.resampler_next_tx * self.d_fse as u64;
         let l = self.poly_bank[0].len() as u64;
         let bb_keep_from = consume_pos.saturating_sub(l + 4 * self.sps as u64);
         self.trim_baseband(bb_keep_from);
@@ -465,15 +336,10 @@ impl StreamingDsp {
             let rel = (self.downmix_next_abs - audio_drained_samples) as usize;
             let s = audio[rel] as f64;
             let m = self.downmix_next_abs as f64;
-            // Carrier term (indexed from 0), IDENTICAL bit-for-bit to the old
-            // `-2π·(fc+0)·m/Fs` when the CFO is off.
-            let phase_fc = -2.0 * std::f64::consts::PI * self.fc * m / (AUDIO_RATE as f64);
-            // CFO term = the closed-form integral of the frequency ramp
-            // `cfo0 + rate·(m−anchor)/Fs`, i.e. a chirp in (m−anchor), plus the
-            // carried phase. Exactly 0.0 when cfo0 = rate = phase0 = 0.
-            let dm = m - self.cfo_anchor_abs as f64;
-            let phase_cfo = self.cfo_phase0
-                - two_pi / fs * (self.cfo0_hz * dm + 0.5 * (self.cfo_rate_hz_s / fs) * dm * dm);
+            // Carrier term (indexed from 0) and the static CFO term; the latter
+            // is exactly 0.0 when the CFO is off.
+            let phase_fc = -two_pi * self.fc * m / fs;
+            let phase_cfo = -two_pi * self.cfo_hz * m / fs;
             let (sin_p, cos_p) = (phase_fc + phase_cfo).sin_cos();
             self.baseband.push(Complex64::new(s * cos_p, s * sin_p));
             self.downmix_next_abs += 1;
@@ -484,8 +350,7 @@ impl StreamingDsp {
     /// output, at the fractional resample phase, straight into `sym_buffer`.
     ///
     /// Output `n` (= `resampler_next_tx`) lands at audio position
-    /// `P = n · d_fse · rate` (rate = resample_step timing-on, or
-    /// `1 + drift_ppm·1e-6` timing-off), i.e. `d_fse` audio samples per fse
+    /// `P = n · d_fse · (1 + drift_ppm·1e-6)`, i.e. `d_fse` audio samples per fse
     /// output. At `P` integer (unity rate) `phase == 0` and `bank[0] ≡ rrc_taps`
     /// (symmetric), so the output is the matched-filter output at that sample.
     fn run_poly_rrc_decimate(&mut self) {
@@ -496,11 +361,7 @@ impl StreamingDsp {
         let step_in = self.d_fse as f64; // audio samples per fse output at rate 1
         loop {
             // Audio position of this output's window RIGHT edge.
-            let p = if self.timing_enabled {
-                self.resample_pos
-            } else {
-                (self.resampler_next_tx as f64) * step_in * (1.0 + self.last_drift_ppm * 1e-6)
-            };
+            let p = (self.resampler_next_tx as f64) * step_in * (1.0 + self.last_drift_ppm * 1e-6);
             let mut c = p.floor() as i64;
             let frac = p - c as f64;
             let mut phase = (frac * N_PHASES as f64).round() as i64;
@@ -535,9 +396,6 @@ impl StreamingDsp {
             }
             self.sym_buffer.push(acc);
             self.resampler_next_tx += 1;
-            if self.timing_enabled {
-                self.resample_pos += step_in * self.resample_step;
-            }
         }
     }
 
@@ -625,7 +483,7 @@ mod tests {
     #[test]
     fn backward_excursion_restores_live_state_byte_exact() {
         use std::f64::consts::PI;
-        // The backward-flywheel excursion rewinds the LIVE pipeline to an earlier
+        // A backward excursion rewinds the LIVE pipeline to an earlier
         // input, replays forward back to the head, drains, then continues live.
         // This must leave the pipeline byte-exact: the symbols produced AFTER the
         // excursion must match a pipeline that never excursed.
@@ -795,51 +653,6 @@ mod tests {
             mean_pow / total_pow,
         );
     }
-
-    #[test]
-    fn timing_off_is_default() {
-        // The timing loop is OFF by construction → the multiply (drift_ppm) form
-        // runs, and the rate is nominal 1.0.
-        let dsp = StreamingDsp::new(TEST_SYMBOL_RATE, TEST_TAU, TEST_BETA, TEST_FC);
-        assert!(!dsp.timing_enabled());
-        assert_eq!(dsp.resample_step(), 1.0);
-    }
-
-    #[test]
-    fn smooth_resampler_matches_fixed_at_constant_rate() {
-        // The phase-accumulator (ON) read position at a CONSTANT step must
-        // reproduce the multiply-form (OFF) at the equivalent ratio: both map the
-        // same constant clock rate (next_tx·d_fse·ratio vs repeated += d_fse·step),
-        // so they agree within the FIR noise floor.
-        let audio = two_tone(2 * AUDIO_RATE as usize, 1100.0, 1450.0);
-        let ppm = 50.0_f64;
-
-        let mut fixed = StreamingDsp::new(TEST_SYMBOL_RATE, TEST_TAU, TEST_BETA, TEST_FC);
-        fixed.feed_audio(&audio, 0, ppm);
-
-        let mut smooth = StreamingDsp::new(TEST_SYMBOL_RATE, TEST_TAU, TEST_BETA, TEST_FC);
-        smooth.timing_enable(true);
-        smooth.timing_seed(1.0 + ppm * 1e-6, 0.0);
-        smooth.feed_audio(&audio, 0, 0.0); // drift_ppm ignored when timing on
-
-        let sa = fixed.sym_buffer();
-        let sb = smooth.sym_buffer();
-        let m = sa.len().min(sb.len());
-        assert!(m > 500, "too few symbols compared: {m}");
-        let mut max_err = 0.0_f64;
-        for k in 0..m {
-            let e = (sa[k] - sb[k]).norm();
-            if e > max_err {
-                max_err = e;
-            }
-        }
-        assert!(
-            max_err < 1e-3,
-            "smooth vs fixed at {ppm} ppm: max symbol error {max_err}",
-        );
-    }
-
-    // ---- Fused polyphase-RRC bank ----
 
     #[test]
     fn rrc_poly_bank_phase0_matches_rrc_taps() {
