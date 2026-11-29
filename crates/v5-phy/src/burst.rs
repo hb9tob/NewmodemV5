@@ -108,7 +108,7 @@ pub fn build_burst(profile: &Profile, content: &BurstContent) -> Burst {
         "META payload length"
     );
     assert!(
-        !content.packets.is_empty() && content.packets.len() % n == 0,
+        !content.packets.is_empty() && content.packets.len().is_multiple_of(n),
         "packet count must be a non-zero multiple of N = {n}"
     );
     let n_sf = content.packets.len() / n;
