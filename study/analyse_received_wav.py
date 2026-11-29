@@ -271,7 +271,7 @@ def main():
 
     # 1. Frequency response
     ax = axes[0]
-    ax.plot(freqs, gains_db, "b.-", linewidth=1.5, markersize=3,
+    ax.plot(freqs, gains_db, "b.-", linewidth=1.5, ms=3,
             label="Measured (real channel)")
     if sim_freqs is not None:
         ax.plot(sim_freqs, sim_gains, "r--", linewidth=1.5, alpha=0.7,
@@ -285,14 +285,14 @@ def main():
 
     # 2. SNR
     ax = axes[1]
-    ax.plot(freqs, snr_per_tone, "g.-", linewidth=1.5, markersize=3)
+    ax.plot(freqs, snr_per_tone, "g.-", linewidth=1.5, ms=3)
     ax.set_ylabel("SNR (dB)")
     ax.set_title("SNR per frequency")
     ax.grid(True, alpha=0.3)
 
     # 3. Amplitudes
     ax = axes[2]
-    ax.plot(freqs, amplitudes, "m.-", linewidth=1.5, markersize=3,
+    ax.plot(freqs, amplitudes, "m.-", linewidth=1.5, ms=3,
             label="Received")
     ax.axhline(amp_per_tone, color="k", linestyle="--", alpha=0.5,
                label=f"Transmitted ({amp_per_tone:.4f})")

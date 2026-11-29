@@ -207,7 +207,7 @@ def main():
 
     # 1. Frequency response
     ax = axes[0]
-    ax.plot(FREQS, gains_db, "b.-", linewidth=1.5, markersize=4)
+    ax.plot(FREQS, gains_db, "b.-", linewidth=1.5, ms=4)
     ax.set_ylabel("Relative gain (dB)")
     ax.set_title(
         f"NBFM channel frequency response\n"
@@ -220,14 +220,14 @@ def main():
 
     # 2. Per-tone SNR
     ax = axes[1]
-    ax.plot(FREQS, snr_per_tone, "g.-", linewidth=1.5, markersize=4)
+    ax.plot(FREQS, snr_per_tone, "g.-", linewidth=1.5, ms=4)
     ax.set_ylabel("SNR (dB)")
     ax.set_title("SNR per frequency")
     ax.grid(True, alpha=0.3)
 
     # 3. Absolute output amplitude vs input
     ax = axes[2]
-    ax.plot(FREQS, amplitudes, "m.-", linewidth=1.5, markersize=4,
+    ax.plot(FREQS, amplitudes, "m.-", linewidth=1.5, ms=4,
             label="Output")
     ax.axhline(TONE_AMPLITUDE, color="k", linestyle="--", alpha=0.5,
                label=f"Input ({TONE_AMPLITUDE})")

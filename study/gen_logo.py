@@ -4,7 +4,7 @@ Generate the NBFM Modem oscilloscope-style logo (PNG, transparent
 background) for use as an overlay in the GUI's Overlays tab.
 
 Modern electric-blue phosphor look on a translucent scope screen,
-with the brand text + a sine trace + grid + corner markers.
+with the brand text + a sine trace + grid + corner accents.
 """
 import math
 from pathlib import Path
@@ -112,7 +112,7 @@ draw.text(title_xy, title, font=font_main,
 draw.text(sub_xy, sub, font=font_sub,
           fill=TEXT_SECONDARY, stroke_width=1, stroke_fill=TEXT_OUTLINE)
 
-# Corner markers — small geometric accents that sell the scope vibe.
+# Corner accents — small geometric accents that sell the scope vibe.
 draw.polygon([(W - 22, 12), (W - 12, 12), (W - 17, 22)], fill=TRACE)
 draw.ellipse((12, 12, 22, 22), outline=TRACE, width=2)
 

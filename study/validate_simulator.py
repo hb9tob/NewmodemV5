@@ -135,14 +135,14 @@ def main():
 
     # --- Figure 1 : gain moyen vs niveau (3 sources) ---
     fig, ax = plt.subplots(figsize=(10, 6))
-    markers = {"sim": "s-", "data": "o-", "voice": "^-"}
+    fmts = {"sim": "s-", "data": "o-", "voice": "^-"}
     colors = {"sim": "C2", "data": "C0", "voice": "C1"}
     for lab, r in results.items():
         excl = EXCLUDE.get(lab, [])
         summ = summary_per_level(r, excl)
         xs = [s[0] for s in summ]; ys = [s[1] for s in summ]
-        ax.plot(xs, ys, markers[lab], color=colors[lab], label=lab,
-                linewidth=1.5, markersize=6)
+        ax.plot(xs, ys, fmts[lab], color=colors[lab], label=lab,
+                linewidth=1.5, ms=6)
     ax.set_xlabel("Niveau d'entree (dB)")
     ax.set_ylabel("Gain moyen RX/entree (dB, 300-2200 Hz)")
     ax.set_title("Validation simulateur : gain vs niveau")
@@ -188,11 +188,11 @@ def main():
         summ = summary_per_level(r, excl)
         xs = [s[0] for s in summ]; highs = [s[3] for s in summ]
         lows = [s[2] for s in summ]
-        ax.plot(xs, highs, markers[lab], color=colors[lab],
-                label=f"{lab} (haut)", linewidth=1.5, markersize=6)
-        ax.plot(xs, lows, markers[lab], color=colors[lab],
-                label=f"{lab} (bas)", linewidth=1.5, markersize=6,
-                markerfacecolor="none")
+        ax.plot(xs, highs, fmts[lab], color=colors[lab],
+                label=f"{lab} (haut)", linewidth=1.5, ms=6)
+        ax.plot(xs, lows, fmts[lab], color=colors[lab],
+                label=f"{lab} (bas)", linewidth=1.5, ms=6,
+                mfc="none")
     ax.set_xlabel("Niveau d'entree (dB)")
     ax.set_ylabel("Frequence limite -3 dB (Hz)")
     ax.set_title("Bande passante vs niveau")

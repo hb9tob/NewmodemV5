@@ -4,7 +4,7 @@ Deterministic speech-like signal generator (48 kHz mono WAV).
 
 Stand-in for a real voice recording when testing acquisition with "speech
 before the burst" scenarios. It reproduces the properties that matter to a
-preamble detector, not intelligibility:
+burst detector, not intelligibility:
 
   - voiced segments: glottal pulse train, F0 100-150 Hz with intonation
     contour + jitter, shaped by three formant resonators (vowel table), so
