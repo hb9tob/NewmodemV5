@@ -521,3 +521,25 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
 - `cargo test -p v5-phy --test acquire` takes ~90 s in debug (FFT-heavy
   windows); `[profile.dev.package.rustfft] opt-level = 3` would cut it,
   not done (workspace build settings).
+
+## P1 RX — LS T/2 equaliser on sparse known symbols (2026-11-29)
+
+### v5-dsp: `ffe` reworked in place (no second FFE module, rule 4)
+- `train_ls(z, origin, known, n_taps, ridge_rel)`: T/2 FFE from
+  (symbol index, value) pairs, sparse or contiguous; `z[origin + 2n]` is
+  the centre of symbol n. Normal equations `(R^H R + lambda I) w = R^H d`
+  with `lambda = ridge_rel * mean(diag(R^H R))` (relative, rule 6),
+  solved by an in-crate complex Cholesky (no linear-algebra dependency:
+  L <= 33 taps). Returns `LsFfe { taps, residual_mse, n_train }`;
+  `LsFfe::output/apply` evaluate it at symbol indices.
+- `confident_decisions(llr, constellation, threshold)`: hard decisions of
+  the symbols whose bits all have |LLR| >= threshold, for a decision-aided
+  second training pass.
+- Removed the unused sample-indexed `train_ffe_ls` / `apply_ffe` /
+  `decimate_for_fse` / Gauss-Jordan solver and the fixed `FFE_RIDGE_REL`
+  (the ridge is now a parameter; the PHY will fix it from the study).
+  `fse_decim_factor` stays (used by `streaming_dsp`).
+- Tests: Cholesky vs a known solution and on a singular matrix; contiguous
+  training on an ISI channel; sparse pilot pairs vs a contiguous block of
+  as many symbols (< 0.5 dB); residual vs output MSE; ridge-bounded
+  noiseless solution; decision-aided pass gain; LLR gating per bit.
