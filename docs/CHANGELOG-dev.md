@@ -133,3 +133,5 @@ into `crates/v5-dsp/src/acquisition/`.
 ## P0.2 — CLAUDE.md (2026-11-29)
 - CLAUDE.md reduced to the hard rules, as requested: the title, the context
   paragraph and the "spec is the single source of truth" paragraph are gone.
+- Rule 11 added back: docs/V5_FRAME_SPEC.md is the single source of truth;
+  on a code/spec disagreement, stop and ask.

@@ -30,3 +30,6 @@
    (aarch64, release-fast profile) for the most expensive profile.
 10. Small commits, one concern each. Update docs/V5_FRAME_SPEC.md only when
     asked, and docs/CHANGELOG-dev.md at each step.
+11. The frame format is specified in docs/V5_FRAME_SPEC.md. That file is the
+    single source of truth. If code and spec disagree, stop and ask; do not
+    improvise.
