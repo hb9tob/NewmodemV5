@@ -171,3 +171,11 @@ into `crates/v5-dsp/src/acquisition/`.
   profile list of the workspace) with derived bps, k_bytes, L_CW,
   L_CW_META, N, L_SF, overhead and net bit rate; APSK ring ratios and the
   outer-ring radius R_out (tested against the spec formulas).
+
+### v5-phy: PN sequences
+- `pn`: xorshift64* generator, state seeded by the splitmix64 finaliser of
+  `(tag << 8) | profile_index`; QPSK quarter = two MSBs of each output.
+  Tags: pilots 0, CTRL sync 0xC781, lead-in 0x1EAD, group padding 0xFA11.
+  Golden-vector tests (raw outputs and quarters). Replaces the `pilots`
+  skeleton module. The seeding and bit-extraction rule is not written in
+  the spec yet (proposed addition, spec unchanged).

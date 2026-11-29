@@ -10,7 +10,7 @@
 //! spec wins and the discrepancy is raised, not improvised around.
 
 pub mod ctrl;
-pub mod pilots;
+pub mod pn;
 pub mod profile;
 pub mod rx;
 pub mod superframe;
