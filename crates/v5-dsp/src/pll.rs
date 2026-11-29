@@ -1,11 +1,12 @@
 //! DD-PLL 2nd order (Decision-Directed Phase-Locked Loop).
 //!
-//! Standalone module for reuse. The PLL is also integrated into the
-//! equalizer (run_fse), but this module provides an independent implementation
-//! for testing and future use.
-//!
 //! Reference: Meyr/Moeneclaey ch 8.
 //! Phase error for APSK: phi = Im(y * conj(d)) / |d|^2
+//!
+//! The loop is exposed both as a one-call step ([`DdPll::derotate_and_update`])
+//! and as its three parts ([`DdPll::derotate`], [`phase_error`],
+//! [`DdPll::update`]) for callers that gate the update on a confidence test
+//! (see [`crate::phase_smoother`]).
 
 use crate::types::Complex64;
 
@@ -27,19 +28,25 @@ impl DdPll {
         }
     }
 
+    /// De-rotate `y` by the current phase estimate (no state change).
+    pub fn derotate(&self, y: Complex64) -> Complex64 {
+        y * Complex64::from_polar(1.0, -self.theta)
+    }
+
+    /// Advance the loop with phase error `phi` (rad): proportional + integral
+    /// update, with the frequency state coasting the phase.
+    pub fn update(&mut self, phi: f64) {
+        self.theta += self.alpha * phi + self.nu;
+        self.nu += self.beta * phi;
+    }
+
     /// De-rotate input and update PLL state.
     /// Returns the de-rotated symbol.
     pub fn derotate_and_update(&mut self, y: Complex64, decision: Complex64) -> Complex64 {
-        let rot = Complex64::from_polar(1.0, -self.theta);
-        let y_rot = y * rot;
-
-        let d_mag_sq = decision.norm_sqr();
-        if d_mag_sq > 1e-12 {
-            let phi = (y_rot * decision.conj()).im / d_mag_sq;
-            self.theta += self.alpha * phi + self.nu;
-            self.nu += self.beta * phi;
+        let y_rot = self.derotate(y);
+        if let Some(phi) = phase_error(y_rot, decision) {
+            self.update(phi);
         }
-
         y_rot
     }
 
@@ -47,6 +54,13 @@ impl DdPll {
         self.theta = 0.0;
         self.nu = 0.0;
     }
+}
+
+/// Decision-directed phase error `Im(y_rot * conj(d)) / |d|^2` (rad, small
+/// angle), or `None` when `d` is (numerically) zero.
+pub fn phase_error(y_rot: Complex64, d: Complex64) -> Option<f64> {
+    let d_mag_sq = d.norm_sqr();
+    (d_mag_sq > 1e-12).then(|| (y_rot * d.conj()).im / d_mag_sq)
 }
 
 #[cfg(test)]
