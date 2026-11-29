@@ -244,3 +244,8 @@ into `crates/v5-dsp/src/acquisition/`.
 - With META at most every 16 s the long-run rate drops by 5-7 % for the
   1500 Bd profiles, 9.7 % for ROBUST and 18.6 % for ULTRA (one META
   codeword is as long as ULTRA's single DATA codeword).
+
+### CLAUDE.md rule 3 (on request)
+- The layer list now has `v5-link` between `v5-framing`/`v5-phy` and
+  `v5-worker`; `v5-phy` is the physical layer only and `v5-phy` and
+  `v5-framing` never import each other.

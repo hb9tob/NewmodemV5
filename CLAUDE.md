@@ -8,8 +8,11 @@
    that belong to the physics (profile, channel family) are data, not switches.
 3. Layered architecture, no cycles:
    v5-dsp (generic DSP, no frame knowledge)
-     <- v5-phy (frame format: TX builder, RX window decoder)
-     <- v5-framing (payload envelope, AppHeader, RaptorQ)  [frame-agnostic]
+     <- v5-phy (physical layer only: frame format, TX builder, RX window
+        decoder; takes codeword payloads and ESIs)
+   v5-framing (payload envelope, AppHeader, RaptorQ)  [frame-agnostic]
+     v5-phy and v5-framing never import each other.
+     <- v5-link (joins them: payload -> packets + AppHeader -> PHY burst)
      <- v5-worker (streaming orchestration, session store, events)
      <- cli / gui.  IO crates (audio, SDR) are leaves used by the worker.
    A lower crate never imports a higher one.
