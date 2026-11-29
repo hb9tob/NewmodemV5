@@ -11,17 +11,17 @@
 //!    section 5).
 //! 2. Correlation bank (`v5-dsp`): one forward FFT per overlap-save block
 //!    shared by every profile, one band-limited product and one small
-//!    inverse FFT per profile. Output: normalised metric
-//!    `|c| / sqrt(E_t E_w)` on a decimated lag grid.
+//!    inverse FFT per profile and frequency hypothesis. A clock offset `e`
+//!    also moves the carrier by `-fc e` (0.28 Hz at 200 ppm), which over a
+//!    3.8 s template would cancel the coherent sum: the hypotheses are
+//!    whole-bin shifts of the shared window spectrum (about 65 ppm apart)
+//!    and the best is kept. Output: metric `|c| / sqrt(E_t E_w)` on a
+//!    decimated lag grid, `E_w` the in-band energy of the window.
 //! 3. Detection. A candidate is the largest metric within +-L_SF/2 whose
 //!    template lies fully inside the window and whose metric exceeds
 //!    [`DETECTION_K`] times the sidelobe level: the median metric of the same
 //!    trace, lags within +-1 SF of the candidate excluded. At one position
 //!    the profile with the higher peak/sidelobe ratio wins.
-//!    A clock offset `e` also moves the carrier by `-fc e` (0.28 Hz at
-//!    200 ppm), which over a 3.8 s template would cancel the coherent sum:
-//!    the bank therefore searches frequency hypotheses (whole-bin shifts of
-//!    the shared window spectrum, about 65 ppm apart) and keeps the best.
 //! 4. Timing and SFO, over +-[`SFO_MAX_PPM`]. The segment around the
 //!    candidate is resampled by the SFO of the winning hypothesis, and the
 //!    template is split into M sub-blocks (contiguous symbol ranges,

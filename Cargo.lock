@@ -2029,7 +2029,9 @@ dependencies = [
 name = "v5-phy"
 version = "0.1.0"
 dependencies = [
+ "hound",
  "rustfft",
+ "serde_json",
  "v5-dsp",
 ]
 

@@ -449,3 +449,50 @@ into `crates/v5-dsp/src/acquisition/`.
    normaliser, speech (energy moving in and out of the template band)
    reached a peak/median ratio of 5.8 on the narrow ULTRA band; with the
    in-band energy, 3.5 (noise: 3.3).
+
+### Acquisition study through the NBFM simulator
+- `examples/acquire_study.rs` drives `study/nbfm_channel_sim.py` (preset
+  hb9mm, GNU Radio) and runs `acquire` on stateless 10 s windows every
+  5 s. Report: `results/acquire/2026-11-29/report.md`
+  (+ `detections.csv`). 8 profiles x S1-S4 x 10..30 dB (4 SFs per
+  burst), SFO sweep at 15 dB, 300 s of open-squelch noise and of speech
+  (`gen_speech_like.py`, 1 and 2 hops). About 6 min with 12 jobs.
+- Detection: 640/640 SFs found, 0 false alarms (S2 noise and S3/S4
+  speech before the burst included), CTRL decoded at every detection,
+  timing error <= 0.049 symbol (vs the median channel delay: 61-62
+  samples per hop). Peak/sidelobe ratio >= 10.2 (ULTRA), 11.2 (ROBUST),
+  13.1-23.3 (1500 Bd) down to 10 dB: the sidelobes come from the data,
+  so the ratio barely depends on the SNR there.
+- `DETECTION_K = 6.5`. No modem signal (438 windows): final detections
+  at k = 3 / 4 / 5: 27 / 0 / 0 (noise), 71 / 4 / 0 and 68 / 5 / 0
+  (speech, 1 / 2 hops), so the sub-block fit alone does not reject
+  everything. Largest candidate ratio 3.7 (noise), 5.6 (speech, 300 s)
+  and 6.04 (an earlier 60 s speech file). Per-lag exceedance on speech
+  P(r > 3, 4, 5) = 1.8e-4, 7e-6, 1.6e-7: extrapolated, ~2e-5 final false
+  alarms per window at 6.0 and ~3e-6 at 6.5 (target 1e-4); 6.5 also
+  keeps the worst speech candidate seen under the threshold, with >= 1.57x
+  margin on every SF at 10 dB.
+- SFO at 15 dB, -200..+200 ppm (7 values x 8 profiles): every SF found;
+  max |error| < 2 ppm in 54 of 56 cells; 1500 Bd worst 2.23 ppm (HIGH+,
+  -105 ppm) and 2.03 ppm (HIGH+, +50 ppm); ULTRA worst 2.15. Timing max
+  0.057 symbol. The linear stand-in of the cargo tests stays under
+  1.2 ppm.
+- CPU (one 10 s window, 8 profiles, this x86-64 dev box): 49 ms
+  (correlation bank 41 ms), 54 ms with `--profile release-fast`; 90 ms
+  per window on average across the study (12 jobs in parallel). Pi 4 not
+  measured here (no Pi 4 at hand): run `cargo run --profile release-fast
+  -p v5-phy --example acquire_study -- --part cpu` on it.
+
+### Open points
+- SFO bias per profile on the simulated channel (HIGH+ about -1.2 ppm,
+  HIGH56 about +0.8 ppm, constant across clock offsets and seeds): with
+  a dispersive channel, the ISI between the two pilots of a pair adds a
+  term `sum a_k* a_k+1 h(+-1)` per block that is fixed by the PN pattern,
+  hence the same in every SF. Building the sub-blocks from pilots only
+  (CTRL sync excluded) made it worse. Removing it needs a channel estimate
+  (the LS equaliser of section 8); at 2 ppm the timing drift over an SF
+  is 0.37 sample, well inside what the T/2 FFE and the phase smoother
+  absorb.
+- `cargo test -p v5-phy --test acquire` takes ~90 s in debug (FFT-heavy
+  windows); `[profile.dev.package.rustfft] opt-level = 3` would cut it,
+  not done (workspace build settings).
