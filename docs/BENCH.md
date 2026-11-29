@@ -1,0 +1,146 @@
+# Modem bench
+
+A reproducible bench: every modem runs the same channel scenarios and is
+measured with the same RX metrics. The reference result is committed in
+`results/bench/baseline/` (`report.md`, `results.csv`).
+
+## Running it
+
+```
+cargo run --release -p v5-bench -- \
+    --python <python with GNU Radio + scipy> \
+    --oracle-bin <path to nbfm-modem>
+```
+
+Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
+`--out DIR` (default `results/bench/<UTC date>/`, not tracked by git),
+`--work DIR` (generated audio, default `target/bench-work`). A full run
+takes about 25 minutes with 8 jobs.
+
+## Pieces
+
+| Piece | Role |
+|---|---|
+| `study/nbfm_channel_sim.py` | NBFM channel simulator (GNU Radio IF chain + scipy audio stages) |
+| `study/nbfm_preset_check.py` | Measures a simulator preset against its calibration targets |
+| `bench/scenarios.toml` | Scenarios as data: simulator flags + seed + payload per case |
+| `apps/bench` (`v5-bench`) | Runner: TX, simulation, RX in two pacing modes, report |
+
+### Channel simulator
+
+One hop = a transceiver TX followed by a transceiver RX: CTCSS high-pass
+300 Hz -> PM pre-emphasis 6 dB/oct (750 us, unit gain at 1 kHz) -> TX
+hard limiter (clip level = +-2.5 kHz peak deviation) -> splatter low-pass
+-> FM modulator, carrier gate, IF noise, 12.5 kHz channel filter,
+discriminator (GNU Radio, 96 kHz) -> exact de-emphasis -> minimum-phase
+RX response. A repeater is `--hops 2`; clock drift is end to end, applied
+once after the last hop.
+
+The chain constants are a preset (data). `hb9mm`, the default,
+reproduces the envelope measured through the HB9MM repeater, for one hop:
+
+| Target | Measured |
+|---|---|
+| -3 dB band ~560-2200 Hz | 580-2180 Hz |
+| -5 dB slope 900 -> 2400 Hz | -5.0 dB at 2400 Hz |
+| TX clipping at the two top sweep levels, two-tone IMD3 -15 dBc | -15.0 dBc (0 dB), -19.9 (-2 dB), -32.6 (-4 dB), clean below |
+
+Flags: `--snr-db` (end-to-end demodulated-audio SNR over all hops,
+calibrated on the burst), `--prefix-wav`, `--hops N`,
+`--truncate-head MS`, `--gap S@T` (S seconds of carrier loss at T s from
+the burst start), `--drift-ppm`, `--start-delay`, `--info-json`
+(landmarks for the bench). Since a preset reproduces one hop, two hops
+are harsher than the measured link.
+
+### Scenarios
+
+Default setup = the on-air reference: profile HIGH+, RaptorQ repair
+10 %, 30000-byte payload. TX audio is re-levelled to -8 dBFS peak for
+every modem. Each case is swept over 10, 15, 20, 25, 30 dB.
+
+| Case | Channel |
+|---|---|
+| S1 | clean |
+| S2 | 20 s of open-squelch noise before (carrier off) |
+| S3 | 20 s of speech before (`study/gen_speech_like.py`) |
+| S4 | S3 over 2 hops (repeater) |
+| S5 | the RX starts listening 6 s after the burst start |
+| S6 | head of the burst truncated by 150 / 300 / 600 ms |
+| S7 | clock offset +20 / +50 / +105 / -105 / +200 ppm |
+| S8 | carrier dropout of 0.5 / 1 / 2 s at 10 s into the burst |
+| S9 | S4 at -105 ppm |
+
+### Runner and metrics
+
+A modem implements `Modem` (`apps/bench/src/modem.rs`): `transmit`
+(payload -> WAV, returns the number of codewords emitted) and a batch
+`decode` (WAV -> decoded codewords, file, applied ppm). Pacing modes are
+built on top:
+
+- **fast**: one full decode; the entry latency is the shortest capture
+  prefix that yields a codeword (bisection, 0.1 s, audio time).
+- **realtime**: 20 ms chunks every 20 ms of wall time; the batch decoder
+  is re-run on everything received every 1 s of new audio.
+
+Metrics per case x SNR x modem x pacing: entry ok, entry latency (signal
+start -> first codeword), CW ok / sent (codewords decoded / codewords
+emitted in the burst, not K), lost sessions (file not recovered
+bit-exact), CPU duty (decode wall / audio), max lag, applied vs true ppm.
+The report has one table per scenario, cells `v5 / oracle`, V5 flagged
+when worse.
+
+### Oracle
+
+The previous modem's `nbfm-modem` binary is used only as an external
+oracle: WAV in, decoded file + stderr log out, no code link. Its log
+counts every LDPC block (DATA and header alike); its emitted count is
+measured by decoding the clean TX audio (169 blocks for the default
+payload: K = 139, 152 packets).
+
+## Baseline (oracle, HIGH+ / 10 % / 30 kB, 2026-11-29)
+
+File recovered (✓), codewords but no file (E), nothing (✗), at 10 / 15 /
+20 / 25 / 30 dB:
+
+| Case | File | CW ok / 169 | Entry latency fast (s) |
+|---|---|---|---|
+| S1 | ✗ ✓ ✓ ✓ ✓ | 0 157 169 169 169 | – 1.9 1.1 1.1 1.1 |
+| S2 | ✗ ✓ ✓ ✓ ✓ | 0 161 169 169 169 | – 1.1 1.1 1.1 1.1 |
+| S3 | ✗ ✓ ✓ ✓ ✓ | 0 156 169 169 169 | – 1.9 1.1 1.1 1.1 |
+| S4 | ✗ E ✓ ✓ ✓ | 0 107 169 169 169 | – 1.1 1.1 1.1 1.1 |
+| S5 | ✗ E E E E | 0 138 147 147 147 | – 4.5 3.7 3.7 3.7 |
+| S6 150 ms | ✗ ✓ ✓ ✓ ✓ | 0 160 169 169 169 | – 1.0 1.0 1.0 1.0 |
+| S6 300 ms | ✗ ✓ ✓ ✓ ✓ | 0 156 169 169 169 | – 0.9 0.9 0.9 0.9 |
+| S6 600 ms | ✗ ✓ ✓ ✓ ✓ | 0 151 158 158 158 | – 5.5 4.8 4.8 4.8 |
+| S7 +20 ppm | ✗ ✓ ✓ ✓ ✓ | 0 159 169 169 169 | – 1.1 1.1 1.1 1.1 |
+| S7 +50 ppm | ✗ ✓ ✓ ✓ ✓ | 0 159 169 169 169 | – 1.1 1.1 1.1 1.1 |
+| S7 +105 ppm | ✗ ✓ ✓ ✓ ✓ | 0 154 167 168 169 | – 2.0 1.1 1.1 1.1 |
+| S7 -105 ppm | ✗ ✓ ✓ ✓ ✓ | 0 156 167 168 168 | – 2.0 1.1 1.1 1.1 |
+| S7 +200 ppm | ✗ E E E E | 0 71 46 38 25 | – 4.2 13.6 13.6 13.6 |
+| S8 0.5 s | ✗ E ✓ ✓ ✓ | 0 144 159 159 159 | – 1.1 1.1 1.1 1.1 |
+| S8 1 s | ✗ E ✓ ✓ ✓ | 0 144 159 159 159 | – 1.1 1.1 1.1 1.1 |
+| S8 2 s | ✗ E ✓ ✓ ✓ | 0 144 159 159 159 | – 1.1 1.1 1.1 1.1 |
+| S9 | ✗ E ✓ ✓ ✓ | 0 94 166 167 167 | – 2.6 1.1 1.1 1.1 |
+
+Findings:
+- Threshold between 10 and 15 dB in simple cases; the repeater (S4, S9)
+  and carrier dropouts (S8) need 20 dB.
+- The oracle never recovers S5 (joining mid-burst: 147/169, more blocks
+  than K but the file does not come back) nor +200 ppm (fewer codewords
+  as the SNR rises, unexplained).
+- Losing 600 ms of head moves the entry from ~1 s to ~5 s and costs
+  11 codewords.
+- Applied ppm is within ~1 ppm up to +-105 ppm on one hop; over the
+  repeater (S9) it reads -85 to -97 for -105.
+
+## Known limits
+
+- Realtime pacing saturates on 70-90 s captures (CPU duty ~0.93-1.06,
+  max lag up to 30 s): a batch decoder re-run every second costs more
+  than real time. Those two columns measure the wrapper, not the
+  oracle's own streaming RX; a longer re-decode period would make them
+  meaningful.
+- The fast-mode latency search assumes decoding is monotonic in the
+  capture length.
+- One profile and one payload; the V5 column stays empty until the V5 RX
+  implements `Modem`.

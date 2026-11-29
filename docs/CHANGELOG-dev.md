@@ -355,3 +355,8 @@ into `crates/v5-dsp/src/acquisition/`.
 - Realtime pacing saturates on 70-90 s captures (CPU duty ~0.93-1.06,
   max lag up to 30 s): the batch re-decode every second costs more than
   real time; those two columns measure the wrapper, not the oracle.
+
+### Bench summary doc (2026-11-29)
+- `docs/BENCH.md`: how to run the bench, simulator chain and preset
+  calibration, scenarios, metrics, oracle, baseline table and findings,
+  known limits.
