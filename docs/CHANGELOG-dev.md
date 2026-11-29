@@ -277,3 +277,11 @@ into `crates/v5-dsp/src/acquisition/`.
   template matches SFs with and without META (the previous modem did not
   pad and its RX skipped the pilots of a short last group).
 - Lead-in kept; whether to repeat it per SF is to be decided later.
+
+### Study tool and pilot density (2026-11-29)
+- `v5-phy/examples/template_corr.rs`: Monte Carlo correlation study of the
+  detection templates (PSL vs noise, seed choice, cross-profile, pilot
+  density sweep). `cargo run --release -p v5-phy --example template_corr`
+  (~20 min: each realisation rebuilds the LDPC encoder).
+- Pilot patterns stay as in spec section 2 (field experience); a lower
+  density may be revisited once the RX exists.
