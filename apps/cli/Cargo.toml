@@ -5,8 +5,14 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 publish = false
+description = "NewModem V5 command-line front end."
+
+[[bin]]
+name = "newmodem-v5"
+path = "src/main.rs"
 
 [dependencies]
+v5-worker = { path = "../../crates/v5-worker" }
 
 [lints]
 workspace = true

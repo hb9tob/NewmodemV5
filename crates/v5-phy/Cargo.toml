@@ -5,8 +5,10 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 publish = false
+description = "NewModem V5 frame format (docs/V5_FRAME_SPEC.md): profiles, pilots, CTRL block, superframe grid, TX burst builder, stateless RX window decoder."
 
 [dependencies]
+v5-dsp = { path = "../v5-dsp" }
 
 [lints]
 workspace = true
