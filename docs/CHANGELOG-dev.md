@@ -1,0 +1,101 @@
+# Development changelog
+
+## P0 — workspace bootstrap (2026-11-29)
+
+### Imported (with history, `git filter-repo --path`)
+| From the previous repository | Here |
+|---|---|
+| `rust/modem-core-base` | `crates/v5-dsp` |
+| `rust/modem-framing` | `crates/v5-framing` |
+| `rust/modem-io` | `crates/io-audio` |
+| `rust/modem-sdr` | `crates/sdr-core` |
+| `rust/modem-sdr-dsp` | `crates/sdr-dsp` |
+| `rust/modem-sdr-radio` | `crates/sdr-radio` |
+| `rust/modem-pluto` | `crates/sdr-pluto` |
+| `rust/modem-rtlsdr` | `crates/sdr-rtlsdr` |
+| `rust/modem-sdrplay` | `crates/sdr-sdrplay` |
+| `rust/modem-worker-base` | `crates/v5-worker-base` |
+| `rust/newmodem-collector` | `crates/collector` |
+| `study/` | `study/` |
+
+Copied without history from `rust/modem-core`: `fd_acquire.rs` and `cfo.rs`
+into `crates/v5-dsp/src/acquisition/`.
+
+### Removed: frame-specific code
+- `v5-dsp/sync.rs`: legacy preamble search (`find_preamble`,
+  `find_all_preambles`, preamble correlation). The generic FSE decimation
+  helpers moved to `ffe.rs`.
+- `v5-dsp/traits.rs`: frame-level `Modem` trait, `EncodeRequest` (VOX
+  preamble, header fields), `ProfileDescriptor` with its `experimental` flag.
+- `v5-dsp/rx_estimator.rs`: carrier loop of the previous RX session
+  (`RxEstimator::new(enabled)`).
+- `v5-dsp/equalizer.rs`: LMS FSE + DFE, duplicate of `ffe.rs`.
+- `v5-dsp/types.rs`: `DATA_CENTER_HZ`, `D_SYMS`, `P_SYMS`, `N_PREAMBLE`,
+  `PREAMBLE_SEED`.
+- `v5-dsp/profile_types.rs`: header `code()` / `from_code()` encodings of
+  `ConstellationType` and `LdpcRate`, "experimental / gate" notes.
+- `acquisition/fd_acquire.rs`: `MF_ACQ_THRESHOLD` (absolute threshold,
+  rule 6); preamble naming (`PreambleMatchedFilter` is now
+  `TemplateMatchedFilter`, `PreambleMatch` is now `TemplateMatch`).
+- `acquisition/cfo.rs`: `ModemConfig` dependency (`CfoBand::from_config`
+  replaced by `CfoBand::new`), `BAND_SIGNAL_RATIO_MIN` (absolute energy
+  fraction), the unused data-aided `estimate_fine_cfo`.
+- `v5-framing`: `PayloadEnvelope::decode_or_fallback` (accepted payloads
+  without an envelope; no wire compatibility to keep).
+- `study/`: 42 scripts and data files tied to the previous frame (OTA test
+  WAV generators and analysers, acquisition campaign, BER benches of old
+  pilot layouts, journal analysers, profile constellation dumps, link
+  budget tables). Kept: NBFM channel simulator, channel response tools,
+  level sweep / phase analysis, speech-like generator, WiMAX matrix
+  extractor, journal fetcher, logo generator.
+
+### Removed: switches and duplicate implementations (rule 2)
+- LDPC: three decoders (scalar `decode`, `decode_soft`, grouped) replaced
+  by the single SIMD layered kernel; env vars `V3_NO_LDPC_FAIL_STOP`,
+  `V3_LDPC_FAIL_WARMUP`, `V3_LDPC_FAIL_STAG` replaced by constants
+  `FAIL_WARMUP = 5`, `FAIL_STAGNATION = 3`. The extrinsic / a-priori
+  interface (iterative equalisation) is gone; `decode_full` returns the
+  posterior LLRs.
+- `streaming_ffe.rs`: env vars `STREAMING_FFE_NO_FORWARD`, `V3_FFE_DBG`,
+  `V3_FFE_PURE_REFINE`, `V3_FFE_FBF`, `V3_NO_CODE_AIDED_EST`, with their
+  non-default branches (defaults kept).
+- `sync.rs`: `MODEM_PERF` env var (deleted with the file).
+- `sdr-pluto/tx.rs`: `PLUTO_SSB_TXQUAD=legacy` (old per-burst tx_quad
+  calibration sequence) and `PLUTO_SSB_DIGITAL_BACKOFF_DB` (bench back-off,
+  default 0 dB).
+- Dead code: `probe_analyze::fft_xcorr`, `LdpcEncoder::rank` field (now a
+  debug assertion), unused locals.
+
+### Renamed (wording only)
+- Sounder "sync marker" is now "sync chirp" (`probe::sync_chirp`,
+  `probe_analyze::find_sync_chirp`, `ProbeSchedule::sync_chirp_*`).
+  The schedule JSON field names change accordingly.
+- Comments in kept files no longer reference the previous frame, its RX
+  session, its decoder loop or its crates.
+
+### Added
+- Workspace `Cargo.toml` with the `release` and `release-fast` profiles,
+  workspace lint table (`needless_range_loop`, `too_many_arguments`
+  allowed), `.gitattributes` (LF).
+- Skeleton crates `v5-phy`, `v5-worker`, `apps/cli` (doc comments only).
+- `scripts/check.sh`: fmt, clippy `-D warnings`, tests, forbidden-terms grep.
+- `docs/ARCHITECTURE.md`.
+- `collector/build.rs`: embeds `secret.txt.example` when the gitignored
+  `secret.txt` is absent; the binary refuses to start on a non-hex secret.
+
+### Open points (not changed, need a decision)
+- `streaming_dsp.rs` keeps two resampler rate models selected by
+  `timing_enable(bool)`; `timing_tracker.rs` keeps `set_open_loop` and
+  `enable_ted_log` diagnostic modes. Both are rule-2 candidates; which one
+  survives depends on the timing path `v5-phy` adopts (the spec's
+  line-fit SFO may make the closed-loop tracker unnecessary).
+- `streaming_ffe.rs` is a stateful, LMS-refined streaming equaliser; the
+  spec's RX uses a per-superframe LS FFE (`ffe.rs` already provides it).
+  It may become redundant once `v5-phy` RX exists.
+- No Kalman-RTS phase smoother exists in the imported code (the previous
+  one lived in the RX session, not ported). It must be written for
+  `v5-phy` RX.
+- `AppHeader.session_id` is 4 bytes; the spec's CTRL block carries a
+  2-byte `session_id`.
+- `docs/V5_FRAME_SPEC.md` (as provided) begins with a copy of the CLAUDE.md
+  rules and a French preface before the `# V5 frame specification` heading.

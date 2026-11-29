@@ -1,0 +1,56 @@
+# NewModem V5 — architecture
+
+Layering rule (CLAUDE.md rule 3): an arrow points from a crate to a crate it
+depends on; a lower crate never imports a higher one. The frame format is
+defined in `docs/V5_FRAME_SPEC.md` and implemented only in `v5-phy`.
+
+```
+  front ends   apps/cli (v5-cli)                    [GUI later]
+                     |
+  orchestration  v5-worker --------------------------------------.
+                 |    |    \                                      |
+                 |    |     v5-worker-base ------.------.         |
+                 |    |     |        |           |      |         |
+  framing        |  v5-framing <-----'           |      |         |
+  frame          v5-phy                          |      |         |
+                   |                             |      |         |
+  generic DSP    v5-dsp <------------------------'      |         |
+                                                        v         v
+  IO leaves      sdr-pluto  sdr-rtlsdr  sdr-sdrplay   sdr-dsp   io-audio
+                     \          |          /             ^         ^
+                      `----> sdr-radio ---+--------------'         |
+                                 |                                 |
+                                 `--> sdr-core --------------------'
+
+  stand-alone    collector (HTTP collector for channel soundings)
+                 study/    (Python NBFM channel simulator and channel tools)
+```
+
+(The three SDR backends also depend directly on `sdr-core`, `sdr-dsp` and
+`io-audio`; the table below is the exact list.)
+
+| Crate | Owns | Depends on |
+|---|---|---|
+| `v5-dsp` | Generic DSP, no frame knowledge: constellations (QPSK/8PSK/DVB-S2(X) APSK), soft demod, RRC modulator/demodulator, Farrow, streaming resampler + matched filter, LS-trained T/2 FFE and streaming FFE, PLL, timing loop/tracker, WiMAX LDPC (SIMD layered decoder), interleaver, G3RUH scrambler, Golay(24,12), FFT template matched filter and CFO estimation (`acquisition`), channel-sounder probes and analysers. | — |
+| `v5-phy` | The V5 frame: profile table, PN pilots and CTRL sync, CTRL block, superframe grid, TX burst builder, stateless RX window decoder. (Skeleton.) | `v5-dsp` |
+| `v5-framing` | Frame-agnostic payload framing: payload envelope, `AppHeader`, RaptorQ codec, CRCs. | — |
+| `v5-worker-base` | Worker infrastructure without frame knowledge: event sink, PTT, worker handle, TX playback runtime, WAV tee, channel sounder orchestration. | `v5-dsp`, `v5-framing`, `io-audio`, `sdr-dsp` |
+| `v5-worker` | Streaming orchestration: TX/RX workers, analysis-window scheduling, session store (decoded codewords by ESI). (Skeleton.) | `v5-phy`, `v5-framing`, `v5-worker-base`, `io-audio` |
+| `v5-cli` (`apps/cli`) | Command-line front end, binary `newmodem-v5`. (Skeleton.) | `v5-worker` |
+| `io-audio` | Sound-card IO leaf: cpal / ALSA capture and playback, device listing, mixer, monitor. | — |
+| `sdr-core` | Backend-agnostic SDR traits and config (`SdrBackend`, capabilities, telemetry). | `io-audio` |
+| `sdr-dsp` | NBFM/SSB radio-chain DSP for SDR backends: FM/PM mod/demod, emphasis, FIR, decimators, spectrum. | — |
+| `sdr-radio` | Radio-tab runtime shared by SDR backends: spectra, S-meter, tune commands. | `sdr-core`, `sdr-dsp` |
+| `sdr-pluto`, `sdr-rtlsdr`, `sdr-sdrplay` | One SDR backend each (PlutoSDR over iiod TCP, RTL-SDR via runtime-loaded librtlsdr, SDRplay API 3.x via bindgen). | `sdr-core`, `sdr-dsp`, `sdr-radio`, `io-audio` |
+| `collector` | HTTP collector receiving signed channel-sounding reports. | — |
+
+Notes
+- `v5-framing` sits above `v5-phy` in the rule-3 stack but needs nothing
+  from it: the PHY hands codewords and ESIs to the worker, the worker
+  hands packets to the framing layer.
+- RX state across analysis windows is limited to the session store and an
+  SFO/CFO hint (rule 5); neither lives below `v5-worker`.
+- Build profiles: `release` (fat LTO) and `release-fast` (opt-level 1,
+  incremental), the latter being the Raspberry Pi 4 budget profile.
+- CI gate: `scripts/check.sh` (fmt, clippy `-D warnings`, tests, the
+  forbidden-terms grep).
