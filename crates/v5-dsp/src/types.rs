@@ -8,6 +8,3 @@ pub const AUDIO_RATE: u32 = 48_000;
 
 /// Default RRC filter span in symbols.
 pub const RRC_SPAN_SYM: usize = 12;
-
-/// Peak level the modulator normalises its passband output to.
-pub const PEAK_NORMALIZE: f32 = 0.9;

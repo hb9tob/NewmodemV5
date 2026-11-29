@@ -5,7 +5,7 @@
 
 use std::f64::consts::PI;
 
-use crate::types::{Complex64, AUDIO_RATE, PEAK_NORMALIZE};
+use crate::types::{Complex64, AUDIO_RATE};
 
 /// Modulate complex symbols to passband audio samples.
 ///
@@ -16,7 +16,8 @@ use crate::types::{Complex64, AUDIO_RATE, PEAK_NORMALIZE};
 ///    multiplications per symbol — a ~96× speedup on ULTRA (sps=96).
 /// 2. Upmix to `center_freq_hz` via an incremental oscillator (one complex
 ///    multiply per sample instead of a fresh sin/cos).
-/// 3. Peak-normalize to `PEAK_NORMALIZE`.
+/// 3. Peak-normalize to `peak` (linear full-scale fraction, e.g. 0.398
+///    for -8 dBFS).
 ///
 /// Returns real-valued passband samples at `AUDIO_RATE`.
 pub fn modulate(
@@ -25,6 +26,7 @@ pub fn modulate(
     pitch: usize,
     taps: &[f64],
     center_freq_hz: f64,
+    peak: f32,
 ) -> Vec<f32> {
     if symbols.is_empty() {
         return Vec::new();
@@ -57,9 +59,9 @@ pub fn modulate(
     }
 
     // 3. Peak normalize.
-    let peak = passband.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
-    if peak > 0.0 {
-        let scale = PEAK_NORMALIZE / peak;
+    let max_abs = passband.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
+    if max_abs > 0.0 {
+        let scale = peak / max_abs;
         for s in &mut passband {
             *s *= scale;
         }
@@ -98,17 +100,17 @@ mod tests {
     use super::*;
     use crate::rrc::{check_integer_constraints, rrc_taps};
     const DATA_CENTER_HZ: f64 = 1100.0;
+    const TEST_PEAK: f32 = 0.9;
 
     #[test]
     fn modulate_single_symbol() {
         let (sps, pitch) = check_integer_constraints(AUDIO_RATE, 1500.0, 1.0).unwrap();
         let taps = rrc_taps(0.25, 12, sps);
         let symbols = vec![Complex64::new(1.0, 0.0)];
-        let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ);
+        let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ, TEST_PEAK);
         assert!(!out.is_empty());
-        // Peak should be at PEAK_NORMALIZE
         let peak = out.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
-        assert!((peak - PEAK_NORMALIZE).abs() < 0.01);
+        assert!((peak - TEST_PEAK).abs() < 0.01);
     }
 
     #[test]
@@ -117,7 +119,7 @@ mod tests {
         let taps = rrc_taps(0.25, 12, sps);
         let n_sym = 100;
         let symbols: Vec<Complex64> = (0..n_sym).map(|_| Complex64::new(1.0, 0.0)).collect();
-        let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ);
+        let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ, TEST_PEAK);
         let expected = (n_sym - 1) * pitch + taps.len();
         assert_eq!(out.len(), expected);
     }
@@ -130,10 +132,10 @@ mod tests {
         assert_eq!(pitch, 30);
         let taps = rrc_taps(0.20, 12, sps);
         let symbols: Vec<Complex64> = (0..50).map(|_| Complex64::new(0.5, 0.5)).collect();
-        let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ);
+        let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ, TEST_PEAK);
         assert!(!out.is_empty());
         let peak = out.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
-        assert!((peak - PEAK_NORMALIZE).abs() < 0.01);
+        assert!((peak - TEST_PEAK).abs() < 0.01);
     }
 
     #[test]

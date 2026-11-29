@@ -152,3 +152,16 @@ into `crates/v5-dsp/src/acquisition/`.
   full 32-bit value stays in the META AppHeader and keys the session store
   (same two-level scheme as the previous modem, 16 bits instead of 8 in the
   frequent block). Closes the 4-byte vs 2-byte open point.
+
+## P1 — V5 transmitter (2026-11-29)
+
+### Decision: layering
+- `v5-phy` does only the physical layer and never imports `v5-framing`
+  (rule 3). A new layer crate `v5-link` (depends on `v5-phy` and
+  `v5-framing`) turns a payload into a burst: `PayloadEnvelope`,
+  `AppHeader`, RaptorQ packets, then the PHY burst builder.
+
+### v5-dsp
+- `modulator::modulate` takes the output peak level as a parameter
+  (linear full-scale fraction) instead of the fixed `PEAK_NORMALIZE = 0.9`,
+  which is removed: the TX level is a PHY option (default -8 dBFS).

@@ -249,8 +249,7 @@ pub fn run_playback(
     // required to avoid sound-card clipping.
     if preemphasis_enabled {
         PreemphasisHpf::calibrated(AUDIO_RATE as f32).process(&mut samples);
-        // Re-peak-normalize back to the modem-cli output level
-        // (PEAK_NORMALIZE = 0.9 in modem-core::types). Keeps ~0.9 dB of
+        // Re-peak-normalize to at most 0.9 full scale: keeps ~0.9 dB of
         // headroom before int16/F32 saturation regardless of the shelf
         // HF lift.
         let peak = samples.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
