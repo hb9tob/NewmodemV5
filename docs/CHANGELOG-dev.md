@@ -129,3 +129,7 @@ into `crates/v5-dsp/src/acquisition/`.
   `FFE_RIDGE_REL = 1e-2` times the mean Gram diagonal, relative to signal
   energy) as the spec requires, and skips rather than stops at training
   positions whose window does not fit. New test on a noiseless T/2 stream.
+
+## P0.2 — CLAUDE.md (2026-11-29)
+- CLAUDE.md reduced to the hard rules, as requested: the title, the context
+  paragraph and the "spec is the single source of truth" paragraph are gone.

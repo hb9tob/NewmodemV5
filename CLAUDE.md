@@ -1,14 +1,3 @@
-# NewModem V5 — rules for coding agents
-
-Context: NewModem V5 is a broadcast point-to-multipoint data modem for analog
-NBFM voice repeaters (90 % of use goes through a repeater). Single-carrier APSK,
-WiMAX LDPC 2304, RaptorQ fountain. 48 kHz audio. This repository is a clean
-restart: it shares DSP building blocks with the legacy NewModem repository but
-NO frame format, NO wire compatibility and NO legacy code paths.
-
-The frame format is specified in docs/V5_FRAME_SPEC.md. That file is the single
-source of truth. If code and spec disagree, stop and ask; do not improvise.
-
 ## Hard rules
 1. No legacy remnants. Never port code, names, constants or comments tied to the
    legacy frame (preamble families, Golay markers, V3/V4 headers, turbo gate,
