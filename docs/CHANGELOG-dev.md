@@ -179,3 +179,11 @@ into `crates/v5-dsp/src/acquisition/`.
   Golden-vector tests (raw outputs and quarters). Replaces the `pilots`
   skeleton module. The seeding and bit-extraction rule is not written in
   the spec yet (proposed addition, spec unchanged).
+
+### v5-phy: CTRL block
+- `ctrl`: `CtrlPayload` <-> 12 bytes (spec layout, reserved = 0), CRC-8
+  (poly 0x07, init 0xFF), Golay(24,12) x 8 with MSB-first bit order, Gray
+  QPSK at R_out; full 128-symbol block = PN sync + payload. Tests: round
+  trips, 3 errors per Golay word corrected, 4 errors rejected.
+- `v5-framing::crc::crc8` removed: it had no caller, and the CTRL CRC lives
+  in `v5-phy` (which never imports `v5-framing`), so one copy remains.
