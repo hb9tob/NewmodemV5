@@ -10,6 +10,7 @@ description = "Generic DSP building blocks for NewModem V5: constellations, LDPC
 [dependencies]
 num-complex = { workspace = true }
 rustfft = { workspace = true }
+realfft = { workspace = true }
 # Portable SIMD with runtime AVX2 (x86_64) / NEON (aarch64) dispatch for the
 # layered LDPC decoder kernel.
 pulp = "0.21"

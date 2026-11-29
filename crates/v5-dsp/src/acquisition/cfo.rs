@@ -5,9 +5,8 @@
 //! raised-cosine power template of the expected band ([`CfoBand`]) and reports
 //! the offset of the best-fitting centre, to within a few Hz. Integrating over
 //! the whole band (hundreds of FFT bins) makes it robust to narrow QRM.
-//! [`refine_grid`] gives the candidate grid a caller evaluates with a
-//! time-domain matched filter ([`super::fd_acquire`]) to resolve the fine
-//! offset.
+//! [`refine_grid`] gives a candidate grid around a coarse estimate for a
+//! caller that resolves the fine offset with its own matched filter.
 //!
 //! For the FM channel family the expected offset is 0 Hz; [`snap_deadband`]
 //! turns estimator jitter around 0 into an exact 0.0.

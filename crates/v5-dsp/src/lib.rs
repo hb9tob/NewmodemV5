@@ -14,8 +14,8 @@
 //!   (polyphase resampler + NCO downmix + matched filter + decimation);
 //! - equalisation and tracking: [`ffe`] (LS-trained fractionally spaced FFE),
 //!   [`pll`], [`phase_smoother`] (bidirectional DD-PLL phase smoothing);
-//! - acquisition: [`acquisition`] (FFT matched filter on a caller-supplied
-//!   template, CFO estimation);
+//! - acquisition: [`acquisition`] (FFT correlation bank over caller-supplied
+//!   band-limited templates, fractional-lag correlation, CFO estimation);
 //! - channel sounding: [`probe`] (test signal generators) and
 //!   [`probe_analyze`] (their analysers).
 

@@ -1,461 +1,578 @@
-//! FFT matched-filter acquisition of a known real passband template.
+//! FFT matched filtering of real 48 kHz passband audio against known,
+//! band-limited real templates. The templates are built by the caller; this
+//! module has no frame knowledge.
 //!
-//! Cross-correlates a raw 48 kHz passband window against a fixed template via
-//! FFT (one forward + one inverse transform per window, zero-padded so the
-//! correlation is linear). The template is whatever known waveform the caller
-//! builds (any length up to the window); this module has no frame knowledge.
+//! Correlation convention: `c(lag) = sum_n x[n + lag] * conj(t_a[n])`, where
+//! `t_a` is the analytic (one-sided) version of the real template restricted
+//! to its band `[f_lo, f_hi]`. For `x` = the band-limited template shifted by
+//! `lag`, whatever its carrier phase, `|c(lag)| = E_t` (the template energy):
+//! the magnitude follows the envelope of the correlation, not its carrier
+//! cycles, so its peak is the timing and its phase the carrier phase.
 //!
-//! Each lag gets a normalised metric `|sum w*t|^2 / (E_t * E_w(lag))` in
-//! `[0, 1]`. Detection decisions are left to the caller, which must compare
-//! the peak against the statistics of the same window (CLAUDE.md rule 6).
-//! The peak is refined to sub-sample precision by a 3-point parabola on the
-//! correlation magnitude.
+//! Two tools:
+//! - [`CorrelationBank`] correlates a whole window against several templates.
+//!   Overlap-save blocks; one forward real FFT per block is shared by every
+//!   template, which then costs, per frequency hypothesis, one spectrum
+//!   product over its band and one small inverse FFT. A frequency hypothesis
+//!   is a whole-bin shift of the window spectrum against the template
+//!   spectrum (a small carrier offset, or the carrier part of a clock
+//!   offset, without a second template). Because `c` is band-limited, its complex envelope is
+//!   produced directly on a decimated lag grid (frequency-domain decimation,
+//!   alias-free as long as the band fits the decimated rate). The output is
+//!   the normalised metric `|c(lag)| / sqrt(E_t * E_w(lag))`, where `E_w` is
+//!   the energy of the window under the template; detection decisions are
+//!   left to the caller, which must compare a peak against the statistics of
+//!   the same window (CLAUDE.md rule 6).
+//! - [`FractionalCorrelator`] evaluates the same complex correlation at
+//!   arbitrary real lags on a short segment (exact band-limited
+//!   interpolation), for sub-sample timing.
 
 use std::sync::Arc;
 
-use rustfft::num_complex::Complex;
+use num_complex::{Complex32, Complex64};
+use realfft::{RealFftPlanner, RealToComplex};
 use rustfft::{Fft, FftPlanner};
 
 use crate::types::AUDIO_RATE;
 
-/// A located template. `lag` is the integer 48 kHz sample offset into the
-/// search window where the template best aligns; `frac` in [-1, 1] is the
-/// parabolic sub-sample refinement of that peak (`lag as f64 + frac` is the
-/// refined position); `metric` in [0, 1] is the normalised detection score.
-///
-/// The integer peak alone carries ~0.29 sample (1/sqrt(12)) of quantisation
-/// noise; `frac` recovers the precision a long template provides.
-#[derive(Debug, Clone, Copy)]
-pub struct TemplateMatch {
-    pub lag: usize,
-    pub frac: f64,
-    pub metric: f64,
+/// Sampling rate of the decimated correlation envelope, in multiples of the
+/// template bandwidth: enough for a 3-point parabola on the coarse peak.
+pub const ENVELOPE_OVERSAMPLING: f64 = 3.0;
+
+/// Largest envelope decimation (a power of two); block starts and the
+/// padding are multiples of it so every template's lag grid stays aligned.
+const MAX_DECIM: usize = 64;
+
+/// A real passband template, the band its correlation is restricted to and
+/// the largest frequency offset searched (every whole-bin shift of the
+/// window spectrum within `+-max_offset_hz`, rounded to the nearest bin).
+#[derive(Clone, Copy, Debug)]
+pub struct BandTemplate<'a> {
+    pub samples: &'a [f32],
+    pub f_lo_hz: f64,
+    pub f_hi_hz: f64,
+    pub max_offset_hz: f64,
 }
 
-impl TemplateMatch {
-    /// Sub-sample-refined position in the search window (samples).
-    pub fn refined_pos(&self) -> f64 {
-        self.lag as f64 + self.frac
+/// Envelope decimation for a band: the largest power of two (up to 64)
+/// keeping the decimated rate at least [`ENVELOPE_OVERSAMPLING`] times the
+/// band width.
+pub fn envelope_decimation(f_lo_hz: f64, f_hi_hz: f64) -> usize {
+    let bw = (f_hi_hz - f_lo_hz).max(1.0);
+    let mut d = 1usize;
+    while d * 2 <= MAX_DECIM && AUDIO_RATE as f64 / (d * 2) as f64 >= ENVELOPE_OVERSAMPLING * bw {
+        d *= 2;
+    }
+    d
+}
+
+/// FFT bins `[k_lo, k_hi)` covering `[f_lo, f_hi]` at FFT size `n`
+/// (DC and Nyquist excluded).
+fn band_bins(n: usize, f_lo_hz: f64, f_hi_hz: f64) -> (usize, usize) {
+    assert!(f_lo_hz < f_hi_hz, "empty band");
+    let hz = AUDIO_RATE as f64 / n as f64;
+    let k_lo = ((f_lo_hz / hz).floor() as usize).max(1);
+    let k_hi = ((f_hi_hz / hz).ceil() as usize + 1).min(n / 2);
+    assert!(k_lo < k_hi, "band outside (0, fs/2)");
+    (k_lo, k_hi)
+}
+
+/// Conjugated analytic band spectrum of `template` at FFT size `n`, scaled
+/// so that `c(lag) = sum_r X[k_lo + r] * spec[r] * exp(j 2 pi k lag / n)`
+/// with no further normalisation; and the band-limited template energy.
+fn band_spectrum(
+    fwd: &dyn RealToComplex<f64>,
+    template: &[f32],
+    k_lo: usize,
+    k_hi: usize,
+) -> (Vec<Complex64>, f64) {
+    let n = fwd.len();
+    let mut input = fwd.make_input_vec();
+    for (d, &s) in input.iter_mut().zip(template) {
+        *d = s as f64;
+    }
+    let mut spec = fwd.make_output_vec();
+    fwd.process(&mut input, &mut spec).expect("FFT sizes");
+    let scale = 2.0 / n as f64;
+    let band: Vec<Complex64> = spec[k_lo..k_hi].iter().map(|t| t.conj() * scale).collect();
+    // Parseval on the real band-limited template: (2/n) * sum |T|^2.
+    let energy = spec[k_lo..k_hi].iter().map(|t| t.norm_sqr()).sum::<f64>() * scale;
+    (band, energy)
+}
+
+/// 3-point parabolic peak refinement: offset in `[-1, 1]` of the vertex
+/// from the centre sample, 0 if the three values are not a concave peak.
+pub fn parabolic_peak(y_minus: f64, y_0: f64, y_plus: f64) -> f64 {
+    let denom = y_minus - 2.0 * y_0 + y_plus;
+    if denom < -1e-300 {
+        (0.5 * (y_minus - y_plus) / denom).clamp(-1.0, 1.0)
+    } else {
+        0.0
     }
 }
 
-/// Normalised matched-filter detector for a fixed real passband template.
-pub struct TemplateMatchedFilter {
-    n_template: usize,
-    template_energy: f64,
-    /// `conj(FFT(template, padded to fft_size))`, precomputed once.
-    template_spec_conj: Vec<Complex<f64>>,
-    fft_size: usize,
-    fwd: Arc<dyn Fft<f64>>,
-    inv: Arc<dyn Fft<f64>>,
+struct BankEntry {
+    len: usize,
+    energy: f64,
+    decim: usize,
+    k_lo: usize,
+    /// Frequency hypotheses: window bin `k + s` against template bin `k`,
+    /// `s` in `-max_shift..=max_shift`.
+    max_shift: isize,
+    spec: Vec<Complex32>,
+    inv: Arc<dyn Fft<f32>>,
+    /// Index of the entry's band in `CorrelationBank::bands`.
+    band: usize,
 }
 
-impl TemplateMatchedFilter {
-    /// Build the detector for `template` (a known real passband waveform)
-    /// and a maximum search-window length of `max_window` samples.
-    /// The FFT size covers `max_window + n_template` so a full linear
-    /// correlation fits with zero-padding (no circular wrap).
-    pub fn new(template: &[f32], max_window: usize) -> Self {
-        let n_template = template.len();
-        let template_energy = template
+/// A distinct correlation band. The in-band energy of the window, the
+/// normaliser of every template using the band, is computed once per band.
+struct Band {
+    k_lo: usize,
+    k_hi: usize,
+    decim: usize,
+    inv: Arc<dyn Fft<f32>>,
+}
+
+/// Normalised correlation metric of one template over a window, on the lag
+/// grid `lag(j) = first_lag + j * decim` (window samples; a lag is the
+/// window index of template sample 0). The grid covers every lag that keeps
+/// the template centre inside the window, `[-len/2, window_len - len/2]`;
+/// lags where the template is not fully inside see zeros outside the window.
+#[derive(Clone, Debug)]
+pub struct CorrelationTrace {
+    pub first_lag: isize,
+    pub decim: usize,
+    /// Best over the frequency hypotheses of `|c(lag)| / sqrt(E_t E_w(lag))`,
+    /// `E_w` the in-band energy of the window under the template; 0 where
+    /// the window is numerically silent in the band.
+    pub metric: Vec<f32>,
+    /// Frequency hypothesis of `metric`, in bins of `bin_hz`: the window
+    /// content sits `offset * bin_hz` above the template.
+    pub offset: Vec<i8>,
+    pub bin_hz: f64,
+}
+
+impl CorrelationTrace {
+    /// Lag of trace index `j`.
+    pub fn lag(&self, j: usize) -> isize {
+        self.first_lag + (j * self.decim) as isize
+    }
+
+    /// Frequency offset (Hz) of the hypothesis retained at index `j`.
+    pub fn offset_hz(&self, j: usize) -> f64 {
+        self.offset[j] as f64 * self.bin_hz
+    }
+
+    /// Trace index of the grid lag nearest to `lag`, if inside the trace.
+    pub fn index_of(&self, lag: f64) -> Option<usize> {
+        let j = ((lag - self.first_lag as f64) / self.decim as f64).round();
+        (j >= 0.0 && (j as usize) < self.metric.len()).then_some(j as usize)
+    }
+}
+
+/// Correlation of windows against a bank of band-limited templates.
+pub struct CorrelationBank {
+    n_fft: usize,
+    /// Lags produced per overlap-save block (a multiple of `MAX_DECIM`).
+    step: usize,
+    /// Zeros virtually prepended to the window (a multiple of `MAX_DECIM`).
+    pad: usize,
+    fwd: Arc<dyn RealToComplex<f32>>,
+    entries: Vec<BankEntry>,
+    bands: Vec<Band>,
+}
+
+impl CorrelationBank {
+    /// Precompute the template spectra. The FFT size is the smallest power of
+    /// two holding two of the longest template, so each overlap-save block
+    /// yields at least one template length of lags.
+    pub fn new(templates: &[BandTemplate]) -> Self {
+        assert!(!templates.is_empty(), "empty template bank");
+        let max_len = templates.iter().map(|t| t.samples.len()).max().unwrap();
+        assert!(max_len > 0, "empty template");
+        let n_fft = (2 * max_len).next_power_of_two().max(4 * MAX_DECIM);
+        let step = (n_fft - max_len) / MAX_DECIM * MAX_DECIM;
+        let pad = (max_len / 2 + 1).div_ceil(MAX_DECIM) * MAX_DECIM;
+        let bin_hz = AUDIO_RATE as f64 / n_fft as f64;
+
+        let fwd = RealFftPlanner::<f32>::new().plan_fft_forward(n_fft);
+        let fwd64 = RealFftPlanner::<f64>::new().plan_fft_forward(n_fft);
+        let mut planner = FftPlanner::<f32>::new();
+        let mut bands: Vec<Band> = Vec::new();
+        let entries = templates
             .iter()
-            .map(|&x| (x as f64) * (x as f64))
-            .sum::<f64>();
-        let fft_size = (max_window + n_template).next_power_of_two();
-        let mut planner = FftPlanner::<f64>::new();
-        let fwd = planner.plan_fft_forward(fft_size);
-        let inv = planner.plan_fft_inverse(fft_size);
-
-        // Forward FFT of the zero-padded template, then conjugate.
-        let mut buf: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); fft_size];
-        for (i, &t) in template.iter().enumerate() {
-            buf[i] = Complex::new(t as f64, 0.0);
-        }
-        fwd.process(&mut buf);
-        for c in &mut buf {
-            *c = c.conj();
-        }
-        Self {
-            n_template,
-            template_energy: template_energy.max(1e-12),
-            template_spec_conj: buf,
-            fft_size,
-            fwd,
-            inv,
-        }
-    }
-
-    pub fn template_len(&self) -> usize {
-        self.n_template
-    }
-
-    /// Second-stage refinement: re-locate the template in the time domain at
-    /// full 48 kHz, against a channel-magnitude-matched template.
-    ///
-    /// [`best_match`](Self::best_match) correlates the flat template; on a
-    /// coloured channel its peak is broadened and the 3-point parabola is
-    /// biased by the channel group delay. This stage reshapes the known
-    /// template with the channel magnitude estimated from the received segment,
-    /// `P(f) = |RX(f)| * exp(j*arg T(f))`: it adopts the received spectral
-    /// magnitude (sharp, low-variance peak) while keeping the template phase
-    /// (no bulk delay absorbed, sub-sample timing stays valid). The residual
-    /// group-delay bias is common to every occurrence of the template within a
-    /// burst, so it cancels in occurrence-to-occurrence distances.
-    ///
-    /// `coarse_lag` is the first-stage integer peak in `window`; the time-domain
-    /// normalised correlation is re-searched within `+-search_radius` samples
-    /// and parabola-refined. Returns `None` if `coarse_lag` leaves less than a
-    /// full template inside `window`.
-    pub fn refine_peak_timedomain(
-        &self,
-        window: &[f32],
-        coarse_lag: usize,
-        search_radius: usize,
-    ) -> Option<TemplateMatch> {
-        if coarse_lag + self.n_template > window.len() {
-            return None;
-        }
-        // RX(f) = FFT of the received segment at the coarse lag (zero-padded).
-        let mut rx: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); self.fft_size];
-        for i in 0..self.n_template {
-            rx[i] = Complex::new(window[coarse_lag + i] as f64, 0.0);
-        }
-        self.fwd.process(&mut rx);
-        // Channel-magnitude-matched template spectrum:
-        //   P(f) = |RX(f)| · exp(j·arg T(f))
-        //        = |RX(f)| · conj(template_spec_conj) / |template_spec_conj|
-        // (template_spec_conj = conj T, so T/|T| = conj(template_spec_conj)/|..|).
-        // ε floors the template-magnitude denominator so out-of-band bins
-        // (|T|≈0) contribute no noise.
-        let mean_t = (self
-            .template_spec_conj
-            .iter()
-            .map(|c| c.norm_sqr())
-            .sum::<f64>()
-            / self.fft_size as f64)
-            .sqrt();
-        let eps = mean_t * 1e-3;
-        let mut p: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); self.fft_size];
-        for k in 0..self.fft_size {
-            // exp(j·arg T) = T/|T|, and T = conj(template_spec_conj). Using
-            // template_spec_conj directly would be exp(-j·arg T) → a circularly
-            // time-REVERSED template (convolution, not correlation).
-            let t = self.template_spec_conj[k].conj();
-            let t_mag = t.norm();
-            let rx_mag = rx[k].norm();
-            p[k] = t * (rx_mag / (t_mag + eps));
-        }
-        self.inv.process(&mut p);
-        let inv_n = 1.0 / self.fft_size as f64;
-        // Channel-matched time-domain template (real part, first n_template taps).
-        let tmpl: Vec<f64> = (0..self.n_template).map(|i| p[i].re * inv_n).collect();
-        let e_tmpl = tmpl.iter().map(|&x| x * x).sum::<f64>().max(1e-12);
-
-        // Time-domain normalised correlation within ±search_radius of coarse_lag.
-        let lo = coarse_lag.saturating_sub(search_radius);
-        let hi = (coarse_lag + search_radius).min(window.len() - self.n_template);
-        if hi < lo {
-            return None;
-        }
-        let mut best_lag = coarse_lag;
-        let mut best_metric = 0.0f64;
-        let mut curve: Vec<f64> = Vec::with_capacity(hi - lo + 1);
-        for lag in lo..=hi {
-            let mut dot = 0.0f64;
-            let mut e_w = 0.0f64;
-            for i in 0..self.n_template {
-                let w = window[lag + i] as f64;
-                dot += w * tmpl[i];
-                e_w += w * w;
-            }
-            let metric = if e_w > 0.0 {
-                (dot * dot) / (e_tmpl * e_w)
-            } else {
-                0.0
-            };
-            curve.push(metric);
-            if metric > best_metric {
-                best_metric = metric;
-                best_lag = lag;
-            }
-        }
-        // Parabolic sub-sample on the sharp, magnitude-matched correlation curve
-        // (fit on |corr| = sqrt(metric), same convention as `best_match`).
-        let idx = best_lag - lo;
-        let frac = if idx > 0 && idx + 1 < curve.len() {
-            let m_minus = curve[idx - 1].sqrt();
-            let m_zero = curve[idx].sqrt();
-            let m_plus = curve[idx + 1].sqrt();
-            let denom = m_minus - 2.0 * m_zero + m_plus;
-            if denom < -1e-12 {
-                (0.5 * (m_minus - m_plus) / denom).clamp(-1.0, 1.0)
-            } else {
-                0.0
-            }
-        } else {
-            0.0
-        };
-        Some(TemplateMatch {
-            lag: best_lag,
-            frac,
-            metric: best_metric,
-        })
-    }
-
-    /// Cross-correlate `window` (raw passband, length ≤ `max_window`) against
-    /// the template and return the best match: the integer peak `lag`, a
-    /// parabolic sub-sample refinement `frac`, and the normalised `metric ∈
-    /// [0,1]` = `|Σ w·t|² / (E_t · E_w(lag))`. Returns `None` if `window` is
-    /// shorter than the template.
-    pub fn best_match(&self, window: &[f32]) -> Option<TemplateMatch> {
-        if window.len() < self.n_template {
-            return None;
-        }
-        let usable = window.len().min(self.fft_size);
-        // FFT of the (zero-padded) window.
-        let mut buf: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); self.fft_size];
-        for (i, &w) in window[..usable].iter().enumerate() {
-            buf[i] = Complex::new(w as f64, 0.0);
-        }
-        self.fwd.process(&mut buf);
-        // Multiply by conj(template spectrum) → correlation spectrum.
-        for (b, t) in buf.iter_mut().zip(self.template_spec_conj.iter()) {
-            *b *= *t;
-        }
-        self.inv.process(&mut buf);
-        // rustfft inverse is unnormalised (× fft_size).
-        let inv_n = 1.0 / self.fft_size as f64;
-
-        // Sliding window energy of `window` via prefix sums of w².
-        let last_lag = usable - self.n_template;
-        let mut prefix = vec![0.0f64; usable + 1];
-        for i in 0..usable {
-            let w = window[i] as f64;
-            prefix[i + 1] = prefix[i] + w * w;
-        }
-
-        let mut best_lag = 0usize;
-        let mut best_metric = 0.0f64;
-        for lag in 0..=last_lag {
-            let corr = buf[lag].re * inv_n; // real signals → real correlation
-            let e_w = prefix[lag + self.n_template] - prefix[lag];
-            if e_w <= 0.0 {
-                continue;
-            }
-            let metric = (corr * corr) / (self.template_energy * e_w);
-            if metric > best_metric {
-                best_metric = metric;
-                best_lag = lag;
-            }
-        }
-
-        // Sub-sample refinement: parabolic fit on the matched-filter output
-        // magnitude |corr| at best_lag-1 / best_lag / best_lag+1 (same
-        // The correlation sequence is already in `buf`, so this is three abs()
-        // reads.
-        let frac = if best_lag > 0 && best_lag < last_lag {
-            let mag = |l: usize| (buf[l].re * inv_n).abs();
-            let m_minus = mag(best_lag - 1);
-            let m_zero = mag(best_lag);
-            let m_plus = mag(best_lag + 1);
-            let denom = m_minus - 2.0 * m_zero + m_plus;
-            // Concave peak only (denom < 0); else the central bin isn't the max.
-            if denom < -1e-12 {
-                (0.5 * (m_minus - m_plus) / denom).clamp(-1.0, 1.0)
-            } else {
-                0.0
-            }
-        } else {
-            0.0
-        };
-        Some(TemplateMatch {
-            lag: best_lag,
-            frac,
-            metric: best_metric,
-        })
-    }
-
-    /// Like [`best_match`](Self::best_match), but first shifts `window` down by
-    /// a carrier offset of `cfo_hz`. Once the offset exceeds the template's
-    /// sinc main lobe the real-input correlation collapses; recentring first
-    /// restores the peak.
-    ///
-    /// The recentring is done on the analytic (Hilbert) signal, not on the real
-    /// passband: a real signal at `fc + cfo` has energy in both sidebands, and
-    /// rotating the real signal realigns only one of them (metric capped at
-    /// 1/4). Shifting the single analytic sideband and taking the real part is
-    /// the lossless inverse of a carrier offset, so the metric stays on the
-    /// same `[0, 1]` scale as the 0 Hz path.
-    ///
-    /// `cfo_hz == 0.0` dispatches to [`best_match`](Self::best_match) and is
-    /// therefore bit-identical to it.
-    pub fn best_match_derotated(&self, window: &[f32], cfo_hz: f64) -> Option<TemplateMatch> {
-        if cfo_hz == 0.0 {
-            return self.best_match(window);
-        }
-        // Factored into the CFO-invariant analytic transform + the per-cfo
-        // recentre-and-correlate, so a CFO grid can hoist the former out of the
-        // loop (see `best_match_from_analytic`). Redefining the method in terms
-        // of the two helpers keeps it bit-identical to the previous inline body.
-        let (z, usable) = self.analytic_signal(window)?;
-        self.best_match_from_analytic(&z, usable, cfo_hz)
-    }
-
-    /// The analytic (Hilbert) signal of `window`, zero-padded to `fft_size`,
-    /// computed with the struct's own plans — the **CFO-invariant** half of
-    /// [`best_match_derotated`](Self::best_match_derotated). Returns the raw
-    /// inverse-FFT buffer (length `fft_size`, only `[..usable]` meaningful; the
-    /// caller applies the `1/fft_size` normalisation) plus `usable`, or `None`
-    /// if `window` is shorter than the template.
-    ///
-    /// Hoisting this out of a CFO grid lets a caller pay one forward+inverse
-    /// transform for the whole grid instead of one per grid point.
-    pub fn analytic_signal(&self, window: &[f32]) -> Option<(Vec<Complex<f64>>, usize)> {
-        if window.len() < self.n_template {
-            return None;
-        }
-        let usable = window.len().min(self.fft_size);
-
-        // FFT → keep the one-sided spectrum (double the positive freqs, zero the
-        // negatives, DC/Nyquist kept) → IFFT. `fft_size` is a power of two so
-        // `hn` is the exact Nyquist bin.
-        let mut buf: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); self.fft_size];
-        for (i, &w) in window[..usable].iter().enumerate() {
-            buf[i] = Complex::new(w as f64, 0.0);
-        }
-        self.fwd.process(&mut buf);
-        let hn = self.fft_size / 2;
-        for b in buf.iter_mut().take(hn).skip(1) {
-            *b *= 2.0;
-        }
-        for b in buf.iter_mut().skip(hn + 1) {
-            *b = Complex::new(0.0, 0.0);
-        }
-        self.inv.process(&mut buf);
-        Some((buf, usable))
-    }
-
-    /// Correlate a precomputed [`analytic_signal`](Self::analytic_signal)
-    /// recentred by `cfo_hz` — the per-grid-point half of
-    /// [`best_match_derotated`](Self::best_match_derotated). Given the analytic
-    /// buffer `z` (the raw inverse-FFT output from `analytic_signal` on the same
-    /// window) and `usable`, form `Re{ z · e^{-j2π·cfo·t} }` and run
-    /// [`best_match`](Self::best_match). For `cfo_hz != 0` and a `z` produced from
-    /// the same `window`, this is **bit-identical** to
-    /// `best_match_derotated(window, cfo_hz)`.
-    pub fn best_match_from_analytic(
-        &self,
-        z: &[Complex<f64>],
-        usable: usize,
-        cfo_hz: f64,
-    ) -> Option<TemplateMatch> {
-        let inv_n = 1.0 / self.fft_size as f64;
-
-        // Recentre: z(t)·e^{-j2π·cfo·t}, real part → an on-carrier real signal.
-        let w0 = -2.0 * std::f64::consts::PI * cfo_hz / AUDIO_RATE as f64;
-        let recentred: Vec<f32> = (0..usable)
-            .map(|i| {
-                let z = z[i] * inv_n; // analytic sample
-                let (s, c) = (w0 * i as f64).sin_cos(); // e^{jw0 i}, w0 = -2π cfo/Fs
-                (z.re * c - z.im * s) as f32 // Re{ z · e^{-j2π cfo i/Fs} }
+            .map(|t| {
+                let (k_lo, k_hi) = band_bins(n_fft, t.f_lo_hz, t.f_hi_hz);
+                let decim = envelope_decimation(t.f_lo_hz, t.f_hi_hz);
+                assert!(
+                    k_hi - k_lo <= n_fft / decim,
+                    "band wider than the decimated rate"
+                );
+                let max_shift = (t.max_offset_hz.abs() / bin_hz).round() as isize;
+                assert!(max_shift <= i8::MAX as isize, "offset range too wide");
+                assert!(
+                    k_lo as isize > max_shift && k_hi as isize + max_shift <= (n_fft / 2) as isize,
+                    "shifted band outside (0, fs/2)"
+                );
+                let inv = planner.plan_fft_inverse(n_fft / decim);
+                let band = bands
+                    .iter()
+                    .position(|b| (b.k_lo, b.k_hi, b.decim) == (k_lo, k_hi, decim))
+                    .unwrap_or_else(|| {
+                        bands.push(Band {
+                            k_lo,
+                            k_hi,
+                            decim,
+                            inv: inv.clone(),
+                        });
+                        bands.len() - 1
+                    });
+                let (spec, energy) = band_spectrum(fwd64.as_ref(), t.samples, k_lo, k_hi);
+                BankEntry {
+                    len: t.samples.len(),
+                    energy: energy.max(1e-300),
+                    decim,
+                    k_lo,
+                    max_shift,
+                    spec: spec
+                        .iter()
+                        .map(|c| Complex32::new(c.re as f32, c.im as f32))
+                        .collect(),
+                    inv,
+                    band,
+                }
             })
             .collect();
-
-        self.best_match(&recentred)
+        Self {
+            n_fft,
+            step,
+            pad,
+            fwd,
+            entries,
+            bands,
+        }
     }
 
-    /// Correlate `window` against the template over a WHOLE CFO grid in one shot,
-    /// via the bin-shift identity: a carrier de-rotation is a circular shift of
-    /// the window's one-sided (analytic) spectrum, so the entire grid shares ONE
-    /// forward FFT and pays only one inverse FFT per grid point — vs
-    /// [`best_match_derotated`](Self::best_match_derotated)'s 4 FFTs *per point*
-    /// (analytic fwd+inv + best_match fwd+inv), and with none of its per-point
-    /// `sin_cos` recentre or repeated energy/peak passes.
+    /// Number of templates.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Envelope decimation of template `i`.
+    pub fn decim(&self, i: usize) -> usize {
+        self.entries[i].decim
+    }
+
+    /// Band-limited energy of template `i`.
+    pub fn energy(&self, i: usize) -> f64 {
+        self.entries[i].energy
+    }
+
+    /// FFT size of the overlap-save blocks.
+    pub fn fft_size(&self) -> usize {
+        self.n_fft
+    }
+
+    /// Frequency resolution of the hypotheses (Hz).
+    pub fn bin_hz(&self) -> f64 {
+        AUDIO_RATE as f64 / self.n_fft as f64
+    }
+
+    /// Correlate `window` against every template; one trace per template,
+    /// in bank order.
     ///
-    /// Returns the `(lag, metric, cfo)` of the grid's strongest peak (metric on
-    /// the same normalised `[0, 1]` scale as `best_match`), or `None` if
-    /// `window` is shorter than the template or `cfos` is empty.
-    ///
-    /// Coarse search, two deliberate approximations vs `best_match_derotated`:
-    /// (1) each cfo is bin-snapped to `round(cfo*n/Fs)` (residual <= Fs/2n);
-    /// (2) the per-lag energy normaliser is the grid-independent `sum window^2`
-    ///     (exactly `best_match`'s cfo = 0 normaliser), which differs from the
-    ///     recentred-signal energy only by a few-percent cos^2 averaging term
-    ///     over a multi-hundred-cycle template.
-    /// The correlation numerator is exact for the snapped cfo. Use it to rank
-    /// candidates, then refine with `best_match_derotated`.
-    pub fn best_match_cfo_grid(&self, window: &[f32], cfos: &[f64]) -> Option<(usize, f64, f64)> {
-        if window.len() < self.n_template || cfos.is_empty() {
-            return None;
-        }
-        let n = self.fft_size;
-        let usable = window.len().min(n);
-        let last_lag = usable - self.n_template;
+    /// Pass 1 runs the overlap-save blocks: per block, the in-band analytic
+    /// signal of each band (decimated, from the middle of the block: at half
+    /// a template from the block edges the error of the circular band-pass
+    /// is ~1 / (pi^2 B T/2), under 1e-4 for templates of seconds) and, per
+    /// template, the largest `|c|` over its frequency hypotheses. Pass 2
+    /// normalises by the in-band energy under the template.
+    pub fn correlate(&self, window: &[f32]) -> Vec<CorrelationTrace> {
+        let w = window.len() as isize;
+        let pad = self.pad as isize;
+        let n = self.n_fft as isize;
 
-        // One-sided (analytic) spectrum S of the window: forward FFT, then double
-        // the positive freqs and zero the negatives (DC/Nyquist kept) — the exact
-        // spectrum whose IFFT is the analytic signal. We KEEP it and bin-shift it
-        // per cfo instead of IFFT-ing once per grid point.
-        let mut s: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); n];
-        for (i, &w) in window[..usable].iter().enumerate() {
-            s[i] = Complex::new(w as f64, 0.0);
+        // Lag grid j0..=j1 per template (lag = j * decim).
+        let grids: Vec<(isize, isize)> = self
+            .entries
+            .iter()
+            .map(|e| {
+                let d = e.decim as isize;
+                let j0 = -((e.len / 2) as isize / d);
+                let j1 = (w - e.len.div_ceil(2) as isize).div_euclid(d);
+                (j0, j1)
+            })
+            .collect();
+        let mut traces: Vec<CorrelationTrace> = self
+            .entries
+            .iter()
+            .zip(&grids)
+            .map(|(e, &(j0, j1))| {
+                let len = (j1 - j0 + 1).max(0) as usize;
+                CorrelationTrace {
+                    first_lag: j0 * e.decim as isize,
+                    decim: e.decim,
+                    metric: vec![0.0; len],
+                    offset: vec![0; len],
+                    bin_hz: self.bin_hz(),
+                }
+            })
+            .collect();
+        if window.iter().all(|&x| x == 0.0) {
+            return traces;
         }
-        self.fwd.process(&mut s);
-        let hn = n / 2;
-        for c in s.iter_mut().take(hn).skip(1) {
-            *c *= 2.0;
-        }
-        for c in s.iter_mut().skip(hn + 1) {
-            *c = Complex::new(0.0, 0.0);
-        }
+        let Some(last_lag_p) = self
+            .entries
+            .iter()
+            .zip(&grids)
+            .filter(|(_, &(j0, j1))| j1 >= j0)
+            .map(|(e, &(_, j1))| j1 * e.decim as isize + pad)
+            .max()
+        else {
+            return traces;
+        };
 
-        // Grid-independent sliding energy of the window (E_w), via prefix sums of
-        // w², computed once for the whole grid.
-        let mut prefix = vec![0.0f64; usable + 1];
-        for i in 0..usable {
-            let w = window[i] as f64;
-            prefix[i + 1] = prefix[i] + w * w;
-        }
+        // Per band: in-band power on its decimated grid of the padded window
+        // (each value = the energy of `decim` samples).
+        let n_padded = w + 2 * pad + n;
+        let mut band_pow: Vec<Vec<f64>> = self
+            .bands
+            .iter()
+            .map(|b| vec![0.0; (n_padded / b.decim as isize) as usize + 1])
+            .collect();
+        // Middle part of a block used for the band signal.
+        let q = (n - self.step as isize) / 2;
 
-        let inv_n = 1.0 / n as f64;
-        let mut work: Vec<Complex<f64>> = vec![Complex::new(0.0, 0.0); n];
-        let mut best: Option<(usize, f64, f64)> = None;
-        for &cfo in cfos {
-            // Carrier de-rotation e^{-j2π·cfo·i/Fs} == circular bin shift of the
-            // analytic spectrum: DFT(z·e^{-j2π k0 i/n})[k] = S[(k+k0) mod n].
-            let k0 = (cfo * n as f64 / AUDIO_RATE as f64)
-                .round()
-                .rem_euclid(n as f64) as usize;
-            // work[k] = S[(k+k0) mod n] · conj(template)[k]  (correlation spectrum).
-            for (k, wk) in work.iter_mut().enumerate() {
-                let src = (k + k0) & (n - 1); // n is a power of two
-                *wk = s[src] * self.template_spec_conj[k];
+        let mut input = self.fwd.make_input_vec();
+        let mut spec = self.fwd.make_output_vec();
+        let mut z: Vec<Complex32> = Vec::new();
+        let mut s = 0isize;
+        while s <= last_lag_p {
+            // Block input: padded-window samples [s, s + n_fft).
+            for (i, d) in input.iter_mut().enumerate() {
+                let t = s + i as isize - pad;
+                *d = if (0..w).contains(&t) {
+                    window[t as usize]
+                } else {
+                    0.0
+                };
             }
-            self.inv.process(&mut work);
-            // Peak of the normalised correlation metric over valid lags. The real
-            // part of the IFFT is the correlation of Re{recentred} with the real
-            // template (exact), since the template is real.
-            for lag in 0..=last_lag {
-                let corr = work[lag].re * inv_n;
-                let e_w = prefix[lag + self.n_template] - prefix[lag];
-                if e_w <= 0.0 {
+            self.fwd.process(&mut input, &mut spec).expect("FFT sizes");
+            let last_block = s + self.step as isize > last_lag_p;
+
+            for (b, pow) in self.bands.iter().zip(&mut band_pow) {
+                let m = self.n_fft / b.decim;
+                z.clear();
+                z.resize(m, Complex32::new(0.0, 0.0));
+                z[..b.k_hi - b.k_lo].copy_from_slice(&spec[b.k_lo..b.k_hi]);
+                b.inv.process(&mut z);
+                // |x_a|^2 = (2/n)^2 |z|^2; real band energy of `decim`
+                // samples = decim * |x_a|^2 / 2.
+                let scale = 2.0 * b.decim as f64 / (self.n_fft as f64 * self.n_fft as f64);
+                let d = b.decim as isize;
+                let c0 = if s == 0 { 0 } else { q };
+                let c1 = if last_block {
+                    n
+                } else {
+                    q + self.step as isize
+                };
+                for l in (c0 + d - 1) / d..c1 / d {
+                    pow[((s + l * d) / d) as usize] = z[l as usize].norm_sqr() as f64 * scale;
+                }
+            }
+
+            for ((e, &(j0, j1)), trace) in self.entries.iter().zip(&grids).zip(&mut traces) {
+                let d = e.decim as isize;
+                let lo = j0.max((s - pad).div_euclid(d) + ((s - pad).rem_euclid(d) != 0) as isize);
+                let hi = j1.min((s + self.step as isize - 1 - pad).div_euclid(d));
+                if hi < lo {
                     continue;
                 }
-                let metric = (corr * corr) / (self.template_energy * e_w);
-                if best.map(|(_, bm, _)| metric > bm).unwrap_or(true) {
-                    best = Some((lag, metric, cfo));
+                let m = self.n_fft / e.decim;
+                for shift in -e.max_shift..=e.max_shift {
+                    z.clear();
+                    z.resize(m, Complex32::new(0.0, 0.0));
+                    let k0 = (e.k_lo as isize + shift) as usize;
+                    for (r, (zr, t)) in z.iter_mut().zip(&e.spec).enumerate() {
+                        *zr = spec[k0 + r] * t;
+                    }
+                    e.inv.process(&mut z);
+                    for j in lo..=hi {
+                        let l = ((j * d + pad - s) / d) as usize;
+                        let v = z[l].norm();
+                        let i = (j - j0) as usize;
+                        if v > trace.metric[i] {
+                            trace.metric[i] = v;
+                            trace.offset[i] = shift as i8;
+                        }
+                    }
                 }
             }
+            s += self.step as isize;
         }
-        best
+
+        // Pass 2: normalise by the in-band energy under the template.
+        let prefixes: Vec<Vec<f64>> = band_pow
+            .iter()
+            .map(|p| {
+                let mut acc = 0.0;
+                std::iter::once(0.0)
+                    .chain(p.iter().map(|&v| {
+                        acc += v;
+                        acc
+                    }))
+                    .collect()
+            })
+            .collect();
+        for ((e, &(j0, _)), trace) in self.entries.iter().zip(&grids).zip(&mut traces) {
+            let prefix = &prefixes[e.band];
+            let d = e.decim as isize;
+            let span = (e.len as isize + d / 2) / d;
+            let mean = prefix[prefix.len() - 1] / w as f64;
+            let floor = 1e-10 * mean * e.len as f64;
+            for (i, v) in trace.metric.iter_mut().enumerate() {
+                let a = ((j0 + i as isize) * d + pad) / d;
+                let e_w = prefix[(a + span) as usize] - prefix[a as usize];
+                *v = if e_w > floor {
+                    (*v as f64 / (e.energy * e_w).sqrt()) as f32
+                } else {
+                    0.0
+                };
+            }
+        }
+        traces
+    }
+}
+
+/// Complex correlation of a short real segment against fixed band-limited
+/// templates, at arbitrary real lags.
+pub struct FractionalCorrelator {
+    n_fft: usize,
+    k_lo: usize,
+    max_len: usize,
+    fwd: Arc<dyn RealToComplex<f64>>,
+    specs: Vec<Vec<Complex64>>,
+    energies: Vec<f64>,
+}
+
+/// A segment loaded into a [`FractionalCorrelator`]: the per-template
+/// correlation spectra, ready for evaluation at any lag.
+pub struct LoadedSegment {
+    n_fft: usize,
+    k_lo: usize,
+    products: Vec<Vec<Complex64>>,
+}
+
+impl FractionalCorrelator {
+    /// Templates share the band `[f_lo, f_hi]`. Segments of up to
+    /// `max_len + max_lag` samples can be loaded and evaluated at lags
+    /// `0..=max_lag` without circular wrap.
+    pub fn new(templates: &[&[f32]], f_lo_hz: f64, f_hi_hz: f64, max_lag: usize) -> Self {
+        assert!(!templates.is_empty(), "no template");
+        let max_len = templates.iter().map(|t| t.len()).max().unwrap();
+        let n_fft = (max_len + max_lag + 1).next_power_of_two();
+        let fwd = RealFftPlanner::<f64>::new().plan_fft_forward(n_fft);
+        let (k_lo, k_hi) = band_bins(n_fft, f_lo_hz, f_hi_hz);
+        let (specs, energies) = templates
+            .iter()
+            .map(|t| band_spectrum(fwd.as_ref(), t, k_lo, k_hi))
+            .unzip();
+        Self {
+            n_fft,
+            k_lo,
+            max_len,
+            fwd,
+            specs,
+            energies,
+        }
+    }
+
+    /// Band-limited energy of template `i`.
+    pub fn energy(&self, i: usize) -> f64 {
+        self.energies[i]
+    }
+
+    /// Longest segment [`load`](Self::load) accepts.
+    pub fn max_segment(&self) -> usize {
+        self.n_fft
+    }
+
+    /// Largest lag without circular wrap.
+    pub fn max_lag(&self) -> usize {
+        self.n_fft - self.max_len
+    }
+
+    /// Transform `segment` (zero-padded) and form its correlation spectra.
+    pub fn load(&self, segment: &[f32]) -> LoadedSegment {
+        assert!(segment.len() <= self.n_fft, "segment longer than the FFT");
+        let mut input = self.fwd.make_input_vec();
+        for (d, &s) in input.iter_mut().zip(segment) {
+            *d = s as f64;
+        }
+        let mut spec = self.fwd.make_output_vec();
+        self.fwd.process(&mut input, &mut spec).expect("FFT sizes");
+        let products = self
+            .specs
+            .iter()
+            .map(|t| {
+                t.iter()
+                    .enumerate()
+                    .map(|(r, &c)| spec[self.k_lo + r] * c)
+                    .collect()
+            })
+            .collect();
+        LoadedSegment {
+            n_fft: self.n_fft,
+            k_lo: self.k_lo,
+            products,
+        }
+    }
+}
+
+impl LoadedSegment {
+    /// `c(lag)` against template `i`, `lag` in segment samples (real).
+    pub fn correlate(&self, i: usize, lag: f64) -> Complex64 {
+        let w = 2.0 * std::f64::consts::PI * lag / self.n_fft as f64;
+        let step = Complex64::from_polar(1.0, w);
+        let mut ph = Complex64::from_polar(1.0, w * self.k_lo as f64);
+        let mut acc = Complex64::new(0.0, 0.0);
+        for &p in &self.products[i] {
+            acc += p * ph;
+            ph *= step;
+        }
+        acc
+    }
+
+    /// `c(lag)` against every template at once (one phasor sweep).
+    pub fn correlate_all(&self, lag: f64) -> Vec<Complex64> {
+        let w = 2.0 * std::f64::consts::PI * lag / self.n_fft as f64;
+        let step = Complex64::from_polar(1.0, w);
+        let mut ph = Complex64::from_polar(1.0, w * self.k_lo as f64);
+        let mut acc = vec![Complex64::new(0.0, 0.0); self.products.len()];
+        let n_bins = self.products.first().map_or(0, |p| p.len());
+        for r in 0..n_bins {
+            for (a, p) in acc.iter_mut().zip(&self.products) {
+                *a += p[r] * ph;
+            }
+            ph *= step;
+        }
+        acc
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f64::consts::PI;
 
-    /// Deterministic pseudo-noise.
+    use rustfft::FftPlanner;
+
+    /// Deterministic uniform noise in [-amp, amp).
     fn noise(n: usize, amp: f32, seed: u64) -> Vec<f32> {
         let mut s = seed | 1;
         (0..n)
@@ -468,354 +585,271 @@ mod tests {
             .collect()
     }
 
-    /// A template (a short chirp-ish deterministic sequence) embedded at a
-    /// known offset, in noise, lightly low-pass "colored", must be located
-    /// at the right lag with a clear metric peak — and the metric must beat
-    /// what a pure-noise window scores.
-    #[test]
-    fn locates_template_in_colored_noise() {
-        let n_t = 512usize;
-        let template: Vec<f32> = (0..n_t)
-            .map(|k| {
-                let t = k as f64;
-                ((0.05 * t + 0.00002 * t * t).sin() * 0.8) as f32
-            })
-            .collect();
-        let window_len = 8000usize;
-        let offset = 4200usize;
-        let mut window = noise(window_len, 0.3, 0xABCD);
-        // Embed a 1-pole low-pass "colored" copy of the template at `offset`.
-        let mut prev = 0.0f32;
-        for (k, &t) in template.iter().enumerate() {
-            let lp = 0.6 * t + 0.4 * prev;
-            prev = lp;
-            window[offset + k] += lp * 0.9;
-        }
-
-        let mf = TemplateMatchedFilter::new(&template, window_len);
-        let m = mf.best_match(&window).expect("window ≥ template");
-        assert!(
-            (m.lag as i64 - offset as i64).abs() <= 4,
-            "located lag {} far from true offset {offset}",
-            m.lag,
-        );
-        assert!(m.metric > 0.2, "match metric {:.3} too weak", m.metric);
-
-        // Pure-noise window scores much lower.
-        let noise_only = noise(window_len, 0.3, 0x1234);
-        let nm = mf.best_match(&noise_only).unwrap().metric;
-        assert!(
-            m.metric > 3.0 * nm,
-            "signal metric {:.3} not clearly above noise floor {nm:.3}",
-            m.metric,
-        );
+    /// A band-limited closed-form signal: sum of tones in `[f_lo, f_hi]`
+    /// with pseudo-random phases, under a smooth window, evaluated at `t`
+    /// (samples, real). Exactly delayable by evaluating at `t - delay`.
+    struct Multitone {
+        tones: Vec<(f64, f64)>,
+        len: f64,
     }
 
-    /// The parabolic sub-sample refinement must recover a known FRACTIONAL
-    /// delay far better than the ±0.5-sample integer-peak quantisation. The
-    /// template is a closed-form chirp, so a frac-delayed copy is sampled
-    /// exactly (no interpolation artefact) by evaluating it at `k - frac`.
-    #[test]
-    fn subsample_refines_fractional_offset() {
-        let n_t = 512usize;
-        let f = |t: f64| ((0.05 * t + 0.00002 * t * t).sin() * 0.8) as f32;
-        let template: Vec<f32> = (0..n_t).map(|k| f(k as f64)).collect();
-        let window_len = 8000usize;
-        let offset = 4200usize;
-        let mf = TemplateMatchedFilter::new(&template, window_len);
-
-        for &frac_true in &[0.0_f64, 0.3, -0.4, 0.5, -0.25] {
-            let mut window = noise(window_len, 0.05, 0xBEEF);
-            for k in 0..n_t {
-                window[offset + k] += f(k as f64 - frac_true);
-            }
-            let m = mf.best_match(&window).expect("window ≥ template");
-            let refined = m.refined_pos();
-            let truth = offset as f64 + frac_true;
-            assert!(
-                (refined - truth).abs() < 0.2,
-                "frac_true={frac_true}: refined={refined:.3} vs truth={truth:.3} \
-                 (lag={}, frac={:.3})",
-                m.lag,
-                m.frac,
-            );
-        }
-    }
-
-    /// Stage-2 time-domain refinement: the drift estimator only consumes the
-    /// occurrence-to-occurrence DISTANCE, so a common channel group-delay bias must
-    /// cancel. Embed two template copies a known distance apart, both through the same
-    /// 1-pole low-pass "channel" + noise, refine each, and check the recovered
-    /// distance (incl. the fractional difference) to well under a sample.
-    #[test]
-    fn timedomain_refine_recovers_template_distance() {
-        let n_t = 512usize;
-        let f = |t: f64| ((0.05 * t + 0.00002 * t * t).sin() * 0.8) as f32;
-        let template: Vec<f32> = (0..n_t).map(|k| f(k as f64)).collect();
-        let win_len = 50000usize;
-        let mf = TemplateMatchedFilter::new(&template, win_len);
-
-        let off1 = 8000usize;
-        let frac1 = 0.3f64;
-        let dist = 30000usize; // nominal inter-template distance
-        let frac2 = -0.4f64;
-        let off2 = off1 + dist;
-
-        let mut window = noise(win_len, 0.05, 0x51A7);
-        for &(start, frac) in &[(off1, frac1), (off2, frac2)] {
-            let mut prev = 0.0f32;
-            for k in 0..n_t {
-                let s = f(k as f64 - frac); // fractional delay via closed form
-                let lp = 0.6 * s + 0.4 * prev; // identical 1-pole coloring
-                prev = lp;
-                window[start + k] += lp;
+    impl Multitone {
+        fn new(f_lo: f64, f_hi: f64, len: usize, seed: u64) -> Self {
+            let mut s = seed;
+            let tones = (0..60)
+                .map(|i| {
+                    s = s
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    let ph = (s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 * PI;
+                    (f_lo + (f_hi - f_lo) * (i as f64 + 0.5) / 60.0, ph)
+                })
+                .collect();
+            Self {
+                tones,
+                len: len as f64,
             }
         }
 
-        let r1 = mf.refine_peak_timedomain(&window, off1, 6).expect("copy 1");
-        let r2 = mf.refine_peak_timedomain(&window, off2, 6).expect("copy 2");
+        fn at(&self, t: f64) -> f32 {
+            if !(0.0..self.len).contains(&t) {
+                return 0.0;
+            }
+            let win = (PI * t / self.len).sin().powi(2);
+            let v: f64 = self
+                .tones
+                .iter()
+                .map(|&(f, ph)| (2.0 * PI * f * t / AUDIO_RATE as f64 + ph).cos())
+                .sum();
+            (0.1 * win * v) as f32
+        }
 
-        let measured = r2.refined_pos() - r1.refined_pos();
-        let truth = dist as f64 + (frac2 - frac1);
-        assert!(
-            (measured - truth).abs() < 0.15,
-            "inter-template distance {measured:.3} vs truth {truth:.3} \
-             (r1 lag={} frac={:.3}, r2 lag={} frac={:.3})",
-            r1.lag,
-            r1.frac,
-            r2.lag,
-            r2.frac,
-        );
+        fn samples(&self) -> Vec<f32> {
+            (0..self.len as usize).map(|n| self.at(n as f64)).collect()
+        }
     }
 
-    /// Analytic signal of a real sequence via FFT (zero negative freqs, double
-    /// positive). Used to synthesise a faithful single-carrier frequency shift.
-    fn analytic(x: &[f32]) -> Vec<Complex<f64>> {
-        let n = x.len();
+    /// `x` through an ideal band-pass `[f_lo, f_hi]` (zero-padded FFT).
+    fn band_limited(x: &[f32], f_lo: f64, f_hi: f64) -> Vec<f64> {
+        let n = (4 * x.len()).next_power_of_two();
         let mut planner = FftPlanner::<f64>::new();
-        let fwd = planner.plan_fft_forward(n);
-        let inv = planner.plan_fft_inverse(n);
-        let mut buf: Vec<Complex<f64>> = x.iter().map(|&v| Complex::new(v as f64, 0.0)).collect();
-        fwd.process(&mut buf);
-        for k in 1..n / 2 {
-            buf[k] *= 2.0;
-        }
-        for b in buf.iter_mut().take(n).skip(n / 2 + 1) {
-            *b = Complex::new(0.0, 0.0);
-        }
-        inv.process(&mut buf);
-        let s = 1.0 / n as f64;
-        for c in &mut buf {
-            *c *= s;
-        }
-        buf
-    }
-
-    /// A carrier-frequency-shifted template is lost by the plain real matched
-    /// filter (offset past the template's sinc main lobe) but recovered by
-    /// `best_match_derotated` at the matching offset; and the 0 Hz call is
-    /// bit-identical to `best_match`.
-    #[test]
-    fn derotated_recovers_frequency_shifted_template() {
-        use std::f64::consts::PI;
-        let fs = AUDIO_RATE as f64;
-        // Long real template (multitone around 1100 Hz). At
-        // n_t=2048 the sinc null is ~23 Hz, so a 108 Hz offset is deep in the
-        // sidelobes — the plain MF cannot lock.
-        let n_t = 2048usize;
-        let tones = [800.0, 1000.0, 1100.0, 1250.0, 1400.0];
-        let template: Vec<f32> = (0..n_t)
-            .map(|k| {
-                let t = k as f64 / fs;
-                (tones.iter().map(|&f| (2.0 * PI * f * t).sin()).sum::<f64>()
-                    / (tones.len() as f64).sqrt()) as f32
-            })
-            .collect();
-
-        let window_len = 20000usize;
-        let offset = 8000usize;
-        let delta = 108.0_f64;
-        let mut window = noise(window_len, 0.1, 0x55AA);
-        // Embed the template carrier-shifted by `delta`: a single complex
-        // rotation of its analytic signal at absolute window time.
-        let an = analytic(&template);
-        for k in 0..n_t {
-            let i = offset + k;
-            let ph = 2.0 * PI * delta * i as f64 / fs;
-            let rot = Complex::new(ph.cos(), ph.sin());
-            window[i] += (an[k] * rot).re as f32;
-        }
-
-        let mf = TemplateMatchedFilter::new(&template, window_len);
-
-        // Ceiling: the SAME template embedded on-carrier (delta = 0) in the same
-        // noise, scored by the plain real MF — the metric a beacon-locked RX sees.
-        let mut centred = noise(window_len, 0.1, 0x55AA);
-        for k in 0..n_t {
-            centred[offset + k] += template[k];
-        }
-        let ceiling = mf.best_match(&centred).expect("window ≥ template").metric;
-
-        // Plain MF on the offset signal: degraded — should not lock cleanly.
-        let plain = mf.best_match(&window).expect("window ≥ template");
-        // Recentred MF at the true offset: locks at the right lag, and recovers
-        // essentially the FULL coherent gain (the analytic recentring restores
-        // both sidebands, vs the ¼-metric a naive real de-rotation would give).
-        let derot = mf
-            .best_match_derotated(&window, delta)
-            .expect("window ≥ template");
-        // Multitone template → broad/oscillatory correlation peak (a carrier
-        // period is ~43 samples here), so allow a fraction of a period; the
-        // point is that it locks near the template at all, vs the plain MF.
-        assert!(
-            (derot.lag as i64 - offset as i64).abs() <= 20,
-            "de-rotated lag {} far from true offset {offset}",
-            derot.lag,
-        );
-        // Recentring lifts the metric well above the plain MF's: the
-        // difference between locking and not.
-        assert!(
-            derot.metric > 4.0 * plain.metric,
-            "recentred metric {:.4} vs plain {:.4} (want > 4x)",
-            derot.metric,
-            plain.metric,
-        );
-        // Full recovery, not the ¼ a real de-rotation would cap at: the recentred
-        // metric must reach most of the on-carrier ceiling (a naive real
-        // de-rotation would sit at ~0.25·ceiling).
-        assert!(
-            derot.metric > 0.85 * ceiling,
-            "recentred metric {:.4} did not recover the ceiling {ceiling:.4} \
-             (0.25·ceiling = {:.4} is the broken real-de-rotation level)",
-            derot.metric,
-            0.25 * ceiling,
-        );
-
-        // 0 Hz is bit-identical to best_match.
-        let a = mf.best_match(&window).unwrap();
-        let b = mf.best_match_derotated(&window, 0.0).unwrap();
-        assert_eq!(a.lag, b.lag);
-        assert_eq!(a.frac.to_bits(), b.frac.to_bits());
-        assert_eq!(a.metric.to_bits(), b.metric.to_bits());
-    }
-
-    /// The hoisted `analytic_signal` + `best_match_from_analytic` pair must be
-    /// **bit-for-bit** identical to the monolithic `best_match_derotated` for
-    /// every non-zero cfo — the correctness contract that lets a caller
-    /// compute the analytic transform ONCE per filter and reuse it across the
-    /// whole CFO refine-grid. A single analytic buffer is reused for all cfos
-    /// (as a CFO grid search does), so this also guards against the analytic
-    /// step accidentally depending on cfo.
-    #[test]
-    fn analytic_hoist_bit_identical_to_derotated() {
-        use std::f64::consts::PI;
-        let fs = AUDIO_RATE as f64;
-        let n_t = 2048usize;
-        let tones = [800.0, 1000.0, 1100.0, 1250.0, 1400.0];
-        let template: Vec<f32> = (0..n_t)
-            .map(|k| {
-                let t = k as f64 / fs;
-                (tones.iter().map(|&f| (2.0 * PI * f * t).sin()).sum::<f64>()
-                    / (tones.len() as f64).sqrt()) as f32
-            })
-            .collect();
-
-        let window_len = 20000usize;
-        let offset = 8000usize;
-        let mut window = noise(window_len, 0.1, 0x55AA);
-        let an = analytic(&template);
-        for k in 0..n_t {
-            let i = offset + k;
-            let ph = 2.0 * PI * 137.0 * i as f64 / fs;
-            let rot = Complex::new(ph.cos(), ph.sin());
-            window[i] += (an[k] * rot).re as f32;
-        }
-
-        let mf = TemplateMatchedFilter::new(&template, window_len);
-        // Hoist the analytic transform once, reuse across the whole grid.
-        let (z, usable) = mf.analytic_signal(&window).expect("window ≥ template");
-        // Cover positive/negative, small and near-±500 Hz offsets, and a grid
-        // step that lands exactly on 0.0 (which dispatches to best_match).
-        for &cfo in &[137.0, -75.0, 3.0, -15.0, 250.0, -500.0, 500.0] {
-            let direct = mf.best_match_derotated(&window, cfo).expect("direct");
-            let hoisted = mf
-                .best_match_from_analytic(&z, usable, cfo)
-                .expect("hoisted");
-            assert_eq!(direct.lag, hoisted.lag, "lag mismatch at cfo={cfo}");
-            assert_eq!(
-                direct.frac.to_bits(),
-                hoisted.frac.to_bits(),
-                "frac mismatch at cfo={cfo}",
-            );
-            assert_eq!(
-                direct.metric.to_bits(),
-                hoisted.metric.to_bits(),
-                "metric mismatch at cfo={cfo}",
-            );
-        }
-    }
-
-    /// The bin-shift grid `best_match_cfo_grid` must agree with the reference
-    /// per-grid `best_match_derotated` scan on the WINNING (lag, cfo), and its
-    /// metric must track the reference to within a few percent (the grid-
-    /// independent Σw² normaliser + bin snap). Checked clean and at ~6 dB SNR:
-    /// the fast path must not lose a lock the slow path finds, nor shift the
-    /// peak.
-    #[test]
-    fn cfo_grid_matches_perpoint_derotated() {
-        use std::f64::consts::PI;
-        let fs = AUDIO_RATE as f64;
-        let n_t = 2048usize;
-        let tones = [800.0, 1000.0, 1100.0, 1250.0, 1400.0];
-        let template: Vec<f32> = (0..n_t)
-            .map(|k| {
-                let t = k as f64 / fs;
-                (tones.iter().map(|&f| (2.0 * PI * f * t).sin()).sum::<f64>()
-                    / (tones.len() as f64).sqrt()) as f32
-            })
-            .collect();
-        let mf = TemplateMatchedFilter::new(&template, 20000);
-        let an = analytic(&template);
-        // Coarse estimate 135 Hz (biased ~2 Hz off the true 137, as the real
-        // spectral coarse estimator is); fine grid ±15 Hz at 3 Hz steps.
-        let grid: Vec<f64> = (-5..=5).map(|k| 135.0 + k as f64 * 3.0).collect();
-
-        for &(noise_amp, seed, metric_tol) in &[(0.1f32, 0x55AA_u64, 0.06f64), (0.5, 0x9E37, 0.12)]
-        {
-            let window_len = 20000usize;
-            let offset = 8000usize;
-            let mut window = noise(window_len, noise_amp, seed);
-            for k in 0..n_t {
-                let i = offset + k;
-                let ph = 2.0 * PI * 137.0 * i as f64 / fs;
-                let rot = Complex::new(ph.cos(), ph.sin());
-                window[i] += (an[k] * rot).re as f32;
+        let mut buf: Vec<Complex64> = x.iter().map(|&v| Complex64::new(v as f64, 0.0)).collect();
+        buf.resize(n, Complex64::new(0.0, 0.0));
+        planner.plan_fft_forward(n).process(&mut buf);
+        let (k_lo, k_hi) = band_bins(n, f_lo, f_hi);
+        for (k, c) in buf.iter_mut().enumerate() {
+            let kk = k.min(n - k);
+            if !(k_lo..k_hi).contains(&kk) {
+                *c = Complex64::new(0.0, 0.0);
             }
+        }
+        planner.plan_fft_inverse(n).process(&mut buf);
+        buf[..x.len()].iter().map(|c| c.re / n as f64).collect()
+    }
 
-            // Reference: max over the grid of the exact per-point derotated MF.
-            let mut ref_best: Option<(usize, f64, f64)> = None;
-            for &cfo in &grid {
-                if let Some(m) = mf.best_match_derotated(&window, cfo) {
-                    if ref_best.map(|(_, bm, _)| m.metric > bm).unwrap_or(true) {
-                        ref_best = Some((m.lag, m.metric, cfo));
-                    }
-                }
+    /// Frequency hypotheses: a template shifted up by four bins is found at
+    /// offset +4 with a full metric; the same peak without hypotheses is
+    /// much weaker (the carrier phase drifts across the template).
+    #[test]
+    fn bank_frequency_hypotheses() {
+        let a = Multitone::new(700.0, 1900.0, 30_000, 21);
+        let ta = a.samples();
+        let mk = |max_offset_hz| {
+            CorrelationBank::new(&[BandTemplate {
+                samples: &ta,
+                f_lo_hz: 600.0,
+                f_hi_hz: 2000.0,
+                max_offset_hz,
+            }])
+        };
+        let (with, without) = (mk(10.0), mk(0.0));
+        let df = 4.0 * with.bin_hz();
+        let shifted = Multitone {
+            tones: a.tones.iter().map(|&(f, ph)| (f + df, ph)).collect(),
+            len: a.len,
+        };
+        let mut x = noise(120_000, 0.01, 3);
+        for k in 0..ta.len() {
+            x[40_000 + k] += shifted.at(k as f64);
+        }
+        let tr = &with.correlate(&x)[0];
+        let j = tr.index_of(40_000.0).unwrap();
+        assert!(tr.metric[j] > 0.95, "metric {}", tr.metric[j]);
+        assert_eq!(tr.offset[j], 4);
+        assert!((tr.offset_hz(j) - df).abs() < 1e-9);
+        let tr0 = &without.correlate(&x)[0];
+        assert!(
+            tr0.metric[j] < 0.5 * tr.metric[j],
+            "no-hypothesis metric {}",
+            tr0.metric[j]
+        );
+    }
+
+    #[test]
+    fn decimation_follows_bandwidth() {
+        assert_eq!(envelope_decimation(500.0, 2300.0), 8);
+        assert_eq!(envelope_decimation(888.0, 1512.0), 16);
+        assert_eq!(envelope_decimation(0.0, 24000.0), 1);
+    }
+
+    #[test]
+    fn parabola_vertex() {
+        // y = -(x - 0.3)^2 sampled at -1, 0, 1.
+        let f = |x: f64| -(x - 0.3) * (x - 0.3);
+        assert!((parabolic_peak(f(-1.0), f(0.0), f(1.0)) - 0.3).abs() < 1e-12);
+        assert_eq!(parabolic_peak(1.0, 0.0, 1.0), 0.0);
+    }
+
+    /// Two templates in different bands, embedded over several overlap-save
+    /// blocks: each trace peaks at its own positions with metric ~ 1, the
+    /// other template's band stays low, whatever the carrier phase.
+    #[test]
+    fn bank_locates_templates_across_blocks() {
+        let a = Multitone::new(600.0, 1800.0, 6000, 1);
+        let b = Multitone::new(1000.0, 1400.0, 9000, 2);
+        let (ta, tb) = (a.samples(), b.samples());
+        let bank = CorrelationBank::new(&[
+            BandTemplate {
+                samples: &ta,
+                f_lo_hz: 500.0,
+                f_hi_hz: 1900.0,
+                max_offset_hz: 0.0,
+            },
+            BandTemplate {
+                samples: &tb,
+                f_lo_hz: 950.0,
+                f_hi_hz: 1450.0,
+                max_offset_hz: 0.0,
+            },
+        ]);
+        let n = 160_000;
+        assert!(n > 4 * bank.fft_size(), "test must span several blocks");
+        let mut x = noise(n, 0.01, 7);
+        let pos_a = [16_384usize, 49_152, 131_072];
+        let pos_b = 65_536usize;
+        for &p in &pos_a {
+            for (k, &t) in ta.iter().enumerate() {
+                x[p + k] += t;
             }
-            let (rlag, rmetric, rcfo) = ref_best.expect("reference locked");
-            let (flag, fmetric, fcfo) = mf
-                .best_match_cfo_grid(&window, &grid)
-                .expect("fast grid locked");
+        }
+        // Template b with a 90 degree carrier phase shift (every tone
+        // rotated): the metric magnitude does not depend on it.
+        let b90 = Multitone {
+            tones: b.tones.iter().map(|&(f, ph)| (f, ph + PI / 2.0)).collect(),
+            len: b.len,
+        };
+        for k in 0..tb.len() {
+            x[pos_b + k] += b90.at(k as f64) * 0.7;
+        }
+        let traces = bank.correlate(&x);
+        let peak_near = |tr: &CorrelationTrace, p: usize| {
+            let j = tr.index_of(p as f64).unwrap();
+            let r = 2;
+            (j - r..=j + r).map(|i| tr.metric[i]).fold(0.0f32, f32::max)
+        };
+        for &p in &pos_a {
+            let m = peak_near(&traces[0], p);
+            assert!(m > 0.95, "template a at {p}: metric {m}");
+            assert!(peak_near(&traces[1], p) < 0.35);
+        }
+        let m = peak_near(&traces[1], pos_b);
+        assert!(m > 0.95, "template b: metric {m}");
+        assert!(peak_near(&traces[0], pos_b) < 0.35);
+        // Away from the templates the metric is the noise level.
+        let j = traces[0].index_of(110_000.0).unwrap();
+        assert!(traces[0].metric[j] < 0.1);
+    }
 
-            assert_eq!(flag, rlag, "lag differs (noise={noise_amp})");
+    /// The bank's decimated, overlap-saved metric equals the direct
+    /// evaluation of the same correlation by the fractional correlator.
+    #[test]
+    fn bank_matches_fractional_correlator() {
+        let a = Multitone::new(700.0, 2000.0, 16_000, 3);
+        let ta = a.samples();
+        let bank = CorrelationBank::new(&[BandTemplate {
+            samples: &ta,
+            f_lo_hz: 600.0,
+            f_hi_hz: 2100.0,
+            max_offset_hz: 0.0,
+        }]);
+        let mut x = noise(120_000, 0.2, 11);
+        for (k, &t) in ta.iter().enumerate() {
+            x[61_000 + k] += t;
+        }
+        let tr = &bank.correlate(&x)[0];
+        let xb = band_limited(&x, 600.0, 2100.0);
+        let fc = FractionalCorrelator::new(&[&ta], 600.0, 2100.0, 104_000);
+        let seg = fc.load(&x);
+        let e_t = fc.energy(0);
+        assert!((e_t - bank.energy(0)).abs() < 1e-4 * e_t);
+        for lag in [0usize, 8, 4096, 60_992, 61_000, 90_000, 104_000] {
+            let j = tr.index_of(lag as f64).unwrap();
+            assert_eq!(tr.lag(j), lag as isize);
+            let e_w: f64 = xb[lag..lag + ta.len()].iter().map(|&v| v * v).sum();
+            let want = seg.correlate(0, lag as f64).norm() / (e_t * e_w).sqrt();
+            let got = tr.metric[j] as f64;
+            // Equal up to the edge effects of the two band-pass filters.
             assert!(
-                (fcfo - rcfo).abs() <= 3.0,
-                "winning cfo differs: fast={fcfo} ref={rcfo} (noise={noise_amp})",
+                (got - want).abs() < 1e-2 * want,
+                "lag {lag}: {got} vs {want}"
             );
+        }
+    }
+
+    /// Partial-overlap lags at both window edges exist and see zeros.
+    #[test]
+    fn trace_covers_template_centre_inside_window() {
+        let a = Multitone::new(700.0, 2000.0, 4000, 5);
+        let ta = a.samples();
+        let bank = CorrelationBank::new(&[BandTemplate {
+            samples: &ta,
+            f_lo_hz: 600.0,
+            f_hi_hz: 2100.0,
+            max_offset_hz: 0.0,
+        }]);
+        let x = noise(10_000, 0.2, 13);
+        let tr = &bank.correlate(&x)[0];
+        let d = tr.decim as isize;
+        assert!(tr.first_lag <= -2000 + d && tr.first_lag >= -2000);
+        let last = tr.lag(tr.metric.len() - 1);
+        assert!(last <= 10_000 - 2000 && last > 10_000 - 2000 - d);
+        assert!(tr.metric.iter().all(|m| m.is_finite() && *m < 0.3));
+        // A silent window gives a zero metric everywhere.
+        let silent = bank.correlate(&vec![0.0; 10_000]);
+        assert!(silent[0].metric.iter().all(|&m| m == 0.0));
+    }
+
+    /// Sub-sample timing: a fractionally delayed copy is located to well
+    /// under 1/50 sample by a parabola on a fine lag grid.
+    #[test]
+    fn fractional_lag_recovered() {
+        let a = Multitone::new(600.0, 2200.0, 3000, 9);
+        let ta = a.samples();
+        let fc = FractionalCorrelator::new(&[&ta], 500.0, 2300.0, 200);
+        for &delay in &[0.0f64, 0.37, -0.42, 0.5, 13.81] {
+            let base = 100.0;
+            let seg: Vec<f32> = (0..3200).map(|n| a.at(n as f64 - base - delay)).collect();
+            let s = fc.load(&seg);
+            let h = 0.25;
+            let grid: Vec<f64> = (-80..=80)
+                .map(|i| base + delay.round() + i as f64 * h)
+                .collect();
+            let mags: Vec<f64> = grid.iter().map(|&l| s.correlate(0, l).norm()).collect();
+            let i = (1..mags.len() - 1)
+                .max_by(|&p, &q| mags[p].total_cmp(&mags[q]))
+                .unwrap();
+            let est = grid[i] + h * parabolic_peak(mags[i - 1], mags[i], mags[i + 1]);
             assert!(
-                (fmetric - rmetric).abs() <= metric_tol * rmetric,
-                "fast metric {fmetric:.4} vs ref {rmetric:.4} exceeds {:.0}% (noise={noise_amp})",
-                metric_tol * 100.0,
+                (est - base - delay).abs() < 0.02,
+                "delay {delay}: estimated {}",
+                est - base
             );
+            // At the peak |c| = E_t (whatever the carrier phase), and the
+            // joint evaluation agrees with the single one.
+            let e = fc.energy(0);
+            let l = base + delay + 0.1;
+            assert!((s.correlate_all(l)[0] - s.correlate(0, l)).norm() < 1e-9 * e);
+            assert!((s.correlate(0, base + delay).norm() - e).abs() < 1e-3 * e);
         }
     }
 }

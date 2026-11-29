@@ -368,3 +368,28 @@ into `crates/v5-dsp/src/acquisition/`.
   normalisation (linear in the symbols); `modulate` is now that waveform
   peak-normalised (TX output unchanged). RX templates are built through
   exactly the TX chain with it.
+
+### v5-dsp: acquisition (replaces `TemplateMatchedFilter`)
+- `TemplateMatchedFilter` (one real template, real-valued correlation, CFO
+  grid, time-domain refinement) had no user in V5; it is replaced, not
+  kept beside the new code (rule 4). `cfo.rs` is unchanged.
+- `CorrelationBank`: several band-limited templates over one window.
+  Overlap-save blocks (FFT = next power of two >= 2 x the longest
+  template: 2^19 for the V5 templates); one forward real FFT per block
+  shared by every template; per template and frequency hypothesis, one
+  band product and one inverse FFT at a decimated size (frequency-domain
+  decimation, rate >= 3 x the band width: /8 at 1500 Bd, /16 for ULTRA).
+  Complex (analytic) correlation: the metric follows the envelope
+  whatever the carrier phase. Frequency hypotheses = whole-bin shifts of
+  the shared window spectrum (the shared-FFT pattern of the former CFO
+  grid). Metric `|c| / sqrt(E_t E_w)`, `E_w` = in-band energy of the
+  window under the template (one inverse FFT per distinct band, taken
+  from the middle of each block). Lags: template centre inside the window.
+- `FractionalCorrelator`: the same correlation at arbitrary real lags on
+  a segment (exact band-limited interpolation from the segment spectrum),
+  all templates in one phasor sweep (`correlate_all`).
+- `parabolic_peak`, `envelope_decimation`; `realfft` dependency.
+- Unit tests: templates found across blocks with the carrier phase
+  rotated, bank = direct evaluation (decimated, overlap-saved, in-band
+  normalised), partial lags and silence, frequency hypotheses, fractional
+  lag to < 0.02 sample.
