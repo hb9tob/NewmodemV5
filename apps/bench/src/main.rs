@@ -236,9 +236,12 @@ fn main() -> BenchResult<()> {
         for m in &modems {
             let raw = work.join("tx").join(format!("{}-{name}-raw.wav", m.id()));
             let wav = work.join("tx").join(format!("{}-{name}.wav", m.id()));
-            m.transmit(&path, &raw)?;
+            let scratch = work.join("tx").join(format!("{}-{name}-check", m.id()));
+            std::fs::create_dir_all(&scratch)?;
+            let info = m.transmit(&path, &raw, &scratch)?;
             write_wav(&wav, &relevel(&read_wav(&raw)?, file.bench.tx_peak_dbfs))?;
-            tx.insert((m.id(), name.clone()), wav);
+            eprintln!("[bench] tx {} {name}: {} codewords", m.id(), info.cw_sent);
+            tx.insert((m.id(), name.clone()), (wav, info));
         }
         payloads.insert(name.clone(), bytes);
     }
@@ -272,7 +275,7 @@ fn main() -> BenchResult<()> {
     }
     eprintln!("[bench] simulating {} captures", captures.len());
     parallel(&captures, args.jobs, |cap| {
-        let input = &tx[&(cap.modem.id(), cap.case.payload.clone())];
+        let input = &tx[&(cap.modem.id(), cap.case.payload.clone())].0;
         let mut cmd = Command::new(&args.python);
         cmd.arg("study/nbfm_channel_sim.py")
             .arg(input)
@@ -359,6 +362,7 @@ fn main() -> BenchResult<()> {
             modem: cap.modem.id().to_string(),
             pacing: pacing.to_string(),
             true_ppm: cap.case.true_ppm(),
+            cw_sent: tx[&(cap.modem.id(), cap.case.payload.clone())].1.cw_sent,
             audio_s: samples.len() as f64 / FS as f64,
             outcome,
         })

@@ -14,6 +14,8 @@ use crate::BenchResult;
 pub struct Decode {
     /// Codewords decoded (LDPC converged).
     pub cw_ok: u32,
+    /// Codewords the decoder found, decoded or not.
+    pub cw_found: u32,
     /// RaptorQ source block size, when the decoder learnt it.
     pub k: Option<u32>,
     /// Recovered file content, when the decoder produced one.
@@ -24,14 +26,22 @@ pub struct Decode {
     pub wall_s: f64,
 }
 
+/// What a transmission put on the air.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TxInfo {
+    /// Codewords emitted in the burst (the denominator of "CW ok").
+    pub cw_sent: u32,
+}
+
 /// A modem the bench can drive.
 pub trait Modem: Sync {
     /// Short id used in file names, CSV and report columns.
     fn id(&self) -> &'static str;
     /// One line identifying the build under test (for the report).
     fn describe(&self) -> String;
-    /// Encode `payload` into a 48 kHz mono WAV at `wav`.
-    fn transmit(&self, payload: &Path, wav: &Path) -> BenchResult<()>;
+    /// Encode `payload` into a 48 kHz mono WAV at `wav`; `scratch` is a
+    /// private directory.
+    fn transmit(&self, payload: &Path, wav: &Path, scratch: &Path) -> BenchResult<TxInfo>;
     /// Decode the WAV at `wav`; `scratch` is a private directory.
     fn decode(&self, wav: &Path, scratch: &Path) -> BenchResult<Decode>;
 }
@@ -75,7 +85,9 @@ impl Modem for Oracle {
         )
     }
 
-    fn transmit(&self, payload: &Path, wav: &Path) -> BenchResult<()> {
+    /// The oracle does not report how many codewords it emits; they are
+    /// counted by decoding the clean TX audio, which must decode them all.
+    fn transmit(&self, payload: &Path, wav: &Path, scratch: &Path) -> BenchResult<TxInfo> {
         let out = Command::new(&self.bin)
             .arg("tx")
             .arg("-i")
@@ -92,7 +104,17 @@ impl Modem for Oracle {
                 format!("oracle tx failed: {}", String::from_utf8_lossy(&out.stderr)).into(),
             );
         }
-        Ok(())
+        let clean = self.decode(wav, scratch)?;
+        if clean.cw_found == 0 || clean.cw_ok != clean.cw_found {
+            return Err(format!(
+                "oracle clean loopback decoded {}/{} codewords",
+                clean.cw_ok, clean.cw_found
+            )
+            .into());
+        }
+        Ok(TxInfo {
+            cw_sent: clean.cw_found,
+        })
     }
 
     fn decode(&self, wav: &Path, scratch: &Path) -> BenchResult<Decode> {
@@ -134,8 +156,9 @@ pub fn parse_oracle_log(log: &str) -> Decode {
     for line in log.lines() {
         if let Some(rest) = line.strip_prefix("Decoded: ") {
             // "Decoded: N bytes, A/B LDPC blocks converged, ..."
-            if let Some(a) = rest.split(", ").nth(1).and_then(|s| s.split('/').next()) {
+            if let Some((a, b)) = rest.split(", ").nth(1).and_then(|s| s.split_once('/')) {
                 d.cw_ok = a.trim().parse().unwrap_or(0);
+                d.cw_found = b.split(' ').next().unwrap_or("").parse().unwrap_or(0);
             }
         } else if line.starts_with("App header:") {
             d.k = number_after(line, " K=").map(|k| k as u32);
@@ -164,6 +187,7 @@ mod tests {
             App header: session_id=0x0BE7C4A5, file_size=6014, K=42, T=144, mime=0x00, hash=0x4BCA\n";
         let d = parse_oracle_log(log);
         assert_eq!(d.cw_ok, 67);
+        assert_eq!(d.cw_found, 67);
         assert_eq!(d.k, Some(42));
         assert_eq!(d.ppm, Some(0.58));
     }
@@ -172,8 +196,8 @@ mod tests {
     fn parses_a_failed_log() {
         let d = parse_oracle_log("RX failed: nothing found\n");
         assert_eq!(d, Decode::default());
-        let d = parse_oracle_log("Decoded: 0 bytes, 0/0 LDPC blocks converged, 0 segments\n");
-        assert_eq!(d.cw_ok, 0);
+        let d = parse_oracle_log("Decoded: 0 bytes, 3/5 LDPC blocks converged, 0 segments\n");
+        assert_eq!((d.cw_ok, d.cw_found), (3, 5));
         assert_eq!(d.k, None);
     }
 

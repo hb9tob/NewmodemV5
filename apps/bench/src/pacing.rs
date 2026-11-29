@@ -166,6 +166,7 @@ pub fn run_realtime(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::modem::TxInfo;
     use std::path::PathBuf;
 
     /// Fake modem: decodes one codeword per second of audio past
@@ -183,8 +184,8 @@ mod tests {
         fn describe(&self) -> String {
             "fake".into()
         }
-        fn transmit(&self, _: &Path, _: &Path) -> BenchResult<()> {
-            Ok(())
+        fn transmit(&self, _: &Path, _: &Path, _: &Path) -> BenchResult<TxInfo> {
+            Ok(TxInfo { cw_sent: 5 })
         }
         fn decode(&self, wav: &Path, _: &Path) -> BenchResult<Decode> {
             let r = hound::WavReader::open(wav)?;
@@ -196,6 +197,7 @@ mod tests {
             };
             Ok(Decode {
                 cw_ok: cw,
+                cw_found: cw,
                 k: Some(5),
                 output: (len_s >= self.full_s).then(|| self.payload.clone()),
                 ppm: Some(1.5),

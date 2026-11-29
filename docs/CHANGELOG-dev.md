@@ -339,3 +339,19 @@ into `crates/v5-dsp/src/acquisition/`.
 - Realtime CPU duty (up to 0.90) and max lag (up to 7 s, S2) measure the
   batch oracle re-decoding the whole capture every second, not the
   oracle's own streaming RX.
+
+### Bench: CW ok over CW sent, HIGH+ default (2026-11-29, on request)
+- "CW ok / sent": the denominator is the number of codewords the modem
+  emitted in the burst, not the RaptorQ K (K stays in the CSV). The
+  `Modem::transmit` call returns it; for the oracle it is counted by
+  decoding the clean TX audio, which must decode every block.
+- Default bench setup = the on-air reference: HIGH+, RaptorQ repair
+  10 %, 30000-byte payload (oracle: K = 139, 152 packets, 169 LDPC
+  blocks, 67 s burst).
+- New baseline (replaces the NORMAL / 4 kB one): the oracle decodes
+  nothing at 10 dB in any case; file recovered from 15 dB in S1-S3, S6,
+  S7 +-20..105 ppm; from 20 dB in S4, S8, S9; never in S5 (147/169) and
+  S7 +200 ppm (25-71/169). S6 600 ms: entry ~4.8 s instead of ~1 s.
+- Realtime pacing saturates on 70-90 s captures (CPU duty ~0.93-1.06,
+  max lag up to 30 s): the batch re-decode every second costs more than
+  real time; those two columns measure the wrapper, not the oracle.

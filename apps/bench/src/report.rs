@@ -21,6 +21,8 @@ pub struct Record {
     pub modem: String,
     pub pacing: String,
     pub true_ppm: f64,
+    /// Codewords the modem emitted in the burst.
+    pub cw_sent: u32,
     pub audio_s: f64,
     pub outcome: Outcome,
 }
@@ -33,14 +35,14 @@ fn opt(v: Option<f64>, prec: usize) -> String {
 pub fn csv(records: &[Record]) -> String {
     let mut s = String::from(
         "case,group,snr_db,snr_measured_db,modem,pacing,entry_ok,file_ok,\
-         entry_latency_s,cw_ok,k,lost_sessions,cpu_duty,max_lag_s,\
+         entry_latency_s,cw_ok,cw_sent,k,lost_sessions,cpu_duty,max_lag_s,\
          applied_ppm,true_ppm,audio_s,decodes\n",
     );
     for r in records {
         let o = &r.outcome;
         let _ = writeln!(
             s,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{},{},{},{:.2},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{},{},{},{:.2},{}",
             r.case_id,
             r.group,
             r.snr_db,
@@ -51,6 +53,7 @@ pub fn csv(records: &[Record]) -> String {
             u8::from(o.file_ok),
             opt(o.latency_s, 3),
             o.cw_ok,
+            r.cw_sent,
             o.k.map(|k| k.to_string()).unwrap_or_default(),
             o.lost,
             o.duty,
@@ -77,7 +80,7 @@ fn metrics(r: &Record) -> [Option<f64>; 7] {
     [
         Some(f64::from(u8::from(o.entry_ok))),
         o.latency_s,
-        o.k.map(|k| f64::from(o.cw_ok) / f64::from(k.max(1))),
+        Some(f64::from(o.cw_ok) / f64::from(r.cw_sent.max(1))),
         Some(f64::from(o.lost)),
         Some(o.duty),
         o.max_lag_s,
@@ -88,7 +91,7 @@ fn metrics(r: &Record) -> [Option<f64>; 7] {
 const METRIC_HEADERS: [&str; 7] = [
     "entry",
     "latency s",
-    "CW ok / K",
+    "CW ok / sent",
     "lost",
     "CPU duty",
     "max lag s",
@@ -109,10 +112,7 @@ fn cell(r: &Record, i: usize) -> String {
     match i {
         0 => if o.entry_ok { "ok" } else { "no" }.into(),
         1 => opt(o.latency_s, 2),
-        2 => match o.k {
-            Some(k) => format!("{}/{}", o.cw_ok, k),
-            None => o.cw_ok.to_string(),
-        },
+        2 => format!("{}/{}", o.cw_ok, r.cw_sent),
         3 => o.lost.to_string(),
         4 => format!("{:.3}", o.duty),
         5 => opt(o.max_lag_s, 2),
@@ -161,8 +161,11 @@ pub fn markdown(
          - latency: signal start -> first codeword decoded. fast: shortest \
          capture prefix that decodes (audio time); realtime: wall time of the \
          first result holding a codeword.\n\
-         - CW ok / K: codewords decoded / RaptorQ K (the oracle counts every \
-         converged LDPC block, so it can exceed the unique-ESI count).\n\
+         - CW ok / sent: codewords decoded at the end of the capture / \
+         codewords the modem emitted in the burst (not the K needed to \
+         rebuild the file; K is in the CSV). The oracle counts every LDPC \
+         block, DATA and header alike, on both sides; its emitted count is \
+         measured by decoding the clean TX audio, which decodes them all.\n\
          - lost: sessions not recovered bit-exact at the end (0/1 per run).\n\
          - CPU duty: decode wall time / audio duration.\n\
          - max lag: realtime only, worst delay between the end of a decoded \
@@ -241,6 +244,7 @@ mod tests {
             modem: modem.into(),
             pacing: "fast".into(),
             true_ppm: 0.0,
+            cw_sent: 55,
             audio_s: 40.0,
             outcome: Outcome {
                 entry_ok: entry,
@@ -264,7 +268,7 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(
             lines[1],
-            "S1,S1,20,20.01,oracle,fast,1,1,1.234,50,42,0,0.0125,,0.40,0,40.00,9"
+            "S1,S1,20,20.01,oracle,fast,1,1,1.234,50,55,42,0,0.0125,,0.40,0,40.00,9"
         );
     }
 
@@ -277,7 +281,7 @@ mod tests {
         let groups = [("S1".to_string(), "clean".to_string())];
         let titles = [("S1".to_string(), String::new())];
         let only_ref = markdown(&header, &groups, &titles, &[rec("oracle", true, Some(1.0))]);
-        assert!(only_ref.contains("| S1 | 20 | fast | / ok | / 1.00 | / 50/42 |"));
+        assert!(only_ref.contains("| S1 | 20 | fast | / ok | / 1.00 | / 50/55 |"));
         assert_eq!(only_ref.matches("🔴").count(), 1, "legend only");
         let worse_v5 = markdown(
             &header,
