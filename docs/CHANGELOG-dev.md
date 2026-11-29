@@ -225,3 +225,10 @@ into `crates/v5-dsp/src/acquisition/`.
   strip -> hard demap -> LDPC -> RaptorQ -> envelope == payload; CTRL and
   EOT decoded from the symbols.
 - `v5-worker` now depends on `v5-link`; ARCHITECTURE.md updated.
+
+### v5-phy: TX signal tests
+- `tests/tx_signal.rs`: every 1500 Bd profile keeps >= 99 % of its power
+  in 500-2300 Hz (measured 99.99 %); PAPR report of the baseband envelope
+  per profile (CTRL blocks 3.5-4.6 dB, codeword region 4.7-6.9 dB, lead-in
+  4.2-5.1 dB; pilots/CTRL at R_out are +0 to +2.4 dB above the data mean
+  symbol power).

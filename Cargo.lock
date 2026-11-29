@@ -1978,6 +1978,7 @@ dependencies = [
 name = "v5-phy"
 version = "0.1.0"
 dependencies = [
+ "rustfft",
  "v5-dsp",
 ]
 
@@ -1987,6 +1988,7 @@ version = "0.1.0"
 dependencies = [
  "io-audio",
  "v5-framing",
+ "v5-link",
  "v5-phy",
  "v5-worker-base",
 ]

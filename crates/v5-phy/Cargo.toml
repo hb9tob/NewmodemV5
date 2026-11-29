@@ -12,3 +12,6 @@ v5-dsp = { path = "../v5-dsp" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+rustfft = { workspace = true }
