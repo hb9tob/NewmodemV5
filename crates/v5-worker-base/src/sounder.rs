@@ -374,7 +374,7 @@ pub enum ProbeMeasurement {
 }
 
 /// Derived channel parameters — directly consumable by
-/// `study/nbfm_channel_sim.simulate()` once `load_signature()` is in
+/// `study/nbfm_channel_sim.simulate_link()` once `load_signature()` is in
 /// place on the Python side.
 ///
 /// Phase-2 fields (`lorentzian_corner_hz`, `fading_doppler_spread_hz`)

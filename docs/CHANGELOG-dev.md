@@ -285,3 +285,25 @@ into `crates/v5-dsp/src/acquisition/`.
   (~20 min: each realisation rebuilds the LDPC encoder).
 - Pilot patterns stay as in spec section 2 (field experience); a lower
   density may be revisited once the RX exists.
+
+## Bench
+
+### Channel simulator calibrated to amateur NBFM (2026-11-29)
+- `study/nbfm_channel_sim.py` rebuilt around one hop = CTCSS HPF 300 Hz
+  (6th order) -> PM pre-emphasis 6 dB/oct (tau 750 us, unit gain at
+  1 kHz) -> TX hard limiter (clip level = +-2.5 kHz peak deviation) ->
+  splatter LPF -> GNU Radio FM modulator / carrier gate / IF noise /
+  12.5 kHz channel filter / discriminator at 96 kHz -> exact de-emphasis
+  -> minimum-phase RX response FIR.
+- The chain constants are data: preset `hb9mm` (default) reproduces the
+  measured envelope for one hop. `study/nbfm_preset_check.py` measures
+  it: -3 dB band 580-2180 Hz, -5.0 dB at 2400 Hz vs 900 Hz; two-tone
+  IMD3 (1300 + 1500 Hz) -15.0 dBc at the 0 dB sweep level, -19.9 at
+  -2 dB, -32.6 at -4 dB, clean below (clip fitted with `--fit-clip`).
+- Flags: `--snr-db` (end-to-end output SNR over all hops, bisection on
+  the IF noise using a 4 s burst segment, clean-vs-noisy difference),
+  `--prefix-wav`, `--hops N`, `--truncate-head MS`, `--gap S@T`
+  (T from the burst start, may be negative), `--info-json` (landmarks
+  before and after drift). Default static drift is now 0 ppm.
+- Dropped: IF multipath, post-demod audio noise, carrier offset
+  injector (not part of the FM-only channel family).
