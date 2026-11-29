@@ -393,3 +393,59 @@ into `crates/v5-dsp/src/acquisition/`.
   rotated, bank = direct evaluation (decimated, overlap-saved, in-band
   normalised), partial lags and silence, frequency hypotheses, fractional
   lag to < 0.02 sample.
+
+### v5-phy: `rx::acquire`
+- `modulate::shape_symbols` (the TX chain without normalisation).
+- `Acquirer` holds the precomputed templates only; `acquire(&window)` is
+  stateless (rule 5) and returns every SF of a raw 48 kHz window:
+  profile, `start` (centre of CTRL sync symbol 0, channel delay
+  included), `sfo_ppm`, peak/sidelobe `ratio`, `rho`, `fit_residual`,
+  `blocks_used`, decoded `ctrl`.
+- Template per profile: CTRL sync + pilots of one SF without META, data
+  = 0, through the TX chain; band = centre +- 1.05 Rs (1 + beta) / 2.
+- Detection: largest metric within +-L_SF/2, template fully inside the
+  window, metric > `DETECTION_K` x the median metric of the same trace
+  with +-1 SF around the candidate excluded (whole trace when that would
+  leave fewer than 256 lags); across profiles, the higher ratio wins.
+- CTRL check: CTRL sampled on the fitted grid (matched filter, cubic
+  interpolation), gain/phase from the 32 sync symbols, hard QPSK, Golay +
+  CRC; a CTRL of another profile rejects the detection, an undecodable
+  one leaves it with `ctrl = None`.
+- EOT blocks and partial SFs are not reported: sub-blocks under 1/4 of
+  the strongest block's gain are dropped, and a majority of the blocks
+  (3 of 4, 5 of 8) must remain with envelope peaks on a line (RMS
+  residual <= 1/4 symbol).
+- `tests/acquire.rs` (TX -> channel -> acquire, sliding 10 s windows
+  every 5 s): all 8 profiles at 15 dB with clock offsets, every SF
+  found, timing < 1/8 symbol, SFO < 2 ppm (1500 Bd) / 5 ppm, CTRL
+  decoded, no false alarm (lead-in, META, EOT present); SFO sweep
+  -200..+200 ppm for HIGH; nothing found in noise or speech-like input.
+  `tests/common`: linear stand-in for one `hb9mm` hop (measured magnitude
+  as a linear-phase FIR, shaped noise at an output SNR, clock offset with
+  the simulator's convention), burst and speech-like generators.
+
+### Design deviations from the P1 RX plan (measured, not improvised)
+1. **SFO in the detection stage.** In passband a clock offset e also
+   moves the carrier by -fc e (0.28 Hz at 200 ppm): over a 3.8 s template
+   the carrier phase turns by +-3.3 rad and the coherent correlation of
+   the full template collapses (HIGH at -200 ppm: rho 0.056 instead of
+   ~0.25, not detected). The bank searches whole-bin frequency hypotheses
+   (0.092 Hz, ~65 ppm at 1400 Hz; +-3 bins = 7 per profile) and the
+   candidate carries the SFO of the winning one.
+2. **Envelope peaks alone are not precise enough for the slope.**
+   Measured at 60 dB: per-block envelope peaks scatter by 0.2-0.3 sample
+   (the neighbouring data symbols bias the peak through the slope of the
+   pulse at the symbol instants), ~2 ppm on the slope with no noise, and
+   a -5 % slope bias at 200 ppm (carrier-phase drift inside a block).
+   Implemented: (a) the segment is resampled by the coarse SFO of the
+   winning hypothesis (Farrow cubic); (b) envelope peak per block
+   (parabola), first line; (c) each block position refined by the carrier
+   phase of its correlation against the common phase, the ambiguity (one
+   carrier period, ~34 samples) resolved inside the SF by the envelope
+   line (error ~0.3 sample); (d) weighted LS line again: intercept =
+   timing (absolute level from the envelope, i.e. the group delay), slope
+   = SFO. Nothing is unwrapped across SFs. Same 60 dB case: 0.1 ppm.
+3. **In-band normalisation.** With the full-band window energy as the
+   normaliser, speech (energy moving in and out of the template band)
+   reached a peak/median ratio of 5.8 on the narrow ULTRA band; with the
+   in-band energy, 3.5 (noise: 3.3).

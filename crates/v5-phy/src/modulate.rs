@@ -2,7 +2,7 @@
 //! and samples per symbol, upconversion to the profile centre frequency,
 //! peak normalisation to the TX level (`v5-dsp::modulator`).
 
-use v5_dsp::modulator::modulate;
+use v5_dsp::modulator::{modulate, shape_passband};
 use v5_dsp::rrc::rrc_taps;
 use v5_dsp::types::Complex64;
 
@@ -55,6 +55,14 @@ pub fn modulate_symbols(profile: &Profile, symbols: &[Complex64], opts: &TxOptio
     )
 }
 
+/// Pulse-shape and upconvert `symbols` exactly as [`modulate_symbols`] does,
+/// without the level normalisation: the waveform is linear in `symbols`.
+/// The RX builds its detection templates with it.
+pub fn shape_symbols(profile: &Profile, symbols: &[Complex64]) -> Vec<f32> {
+    let taps = rrc_taps(profile.beta, RRC_SPAN_SYM, profile.sps);
+    shape_passband(symbols, profile.sps, &taps, profile.centre_hz)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,6 +84,16 @@ mod tests {
         let out = modulate_symbols(p, &lead_in(p), &opts);
         let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!((peak - opts.peak()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn shape_is_modulate_up_to_scale() {
+        let p = &PROFILES[3];
+        let syms = lead_in(p);
+        let m = modulate_symbols(p, &syms, &TxOptions::default());
+        let s = shape_symbols(p, &syms);
+        let k = m[1000] / s[1000];
+        assert!(m.iter().zip(&s).all(|(a, b)| (a - k * b).abs() < 1e-5));
     }
 
     #[test]

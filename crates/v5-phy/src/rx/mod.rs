@@ -2,3 +2,9 @@
 //! correlation against the per-profile template, timing/SFO line fit,
 //! LS-trained T/2 FFE, Kalman-RTS phase smoothing, LDPC decode. Each window
 //! is decoded from scratch; only an SFO/CFO hint crosses windows.
+//!
+//! - [`acquire`]: superframe detection, timing and SFO in a raw window.
+
+pub mod acquire;
+
+pub use acquire::{Acquirer, Detection};
