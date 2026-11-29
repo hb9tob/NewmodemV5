@@ -8,10 +8,11 @@ defined in `docs/V5_FRAME_SPEC.md` and implemented only in `v5-phy`.
   front ends   apps/cli (v5-cli)                    [GUI later]
                      |
   orchestration  v5-worker --------------------------------------.
-                 |    |    \                                      |
-                 |    |     v5-worker-base ------.------.         |
-                 |    |     |        |           |      |         |
-  framing        |  v5-framing <-----'           |      |         |
+                    |      \                                      |
+                    |       v5-worker-base ------.------.         |
+  link           v5-link        |        |       |      |         |
+                 |     \        |        |       |      |         |
+  framing        |    v5-framing <-------'       |      |         |
   frame          v5-phy                          |      |         |
                    |                             |      |         |
   generic DSP    v5-dsp <------------------------'      |         |
@@ -32,10 +33,11 @@ defined in `docs/V5_FRAME_SPEC.md` and implemented only in `v5-phy`.
 | Crate | Owns | Depends on |
 |---|---|---|
 | `v5-dsp` | Generic DSP, no frame knowledge: constellations (QPSK/8PSK/DVB-S2(X) APSK), soft demod, RRC modulator/demodulator, Farrow, streaming polyphase resampler + downmix + matched filter (SFO hint as a ppm rate), ridge-regularised LS-trained T/2 FFE, PLL, WiMAX LDPC (SIMD layered decoder), interleaver, G3RUH scrambler, Golay(24,12), FFT template matched filter and CFO estimation (`acquisition`), channel-sounder probes and analysers. | — |
-| `v5-phy` | The V5 frame: profile table, PN pilots and CTRL sync, CTRL block, superframe grid, TX burst builder, stateless RX window decoder. (Skeleton.) | `v5-dsp` |
+| `v5-phy` | The V5 frame, physical layer only: profile table, PN pilots and CTRL sync, CTRL block, codeword encoder, superframe grid (`SymbolMap`), TX burst builder and modulation; stateless RX window decoder (skeleton). Takes codeword payloads + ESIs, never framing types. | `v5-dsp` |
+| `v5-link` | Link layer: payload -> `PayloadEnvelope` -> `AppHeader` + RaptorQ packets -> `v5-phy` burst (`encode_to_samples`). | `v5-phy`, `v5-framing` |
 | `v5-framing` | Frame-agnostic payload framing: payload envelope, `AppHeader`, RaptorQ codec, CRCs. | — |
 | `v5-worker-base` | Worker infrastructure without frame knowledge: event sink, PTT, worker handle, TX playback runtime, WAV tee, channel sounder orchestration. | `v5-dsp`, `v5-framing`, `io-audio`, `sdr-dsp` |
-| `v5-worker` | Streaming orchestration: TX/RX workers, analysis-window scheduling, session store (decoded codewords by ESI). (Skeleton.) | `v5-phy`, `v5-framing`, `v5-worker-base`, `io-audio` |
+| `v5-worker` | Streaming orchestration: TX/RX workers, analysis-window scheduling, session store (decoded codewords by ESI). (Skeleton.) | `v5-link`, `v5-phy`, `v5-framing`, `v5-worker-base`, `io-audio` |
 | `v5-cli` (`apps/cli`) | Command-line front end, binary `newmodem-v5`. (Skeleton.) | `v5-worker` |
 | `io-audio` | Sound-card IO leaf: cpal / ALSA capture and playback, device listing, mixer, monitor. | — |
 | `sdr-core` | Backend-agnostic SDR traits and config (`SdrBackend`, capabilities, telemetry). | `io-audio` |
@@ -45,9 +47,10 @@ defined in `docs/V5_FRAME_SPEC.md` and implemented only in `v5-phy`.
 | `collector` | HTTP collector receiving signed channel-sounding reports. | — |
 
 Notes
-- `v5-framing` sits above `v5-phy` in the rule-3 stack but needs nothing
-  from it: the PHY hands codewords and ESIs to the worker, the worker
-  hands packets to the framing layer.
+- `v5-phy` and `v5-framing` never import each other: the PHY knows
+  codeword payloads and ESIs, the framing layer knows bytes and packets.
+  `v5-link` is the only crate that joins them, and the worker sits above
+  it.
 - RX state across analysis windows is limited to the session store and an
   SFO/CFO hint (rule 5); neither lives below `v5-worker`.
 - Build profiles: `release` (fat LTO) and `release-fast` (opt-level 1,

@@ -214,3 +214,14 @@ into `crates/v5-dsp/src/acquisition/`.
   (default -8 dBFS).
 - `encode_burst_to_samples(profile, content, opts)` in `lib.rs`. The `tx`
   skeleton module is replaced by `burst` + `modulate`.
+
+### v5-link (new crate)
+- `prepare_burst` / `encode_to_samples(profile, payload, opts)`: payload ->
+  `PayloadEnvelope` -> RaptorQ packets of T = k_bytes (K + repair, rounded
+  up to whole superframes) + `AppHeader` META payload -> `v5-phy` burst.
+  `AppHeader.mode_code` = profile_index, `hash_short` = low 16 bits of the
+  envelope CRC-32 (no producer existed before).
+- `tests/loopback.rs`: for all 8 profiles, burst symbols -> SymbolMap
+  strip -> hard demap -> LDPC -> RaptorQ -> envelope == payload; CTRL and
+  EOT decoded from the symbols.
+- `v5-worker` now depends on `v5-link`; ARCHITECTURE.md updated.

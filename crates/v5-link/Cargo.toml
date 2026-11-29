@@ -1,0 +1,19 @@
+[package]
+name = "v5-link"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+description = "NewModem V5 link layer: payload envelope, AppHeader and RaptorQ packets on top of the v5-phy burst."
+
+[dependencies]
+v5-phy = { path = "../v5-phy" }
+v5-framing = { path = "../v5-framing" }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+v5-dsp = { path = "../v5-dsp" }
+
+[lints]
+workspace = true

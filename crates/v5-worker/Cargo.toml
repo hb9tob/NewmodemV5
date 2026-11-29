@@ -8,6 +8,7 @@ publish = false
 description = "NewModem V5 streaming orchestration: TX/RX workers, analysis-window scheduling, session store, events."
 
 [dependencies]
+v5-link = { path = "../v5-link" }
 v5-phy = { path = "../v5-phy" }
 v5-framing = { path = "../v5-framing" }
 v5-worker-base = { path = "../v5-worker-base" }
