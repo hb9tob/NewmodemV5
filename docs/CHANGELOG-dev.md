@@ -84,9 +84,8 @@ into `crates/v5-dsp/src/acquisition/`.
   `secret.txt` is absent; the binary refuses to start on a non-hex secret.
 
 ### Open points
-- No Kalman-RTS phase smoother exists in the imported code (the previous
-  one lived in the RX session, not ported). It must be written for
-  `v5-phy` RX.
+- Phase smoothing: see P0.3 (the previous RX's bidirectional smoother is
+  used for now; spec section 8 asks for Kalman-RTS).
 - `AppHeader.session_id` is 4 bytes; the spec's CTRL block carries a
   2-byte `session_id`.
 
@@ -135,3 +134,17 @@ into `crates/v5-dsp/src/acquisition/`.
   paragraph and the "spec is the single source of truth" paragraph are gone.
 - Rule 11 added back: docs/V5_FRAME_SPEC.md is the single source of truth;
   on a code/spec disagreement, stop and ask.
+
+## P0.3 — phase smoother (2026-11-29)
+- Decision: until further notice the phase smoother is the one of the
+  previous iterative RX, not a true Kalman-RTS (spec section 8 wording is
+  unchanged; this is a deliberate, recorded deviation).
+- New `v5-dsp::phase_smoother::smooth_phase`: two reset 2nd-order DD-PLL
+  passes (forward, time-reversed), gated on anchors (`weights > 0`) passing
+  `|d - y_rot|^2 < |d|^2`, averaged 0.5/0.5. Ported bit-exact (test against
+  the original recursion), decoupled from the deleted streaming FFE.
+- Limitation documented: both passes start at theta = 0 and the gate rejects
+  anchors more than 60 degrees off, so the caller removes the coarse phase
+  first.
+- `DdPll` split into `derotate`, `update` and the free `phase_error`, so the
+  smoother reuses the single loop implementation (rule 4).
