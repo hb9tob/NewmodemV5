@@ -17,8 +17,6 @@ pub struct LdpcEncoder {
     /// parity_from_syndrome[i] = list of check-row indices whose syndromes
     /// are XORed to compute parity bit i.
     parity_from_syndrome: Vec<Vec<usize>>,
-    /// How many parity bits are actually determined (= rank of H_p).
-    rank: usize,
 }
 
 impl LdpcEncoder {
@@ -30,8 +28,9 @@ impl LdpcEncoder {
         let m = n - k;
 
         let (parity_from_syndrome, rank) = precompute_encoding(&h, k, m);
+        debug_assert_eq!(rank, m, "H_p must have full rank");
 
-        LdpcEncoder { rate, h, k, n, m, parity_from_syndrome, rank }
+        LdpcEncoder { rate, h, k, n, m, parity_from_syndrome }
     }
 
     /// Encode info bits (length = k) into a codeword (length = n = 2304).
@@ -266,8 +265,11 @@ mod tests {
 
     #[test]
     fn rank_check() {
-        let enc = LdpcEncoder::new(LdpcRate::R1_2);
-        // With correct base matrix, H_p has full rank
-        assert_eq!(enc.rank, enc.m(), "R1/2 rank should be full (m)");
+        // With the correct base matrix, H_p has full rank for every rate.
+        for rate in [LdpcRate::R1_2, LdpcRate::R2_3, LdpcRate::R3_4, LdpcRate::R5_6] {
+            let h = wimax::expand(&wimax::base_matrix(rate));
+            let (k, m) = (rate.k(), rate.n() - rate.k());
+            assert_eq!(precompute_encoding(&h, k, m).1, m, "{rate:?} rank should be full (m)");
+        }
     }
 }

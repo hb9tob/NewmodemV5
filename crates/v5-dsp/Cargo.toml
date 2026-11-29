@@ -1,14 +1,16 @@
 [package]
 name = "v5-dsp"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Shared DSP primitives for NewModem modems — constellations, LDPC, RRC, FFE, PLL, Golay, demodulator (V3 and 2x both depend on this)"
+publish = false
+description = "Generic DSP building blocks for NewModem V5: constellations, LDPC, RRC, resamplers, FFE, PLL, timing recovery, soft demod, scrambler, FFT acquisition. No frame knowledge."
 
 [dependencies]
 num-complex = { workspace = true }
-thiserror = { workspace = true }
-realfft = "3"
-rustfft = "6"
-serde = { version = "1", features = ["derive"] }
+rustfft = { workspace = true }
+# Portable SIMD with runtime AVX2 (x86_64) / NEON (aarch64) dispatch for the
+# layered LDPC decoder kernel.
+pulp = "0.21"
+serde = { workspace = true }
