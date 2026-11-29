@@ -1,17 +1,9 @@
-//! Shared worker infrastructure used by both [`modem-worker`] (V3) and
-//! [`modem-worker2x`] (V4).
+//! Worker infrastructure shared by every streaming worker: the event sink
+//! trait, the PTT serial controller, the worker join handle, the TX playback
+//! runtime, the tee-to-WAV recording sink and the channel sounder.
 //!
-//! What lives here is **only** the family-independent surface: the event
-//! sink trait, the PTT serial controller, the worker join handle, the
-//! tee-to-WAV recording sink. The V3 and V4 state machines themselves
-//! sit in their respective sibling crates, each consuming these types.
-//!
-//! This crate has no DSP dependencies (only `v5-dsp` for
-//! `AUDIO_RATE`); the contract is "GUI-visible types and the IO glue
-//! every worker needs".
-//!
-//! [`modem-worker`]: ../modem_worker/index.html
-//! [`modem-worker2x`]: ../modem_worker2x/index.html
+//! No frame knowledge lives here (`v5-dsp` for `AUDIO_RATE` and the sounder
+//! probes, `v5-framing` for MIME codes); frame-aware orchestration is `v5-worker`.
 
 pub mod event_sink;
 pub mod ptt;

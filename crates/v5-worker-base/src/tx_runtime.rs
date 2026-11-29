@@ -154,7 +154,7 @@ pub fn build_tx_wav_path(save_dir: &Path, filename: &str, esi_start: u32) -> Str
 }
 
 /// Write a mono int16 48 kHz WAV at `path` from a slice of f32 samples
-/// in [-1.0, 1.0]. Same format the legacy `nbfm-modem tx` produced.
+/// in [-1.0, 1.0].
 /// Errors are logged via stderr but never propagated — saving the WAV
 /// is a best-effort side-channel, never a reason to abort the TX.
 pub fn write_tx_wav(path: &str, samples: &[f32]) {
@@ -240,7 +240,7 @@ pub fn run_playback(
 ) {
     // Optional PM-emulation pre-emphasis (+6 dB/oct, 300 Hz zero /
     // 12 kHz pole). Symmetric counterpart of the RX-side
-    // `DeemphasisLpf::calibrated` toggle: a legacy FM radio that lacks
+    // `DeemphasisLpf::calibrated` setting: a plain FM radio that lacks
     // the PM ±6 dB/oct intrinsic gets the rising slope painted on by
     // the modem so the over-the-air signal matches what a PM radio
     // would produce. Applied BEFORE the attenuation so the re-

@@ -7,10 +7,10 @@
 //! band noise on the capture and no common clock:
 //!
 //! 1. **TX side** generates a probe sequence that starts with a
-//!    [`crate::wake_up_tone`]-equivalent — 5 s @ 1750 Hz (the IARU R1
+//!    `v5_dsp::probe::wake_up_tone` — 5 s @ 1750 Hz (the IARU R1
 //!    repeater-opening standard) to engage the TX rig's VOX, fire the
 //!    repeater open, and settle the RX rig's squelch — followed by a
-//!    [`crate::sync_marker`] chirp for sample-accurate alignment.
+//!    `v5_dsp::probe::sync_chirp` for sample-accurate alignment.
 //!    Then the actual probes interleaved with silent gaps.
 //!
 //! 2. **TX side** writes `probe.wav` (what's played) and
@@ -35,11 +35,11 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use v5_dsp::probe::{
-    awgn, chirp_linear, golay_pair_audio, multitone, silence, sync_marker, tone,
+    awgn, chirp_linear, golay_pair_audio, multitone, silence, sync_chirp, tone,
     two_tone, wake_up_tone, LevelStamp,
 };
 use v5_dsp::probe_analyze::{
-    find_sync_marker, measure_chirp, measure_golay, measure_level_sweep,
+    find_sync_chirp, measure_chirp, measure_golay, measure_level_sweep,
     measure_multitone, measure_tone, measure_two_tone, ChirpMeasure,
     GolayMeasure, LevelSweepMeasure, MultiToneMeasure, ToneMeasure,
     TwoToneMeasure,
@@ -107,8 +107,8 @@ pub enum ProbeSpec {
 ///
 /// All sample indices are at [`AUDIO_RATE`] (48 kHz) and refer to the
 /// position **inside `probe.wav`**. The RX analyser cross-correlates
-/// the capture against the sync chirp at `sync_marker_start..sync_marker_end`
-/// and applies a single offset (`capture_anchor - sync_marker_start`)
+/// the capture against the sync chirp at `sync_chirp_start..sync_chirp_end`
+/// and applies a single offset (`capture_anchor - sync_chirp_start`)
 /// to map every probe-window into the recording.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProbeSchedule {
@@ -120,8 +120,8 @@ pub struct ProbeSchedule {
     pub wake_up_start: usize,
     pub wake_up_end: usize,
     /// Sync chirp segment — alignment reference for the analyser.
-    pub sync_marker_start: usize,
-    pub sync_marker_end: usize,
+    pub sync_chirp_start: usize,
+    pub sync_chirp_end: usize,
     /// Probe segments in playback order. Each carries the spec
     /// (for the analyser to pick the right measurer) and the
     /// sample range it occupies inside `probe.wav`.
@@ -140,7 +140,7 @@ pub struct ProbeSegment {
     pub level_stamps: Option<Vec<LevelStamp>>,
     /// Intended TX level for this probe instance, in dBFS. Set by the
     /// orchestrator / JS when expanding a probe family across the
-    /// 11-level grid; `None` for legacy single-level schedules. The
+    /// 11-level grid; `None` for single-level schedules. The
     /// analyser uses this to group measurements by level and pick the
     /// sweet-spot one for the `derived` headline numbers.
     #[serde(default)]
@@ -163,7 +163,7 @@ pub struct SoundingRequest {
     /// intended TX dBFS for each entry. Set when expanding a probe
     /// family across the 11-level grid so the analyser can group by
     /// level. `None` slots (or a fully-empty vec) mean "single-level
-    /// probe" — the legacy behaviour.
+    /// probe".
     #[serde(default)]
     pub probe_levels_db: Vec<Option<f32>>,
     /// Amplitude of the wake-up / repeater-opening tone (5 s @ 1750 Hz).
@@ -175,7 +175,7 @@ pub struct SoundingRequest {
     /// Amplitude of the sync chirp. 0.7 is the recommended default —
     /// the chirp has lower crest factor than a single tone so we can
     /// push it slightly louder.
-    pub sync_marker_amplitude: f32,
+    pub sync_chirp_amplitude: f32,
     /// Default duration applied to probes that don't carry their own
     /// duration parameter (Tone, TwoTone, ChirpLinear, Multitone,
     /// Awgn).
@@ -225,9 +225,9 @@ pub fn build_probe_schedule(req: &SoundingRequest) -> (Vec<f32>, ProbeSchedule) 
     audio.extend(&gap);
 
     // 3. Sync chirp.
-    let sync_marker_start = audio.len();
-    audio.extend(sync_marker(req.sync_marker_amplitude));
-    let sync_marker_end = audio.len();
+    let sync_chirp_start = audio.len();
+    audio.extend(sync_chirp(req.sync_chirp_amplitude));
+    let sync_chirp_end = audio.len();
     audio.extend(&gap);
 
     // 4. Each probe.
@@ -313,8 +313,8 @@ pub fn build_probe_schedule(req: &SoundingRequest) -> (Vec<f32>, ProbeSchedule) 
         sample_rate: AUDIO_RATE,
         wake_up_start,
         wake_up_end,
-        sync_marker_start,
-        sync_marker_end,
+        sync_chirp_start,
+        sync_chirp_end,
         probes: probes_out,
     };
     (audio, sched)
@@ -456,7 +456,7 @@ pub struct ChannelSignature {
     pub derived: DerivedChannelParams,
     /// Over-modulation verdict — populated when the schedule has both
     /// a level sweep and at least one multi-level non-sweep family.
-    /// Empty `Default::default()` when the legacy single-level
+    /// Empty `Default::default()` when a single-level
     /// schedule is in use.
     #[serde(default)]
     pub verdict: OverModulationVerdict,
@@ -475,7 +475,7 @@ pub enum AnalysisError {
 /// `schedule` + `req` (the request gives `channel_family` and metadata
 /// that aren't in the schedule).
 ///
-/// `peak_threshold_factor` is forwarded to [`find_sync_marker`]; a
+/// `peak_threshold_factor` is forwarded to [`find_sync_chirp`]; a
 /// value around 6.0 keeps the false-positive rate negligible.
 pub fn analyze_capture(
     capture_audio: &[f32],
@@ -485,12 +485,12 @@ pub fn analyze_capture(
     peak_threshold_factor: f32,
 ) -> Result<ChannelSignature, AnalysisError> {
     // 1. Locate sync chirp in the capture.
-    let sync_template = sync_marker(0.7); // amplitude irrelevant for corr peak position
-    let anchor = find_sync_marker(capture_audio, &sync_template, peak_threshold_factor)
+    let sync_template = sync_chirp(0.7); // amplitude irrelevant for corr peak position
+    let anchor = find_sync_chirp(capture_audio, &sync_template, peak_threshold_factor)
         .ok_or(AnalysisError::SyncNotFound(peak_threshold_factor))?;
     // Offset from TX-side coordinates (schedule.*) to RX-side
     // coordinates (capture_audio[*]).
-    let shift = anchor as i64 - schedule.sync_marker_start as i64;
+    let shift = anchor as i64 - schedule.sync_chirp_start as i64;
 
     // 2. Apply each probe's measurer at its known offset. We collect
     //    `(level_db, kind_tag, ProbeMeasurement)` side-by-side so
@@ -662,7 +662,7 @@ pub fn analyze_capture(
     // Headline SNR: prefer the LevelSweep's per-level SNR sample
     // closest to sweet_spot — that's the realistic figure of merit
     // for the link once TX gain is correctly set. Fall back to the
-    // mean of standalone Tone probes (legacy single-level schedules),
+    // mean of standalone Tone probes (single-level schedules),
     // and ultimately to NaN if nothing usable was measured.
     let snr_est = if sweet.is_finite() {
         measurements
@@ -699,7 +699,7 @@ pub fn analyze_capture(
     //    emitted 11 times across -30..0 dBFS and the "real" link
     //    quality is whichever instance landed closest to the
     //    sweet-spot level. Falls back gracefully to first-seen when
-    //    no level annotation is available (legacy single-level
+    //    no level annotation is available (single-level
     //    schedules).
     let pick = |kind_match: &dyn Fn(&ProbeMeasurement) -> bool, target: f32| {
         if !target.is_finite() {
@@ -964,7 +964,7 @@ pub fn analyze_capture(
 /// Assemble the over-modulation verdict from the per-level
 /// measurements. Compares the IMD3 at sweet-spot level vs the IMD3 at
 /// the highest level the schedule tested. If the schedule didn't run
-/// a multi-level two-tone (legacy or partial schedule), the verdict
+/// a multi-level two-tone (single-level or partial schedule), the verdict
 /// is `Default::default()` (all NaN, empty message).
 fn build_verdict(
     sweet_spot_dbfs: f32,
@@ -1073,7 +1073,7 @@ mod tests {
                 },
             ],
             wake_up_amplitude: 0.6,
-            sync_marker_amplitude: 0.7,
+            sync_chirp_amplitude: 0.7,
             default_probe_duration_s: 0.6,
             inter_probe_gap_s: 0.2,
             metadata: synthetic_metadata(),
@@ -1086,7 +1086,7 @@ mod tests {
         let (audio, sched) = build_probe_schedule(&synthetic_request());
         // The schedule's probe windows must point at non-empty slices
         // inside `audio`, in monotonically increasing order.
-        let mut last_end = sched.sync_marker_end;
+        let mut last_end = sched.sync_chirp_end;
         for p in &sched.probes {
             assert!(p.start_sample >= last_end);
             assert!(p.end_sample > p.start_sample);
@@ -1098,7 +1098,7 @@ mod tests {
             / sched.sample_rate as f64;
         assert!((wake_dur - 5.0).abs() < 0.01, "wake-up dur {wake_dur}");
         // The sync chirp segment is 0.5 s.
-        let sync_dur = (sched.sync_marker_end - sched.sync_marker_start) as f64
+        let sync_dur = (sched.sync_chirp_end - sched.sync_chirp_start) as f64
             / sched.sample_rate as f64;
         assert!((sync_dur - 0.5).abs() < 0.01, "sync dur {sync_dur}");
     }
@@ -1134,9 +1134,9 @@ mod tests {
             6.0,
         )
         .expect("analyse_capture should succeed");
-        // anchor ≈ tx_start + sync_marker_start (the start of the
+        // anchor ≈ tx_start + sync_chirp_start (the start of the
         // sync chirp inside probe_audio).
-        let expected_anchor = tx_start + sched.sync_marker_start;
+        let expected_anchor = tx_start + sched.sync_chirp_start;
         let dev = (sig.capture_anchor_sample as i64 - expected_anchor as i64).abs();
         assert!(
             dev <= 5,
@@ -1183,7 +1183,7 @@ mod tests {
                 gap_s: 0.15,
             }],
             wake_up_amplitude: 0.6,
-            sync_marker_amplitude: 0.7,
+            sync_chirp_amplitude: 0.7,
             default_probe_duration_s: 0.5,
             inter_probe_gap_s: 0.2,
             metadata: synthetic_metadata(),
@@ -1196,7 +1196,7 @@ mod tests {
         let sweep_seg = &sched.probes[0];
         let stamps =
             sweep_seg.level_stamps.as_ref().expect("level sweep has stamps");
-        let mut capture = vec![0.0_f32; sched.sync_marker_end + probe_audio.len() + 48000];
+        let mut capture = vec![0.0_f32; sched.sync_chirp_end + probe_audio.len() + 48000];
         // Pre-roll pad: nothing to add (zeros == silence).
         // Place the probe audio at offset 0 of the pre-roll for simplicity.
         capture[..probe_audio.len()].copy_from_slice(&probe_audio);
@@ -1257,7 +1257,7 @@ mod tests {
                 gap_s: 0.05,
             }],
             wake_up_amplitude: 0.5,
-            sync_marker_amplitude: 0.7,
+            sync_chirp_amplitude: 0.7,
             default_probe_duration_s: 0.5,
             inter_probe_gap_s: 0.3,
             metadata: synthetic_metadata(),
@@ -1323,7 +1323,7 @@ mod tests {
                 ProbeSpec::TwoTone { f1_hz: f1, f2_hz: f2, amp_each: 0.5 },        // 0 dBFS
             ],
             wake_up_amplitude: 0.5,
-            sync_marker_amplitude: 0.7,
+            sync_chirp_amplitude: 0.7,
             default_probe_duration_s: 0.4,
             inter_probe_gap_s: 0.15,
             metadata: synthetic_metadata(),
@@ -1392,6 +1392,6 @@ mod tests {
         assert_eq!(back.schema_version, sched.schema_version);
         assert_eq!(back.sample_rate, sched.sample_rate);
         assert_eq!(back.probes.len(), sched.probes.len());
-        assert_eq!(back.sync_marker_start, sched.sync_marker_start);
+        assert_eq!(back.sync_chirp_start, sched.sync_chirp_start);
     }
 }
