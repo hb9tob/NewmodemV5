@@ -13,7 +13,7 @@
 //! - filtering and resampling: [`rrc`], [`farrow`], [`streaming_dsp`]
 //!   (polyphase resampler + NCO downmix + matched filter + decimation);
 //! - equalisation and tracking: [`ffe`] (LS-trained fractionally spaced FFE),
-//!   [`pll`];
+//!   [`pll`], [`phase_smoother`] (bidirectional DD-PLL phase smoothing);
 //! - acquisition: [`acquisition`] (FFT matched filter on a caller-supplied
 //!   template, CFO estimation);
 //! - channel sounding: [`probe`] (test signal generators) and
@@ -28,6 +28,7 @@ pub mod golay;
 pub mod interleaver;
 pub mod ldpc;
 pub mod modulator;
+pub mod phase_smoother;
 pub mod pll;
 pub mod probe;
 pub mod probe_analyze;
