@@ -200,3 +200,17 @@ into `crates/v5-dsp/src/acquisition/`.
   (only 32APSK: 19 symbols per codeword) carries PN bits mapped with the
   codeword's constellation, so no symbol is a constant filler. The spec
   says only "data padding": proposed precision, spec unchanged.
+
+### v5-phy: burst builder and modulation
+- `burst`: `BurstContent` (CTRL session_id, base ESI, META payload, packets
+  in a multiple of N), `build_burst` -> lead-in + superframes + EOT x 2
+  with per-SF `SfLayout` (start, CTRL, SymbolMap). base_esi = first ESI +
+  i*N; LAST_SF on the last SF; EOT carries the next unsent ESI and the SF
+  count. META rule: SF 0, then whenever the next SF would otherwise start
+  more than 16 s after the last META SF start (interval <= 16 s, tested
+  minimal). `net_bit_rate_with_meta` = long-run average of that schedule.
+- `modulate`: RRC (profile beta, sps, span 12) + upconversion to the
+  profile centre via `v5-dsp::modulator`, peak at `TxOptions.level_dbfs`
+  (default -8 dBFS).
+- `encode_burst_to_samples(profile, content, opts)` in `lib.rs`. The `tx`
+  skeleton module is replaced by `burst` + `modulate`.
