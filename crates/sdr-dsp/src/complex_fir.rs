@@ -138,9 +138,17 @@ impl ComplexFir {
         let mut out = Vec::with_capacity(input.len());
         for &x in input {
             self.history[self.write_pos] = x;
-            self.write_pos = if self.write_pos + 1 == n { 0 } else { self.write_pos + 1 };
+            self.write_pos = if self.write_pos + 1 == n {
+                0
+            } else {
+                self.write_pos + 1
+            };
             // y = Σ taps[k] · history[(write_pos − 1 − k) mod n], newest first.
-            let mut idx = if self.write_pos == 0 { n - 1 } else { self.write_pos - 1 };
+            let mut idx = if self.write_pos == 0 {
+                n - 1
+            } else {
+                self.write_pos - 1
+            };
             let mut y_re = 0.0_f32;
             let mut y_im = 0.0_f32;
             for &tap in &self.taps {
@@ -156,7 +164,9 @@ impl ComplexFir {
 
     /// Clear the FIR history. Call between unrelated input streams.
     pub fn reset(&mut self) {
-        self.history.iter_mut().for_each(|v| *v = Complex32::new(0.0, 0.0));
+        self.history
+            .iter_mut()
+            .for_each(|v| *v = Complex32::new(0.0, 0.0));
         self.write_pos = 0;
     }
 }
@@ -199,8 +209,14 @@ mod tests {
         let image = tone_gain(&taps, fs, -1000.0); // mirror, must die
         let pass_db = 20.0 * pass.log10();
         let rej_db = 20.0 * (image / pass).log10();
-        assert!(pass_db.abs() < 1.0, "USB passband gain = {pass_db:.2} dB (want ~0)");
-        assert!(rej_db <= -70.0, "image rejection = {rej_db:.1} dB (want <= -70)");
+        assert!(
+            pass_db.abs() < 1.0,
+            "USB passband gain = {pass_db:.2} dB (want ~0)"
+        );
+        assert!(
+            rej_db <= -70.0,
+            "image rejection = {rej_db:.1} dB (want <= -70)"
+        );
     }
 
     /// The LOW audio edge (300–500 Hz) must also get full image rejection,
@@ -216,8 +232,14 @@ mod tests {
         for f in [300.0_f32, 400.0, 500.0] {
             let pass_db = 20.0 * tone_gain(&taps, fs, f).log10();
             let rej_db = 20.0 * (tone_gain(&taps, fs, -f) / tone_gain(&taps, fs, f)).log10();
-            assert!(pass_db.abs() < 1.0, "passband gain at {f} Hz = {pass_db:.2} dB (want ~0)");
-            assert!(rej_db <= -70.0, "low-edge image rejection at {f} Hz = {rej_db:.1} dB (want <= -70)");
+            assert!(
+                pass_db.abs() < 1.0,
+                "passband gain at {f} Hz = {pass_db:.2} dB (want ~0)"
+            );
+            assert!(
+                rej_db <= -70.0,
+                "low-edge image rejection at {f} Hz = {rej_db:.1} dB (want <= -70)"
+            );
         }
     }
 
@@ -230,7 +252,10 @@ mod tests {
         let g1100 = 20.0 * tone_gain(&taps, fs, 1100.0).log10();
         let g2000 = 20.0 * tone_gain(&taps, fs, 2000.0).log10();
         for (f, g) in [(300.0, g300), (1100.0, g1100), (2000.0, g2000)] {
-            assert!(g.abs() < 1.0, "passband ripple at {f} Hz = {g:.2} dB (want < 1)");
+            assert!(
+                g.abs() < 1.0,
+                "passband ripple at {f} Hz = {g:.2} dB (want < 1)"
+            );
         }
     }
 
@@ -243,7 +268,10 @@ mod tests {
         let inband = tone_gain(&taps, fs, 1500.0);
         let adj = tone_gain(&taps, fs, -1500.0);
         let rej_db = 20.0 * (adj / inband).log10();
-        assert!(rej_db <= -70.0, "LSB-adjacent fold = {rej_db:.1} dB (want <= -70)");
+        assert!(
+            rej_db <= -70.0,
+            "LSB-adjacent fold = {rej_db:.1} dB (want <= -70)"
+        );
     }
 
     /// LSB mode is the mirror image of USB.

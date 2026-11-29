@@ -83,7 +83,10 @@ impl PolyphaseDecimator {
         num_taps: usize,
     ) -> Self {
         assert!(output_rate_hz > 0);
-        assert!(num_taps >= 3 && num_taps % 2 == 1, "num_taps must be odd ≥ 3");
+        assert!(
+            num_taps >= 3 && num_taps % 2 == 1,
+            "num_taps must be odd ≥ 3"
+        );
         assert!(
             cutoff_hz > 0.0 && cutoff_hz < (output_rate_hz / 2) as f32,
             "cutoff_hz must be in (0, output_rate/2)"
@@ -104,7 +107,10 @@ impl PolyphaseDecimator {
     /// taps).
     pub fn hamming_sinc_taps(input_rate_hz: f32, cutoff_hz: f32, num_taps: usize) -> Vec<f32> {
         use std::f32::consts::PI;
-        assert!(num_taps >= 3 && num_taps % 2 == 1, "num_taps must be odd ≥ 3");
+        assert!(
+            num_taps >= 3 && num_taps % 2 == 1,
+            "num_taps must be odd ≥ 3"
+        );
         let nm1 = (num_taps - 1) as f32;
         let center = nm1 / 2.0;
         let omega_c = 2.0 * cutoff_hz / input_rate_hz; // 2·fc/fs
@@ -150,14 +156,22 @@ impl PolyphaseDecimator {
         let mut out = Vec::with_capacity((input.len() + self.counter) / self.factor + 1);
         for &x in input {
             self.history[self.write_pos] = x;
-            self.write_pos = if self.write_pos + 1 == n { 0 } else { self.write_pos + 1 };
+            self.write_pos = if self.write_pos + 1 == n {
+                0
+            } else {
+                self.write_pos + 1
+            };
             self.counter += 1;
             if self.counter >= self.factor {
                 self.counter = 0;
                 // Convolution: y = Σ taps[k] · history[(write_pos − 1 − k) mod n].
                 // Walk backwards from the most recent sample, pairing
                 // with taps[0..n].
-                let mut idx = if self.write_pos == 0 { n - 1 } else { self.write_pos - 1 };
+                let mut idx = if self.write_pos == 0 {
+                    n - 1
+                } else {
+                    self.write_pos - 1
+                };
                 let mut y = 0.0_f32;
                 for &tap in &self.taps {
                     y += tap * self.history[idx];
@@ -262,7 +276,11 @@ pub fn kaiser_sinc_taps(
     let transition_norm = (stopband_start_hz - passband_end_hz) / fs_hz; // Δf/Fs
     let n_min_f = ((a - 8.0) / (2.285 * 2.0 * PI * transition_norm)).ceil();
     let n_min = (n_min_f as usize).max(3);
-    let num_taps = if n_min % 2 == 0 { n_min + 1 } else { n_min };
+    let num_taps = if n_min.is_multiple_of(2) {
+        n_min + 1
+    } else {
+        n_min
+    };
 
     // Cutoff at the midpoint of the transition band (-6 dB nominal).
     let cutoff_hz = 0.5 * (passband_end_hz + stopband_start_hz);
@@ -335,7 +353,10 @@ mod tests {
         assert_eq!(out.len(), n / 11, "expected {} outputs", n / 11);
         // After 99/11 ≈ 9 outputs the history is fully primed.
         let steady: Vec<f32> = out.iter().skip(20).copied().collect();
-        let max_err = steady.iter().map(|v| (v - 1.0).abs()).fold(0.0_f32, f32::max);
+        let max_err = steady
+            .iter()
+            .map(|v| (v - 1.0).abs())
+            .fold(0.0_f32, f32::max);
         assert!(max_err < 1e-5, "max DC error = {max_err}");
     }
 
@@ -343,16 +364,16 @@ mod tests {
     fn output_count_matches_factor() {
         let mut d = PolyphaseDecimator::with_hamming_sinc(528_000, 48_000, 4_000.0, 99);
         // Exactly 11 inputs → exactly 1 output.
-        let out = d.process(&vec![1.0_f32; 11]);
+        let out = d.process(&[1.0_f32; 11]);
         assert_eq!(out.len(), 1);
         // Another 11 → another 1.
-        let out2 = d.process(&vec![1.0_f32; 11]);
+        let out2 = d.process(&[1.0_f32; 11]);
         assert_eq!(out2.len(), 1);
         // 5 inputs → 0 outputs (counter not yet at factor).
-        let out3 = d.process(&vec![1.0_f32; 5]);
+        let out3 = d.process(&[1.0_f32; 5]);
         assert_eq!(out3.len(), 0);
         // Another 6 → 1 output (counter reaches 11).
-        let out4 = d.process(&vec![1.0_f32; 6]);
+        let out4 = d.process(&[1.0_f32; 6]);
         assert_eq!(out4.len(), 1);
     }
 
@@ -369,9 +390,8 @@ mod tests {
         let mut d = PolyphaseDecimator::with_hamming_sinc(528_000, 48_000, 4_000.0, 99);
         let out = d.process(&signal);
         // Skip first ~20 outputs (FIR fill transient), measure RMS.
-        let rms: f32 = (out.iter().skip(20).map(|v| v * v).sum::<f32>()
-            / (out.len() - 20) as f32)
-            .sqrt();
+        let rms: f32 =
+            (out.iter().skip(20).map(|v| v * v).sum::<f32>() / (out.len() - 20) as f32).sqrt();
         let in_rms = (1.0_f32 / 2.0).sqrt(); // sin RMS
         let atten_db = 20.0 * (rms / in_rms).log10();
         assert!(
@@ -435,7 +455,12 @@ mod tests {
         let out = d.process(&vec![1.0_f32; n]);
         assert_eq!(out.len(), n / 44);
         // DC gain still ≈ 1 after the FIR fills.
-        let steady: f32 = out.iter().skip(20).map(|v| v - 1.0).map(|e| e.abs()).fold(0.0, f32::max);
+        let steady: f32 = out
+            .iter()
+            .skip(20)
+            .map(|v| v - 1.0)
+            .map(|e| e.abs())
+            .fold(0.0, f32::max);
         assert!(steady < 1e-5);
     }
 
@@ -449,7 +474,12 @@ mod tests {
         //   I₀(1)   ≈ 1.2660658
         //   I₀(5)   ≈ 27.239872
         //   I₀(10)  ≈ 2815.7166
-        let cases = [(0.0, 1.0), (1.0, 1.2660658), (5.0, 27.239872), (10.0, 2815.7166)];
+        let cases = [
+            (0.0, 1.0),
+            (1.0, 1.2660658),
+            (5.0, 27.239872),
+            (10.0, 2815.7166),
+        ];
         for &(x, expected) in &cases {
             let got = kaiser_i0(x);
             let rel_err = (got - expected).abs() / expected.max(1.0);
@@ -470,7 +500,12 @@ mod tests {
         let n = h.len();
         for k in 0..n / 2 {
             let err = (h[k] - h[n - 1 - k]).abs();
-            assert!(err < 1e-6, "asymmetric at k={k}: {} vs {}", h[k], h[n - 1 - k]);
+            assert!(
+                err < 1e-6,
+                "asymmetric at k={k}: {} vs {}",
+                h[k],
+                h[n - 1 - k]
+            );
         }
     }
 

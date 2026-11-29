@@ -140,21 +140,19 @@ pub fn start(config: &PlutoConfig) -> Result<(CaptureHandle, Receiver<Vec<f32>>)
     Ok((handle, sample_rx))
 }
 
+/// Capture handle, audio receiver, telemetry receiver, control sender.
+pub type RadioCapture = (
+    CaptureHandle,
+    Receiver<Vec<f32>>,
+    Receiver<RadioTelemetry>,
+    Sender<RadioCommand>,
+);
+
 /// Like [`start`] but also wires the Radio-tab telemetry / control
 /// channels into the capture thread. Returns, in addition to the audio
 /// receiver, the telemetry receiver (RF/audio spectrum, S-meter, tune
 /// state) and the control sender (live retune / gain / squelch).
-pub fn start_radio(
-    config: &PlutoConfig,
-) -> Result<
-    (
-        CaptureHandle,
-        Receiver<Vec<f32>>,
-        Receiver<RadioTelemetry>,
-        Sender<RadioCommand>,
-    ),
-    PlutoError,
-> {
+pub fn start_radio(config: &PlutoConfig) -> Result<RadioCapture, PlutoError> {
     let (telemetry_tx, telemetry_rx) = mpsc::channel::<RadioTelemetry>();
     let (control_tx, control_rx) = mpsc::channel::<RadioCommand>();
     let wiring = RadioWiring {
@@ -263,12 +261,16 @@ fn capture_loop(
     // NBFM or SSB-USB per the session config. lo_offset = 0 (AD9363 DC comp).
     let rate = session.negotiated_rate.sample_rate_hz as u32;
     let mut chain = match session.rx_demod_mode {
-        DemodMode::Nbfm => {
-            RxChain::nbfm(NbfmRxChainConfig::new(rate, session.rx_max_deviation_hz, 0.0))
-        }
-        DemodMode::SsbUsb => {
-            RxChain::ssb(SsbRxChainConfig::new(rate, session.rx_ssb_bandwidth_hz, 0.0))
-        }
+        DemodMode::Nbfm => RxChain::nbfm(NbfmRxChainConfig::new(
+            rate,
+            session.rx_max_deviation_hz,
+            0.0,
+        )),
+        DemodMode::SsbUsb => RxChain::ssb(SsbRxChainConfig::new(
+            rate,
+            session.rx_ssb_bandwidth_hz,
+            0.0,
+        )),
     };
 
     // Radio-tab runtime: spectra / S-meter / tune-state telemetry and live
@@ -467,9 +469,10 @@ fn apply_gain_live(uri: &str, gain: &GainSetting) -> Result<(), PlutoError> {
     let (mode, db) = match gain {
         GainSetting::Manual(ManualGainValue::Db { db }) => (RxGainMode::Manual, *db),
         GainSetting::Manual(_) => (RxGainMode::Manual, 30),
-        GainSetting::AgcMode { id, .. } => {
-            (RxGainMode::from_iio_str(id).unwrap_or(RxGainMode::SlowAttack), 30)
-        }
+        GainSetting::AgcMode { id, .. } => (
+            RxGainMode::from_iio_str(id).unwrap_or(RxGainMode::SlowAttack),
+            30,
+        ),
     };
     let mut c = IiodClient::connect(uri)?;
     let _ = c.set_iiod_timeout(2000);

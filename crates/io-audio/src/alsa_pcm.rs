@@ -47,11 +47,7 @@ pub fn hw_pcm_name(device_name: &str) -> Option<String> {
 /// picked `near` 2 (stereo cards) but collapse to 1 on a mono-capture
 /// radio dongle — callers take channel 0 regardless. Errors carry the
 /// failing step so a bad card is obvious in the log.
-pub fn configure(
-    pcm: &PCM,
-    period_ms: u32,
-    buffer_periods: u32,
-) -> Result<(u16, usize), String> {
+pub fn configure(pcm: &PCM, period_ms: u32, buffer_periods: u32) -> Result<(u16, usize), String> {
     let hwp = HwParams::any(pcm).map_err(|e| format!("HwParams::any: {e}"))?;
     hwp.set_access(Access::RWInterleaved)
         .map_err(|e| format!("set_access RWInterleaved: {e}"))?;

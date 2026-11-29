@@ -74,8 +74,8 @@ pub async fn submit(
             .map_err(|e| ApiError::bad(format!("read field: {e}")))?;
         match name.as_str() {
             "callsign" => {
-                let s = std::str::from_utf8(&data)
-                    .map_err(|_| ApiError::bad("callsign not utf-8"))?;
+                let s =
+                    std::str::from_utf8(&data).map_err(|_| ApiError::bad("callsign not utf-8"))?;
                 callsign = Some(s.trim().to_uppercase());
             }
             "metadata" if data.len() <= MAX_METADATA_BYTES => metadata = Some(data),
@@ -112,7 +112,9 @@ pub async fn submit(
 
     let incoming = (metadata.len() + journal.len()) as u64;
     if stored_bytes(&state).await? + incoming > state.journals_quota_bytes {
-        return Err(ApiError::server("journal storage full, contact the operator"));
+        return Err(ApiError::server(
+            "journal storage full, contact the operator",
+        ));
     }
 
     let now = Utc::now();

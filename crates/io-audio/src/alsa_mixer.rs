@@ -30,11 +30,13 @@
 /// switch across the USB codecs we've seen. C-Media exposes it verbatim
 /// as "Auto Gain Control"; matching a substring keeps us robust to minor
 /// label variations ("AGC", "Auto Gain") on other chips.
+#[cfg(target_os = "linux")]
 const AGC_CONTROL_HINTS: &[&str] = &["auto gain", "agc"];
 
 /// Simple-mixer controls the GUI level slider drives, in priority order.
 /// "Speaker" is the playback attenuator on the C-Media reference dongle;
 /// "PCM"/"Master" are the usual fallbacks on other cards.
+#[cfg(target_os = "linux")]
 const VOLUME_CONTROL_HINTS: &[&str] = &["speaker", "pcm", "master"];
 
 #[cfg(target_os = "linux")]
@@ -82,12 +84,10 @@ mod imp {
             Err(_) => return Ok(None),
         };
         for elem in mixer.iter() {
-            let Some(selem) = Selem::new(elem) else { continue };
-            let name = selem
-                .get_id()
-                .get_name()
-                .unwrap_or("")
-                .to_ascii_lowercase();
+            let Some(selem) = Selem::new(elem) else {
+                continue;
+            };
+            let name = selem.get_id().get_name().unwrap_or("").to_ascii_lowercase();
             if hints.iter().any(|h| name.contains(h)) {
                 return f(&selem).map(Some);
             }

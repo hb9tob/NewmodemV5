@@ -4,10 +4,10 @@
 //! Encoder: systematic, exploiting dual-diagonal parity structure.
 //! Decoder: Layered Normalized Min-Sum (LNMS), SIMD across circulant lanes.
 
-pub mod wimax;
-pub mod encoder;
 pub mod decoder;
+pub mod encoder;
+pub mod wimax;
 
 pub use crate::profile_types::LdpcRate;
-pub use encoder::LdpcEncoder;
 pub use decoder::LdpcDecoder;
+pub use encoder::LdpcEncoder;

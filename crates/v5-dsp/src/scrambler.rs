@@ -162,10 +162,7 @@ mod tests {
             // constant input has a fixed point, so the scrambled stream
             // must look near-random (~50 % ones).
             let total_bits = scrambled.len() * 8;
-            let ones: usize = scrambled
-                .iter()
-                .map(|y| y.count_ones() as usize)
-                .sum();
+            let ones: usize = scrambled.iter().map(|y| y.count_ones() as usize).sum();
             let ratio = ones as f64 / total_bits as f64;
             assert!(
                 (ratio - 0.5).abs() < 0.05,
@@ -182,10 +179,7 @@ mod tests {
         // bit statistics.
         let scrambled = scramble(&vec![0u8; 4096]);
         let total_bits = scrambled.len() * 8;
-        let ones: usize = scrambled
-            .iter()
-            .map(|b| b.count_ones() as usize)
-            .sum();
+        let ones: usize = scrambled.iter().map(|b| b.count_ones() as usize).sum();
         let ratio = ones as f64 / total_bits as f64;
         assert!(
             (ratio - 0.5).abs() < 0.02,
@@ -204,8 +198,7 @@ mod tests {
         let scrambled = scramble(&payload);
 
         let mut tx = G3ruh { state: 0 }; // wrong state on purpose
-        let recovered: Vec<u8> =
-            scrambled.iter().map(|&b| tx.descramble_byte(b)).collect();
+        let recovered: Vec<u8> = scrambled.iter().map(|&b| tx.descramble_byte(b)).collect();
 
         // First few bytes (covering the 17-bit warmup) may differ; tail
         // must match exactly. 17 bits = 3 bytes max.

@@ -20,7 +20,7 @@
 //! the same scheduling slack the cpal 30 s ring + 100 ms buffer bought us.
 
 use crate::cpal_capture::CaptureHandle;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 
 #[cfg(target_os = "linux")]
 pub fn start(device_name: &str) -> Result<(CaptureHandle, Receiver<Vec<f32>>), String> {
@@ -99,10 +99,8 @@ mod imp {
         let pcm = PCM::new(&pcm_name, alsa::Direction::Capture, false)
             .map_err(|e| format!("open capture '{pcm_name}': {e}"))?;
 
-        let (channels, period_frames) =
-            alsa_pcm::configure(&pcm, PERIOD_MS, BUFFER_PERIODS).map_err(|e| {
-                format!("configure capture '{pcm_name}': {e}")
-            })?;
+        let (channels, period_frames) = alsa_pcm::configure(&pcm, PERIOD_MS, BUFFER_PERIODS)
+            .map_err(|e| format!("configure capture '{pcm_name}': {e}"))?;
 
         pcm.prepare()
             .map_err(|e| format!("prepare capture '{pcm_name}': {e}"))?;

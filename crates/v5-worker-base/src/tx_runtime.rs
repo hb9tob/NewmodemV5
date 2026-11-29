@@ -31,7 +31,6 @@
 //! crate follows.
 
 use hound::{SampleFormat, WavSpec, WavWriter};
-use v5_dsp::types::AUDIO_RATE;
 use io_audio::SampleSink;
 use sdr_dsp::audio_filters::PreemphasisHpf;
 use serde::Serialize;
@@ -40,6 +39,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use v5_dsp::types::AUDIO_RATE;
 
 use crate::event_sink::{EventSink, EventSinkExt};
 use crate::ptt::{SharedPtt, PTT_GUARD_MS};

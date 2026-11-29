@@ -253,14 +253,18 @@ mod tests {
                 let mut max_err = 0.0f64;
                 for (a, b) in direct.iter().zip(fft.iter()) {
                     let e = (a - b).norm();
-                    if e > max_err { max_err = e; }
+                    if e > max_err {
+                        max_err = e;
+                    }
                 }
                 // f64 precision over ~720k accumulations × 1153 taps :
                 // round-off bound around 1e-7 ; allow 1e-6 to be safe.
                 assert!(
                     max_err < 1e-6,
                     "fft vs direct max |Δ| = {:.3e} for n={}, m={}",
-                    max_err, n, m
+                    max_err,
+                    n,
+                    m
                 );
             }
         }

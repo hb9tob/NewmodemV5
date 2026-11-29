@@ -24,7 +24,6 @@ impl ConstellationType {
             Self::Apsk64 => 6,
         }
     }
-
 }
 
 /// LDPC code rate.
@@ -62,5 +61,4 @@ impl LdpcRate {
     pub fn n(self) -> usize {
         2304
     }
-
 }

@@ -40,9 +40,7 @@ use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
 use sdr_dsp::{NbfmRxChainConfig, RxChain, SsbRxChainConfig};
 use sdr_radio::{RadioInit, RadioRuntime};
 
-use crate::device::{
-    self, RtlsdrSession, DEFAULT_LO_OFFSET_HZ, READ_BUF_LEN, READ_BUF_NUM,
-};
+use crate::device::{self, RtlsdrSession, DEFAULT_LO_OFFSET_HZ, READ_BUF_LEN, READ_BUF_NUM};
 use crate::error::RtlsdrError;
 use crate::ffi::{rtlsdr_dev_t, RtlsdrLib};
 use crate::hardware::RtlHardware;
@@ -255,9 +253,9 @@ pub fn start_on(
     // Move the raw device pointer out of the session — the capture
     // thread owns teardown from here on (`rtlsdr_close` after the
     // blocking `read_async` returns).
-    let dev = session.take_dev().ok_or_else(|| RtlsdrError::Stream(
-        "session has no live device handle".into(),
-    ))?;
+    let dev = session
+        .take_dev()
+        .ok_or_else(|| RtlsdrError::Stream("session has no live device handle".into()))?;
 
     // Leak the Arc into a void* so the C callback can borrow the
     // CallbackState. Reclaimed inside the capture thread after
@@ -290,9 +288,7 @@ pub fn start_on(
             // Reclaim the Arc we leaked — the capture thread never
             // started, so the callback won't run.
             // SAFETY: matched against the Arc::into_raw above.
-            let _ = unsafe {
-                Arc::from_raw(cb_ctx_ptr as *const Mutex<CallbackState>)
-            };
+            let _ = unsafe { Arc::from_raw(cb_ctx_ptr as *const Mutex<CallbackState>) };
             // Close the device since we won't be using it.
             // SAFETY: dev came from rtlsdr_open and was never handed off.
             unsafe {
@@ -367,9 +363,7 @@ fn run_capture(dev: *mut rtlsdr_dev_t, cb_ctx: *mut c_void, _stop: Arc<AtomicBoo
             // Library disappeared between start and now — extremely
             // unlikely; just reclaim the leaked Arc and bail.
             // SAFETY: matched against the Arc::into_raw in start_on.
-            let _ = unsafe {
-                Arc::from_raw(cb_ctx as *const Mutex<CallbackState>)
-            };
+            let _ = unsafe { Arc::from_raw(cb_ctx as *const Mutex<CallbackState>) };
             return;
         }
     };
@@ -400,9 +394,7 @@ fn run_capture(dev: *mut rtlsdr_dev_t, cb_ctx: *mut c_void, _stop: Arc<AtomicBoo
     }
     // SAFETY: matched against Arc::into_raw in start_on. After
     // read_async returns, the callback can no longer be invoked.
-    let _ = unsafe {
-        Arc::from_raw(cb_ctx as *const Mutex<CallbackState>)
-    };
+    let _ = unsafe { Arc::from_raw(cb_ctx as *const Mutex<CallbackState>) };
 }
 
 /// C-callable callback librtlsdr invokes with each USB transfer.

@@ -456,7 +456,9 @@ impl SdrDevice for SdrplayDevice {
         capabilities_for_hint(self.descriptor.hardware_hint.as_deref())
     }
 
-    fn start_rx(&mut self) -> Result<(SdrCaptureHandle, std::sync::mpsc::Receiver<Vec<f32>>), SdrError> {
+    fn start_rx(
+        &mut self,
+    ) -> Result<(SdrCaptureHandle, std::sync::mpsc::Receiver<Vec<f32>>), SdrError> {
         let session = self.session.take().ok_or_else(|| SdrError::NotSupported {
             backend: BACKEND_ID,
             detail: "device already started — re-open to RX again".into(),

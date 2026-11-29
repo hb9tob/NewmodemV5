@@ -141,8 +141,7 @@ impl SdrBackend for RtlsdrBackend {
         Ok(metas
             .into_iter()
             .map(|(id, friendly, hw)| {
-                DeviceDescriptor::new(BACKEND_ID, id, friendly)
-                    .with_hardware_hint(hw.hint())
+                DeviceDescriptor::new(BACKEND_ID, id, friendly).with_hardware_hint(hw.hint())
             })
             .collect())
     }
@@ -231,10 +230,9 @@ pub fn build_rtlsdr_config(
     cfg: &SdrConfig,
 ) -> Result<RtlsdrConfig, SdrError> {
     let (gain_step_idx, tuner_agc_enabled) = match &cfg.gain {
-        GainSetting::Manual(ManualGainValue::Discrete { step_idx }) => (
-            (*step_idx).min(GAIN_TABLE_TENTHS_DB.len() - 1),
-            false,
-        ),
+        GainSetting::Manual(ManualGainValue::Discrete { step_idx }) => {
+            ((*step_idx).min(GAIN_TABLE_TENTHS_DB.len() - 1), false)
+        }
         GainSetting::Manual(other) => {
             return Err(SdrError::InvalidConfig {
                 field: "gain",

@@ -45,7 +45,13 @@ pub fn interp(samples: &[f32], pos: f64) -> f32 {
     }
     let mu = (pos - n_floor) as f32;
     let i = n as usize;
-    farrow_cubic_f32(samples[i - 1], samples[i], samples[i + 1], samples[i + 2], mu)
+    farrow_cubic_f32(
+        samples[i - 1],
+        samples[i],
+        samples[i + 1],
+        samples[i + 2],
+        mu,
+    )
 }
 
 /// Interpolate a complex signal at fractional sample position `pos`.
@@ -60,7 +66,13 @@ pub fn interp_complex(samples: &[Complex64], pos: f64) -> Complex64 {
     }
     let mu = pos - n_floor;
     let i = n as usize;
-    farrow_cubic_complex(samples[i - 1], samples[i], samples[i + 1], samples[i + 2], mu)
+    farrow_cubic_complex(
+        samples[i - 1],
+        samples[i],
+        samples[i + 1],
+        samples[i + 2],
+        mu,
+    )
 }
 
 /// Interpolate at every position in `strobes` (real path). Equivalent to
@@ -72,7 +84,10 @@ pub fn interp_block(samples: &[f32], strobes: &[f64]) -> Vec<f32> {
 
 /// Complex variant of [`interp_block`].
 pub fn interp_block_complex(samples: &[Complex64], strobes: &[f64]) -> Vec<Complex64> {
-    strobes.iter().map(|&p| interp_complex(samples, p)).collect()
+    strobes
+        .iter()
+        .map(|&p| interp_complex(samples, p))
+        .collect()
 }
 
 #[inline]
@@ -118,7 +133,11 @@ mod tests {
         let samples: Vec<f32> = (0..16).map(|n| n as f32 * 0.37 - 1.5).collect();
         for k in 1..14 {
             let y = interp(&samples, k as f64);
-            assert!((y - samples[k]).abs() < 1e-6, "k={k} y={y} expected={}", samples[k]);
+            assert!(
+                (y - samples[k]).abs() < 1e-6,
+                "k={k} y={y} expected={}",
+                samples[k]
+            );
         }
     }
 
@@ -131,7 +150,10 @@ mod tests {
         for &p in &[1.25_f64, 3.5, 7.7, 15.999] {
             let y = interp(&s, p) as f64;
             let expected = a + b * p;
-            assert!((y - expected).abs() < 1e-4, "p={p} y={y} expected={expected}");
+            assert!(
+                (y - expected).abs() < 1e-4,
+                "p={p} y={y} expected={expected}"
+            );
         }
     }
 
@@ -177,7 +199,10 @@ mod tests {
             // = at most 24·0.001 / 16 ≈ 0.0015 + scaling per p. Just bound
             // the relative error to a generous 5% to verify it tracks.
             let rel_err = (y - expected).abs() / expected.abs().max(1e-9);
-            assert!(rel_err < 0.05, "p={p} y={y} expected={expected} rel_err={rel_err}");
+            assert!(
+                rel_err < 0.05,
+                "p={p} y={y} expected={expected} rel_err={rel_err}"
+            );
         }
     }
 
@@ -247,9 +272,7 @@ mod tests {
 
     #[test]
     fn interp_block_complex_matches_loop() {
-        let s = buf_complex(32, |n| {
-            Complex64::new((0.1 * n).cos(), (0.1 * n).sin())
-        });
+        let s = buf_complex(32, |n| Complex64::new((0.1 * n).cos(), (0.1 * n).sin()));
         let strobes: Vec<f64> = (0..28).map(|k| 1.5 + 0.97 * k as f64).collect();
         let block = interp_block_complex(&s, &strobes);
         for (k, &p) in strobes.iter().enumerate() {

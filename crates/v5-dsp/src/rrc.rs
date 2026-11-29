@@ -20,8 +20,7 @@ pub fn rrc_pulse(beta: f64, t: f64) -> f64 {
             * ((1.0 + 2.0 / PI) * (PI / (4.0 * beta)).sin()
                 + (1.0 - 2.0 / PI) * (PI / (4.0 * beta)).cos())
     } else {
-        let num =
-            (PI * t * (1.0 - beta)).sin() + 4.0 * beta * t * (PI * t * (1.0 + beta)).cos();
+        let num = (PI * t * (1.0 - beta)).sin() + 4.0 * beta * t * (PI * t * (1.0 + beta)).cos();
         let den = PI * t * (1.0 - (4.0 * beta * t).powi(2));
         num / den
     }
@@ -55,7 +54,11 @@ pub fn rrc_taps(beta: f64, span_sym: usize, sps: usize) -> Vec<f64> {
 ///
 /// `symbol_rate` can be fractional as long as `AUDIO_RATE / symbol_rate` is integer
 /// (e.g. 48000/34 = 1411.76 Bd with SPS=34).
-pub fn check_integer_constraints(audio_rate: u32, symbol_rate: f64, tau: f64) -> Result<(usize, usize), String> {
+pub fn check_integer_constraints(
+    audio_rate: u32,
+    symbol_rate: f64,
+    tau: f64,
+) -> Result<(usize, usize), String> {
     let sps_float = audio_rate as f64 / symbol_rate;
     if (sps_float - sps_float.round()).abs() > 1e-9 {
         return Err(format!(

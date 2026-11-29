@@ -152,7 +152,10 @@ mod tests {
             for b2 in (b1 + 1)..24 {
                 let corrupted = cw ^ (1 << b1) ^ (1 << b2);
                 let decoded = golay_decode(corrupted).unwrap();
-                assert_eq!(decoded, info, "Failed correcting 2 errors at bits {b1},{b2}");
+                assert_eq!(
+                    decoded, info,
+                    "Failed correcting 2 errors at bits {b1},{b2}"
+                );
             }
         }
     }
@@ -168,7 +171,10 @@ mod tests {
                 for b3 in (b2 + 1)..24 {
                     let corrupted = cw ^ (1 << b1) ^ (1 << b2) ^ (1 << b3);
                     let decoded = golay_decode(corrupted).unwrap();
-                    assert_eq!(decoded, info, "Failed correcting 3 errors at bits {b1},{b2},{b3}");
+                    assert_eq!(
+                        decoded, info,
+                        "Failed correcting 3 errors at bits {b1},{b2},{b3}"
+                    );
                     count += 1;
                 }
             }
@@ -181,7 +187,11 @@ mod tests {
         // All non-zero Golay codewords have weight >= 8
         for info in 1..4096u16 {
             let cw = golay_encode(info);
-            assert!(weight24(cw) >= 8, "Codeword for info={info} has weight {}", weight24(cw));
+            assert!(
+                weight24(cw) >= 8,
+                "Codeword for info={info} has weight {}",
+                weight24(cw)
+            );
         }
     }
 }

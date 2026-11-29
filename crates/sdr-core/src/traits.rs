@@ -97,9 +97,7 @@ pub trait SdrDevice: Send {
     ///
     /// Backends that are TX-only or RX-disabled return
     /// [`SdrError::NotSupported`].
-    fn start_rx(
-        &mut self,
-    ) -> Result<(SdrCaptureHandle, Receiver<Vec<f32>>), SdrError>;
+    fn start_rx(&mut self) -> Result<(SdrCaptureHandle, Receiver<Vec<f32>>), SdrError>;
 
     /// A `SampleSink` for TX, or `None` if this device is RX-only.
     /// `tx_worker` polls for `is_done` after `play_buffer(...)`.

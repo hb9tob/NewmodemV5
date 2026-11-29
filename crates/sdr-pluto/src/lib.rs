@@ -49,6 +49,8 @@
 //! 48 × 48** (48 = 2⁴·3 — also clean, doesn't need the FIR-loading
 //! dance because it sits above the 2.083 MS/s native floor).
 
+#![forbid(unsafe_code)]
+
 pub mod backend;
 pub mod device;
 pub mod error;

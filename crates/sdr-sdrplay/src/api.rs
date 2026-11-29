@@ -29,7 +29,18 @@
 use std::ffi::CStr;
 use std::sync::OnceLock;
 
-include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+/// bindgen output for the SDRplay API headers (generated, not linted).
+#[allow(clippy::all)]
+mod bindings {
+    #![allow(
+        non_upper_case_globals,
+        non_camel_case_types,
+        non_snake_case,
+        dead_code
+    )]
+    include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
+}
+pub use bindings::*;
 
 use crate::error::SdrplayError;
 
@@ -68,10 +79,7 @@ pub fn library_available() -> bool {
 unsafe fn load_api() -> Result<SdrplayApi, SdrplayError> {
     let path = crate::runtime_guard::discover_library_path()?;
     SdrplayApi::new(&path).map_err(|e| {
-        eprintln!(
-            "[sdrplay] failed to load {:?}: {e}",
-            path.to_string_lossy()
-        );
+        eprintln!("[sdrplay] failed to load {:?}: {e}", path.to_string_lossy());
         SdrplayError::DllMissing
     })
 }
@@ -111,10 +119,7 @@ pub(crate) fn check(
 /// Same as [`check`] but tags the error variant as
 /// [`SdrplayError::Open`] — `sdrplay_api_Open` is the very first call
 /// and a failure there almost always means the daemon isn't running.
-pub(crate) fn check_open(
-    lib: &SdrplayApi,
-    err: sdrplay_api_ErrT,
-) -> Result<(), SdrplayError> {
+pub(crate) fn check_open(lib: &SdrplayApi, err: sdrplay_api_ErrT) -> Result<(), SdrplayError> {
     if err == sdrplay_api_ErrT::sdrplay_api_Success {
         return Ok(());
     }

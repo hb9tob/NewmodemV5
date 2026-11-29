@@ -77,11 +77,17 @@ impl RecordingSink {
 
     /// Snapshot of every event seen so far, in emission order.
     pub fn events(&self) -> Vec<(String, Value)> {
-        self.events.lock().expect("RecordingSink mutex poisoned").clone()
+        self.events
+            .lock()
+            .expect("RecordingSink mutex poisoned")
+            .clone()
     }
 
     pub fn len(&self) -> usize {
-        self.events.lock().expect("RecordingSink mutex poisoned").len()
+        self.events
+            .lock()
+            .expect("RecordingSink mutex poisoned")
+            .len()
     }
 
     pub fn is_empty(&self) -> bool {

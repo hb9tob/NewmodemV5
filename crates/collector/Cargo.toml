@@ -25,3 +25,6 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "serd
 anyhow = "1"
 clap = { workspace = true }
 html-escape = "0.2"
+
+[lints]
+workspace = true

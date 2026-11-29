@@ -57,7 +57,11 @@ fn column_permutation(ct: ConstellationType) -> &'static [usize] {
 /// i.e., `interleaved[i] = original[perm[i]]`.
 pub fn interleave_table(n: usize, ct: ConstellationType) -> Vec<usize> {
     let m = ct.bits_per_sym();
-    assert_eq!(n % m, 0, "codeword length must be a multiple of bits_per_sym");
+    assert_eq!(
+        n % m,
+        0,
+        "codeword length must be a multiple of bits_per_sym"
+    );
     let n_rows = n / m;
     let pi = column_permutation(ct);
 
@@ -106,7 +110,11 @@ mod tests {
     #[test]
     fn interleave_deinterleave_roundtrip() {
         let n = 2304;
-        for ct in [ConstellationType::Qpsk, ConstellationType::Psk8, ConstellationType::Apsk16] {
+        for ct in [
+            ConstellationType::Qpsk,
+            ConstellationType::Psk8,
+            ConstellationType::Apsk16,
+        ] {
             let fwd = interleave_table(n, ct);
             let inv = deinterleave_table(n, ct);
 
@@ -121,7 +129,11 @@ mod tests {
     #[test]
     fn permutation_is_bijection() {
         let n = 2304;
-        for ct in [ConstellationType::Qpsk, ConstellationType::Psk8, ConstellationType::Apsk16] {
+        for ct in [
+            ConstellationType::Qpsk,
+            ConstellationType::Psk8,
+            ConstellationType::Apsk16,
+        ] {
             let perm = interleave_table(n, ct);
             let mut sorted = perm.clone();
             sorted.sort_unstable();

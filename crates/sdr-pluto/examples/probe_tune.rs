@@ -11,9 +11,17 @@ use sdr_pluto::device::{self, PlutoConfig, RxGainMode};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let uri = std::env::args().nth(1).expect("usage: probe_tune <ip:HOST> <atten_db> <secs>");
-    let atten_db: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(20.0);
-    let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let uri = std::env::args()
+        .nth(1)
+        .expect("usage: probe_tune <ip:HOST> <atten_db> <secs>");
+    let atten_db: f64 = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20.0);
+    let secs: u64 = std::env::args()
+        .nth(3)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20);
     let tx_lo: u64 = 2_400_250_000;
 
     let config = PlutoConfig {
@@ -38,8 +46,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rate = session.negotiated_rate.sample_rate_hz;
     println!("    rate = {rate} Hz");
 
-    println!("[2] run_tune_carrier: {secs}s @ {atten_db} dB atten, carrier {:.4} MHz + 1200 Hz",
-             tx_lo as f64 / 1e6);
+    println!(
+        "[2] run_tune_carrier: {secs}s @ {atten_db} dB atten, carrier {:.4} MHz + 1200 Hz",
+        tx_lo as f64 / 1e6
+    );
     let stop = AtomicBool::new(false);
     let atten = AtomicU32::new((atten_db.clamp(0.0, 89.75) * 100.0) as u32);
     sdr_pluto::tx::run_tune_carrier(&uri, tx_lo, rate, &stop, &atten, secs)?;

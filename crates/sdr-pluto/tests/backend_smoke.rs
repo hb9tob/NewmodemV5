@@ -2,11 +2,11 @@
 //! required — these only validate the static capabilities and the
 //! `SdrConfig` ↔ `PlutoConfig` mapping.
 
-use sdr_pluto::backend::{build_pluto_config, PlutoBackend, BACKEND_ID};
-use sdr_pluto::device::RxGainMode;
 use sdr_core::{
     DeviceDescriptor, GainSetting, ManualGainShape, ManualGainValue, SdrBackend, SdrConfig,
 };
+use sdr_pluto::backend::{build_pluto_config, PlutoBackend, BACKEND_ID};
+use sdr_pluto::device::RxGainMode;
 use serde_json::json;
 
 #[test]
@@ -21,7 +21,11 @@ fn pluto_capabilities_are_sane() {
     assert_eq!(rx_lo, 70_000_000);
     // Gain shape is the AD9363 continuous one.
     match caps.manual_gain {
-        ManualGainShape::DbContinuous { min_db, max_db, step_db } => {
+        ManualGainShape::DbContinuous {
+            min_db,
+            max_db,
+            step_db,
+        } => {
             assert_eq!(min_db, -3);
             assert_eq!(max_db, 71);
             assert_eq!(step_db, 1);
@@ -106,8 +110,10 @@ fn build_pluto_config_reads_backend_extras() {
         gain: GainSetting::Manual(ManualGainValue::Db { db: 30 }),
         ..SdrConfig::default()
     };
-    cfg.backend_extras.insert("tx_attenuation_db".into(), json!(25.5));
-    cfg.backend_extras.insert("prefer_low_rate".into(), json!(false));
+    cfg.backend_extras
+        .insert("tx_attenuation_db".into(), json!(25.5));
+    cfg.backend_extras
+        .insert("prefer_low_rate".into(), json!(false));
     let pcfg = build_pluto_config(&descriptor, &cfg).unwrap();
     assert!((pcfg.tx_attenuation_db - 25.5).abs() < 1e-6);
     assert!(!pcfg.prefer_low_rate);

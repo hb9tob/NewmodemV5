@@ -139,9 +139,9 @@ impl IiodTransport {
 /// trailing `\n` by `recv_line`). Returns the integer; the caller
 /// decides whether negative is acceptable.
 pub fn parse_status(line: &str, ctx: &str) -> Result<i64, IiodError> {
-    line.trim().parse::<i64>().map_err(|_| {
-        IiodError::BadStatusLine(format!("{ctx}: expected integer, got {line:?}"))
-    })
+    line.trim()
+        .parse::<i64>()
+        .map_err(|_| IiodError::BadStatusLine(format!("{ctx}: expected integer, got {line:?}")))
 }
 
 /// Convert a server status into a `Result`: positive / zero is the

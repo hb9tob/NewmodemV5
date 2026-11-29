@@ -288,10 +288,7 @@ fn open_inner(config: &PlutoConfig, write_rx_lo: bool) -> Result<PlutoSession, P
         .map_err(|e| PlutoError::Attribute {
             device: iio_names::PHY,
             attr: "voltage0/gain_control_mode",
-            detail: format!(
-                "mode '{}' rejected: {e}",
-                config.rx_gain_mode.as_iio_str()
-            ),
+            detail: format!("mode '{}' rejected: {e}", config.rx_gain_mode.as_iio_str()),
         })?;
     if config.rx_gain_mode == RxGainMode::Manual {
         client
@@ -323,7 +320,10 @@ fn open_inner(config: &PlutoConfig, write_rx_lo: bool) -> Result<PlutoSession, P
         .map_err(|e| PlutoError::Attribute {
             device: iio_names::PHY,
             attr: "voltage0/hardwaregain (TX)",
-            detail: format!("tx_attenuation_db = {} rejected: {e}", config.tx_attenuation_db),
+            detail: format!(
+                "tx_attenuation_db = {} rejected: {e}",
+                config.tx_attenuation_db
+            ),
         })?;
 
     // RF bandwidths.
@@ -393,7 +393,11 @@ fn open_inner(config: &PlutoConfig, write_rx_lo: bool) -> Result<PlutoSession, P
     // supports (≈f_out/2 = 0.125, the same the AD9361 standard / SDR Console use
     // to show the full 576 kHz span); narrow NBFM keeps the byte-identical 0.10.
     // Tied to rf_bandwidth as the operator's "wide" signal (set together for QO-100).
-    let fir_fc_norm = if config.rf_bandwidth_hz >= 450_000 { 0.124 } else { 0.10 };
+    let fir_fc_norm = if config.rf_bandwidth_hz >= 450_000 {
+        0.124
+    } else {
+        0.10
+    };
     load_decim4_fir(&mut client, fir_fc_norm)?;
     let negotiated_rate = negotiate_sample_rate(&mut client, config.prefer_low_rate)?;
 
@@ -567,8 +571,7 @@ pub fn design_decim4_lpf_fc(fc_norm: f64) -> [i16; FIR_TAP_COUNT] {
         } else {
             (two_pi_fc * k).sin() / k
         };
-        let hamming =
-            0.54 - 0.46 * (2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos();
+        let hamming = 0.54 - 0.46 * (2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos();
         *t = sinc * hamming;
     }
 
@@ -631,11 +634,7 @@ mod tests {
         let taps = design_decim4_lpf();
         // Linear-phase symmetry: tap[i] == tap[N-1-i].
         for i in 0..taps.len() / 2 {
-            assert_eq!(
-                taps[i],
-                taps[taps.len() - 1 - i],
-                "tap {i} not symmetric"
-            );
+            assert_eq!(taps[i], taps[taps.len() - 1 - i], "tap {i} not symmetric");
         }
         // Quantization peak hits the documented ceiling within rounding.
         let peak = taps.iter().map(|t| t.unsigned_abs()).max().unwrap();

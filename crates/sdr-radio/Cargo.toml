@@ -12,5 +12,5 @@ sdr-core = { path = "../sdr-core" }
 sdr-dsp = { path = "../sdr-dsp" }
 num-complex = { workspace = true }
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

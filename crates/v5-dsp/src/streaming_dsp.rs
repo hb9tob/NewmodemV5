@@ -82,12 +82,17 @@ fn build_rrc_polyphase_bank(beta: f64, sps: usize, span_sym: usize) -> Vec<Vec<f
     bank
 }
 
+/// Fused RRC bank: one tap row per fractional output phase.
+type PolyBank = Arc<Vec<Vec<f64>>>;
+
+/// `(beta bits, sps, span_sym)` -> shared bank.
+type PolyBankCache = Mutex<HashMap<(u64, usize, usize), PolyBank>>;
+
 /// Process-wide cache of fused RRC banks keyed by `(beta_bits, sps, span_sym)`.
 /// A bank is 3-9 MB; pipelines that share a profile share the Arc so a fresh
 /// `StreamingDsp` does not rebuild it.
-fn poly_bank_cached(beta: f64, sps: usize, span_sym: usize) -> Arc<Vec<Vec<f64>>> {
-    static CACHE: OnceLock<Mutex<HashMap<(u64, usize, usize), Arc<Vec<Vec<f64>>>>>> =
-        OnceLock::new();
+fn poly_bank_cached(beta: f64, sps: usize, span_sym: usize) -> PolyBank {
+    static CACHE: OnceLock<PolyBankCache> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let key = (beta.to_bits(), sps, span_sym);
     let mut map = cache.lock().unwrap();
@@ -631,7 +636,7 @@ mod tests {
                 (0.3 * (2.0 * PI * 1100.0 * t).sin() + 0.2 * (2.0 * PI * 1450.0 * t).sin()) as f32
             })
             .collect();
-        let head = (3 * n / 5) as usize; // live head sample
+        let head = 3 * n / 5; // live head sample
         let drift = 3.0; // exercise a non-zero resampler ratio too
 
         // Reference: straight to head, drain, then continue to the end.
@@ -682,7 +687,9 @@ mod tests {
         let mut dsp = StreamingDsp::new(TEST_SYMBOL_RATE, TEST_TAU, TEST_BETA, TEST_FC);
         let n = AUDIO_RATE as usize;
         let buf: Vec<f32> = (0..n)
-            .map(|i| (2.0 * std::f64::consts::PI * TEST_FC * i as f64 / AUDIO_RATE as f64).cos() as f32)
+            .map(|i| {
+                (2.0 * std::f64::consts::PI * TEST_FC * i as f64 / AUDIO_RATE as f64).cos() as f32
+            })
             .collect();
         dsp.feed_audio(&buf, 0, 0.0);
         let n_fse = dsp.sym_buffer().len();
@@ -704,7 +711,10 @@ mod tests {
         let mut dsp_chunked = StreamingDsp::new(TEST_SYMBOL_RATE, TEST_TAU, TEST_BETA, TEST_FC);
         let n = 2 * AUDIO_RATE as usize;
         let buf: Vec<f32> = (0..n)
-            .map(|i| (0.5 * (2.0 * std::f64::consts::PI * TEST_FC * i as f64 / AUDIO_RATE as f64).cos()) as f32)
+            .map(|i| {
+                (0.5 * (2.0 * std::f64::consts::PI * TEST_FC * i as f64 / AUDIO_RATE as f64).cos())
+                    as f32
+            })
             .collect();
         let drift = 50.0_f64;
         dsp_mono.feed_audio(&buf, 0, drift);
@@ -840,7 +850,10 @@ mod tests {
         let mf = rrc_taps(TEST_BETA, RRC_SPAN_SYM, sps);
         assert_eq!(bank[0].len(), mf.len());
         for (u, (&b, &m)) in bank[0].iter().zip(mf.iter()).enumerate() {
-            assert!((b - m).abs() < 1e-12, "phase-0 tap {u}: {b} != rrc_taps {m}");
+            assert!(
+                (b - m).abs() < 1e-12,
+                "phase-0 tap {u}: {b} != rrc_taps {m}"
+            );
         }
     }
 
@@ -912,7 +925,11 @@ mod tests {
         let tail = &sym[64..];
         let mean_re: f64 = tail.iter().map(|c| c.re).sum::<f64>() / tail.len() as f64;
         let mean_im: f64 = tail.iter().map(|c| c.im).sum::<f64>() / tail.len() as f64;
-        assert!((mean_re - 0.5 * g).abs() < 1e-3, "DC gain: {mean_re} != 0.5·G {}", 0.5 * g);
+        assert!(
+            (mean_re - 0.5 * g).abs() < 1e-3,
+            "DC gain: {mean_re} != 0.5·G {}",
+            0.5 * g
+        );
         assert!(mean_im.abs() < 1e-3, "DC has no imag: {mean_im}");
     }
 

@@ -11,5 +11,5 @@ publish = false
 num-complex = { workspace = true }
 rustfft = { workspace = true }
 
-[lints.rust]
-unsafe_code = "forbid"
+[lints]
+workspace = true

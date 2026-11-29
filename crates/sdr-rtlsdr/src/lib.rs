@@ -68,7 +68,7 @@ pub mod rx;
 
 pub use backend::{RtlsdrBackend, RtlsdrDevice, BACKEND_ID};
 pub use device::{
-    list_devices_meta, open, RtlsdrConfig, RtlsdrHardware, RtlsdrSession,
-    DEFAULT_LO_OFFSET_HZ, GAIN_TABLE_TENTHS_DB, PREFERRED_SAMPLE_RATE_HZ,
+    list_devices_meta, open, RtlsdrConfig, RtlsdrHardware, RtlsdrSession, DEFAULT_LO_OFFSET_HZ,
+    GAIN_TABLE_TENTHS_DB, PREFERRED_SAMPLE_RATE_HZ,
 };
 pub use error::RtlsdrError;

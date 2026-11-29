@@ -138,7 +138,10 @@ fn two_hundred_hz_is_clearly_below_one_khz() {
     );
     // Sanity: the ratio is negative and big enough that 200 Hz
     // is unambiguously below the audio passband.
-    assert!(ratio_db < -8.0, "200 Hz not clearly below 1 kHz: {ratio_db} dB");
+    assert!(
+        ratio_db < -8.0,
+        "200 Hz not clearly below 1 kHz: {ratio_db} dB"
+    );
 }
 
 /// 2 kHz tone (in-band, above the deemph corner): output gain

@@ -49,16 +49,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // we programmed kernel-side, so any fresh client sees them.
     let mut client = IiodClient::connect(&uri)?;
 
-    let rx_rate = client.read_chn_attr(iio_names::PHY, ChanDir::Input, "voltage0", "sampling_frequency")?;
-    let tx_rate = client.read_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "sampling_frequency")?;
-    let rx_fir = client.read_chn_attr(iio_names::PHY, ChanDir::Input, "voltage0", "filter_fir_en")?;
-    let tx_fir = client.read_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "filter_fir_en")?;
-    let rx_gain = client.read_chn_attr(iio_names::PHY, ChanDir::Input, "voltage0", "hardwaregain")?;
-    let tx_gain = client.read_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "hardwaregain")?;
+    let rx_rate = client.read_chn_attr(
+        iio_names::PHY,
+        ChanDir::Input,
+        "voltage0",
+        "sampling_frequency",
+    )?;
+    let tx_rate = client.read_chn_attr(
+        iio_names::PHY,
+        ChanDir::Output,
+        "voltage0",
+        "sampling_frequency",
+    )?;
+    let rx_fir =
+        client.read_chn_attr(iio_names::PHY, ChanDir::Input, "voltage0", "filter_fir_en")?;
+    let tx_fir =
+        client.read_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "filter_fir_en")?;
+    let rx_gain =
+        client.read_chn_attr(iio_names::PHY, ChanDir::Input, "voltage0", "hardwaregain")?;
+    let tx_gain =
+        client.read_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "hardwaregain")?;
     let rx_bw = client.read_chn_attr(iio_names::PHY, ChanDir::Input, "voltage0", "rf_bandwidth")?;
-    let tx_bw = client.read_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "rf_bandwidth")?;
-    let rx_freq = client.read_chn_attr(iio_names::PHY, ChanDir::Output, "altvoltage0", "frequency")?;
-    let tx_freq = client.read_chn_attr(iio_names::PHY, ChanDir::Output, "altvoltage1", "frequency")?;
+    let tx_bw =
+        client.read_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "rf_bandwidth")?;
+    let rx_freq =
+        client.read_chn_attr(iio_names::PHY, ChanDir::Output, "altvoltage0", "frequency")?;
+    let tx_freq =
+        client.read_chn_attr(iio_names::PHY, ChanDir::Output, "altvoltage1", "frequency")?;
 
     println!("  RX sampling_frequency = {rx_rate} Hz");
     println!("  TX sampling_frequency = {tx_rate} Hz");

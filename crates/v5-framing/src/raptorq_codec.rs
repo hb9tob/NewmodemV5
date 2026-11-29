@@ -20,9 +20,7 @@
 
 use std::collections::HashMap;
 
-use raptorq::{
-    Decoder, Encoder, EncodingPacket, ObjectTransmissionInformation, PayloadId,
-};
+use raptorq::{Decoder, Encoder, EncodingPacket, ObjectTransmissionInformation, PayloadId};
 
 /// Default repair-symbols percentage on top of K when building the initial
 /// TX burst (additional "More" bursts are sized from the GUI combo).
@@ -47,8 +45,8 @@ pub fn build_oti(file_size: u32, t_bytes: u16) -> ObjectTransmissionInformation 
     // With K < 2^16 (our realistic max ~ 10k), the defaults yield Z = 1 and
     // N = 1. We keep the constructor generic here so that higher-level code
     // doesn't depend on the inner packet structure.
-    let padded_size = (k_from_payload(file_size as usize, t_bytes as usize)
-        * t_bytes as usize) as u64;
+    let padded_size =
+        (k_from_payload(file_size as usize, t_bytes as usize) * t_bytes as usize) as u64;
     ObjectTransmissionInformation::with_defaults(padded_size, t_bytes)
 }
 
@@ -58,11 +56,7 @@ pub fn build_oti(file_size: u32, t_bytes: u16) -> ObjectTransmissionInformation 
 /// `file_size` is the *true* payload length ; the encoder zero-pads up to
 /// `K * T` for K < MIN_K or non-multiple payloads, the RX truncates at the
 /// end using the AppHeader.
-pub fn encode_packets(
-    data: &[u8],
-    t_bytes: u16,
-    repair_pct: u32,
-) -> Vec<Vec<u8>> {
+pub fn encode_packets(data: &[u8], t_bytes: u16, repair_pct: u32) -> Vec<Vec<u8>> {
     let k = k_from_payload(data.len(), t_bytes as usize) as u32;
     let n_repair = (k * repair_pct) / 100;
     encode_packets_range(data, t_bytes, 0, k + n_repair)
@@ -78,12 +72,7 @@ pub fn encode_packets(
 /// Both the initial and subsequent bursts must use the *same* `data` and
 /// `t_bytes` so that the RaptorQ source block stays identical ; any change
 /// → new session_id.
-pub fn encode_packets_range(
-    data: &[u8],
-    t_bytes: u16,
-    esi_start: u32,
-    count: u32,
-) -> Vec<Vec<u8>> {
+pub fn encode_packets_range(data: &[u8], t_bytes: u16, esi_start: u32, count: u32) -> Vec<Vec<u8>> {
     if count == 0 {
         return Vec::new();
     }
@@ -164,7 +153,9 @@ mod tests {
 
     #[test]
     fn roundtrip_drops_10pct() {
-        let data: Vec<u8> = (0..5_000).map(|i| (i as u32).wrapping_mul(2654435761) as u8).collect();
+        let data: Vec<u8> = (0..5_000)
+            .map(|i| (i as u32).wrapping_mul(2654435761) as u8)
+            .collect();
         let t: u16 = 108;
         let packets = encode_packets(&data, t, REPAIR_PCT_DEFAULT);
         // Drop every 10th packet.
@@ -222,8 +213,7 @@ mod tests {
             map.insert(b1_end + j as u32, p.clone());
         }
         assert!(map.len() as u32 >= k, "test setup must provide ≥ K packets");
-        let decoded = try_decode(&map, data.len() as u32, t)
-            .expect("burst union should decode");
+        let decoded = try_decode(&map, data.len() as u32, t).expect("burst union should decode");
         assert_eq!(decoded, data);
     }
 

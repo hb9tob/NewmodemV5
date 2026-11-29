@@ -56,7 +56,6 @@ pub struct RadioWiring {
     pub control_rx: Receiver<RadioCommand>,
 }
 
-
 /// Audio rate the chain produces. Locked to the modem core's
 /// `AUDIO_RATE` (48 kHz). Decim ratio against the host I/Q rate is
 /// [`PREFERRED_AUDIO_RATIO`].
@@ -290,7 +289,13 @@ pub fn start_on(
     let cb_state_for_thread = cb_state.clone();
     let thread = thread::spawn(move || {
         let ctx = cb_ctx_addr as *mut std::ffi::c_void;
-        run_supervisor(&mut session, stop_thread, cb_state_for_thread, ctx, control_rx);
+        run_supervisor(
+            &mut session,
+            stop_thread,
+            cb_state_for_thread,
+            ctx,
+            control_rx,
+        );
     });
 
     Ok((
@@ -410,8 +415,7 @@ unsafe extern "C" fn stream_a_callback(
     // pointee is valid for every callback the API delivers. We
     // borrow the Mutex without reconstructing the Arc, so the
     // refcount isn't touched.
-    let mutex: &Mutex<CallbackState> =
-        unsafe { &*(cb_context as *const Mutex<CallbackState>) };
+    let mutex: &Mutex<CallbackState> = unsafe { &*(cb_context as *const Mutex<CallbackState>) };
     let mut g = match mutex.lock() {
         Ok(g) => g,
         Err(_) => return,
@@ -431,9 +435,7 @@ unsafe extern "C" fn stream_a_callback(
     let iq: Vec<Complex32> = i_slice
         .iter()
         .zip(q_slice.iter())
-        .map(|(&i, &q)| {
-            Complex32::new(i as f32 / RX_S16_PEAK, q as f32 / RX_S16_PEAK)
-        })
+        .map(|(&i, &q)| Complex32::new(i as f32 / RX_S16_PEAK, q as f32 / RX_S16_PEAK))
         .collect();
 
     g.total_iq_samples = g.total_iq_samples.saturating_add(n as u64);

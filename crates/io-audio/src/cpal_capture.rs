@@ -104,7 +104,11 @@ fn log_path() -> std::path::PathBuf {
 /// be enough to cause an xrun.
 fn log(msg: &str) {
     eprintln!("{msg}");
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path()) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path())
+    {
         let _ = writeln!(f, "{msg}");
     }
 }
@@ -203,7 +207,13 @@ pub fn start(device_name: &str) -> Result<(CaptureHandle, Receiver<Vec<f32>>), S
     let stop_capture = stop.clone();
     let dropped_capture = dropped_samples.clone();
     let capture_thread = thread::spawn(move || {
-        run_capture(&device_name, ready_tx, handoff_tx, dropped_capture, stop_capture);
+        run_capture(
+            &device_name,
+            ready_tx,
+            handoff_tx,
+            dropped_capture,
+            stop_capture,
+        );
     });
 
     // Phase 1: did the cpal stream start? `ready_tx` is sent before the
@@ -240,7 +250,13 @@ pub fn start(device_name: &str) -> Result<(CaptureHandle, Receiver<Vec<f32>>), S
     let stop_reader = stop.clone();
     let dropped_reader = dropped_samples.clone();
     let reader_thread = thread::spawn(move || {
-        run_reader(handoff, sample_tx, dropped_reader, stats_reader, stop_reader);
+        run_reader(
+            handoff,
+            sample_tx,
+            dropped_reader,
+            stats_reader,
+            stop_reader,
+        );
     });
 
     Ok((
@@ -328,9 +344,7 @@ fn run_capture(
     // reader thread's tick line via the observed callback cadence.
     let target_frames = TARGET_RATE * TARGET_BUFFER_MS / 1000;
     let chosen_buf = match supported_buf {
-        SupportedBufferSize::Range { min, max } => {
-            BufferSize::Fixed(target_frames.clamp(min, max))
-        }
+        SupportedBufferSize::Range { min, max } => BufferSize::Fixed(target_frames.clamp(min, max)),
         SupportedBufferSize::Unknown => BufferSize::Default,
     };
 
@@ -352,84 +366,83 @@ fn run_capture(
     // trying to recover state from the failed attempt. On error the
     // producer (moved into the closure) is dropped, the consumer
     // (declared before `?`) is dropped on early return.
-    let make_stream = |buf_size: BufferSize|
-        -> Result<(cpal::Stream, Consumer<u8>), BuildStreamError>
-    {
-        let mut local_cfg = stream_cfg.clone();
-        local_cfg.buffer_size = buf_size;
-        let (mut producer, consumer) = RingBuffer::<u8>::new(ring_bytes);
-        let cb_count = callback_count.clone();
-        let cb_samples = callback_samples.clone();
-        let err_count = error_count.clone();
-        let dropped_cb = dropped_samples.clone();
-        let stream = match format {
-            SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
-                &local_cfg,
-                move |data, _| {
-                    cb_count.fetch_add(1, Ordering::Relaxed);
-                    cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
-                    // Reinterpret as raw bytes — zero-cost, just a slice
-                    // pointer + length cast. Native byte order is preserved
-                    // (we read back with `from_ne_bytes`).
-                    let bytes: &[u8] = unsafe {
-                        std::slice::from_raw_parts(
-                            data.as_ptr() as *const u8,
-                            data.len() * std::mem::size_of::<f32>(),
-                        )
-                    };
-                    write_to_ring(&mut producer, bytes, bytes_per_frame, &dropped_cb);
-                },
-                make_err_cb(err_count),
-                None,
-            )?,
-            SampleFormat::I16 => device.build_input_stream::<i16, _, _>(
-                &local_cfg,
-                move |data, _| {
-                    cb_count.fetch_add(1, Ordering::Relaxed);
-                    cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
-                    let bytes: &[u8] = unsafe {
-                        std::slice::from_raw_parts(
-                            data.as_ptr() as *const u8,
-                            data.len() * std::mem::size_of::<i16>(),
-                        )
-                    };
-                    write_to_ring(&mut producer, bytes, bytes_per_frame, &dropped_cb);
-                },
-                make_err_cb(err_count),
-                None,
-            )?,
-            SampleFormat::U16 => device.build_input_stream::<u16, _, _>(
-                &local_cfg,
-                move |data, _| {
-                    cb_count.fetch_add(1, Ordering::Relaxed);
-                    cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
-                    let bytes: &[u8] = unsafe {
-                        std::slice::from_raw_parts(
-                            data.as_ptr() as *const u8,
-                            data.len() * std::mem::size_of::<u16>(),
-                        )
-                    };
-                    write_to_ring(&mut producer, bytes, bytes_per_frame, &dropped_cb);
-                },
-                make_err_cb(err_count),
-                None,
-            )?,
-            SampleFormat::U8 => device.build_input_stream::<u8, _, _>(
-                &local_cfg,
-                move |data, _| {
-                    cb_count.fetch_add(1, Ordering::Relaxed);
-                    cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
-                    // u8: bytes == samples, no transmute needed but we
-                    // keep the same shape for uniformity.
-                    write_to_ring(&mut producer, data, bytes_per_frame, &dropped_cb);
-                },
-                make_err_cb(err_count),
-                None,
-            )?,
-            _ => unreachable!("format pre-validated above"),
+    let make_stream =
+        |buf_size: BufferSize| -> Result<(cpal::Stream, Consumer<u8>), BuildStreamError> {
+            let mut local_cfg = stream_cfg.clone();
+            local_cfg.buffer_size = buf_size;
+            let (mut producer, consumer) = RingBuffer::<u8>::new(ring_bytes);
+            let cb_count = callback_count.clone();
+            let cb_samples = callback_samples.clone();
+            let err_count = error_count.clone();
+            let dropped_cb = dropped_samples.clone();
+            let stream = match format {
+                SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
+                    &local_cfg,
+                    move |data, _| {
+                        cb_count.fetch_add(1, Ordering::Relaxed);
+                        cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
+                        // Reinterpret as raw bytes — zero-cost, just a slice
+                        // pointer + length cast. Native byte order is preserved
+                        // (we read back with `from_ne_bytes`).
+                        let bytes: &[u8] = unsafe {
+                            std::slice::from_raw_parts(
+                                data.as_ptr() as *const u8,
+                                std::mem::size_of_val(data),
+                            )
+                        };
+                        write_to_ring(&mut producer, bytes, bytes_per_frame, &dropped_cb);
+                    },
+                    make_err_cb(err_count),
+                    None,
+                )?,
+                SampleFormat::I16 => device.build_input_stream::<i16, _, _>(
+                    &local_cfg,
+                    move |data, _| {
+                        cb_count.fetch_add(1, Ordering::Relaxed);
+                        cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
+                        let bytes: &[u8] = unsafe {
+                            std::slice::from_raw_parts(
+                                data.as_ptr() as *const u8,
+                                std::mem::size_of_val(data),
+                            )
+                        };
+                        write_to_ring(&mut producer, bytes, bytes_per_frame, &dropped_cb);
+                    },
+                    make_err_cb(err_count),
+                    None,
+                )?,
+                SampleFormat::U16 => device.build_input_stream::<u16, _, _>(
+                    &local_cfg,
+                    move |data, _| {
+                        cb_count.fetch_add(1, Ordering::Relaxed);
+                        cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
+                        let bytes: &[u8] = unsafe {
+                            std::slice::from_raw_parts(
+                                data.as_ptr() as *const u8,
+                                std::mem::size_of_val(data),
+                            )
+                        };
+                        write_to_ring(&mut producer, bytes, bytes_per_frame, &dropped_cb);
+                    },
+                    make_err_cb(err_count),
+                    None,
+                )?,
+                SampleFormat::U8 => device.build_input_stream::<u8, _, _>(
+                    &local_cfg,
+                    move |data, _| {
+                        cb_count.fetch_add(1, Ordering::Relaxed);
+                        cb_samples.fetch_add(data.len() as u64, Ordering::Relaxed);
+                        // u8: bytes == samples, no transmute needed but we
+                        // keep the same shape for uniformity.
+                        write_to_ring(&mut producer, data, bytes_per_frame, &dropped_cb);
+                    },
+                    make_err_cb(err_count),
+                    None,
+                )?,
+                _ => unreachable!("format pre-validated above"),
+            };
+            Ok((stream, consumer))
         };
-        Ok((stream, consumer))
-    };
 
     let _ = std::fs::remove_file(log_path());
     log(&format!(
@@ -449,9 +462,8 @@ fn run_capture(
             match make_stream(BufferSize::Default) {
                 Ok((s, c)) => (s, c, BufferSize::Default),
                 Err(e2) => {
-                    let _ = ready_tx.send(Err(format!(
-                        "build_input_stream (Default fallback): {e2}"
-                    )));
+                    let _ =
+                        ready_tx.send(Err(format!("build_input_stream (Default fallback): {e2}")));
                     return;
                 }
             }
@@ -469,7 +481,10 @@ fn run_capture(
 
     let buf_label = match effective_buf {
         BufferSize::Fixed(n) => {
-            format!("Fixed({n}) ≈ {:.0} ms", n as f64 * 1000.0 / TARGET_RATE as f64)
+            format!(
+                "Fixed({n}) ≈ {:.0} ms",
+                n as f64 * 1000.0 / TARGET_RATE as f64
+            )
         }
         BufferSize::Default => "Default (taille négociée par le backend, voir tick)".to_string(),
     };
@@ -793,7 +808,7 @@ fn make_err_cb(count: Arc<AtomicU64>) -> impl FnMut(cpal::StreamError) + Send + 
             || n == 1_000
             || n == 10_000
             || n == 100_000
-            || n % 1_000_000 == 0
+            || n.is_multiple_of(1_000_000)
         {
             log(&format!("[capture] stream error #{n}: {e}"));
         }

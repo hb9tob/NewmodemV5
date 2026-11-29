@@ -219,7 +219,7 @@ impl TimingTracker {
             if self.next_k * self.pitch_fse as u64 <= start_abs {
                 // Bootstrap the symbol cursor onto the first on-symbol >= start.
                 let p = self.pitch_fse as u64;
-                self.next_k = (start_abs + p - 1) / p;
+                self.next_k = start_abs.div_ceil(p);
                 if self.next_k == 0 {
                     self.next_k = 1;
                 }
@@ -246,7 +246,7 @@ impl TimingTracker {
         loop {
             let k = self.next_k;
             let on_idx = k * p; // on-symbol fse index
-            // Window needs (k-1)·p .. on_idx (+half for AbsGardner late strobe).
+                                // Window needs (k-1)·p .. on_idx (+half for AbsGardner late strobe).
             let need_lo = (k - 1) * p;
             let need_hi = on_idx + half; // late half-strobe for AbsGardner
             if need_lo < self.buf_start_abs || need_hi >= buf_end_abs {
@@ -277,8 +277,7 @@ impl TimingTracker {
             }
             if self.energy > self.gate_floor && self.energy > ENERGY_FLOOR {
                 let e_raw = self.ted.error(early, on_time, late);
-                let e_norm =
-                    (e_raw / self.energy.max(ENERGY_FLOOR)).clamp(-TED_CLAMP, TED_CLAMP);
+                let e_norm = (e_raw / self.energy.max(ENERGY_FLOOR)).clamp(-TED_CLAMP, TED_CLAMP);
                 // Diagnostics (open- and closed-loop): accumulate for the
                 // mean / least-squares-slope estimators.
                 let kf = self.diag_n as f64;
@@ -341,11 +340,17 @@ mod tests {
         let mut t = TimingTracker::new(TedVariant::Gardner, 5.0e-4, 5.0e-7, 2);
         t.seed(0.0);
         // Build T/2: on-symbol = data, half = average of neighbours (symmetric).
-        let data: Vec<f64> = (0..2000).map(|n| if n % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        let data: Vec<f64> = (0..2000)
+            .map(|n| if n % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
         let mut fse = Vec::new();
         for k in 0..data.len() {
             fse.push(c(data[k], 0.0)); // on-symbol
-            let nxt = if k + 1 < data.len() { data[k + 1] } else { data[k] };
+            let nxt = if k + 1 < data.len() {
+                data[k + 1]
+            } else {
+                data[k]
+            };
             fse.push(c(0.5 * (data[k] + nxt), 0.0)); // half-symbol (symmetric)
         }
         t.feed(0, &fse);
@@ -388,11 +393,17 @@ mod tests {
     fn chunked_feed_matches_monolithic() {
         // Feeding the same fse stream in one block vs many small blocks must
         // produce the identical commanded rate (cross-chunk continuity).
-        let data: Vec<f64> = (0..3000).map(|n| if (n / 3) % 2 == 0 { 1.0 } else { -1.0 }).collect();
+        let data: Vec<f64> = (0..3000)
+            .map(|n| if (n / 3) % 2 == 0 { 1.0 } else { -1.0 })
+            .collect();
         let mut fse = Vec::new();
         for k in 0..data.len() {
             fse.push(c(data[k], 0.0));
-            let nxt = if k + 1 < data.len() { data[k + 1] } else { data[k] };
+            let nxt = if k + 1 < data.len() {
+                data[k + 1]
+            } else {
+                data[k]
+            };
             fse.push(c(0.5 * (data[k] + nxt), 0.0));
         }
         let mut mono = TimingTracker::new(TedVariant::Gardner, 5.0e-4, 5.0e-7, 2);

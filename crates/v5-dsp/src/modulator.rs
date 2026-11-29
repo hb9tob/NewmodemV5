@@ -116,9 +116,7 @@ mod tests {
         let (sps, pitch) = check_integer_constraints(AUDIO_RATE, 1500.0, 1.0).unwrap();
         let taps = rrc_taps(0.25, 12, sps);
         let n_sym = 100;
-        let symbols: Vec<Complex64> = (0..n_sym)
-            .map(|_| Complex64::new(1.0, 0.0))
-            .collect();
+        let symbols: Vec<Complex64> = (0..n_sym).map(|_| Complex64::new(1.0, 0.0)).collect();
         let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ);
         let expected = (n_sym - 1) * pitch + taps.len();
         assert_eq!(out.len(), expected);
@@ -131,9 +129,7 @@ mod tests {
         assert_eq!(sps, 32);
         assert_eq!(pitch, 30);
         let taps = rrc_taps(0.20, 12, sps);
-        let symbols: Vec<Complex64> = (0..50)
-            .map(|_| Complex64::new(0.5, 0.5))
-            .collect();
+        let symbols: Vec<Complex64> = (0..50).map(|_| Complex64::new(0.5, 0.5)).collect();
         let out = modulate(&symbols, sps, pitch, &taps, DATA_CENTER_HZ);
         assert!(!out.is_empty());
         let peak = out.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);

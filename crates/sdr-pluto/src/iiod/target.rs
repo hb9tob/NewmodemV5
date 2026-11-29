@@ -172,9 +172,8 @@ mod tests {
             ("  ip:pluto.local  ", "pluto.local", IIOD_DEFAULT_PORT),
         ];
         for (input, host, port) in cases {
-            let t = parse_pluto_target(input).unwrap_or_else(|e| {
-                panic!("parse failed for {input:?}: {e}")
-            });
+            let t = parse_pluto_target(input)
+                .unwrap_or_else(|e| panic!("parse failed for {input:?}: {e}"));
             assert_eq!(t.host, *host, "host mismatch on {input:?}");
             assert_eq!(t.port, *port, "port mismatch on {input:?}");
         }
@@ -217,8 +216,7 @@ mod tests {
     #[test]
     fn rejects_libiio_only_transports() {
         for uri in ["usb:1.6.5", "serial:/dev/ttyACM0,115200", "local:"] {
-            let err = parse_pluto_target(uri)
-                .expect_err(&format!("expected error for {uri:?}"));
+            let err = parse_pluto_target(uri).expect_err(&format!("expected error for {uri:?}"));
             let msg = err.to_string();
             assert!(
                 msg.contains("ip:"),

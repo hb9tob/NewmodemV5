@@ -26,6 +26,8 @@
 //! (on a thread that may safely touch the hardware — never the USB/daemon
 //! callback thread).
 
+#![forbid(unsafe_code)]
+
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -548,7 +550,10 @@ mod tests {
         let rms: f32 = (audio.iter().skip(skip).map(|s| s * s).sum::<f32>()
             / (audio.len() - skip) as f32)
             .sqrt();
-        assert!(rms > 0.05, "SSB chain after mode switch produced no audio (rms={rms})");
+        assert!(
+            rms > 0.05,
+            "SSB chain after mode switch produced no audio (rms={rms})"
+        );
         assert!(audio.iter().all(|s| s.is_finite()));
     }
 

@@ -33,8 +33,8 @@ use std::env;
 use std::path::PathBuf;
 
 fn main() {
-    let include_dir = env::var("SDRPLAY_API_INCLUDE_DIR")
-        .unwrap_or_else(|_| default_include_dir().to_string());
+    let include_dir =
+        env::var("SDRPLAY_API_INCLUDE_DIR").unwrap_or_else(|_| default_include_dir().to_string());
 
     let header = PathBuf::from(&include_dir).join("sdrplay_api.h");
     if !header.exists() {

@@ -12,9 +12,17 @@ use sdr_pluto::tx::PlutoSink;
 use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let uri = std::env::args().nth(1).expect("usage: probe_fmtx <ip:HOST> [atten_db] [secs]");
-    let atten_db: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
-    let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(20);
+    let uri = std::env::args()
+        .nth(1)
+        .expect("usage: probe_fmtx <ip:HOST> [atten_db] [secs]");
+    let atten_db: f64 = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0);
+    let secs: u64 = std::env::args()
+        .nth(3)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(20);
     let tx_lo: u64 = 2_400_250_000;
 
     let config = PlutoConfig {
@@ -34,13 +42,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ctcss_level: 0.1,
     };
 
-    println!("PROVEN modem-TX path: carrier at {:.4} MHz (TX_LO, unmodulated), {secs}s @ {atten_db} dB",
-             tx_lo as f64 / 1e6);
+    println!(
+        "PROVEN modem-TX path: carrier at {:.4} MHz (TX_LO, unmodulated), {secs}s @ {atten_db} dB",
+        tx_lo as f64 / 1e6
+    );
     let sink = PlutoSink::new(config);
     // Zeros at 48 kHz → constant phase → CW carrier. Enough samples for `secs`.
     let zeros = vec![0.0f32; 48_000 * secs as usize];
     let job = sink.play_buffer(zeros)?;
-    println!("playing ({} samples)... read the analyzer at ~{:.4} MHz", job.total_samples(), tx_lo as f64 / 1e6);
+    println!(
+        "playing ({} samples)... read the analyzer at ~{:.4} MHz",
+        job.total_samples(),
+        tx_lo as f64 / 1e6
+    );
 
     let start = Instant::now();
     while !job.is_done() && start.elapsed() < Duration::from_secs(secs + 5) {

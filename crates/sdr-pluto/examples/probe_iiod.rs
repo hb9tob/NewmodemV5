@@ -52,10 +52,7 @@ fn main() -> ExitCode {
     };
 
     let v = client.server_version();
-    println!(
-        "    server version: {}.{}.{}",
-        v.major, v.minor, v.git
-    );
+    println!("    server version: {}.{}.{}", v.major, v.minor, v.git);
     println!(
         "    target host={} port={}",
         client.target().host,
@@ -129,18 +126,14 @@ fn main() -> ExitCode {
     // snaps to grid; the AD9361 has 1 Hz resolution, no snapping.
     println!();
     println!("==> WRITE → READ round-trip on altvoltage0 (Output) frequency (RX_LO):");
-    let saved = match client.read_chn_attr(
-        "ad9361-phy",
-        ChanDir::Output,
-        "altvoltage0",
-        "frequency",
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("READ failed: {e}");
-            return ExitCode::from(5);
-        }
-    };
+    let saved =
+        match client.read_chn_attr("ad9361-phy", ChanDir::Output, "altvoltage0", "frequency") {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("READ failed: {e}");
+                return ExitCode::from(5);
+            }
+        };
     println!("    saved value: {saved} Hz");
 
     let probe = "145_500_123".replace('_', ""); // 145.500123 MHz
@@ -154,18 +147,14 @@ fn main() -> ExitCode {
         eprintln!("WRITE failed: {e}");
         return ExitCode::from(6);
     }
-    let readback = match client.read_chn_attr(
-        "ad9361-phy",
-        ChanDir::Output,
-        "altvoltage0",
-        "frequency",
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("READ failed: {e}");
-            return ExitCode::from(7);
-        }
-    };
+    let readback =
+        match client.read_chn_attr("ad9361-phy", ChanDir::Output, "altvoltage0", "frequency") {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("READ failed: {e}");
+                return ExitCode::from(7);
+            }
+        };
     println!("    wrote {probe}, read back {readback}");
     if readback.trim() != probe {
         eprintln!(

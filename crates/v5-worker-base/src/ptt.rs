@@ -64,13 +64,21 @@ impl PttController {
 
     fn apply(&mut self, tx: bool) -> Result<(), String> {
         if self.cfg.use_rts {
-            let level = if tx { self.cfg.rts_tx_high } else { !self.cfg.rts_tx_high };
+            let level = if tx {
+                self.cfg.rts_tx_high
+            } else {
+                !self.cfg.rts_tx_high
+            };
             self.port
                 .write_request_to_send(level)
                 .map_err(|e| format!("RTS : {e}"))?;
         }
         if self.cfg.use_dtr {
-            let level = if tx { self.cfg.dtr_tx_high } else { !self.cfg.dtr_tx_high };
+            let level = if tx {
+                self.cfg.dtr_tx_high
+            } else {
+                !self.cfg.dtr_tx_high
+            };
             self.port
                 .write_data_terminal_ready(level)
                 .map_err(|e| format!("DTR : {e}"))?;

@@ -14,7 +14,11 @@ fn log_path() -> std::path::PathBuf {
 
 fn log(msg: &str) {
     eprintln!("{msg}");
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(log_path()) {
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path())
+    {
         let _ = writeln!(f, "{msg}");
     }
 }

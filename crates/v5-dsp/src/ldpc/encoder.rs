@@ -4,8 +4,8 @@
 //! to precompute an encoding matrix. At encode time, a simple
 //! matrix-vector multiply in GF(2) produces the parity bits.
 
-use crate::profile_types::LdpcRate;
 use super::wimax::{self, SparseH};
+use crate::profile_types::LdpcRate;
 
 pub struct LdpcEncoder {
     rate: LdpcRate,
@@ -30,7 +30,14 @@ impl LdpcEncoder {
         let (parity_from_syndrome, rank) = precompute_encoding(&h, k, m);
         debug_assert_eq!(rank, m, "H_p must have full rank");
 
-        LdpcEncoder { rate, h, k, n, m, parity_from_syndrome }
+        LdpcEncoder {
+            rate,
+            h,
+            k,
+            n,
+            m,
+            parity_from_syndrome,
+        }
     }
 
     /// Encode info bits (length = k) into a codeword (length = n = 2304).
@@ -68,7 +75,7 @@ impl LdpcEncoder {
     /// Encode arbitrary-length data into LDPC codewords.
     pub fn encode_bytes(&self, data: &[u8]) -> Vec<u8> {
         let k_bytes = self.k / 8;
-        let n_blocks = (data.len() + k_bytes - 1) / k_bytes;
+        let n_blocks = data.len().div_ceil(k_bytes);
         let mut all_codewords = Vec::with_capacity(n_blocks * self.n);
 
         for block_idx in 0..n_blocks {
@@ -90,10 +97,18 @@ impl LdpcEncoder {
         all_codewords
     }
 
-    pub fn k(&self) -> usize { self.k }
-    pub fn n(&self) -> usize { self.n }
-    pub fn m(&self) -> usize { self.m }
-    pub fn rate(&self) -> LdpcRate { self.rate }
+    pub fn k(&self) -> usize {
+        self.k
+    }
+    pub fn n(&self) -> usize {
+        self.n
+    }
+    pub fn m(&self) -> usize {
+        self.m
+    }
+    pub fn rate(&self) -> LdpcRate {
+        self.rate
+    }
 }
 
 /// Precompute encoding via GF(2) inversion of H_p.
@@ -266,10 +281,19 @@ mod tests {
     #[test]
     fn rank_check() {
         // With the correct base matrix, H_p has full rank for every rate.
-        for rate in [LdpcRate::R1_2, LdpcRate::R2_3, LdpcRate::R3_4, LdpcRate::R5_6] {
+        for rate in [
+            LdpcRate::R1_2,
+            LdpcRate::R2_3,
+            LdpcRate::R3_4,
+            LdpcRate::R5_6,
+        ] {
             let h = wimax::expand(&wimax::base_matrix(rate));
             let (k, m) = (rate.k(), rate.n() - rate.k());
-            assert_eq!(precompute_encoding(&h, k, m).1, m, "{rate:?} rank should be full (m)");
+            assert_eq!(
+                precompute_encoding(&h, k, m).1,
+                m,
+                "{rate:?} rank should be full (m)"
+            );
         }
     }
 }

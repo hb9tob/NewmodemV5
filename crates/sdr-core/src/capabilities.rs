@@ -12,6 +12,7 @@
 //!   2. Return a populated [`BackendCapabilities`].
 //!   3. Add it to `modem-gui/src-tauri/src/sdr_registry.rs` behind a
 //!      cargo feature.
+//!
 //! No GUI changes, no HTML edits, no JS edits.
 
 use serde::Serialize;

@@ -68,7 +68,13 @@ pub struct TimingLoop {
 impl TimingLoop {
     /// Construct a loop with explicit gains.
     pub fn new(kp: f64, ki: f64, ted: TedVariant) -> Self {
-        Self { integ: 0.0, last_err: 0.0, kp, ki, ted }
+        Self {
+            integ: 0.0,
+            last_err: 0.0,
+            kp,
+            ki,
+            ted,
+        }
     }
 
     /// Construct a loop with the [`DEFAULT_KP`] / [`DEFAULT_KI`] defaults.
@@ -82,12 +88,7 @@ impl TimingLoop {
     /// accumulator. Sign convention matches Gardner: positive output
     /// → strobe is currently EARLY, advance the next strobe by that much.
     #[inline]
-    pub fn step(
-        &mut self,
-        early: Complex64,
-        on_time: Complex64,
-        late: Complex64,
-    ) -> f64 {
+    pub fn step(&mut self, early: Complex64, on_time: Complex64, late: Complex64) -> f64 {
         let err = self.ted.error(early, on_time, late);
         self.step_with_error(err)
     }
@@ -163,9 +164,15 @@ mod tests {
         // Gardner TED returns a negative number → loop should advance.
         let t_sym = 1.0;
         for &delta in &[0.05_f64, 0.1, 0.2] {
-            let y_early = c((std::f64::consts::PI * (-t_sym / 2.0 + delta) / t_sym).cos(), 0.0);
-            let y_on    = c((std::f64::consts::PI * delta / t_sym).cos(), 0.0);
-            let y_late  = c((std::f64::consts::PI * ( t_sym / 2.0 + delta) / t_sym).cos(), 0.0);
+            let y_early = c(
+                (std::f64::consts::PI * (-t_sym / 2.0 + delta) / t_sym).cos(),
+                0.0,
+            );
+            let y_on = c((std::f64::consts::PI * delta / t_sym).cos(), 0.0);
+            let y_late = c(
+                (std::f64::consts::PI * (t_sym / 2.0 + delta) / t_sym).cos(),
+                0.0,
+            );
             let e = TedVariant::Gardner.error(y_early, y_on, y_late);
             assert!(e < 0.0, "δ={delta} should yield e<0, got {e}");
         }
@@ -176,9 +183,15 @@ mod tests {
         // δ < 0 ⇒ Gardner TED > 0.
         let t_sym = 1.0;
         for &delta in &[-0.05_f64, -0.1, -0.2] {
-            let y_early = c((std::f64::consts::PI * (-t_sym / 2.0 + delta) / t_sym).cos(), 0.0);
-            let y_on    = c((std::f64::consts::PI * delta / t_sym).cos(), 0.0);
-            let y_late  = c((std::f64::consts::PI * ( t_sym / 2.0 + delta) / t_sym).cos(), 0.0);
+            let y_early = c(
+                (std::f64::consts::PI * (-t_sym / 2.0 + delta) / t_sym).cos(),
+                0.0,
+            );
+            let y_on = c((std::f64::consts::PI * delta / t_sym).cos(), 0.0);
+            let y_late = c(
+                (std::f64::consts::PI * (t_sym / 2.0 + delta) / t_sym).cos(),
+                0.0,
+            );
             let e = TedVariant::Gardner.error(y_early, y_on, y_late);
             assert!(e > 0.0, "δ={delta} should yield e>0, got {e}");
         }
@@ -243,12 +256,7 @@ mod tests {
     /// the TED gain `k_ted = 1.0` produces `err = phi_true - phi`. The
     /// loop output is added to `phi`. Verifies the loop reaches steady
     /// state.
-    fn run_first_order_loop(
-        kp: f64,
-        ki: f64,
-        phi_true: f64,
-        n_steps: usize,
-    ) -> (f64, f64) {
+    fn run_first_order_loop(kp: f64, ki: f64, phi_true: f64, n_steps: usize) -> (f64, f64) {
         let mut lp = TimingLoop::new(kp, ki, TedVariant::Gardner);
         let mut phi = 0.0_f64;
         for _ in 0..n_steps {
@@ -276,8 +284,7 @@ mod tests {
         // control → integ, phi → phi_true. So integ should converge to
         // the per-step phi increment, i.e. phi_true * (1 - 1/loop_bw)
         // — at the limit, integ tracks the accumulated drift estimate.
-        let (_phi, integ_end) =
-            run_first_order_loop(DEFAULT_KP, DEFAULT_KI, 0.001, 5000);
+        let (_phi, integ_end) = run_first_order_loop(DEFAULT_KP, DEFAULT_KI, 0.001, 5000);
         // The error e_n → 0 in steady state, so the PI integrator
         // converges to the value that keeps phi at the target. Just
         // sanity-check the integ is in the right ballpark and finite.

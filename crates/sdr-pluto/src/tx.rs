@@ -207,7 +207,13 @@ impl Drop for TxJob {
 /// TX never switched the PA chain.
 fn tx_lo_power_up(client: &mut IiodClient) {
     let phy = device::iio_names::PHY;
-    let _ = client.write_chn_attr(phy, crate::iiod::ChanDir::Output, "altvoltage1", "powerdown", "0");
+    let _ = client.write_chn_attr(
+        phy,
+        crate::iiod::ChanDir::Output,
+        "altvoltage1",
+        "powerdown",
+        "0",
+    );
 }
 
 /// Un-key the PA on a FRESH connection: max the TX attenuation, then power DOWN
@@ -220,8 +226,20 @@ fn tx_lo_power_down(uri: &str) {
     let phy = device::iio_names::PHY;
     if let Ok(mut c) = IiodClient::connect(uri) {
         let _ = c.set_iiod_timeout(2000);
-        let _ = c.write_chn_attr(phy, crate::iiod::ChanDir::Output, "voltage0", "hardwaregain", "-89.75");
-        let _ = c.write_chn_attr(phy, crate::iiod::ChanDir::Output, "altvoltage1", "powerdown", "1");
+        let _ = c.write_chn_attr(
+            phy,
+            crate::iiod::ChanDir::Output,
+            "voltage0",
+            "hardwaregain",
+            "-89.75",
+        );
+        let _ = c.write_chn_attr(
+            phy,
+            crate::iiod::ChanDir::Output,
+            "altvoltage1",
+            "powerdown",
+            "1",
+        );
         let _ = c.close();
     }
 }
@@ -258,16 +276,26 @@ pub fn run_tune_carrier(
 ) -> Result<(), PlutoError> {
     use crate::iiod::ChanDir;
     let phy = device::iio_names::PHY;
-    let mut client = IiodClient::connect(uri)
-        .map_err(|e| PlutoError::Stream(format!("tune connect: {e}")))?;
+    let mut client =
+        IiodClient::connect(uri).map_err(|e| PlutoError::Stream(format!("tune connect: {e}")))?;
     let _ = client.set_iiod_timeout(2000);
     // TX_LO only (altvoltage1) — RX_LO (altvoltage0) is left untouched.
     client
-        .write_chn_attr(phy, ChanDir::Output, "altvoltage1", "frequency", &tx_lo_hz.to_string())
+        .write_chn_attr(
+            phy,
+            ChanDir::Output,
+            "altvoltage1",
+            "frequency",
+            &tx_lo_hz.to_string(),
+        )
         .map_err(|e| PlutoError::Stream(format!("tune TX_LO: {e}")))?;
     // From here on, ANY exit must free the buffer and un-key the PA. Hand the
     // connection to the RAII guard and drive it through `tx.client()`.
-    let mut tx = PlutoTxGuard { client: Some(client), buffer_open: false, uri: uri.to_string() };
+    let mut tx = PlutoTxGuard {
+        client: Some(client),
+        buffer_open: false,
+        uri: uri.to_string(),
+    };
 
     // Pre-generate an integer number of 1200 Hz tone periods, so repeatedly
     // pushing the SAME buffer forms a phase-seamless continuous carrier. (The
@@ -315,13 +343,19 @@ pub fn run_tune_carrier(
         if cd != last_centidb {
             last_centidb = cd;
             let gain = -(cd as f64 / 100.0); // AD9361 wants negative dB
-            let _ = tx
-                .client()
-                .write_chn_attr(phy, ChanDir::Output, "voltage0", "hardwaregain", &format!("{gain}"));
+            let _ = tx.client().write_chn_attr(
+                phy,
+                ChanDir::Output,
+                "voltage0",
+                "hardwaregain",
+                &format!("{gain}"),
+            );
         }
         // Repeat the same integer-period buffer; on backpressure write_buffer
         // returns 0 and we simply re-push next iteration (no phase drift).
-        let _ = tx.client().write_buffer(device::iio_names::TX_BUFFER, &wire);
+        let _ = tx
+            .client()
+            .write_buffer(device::iio_names::TX_BUFFER, &wire);
     }
     // The guard's Drop stops the carrier stream, drops the (WRITEBUF-desynced)
     // connection, and powers down the TX LO on a fresh connection (relays
@@ -461,8 +495,12 @@ fn run_tx_loop(
         // I_lo, I_hi, Q_lo, Q_hi, repeat — same byte layout the
         // libiio FFI path used to write via channel::write::<i16>.
         for (k, c) in iq.iter().enumerate() {
-            let i = (c.re * TX_S16_SCALE).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            let q = (c.im * TX_S16_SCALE).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+            let i = (c.re * TX_S16_SCALE)
+                .round()
+                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+            let q = (c.im * TX_S16_SCALE)
+                .round()
+                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
             let off = k * BYTES_PER_SCAN;
             wire_buf[off..off + 2].copy_from_slice(&i.to_le_bytes());
             wire_buf[off + 2..off + 4].copy_from_slice(&q.to_le_bytes());
@@ -531,7 +569,9 @@ struct PlutoTxGuard {
 
 impl PlutoTxGuard {
     fn client(&mut self) -> &mut IiodClient {
-        self.client.as_mut().expect("PlutoTxGuard client present until Drop")
+        self.client
+            .as_mut()
+            .expect("PlutoTxGuard client present until Drop")
     }
 }
 
@@ -614,18 +654,28 @@ fn run_tx_loop_ssb(
         analytic.process(&audio_c) // audio_c freed here, only z48 persists
     };
     let peak = z48.iter().fold(0.0f32, |m, c| m.max(c.re.hypot(c.im)));
-    let scale =
-        if peak > 1e-6 { SSB_TX_PEAK_TARGET * i16::MAX as f32 / peak } else { 0.0 };
+    let scale = if peak > 1e-6 {
+        SSB_TX_PEAK_TARGET * i16::MAX as f32 / peak
+    } else {
+        0.0
+    };
 
     // Quad-buffer the kernel TX so the DAC DMA stays fed across a high-latency
     // transport (ethernet) — the single-buffer default underruns between
     // WRITEBUF round-trips and silently drops/repeats data (corrupt symbols, no
     // audible gap). Mirrors libiio. Must precede OPEN.
-    let _ = tx.client().set_buffers_count(crate::device::iio_names::TX_BUFFER, TX_KERNEL_BUFFERS);
+    let _ = tx
+        .client()
+        .set_buffers_count(crate::device::iio_names::TX_BUFFER, TX_KERNEL_BUFFERS);
     // Open the streaming buffer. If this fails, the guard's Drop runs with the PA
     // still un-keyed (relays OFF) and no buffer to free — a clean, wedge-free exit.
     tx.client()
-        .open_buffer(crate::device::iio_names::TX_BUFFER, chunk_iq_samples, TX_CHANNEL_MASK, false)
+        .open_buffer(
+            crate::device::iio_names::TX_BUFFER,
+            chunk_iq_samples,
+            TX_CHANNEL_MASK,
+            false,
+        )
         .map_err(|e| PlutoError::Stream(format!("OPEN cf-ad9361-dds-core-lpc (ssb): {e}")))?;
     tx.buffer_open = true;
 
@@ -639,7 +689,9 @@ fn run_tx_loop_ssb(
         .client()
         .read_dev_attr(device::iio_names::PHY, "ensm_mode")
         .unwrap_or_else(|e| format!("<err {e}>"));
-    eprintln!("[pluto-tx ssb] PA keyed, ensm_mode={ensm} (expect fdd/tx; 'alert' = wedged), streaming");
+    eprintln!(
+        "[pluto-tx ssb] PA keyed, ensm_mode={ensm} (expect fdd/tx; 'alert' = wedged), streaming"
+    );
 
     // Anti-imaging interpolation, Re & Im branches (real taps preserve the
     // analytic/USB property and reject the interpolation images).
@@ -661,20 +713,31 @@ fn run_tx_loop_ssb(
         for k in 0..TX_CHUNK_AUDIO_SAMPLES {
             // Pad a short final chunk with zeros = silence (SSB has no carrier,
             // so trailing zeros radiate nothing — a clean burst tail).
-            let (re, im) = if k < m { (z48[idx + k].re, z48[idx + k].im) } else { (0.0, 0.0) };
+            let (re, im) = if k < m {
+                (z48[idx + k].re, z48[idx + k].im)
+            } else {
+                (0.0, 0.0)
+            };
             re48[k] = re;
             im48[k] = im;
         }
         let re_if = interp_re.process(&re48);
         let im_if = interp_im.process(&im48);
         for k in 0..re_if.len() {
-            let i = (re_if[k] * scale).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            let q = (im_if[k] * scale).round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+            let i = (re_if[k] * scale)
+                .round()
+                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+            let q = (im_if[k] * scale)
+                .round()
+                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
             let off = k * BYTES_PER_SCAN;
             wire_buf[off..off + 2].copy_from_slice(&i.to_le_bytes());
             wire_buf[off + 2..off + 4].copy_from_slice(&q.to_le_bytes());
         }
-        match tx.client().write_buffer(crate::device::iio_names::TX_BUFFER, &wire_buf) {
+        match tx
+            .client()
+            .write_buffer(crate::device::iio_names::TX_BUFFER, &wire_buf)
+        {
             Ok(_n) => total_iq_pushed += re_if.len() as u64,
             Err(e) => {
                 push_errors += 1;

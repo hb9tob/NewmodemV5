@@ -79,7 +79,11 @@ struct Xorshift64Star {
 impl Xorshift64Star {
     fn new(seed: u64) -> Self {
         // Avoid the zero fixed-point.
-        let state = if seed == 0 { 0xDEAD_BEEF_CAFE_F00D } else { seed };
+        let state = if seed == 0 {
+            0xDEAD_BEEF_CAFE_F00D
+        } else {
+            seed
+        };
         Self { state }
     }
 
@@ -141,12 +145,7 @@ fn fade_envelope(i: usize, n: usize, fade_samples: usize) -> f32 {
 /// combined output's peak therefore reaches `2·amp_each` when both
 /// tones constructively align, so callers must pick `amp_each ≤ 0.5`
 /// to keep the buffer in [-1, 1].
-pub fn two_tone(
-    f1_hz: f64,
-    f2_hz: f64,
-    duration_s: f64,
-    amp_each: f32,
-) -> Vec<f32> {
+pub fn two_tone(f1_hz: f64, f2_hz: f64, duration_s: f64, amp_each: f32) -> Vec<f32> {
     let n = (duration_s * AUDIO_RATE as f64) as usize;
     let fade = (FADE_DEFAULT_S * AUDIO_RATE as f64) as usize;
     let mut out = Vec::with_capacity(n);
@@ -170,12 +169,7 @@ pub fn two_tone(
 /// the recorded chirp, unwraps the phase, and compares the recovered
 /// instantaneous frequency vs the expected linear ramp to derive group
 /// delay vs frequency.
-pub fn chirp_linear(
-    f0_hz: f64,
-    f1_hz: f64,
-    duration_s: f64,
-    amplitude: f32,
-) -> Vec<f32> {
+pub fn chirp_linear(f0_hz: f64, f1_hz: f64, duration_s: f64, amplitude: f32) -> Vec<f32> {
     let n = (duration_s * AUDIO_RATE as f64) as usize;
     let fade = (FADE_DEFAULT_S * AUDIO_RATE as f64) as usize;
     let mut out = Vec::with_capacity(n);
@@ -272,11 +266,7 @@ pub const LEVEL_SWEEP_GAP_DEFAULT_S: f64 = 0.5;
 ///
 /// The level is expressed as dBFS relative to the closure's max output
 /// at `amp=1.0`. The closure receives `10^(level_db/20)` as `amp`.
-pub fn level_sweep<F>(
-    probe_at_amp: F,
-    levels_db: &[f32],
-    gap_s: f64,
-) -> (Vec<f32>, Vec<LevelStamp>)
+pub fn level_sweep<F>(probe_at_amp: F, levels_db: &[f32], gap_s: f64) -> (Vec<f32>, Vec<LevelStamp>)
 where
     F: Fn(f32) -> Vec<f32>,
 {
@@ -289,7 +279,11 @@ where
         let start = audio.len();
         audio.extend_from_slice(&seg);
         let end = audio.len();
-        stamps.push(LevelStamp { start_sample: start, end_sample: end, level_db });
+        stamps.push(LevelStamp {
+            start_sample: start,
+            end_sample: end,
+            level_db,
+        });
         audio.extend_from_slice(&gap);
     }
     (audio, stamps)
@@ -340,12 +334,7 @@ pub fn golay_complementary(length_bits: usize) -> (Vec<i8>, Vec<i8>) {
 /// caller pick a chip rate that fits the audio passband.
 ///
 /// Returns a buffer of length `bits.len() * round(sr / chip_rate)`.
-fn modulate_bpsk(
-    bits: &[i8],
-    chip_rate_hz: f64,
-    carrier_hz: f64,
-    amplitude: f32,
-) -> Vec<f32> {
+fn modulate_bpsk(bits: &[i8], chip_rate_hz: f64, carrier_hz: f64, amplitude: f32) -> Vec<f32> {
     let sr = AUDIO_RATE as f64;
     let samples_per_chip = (sr / chip_rate_hz).round() as usize;
     let mut out = Vec::with_capacity(bits.len() * samples_per_chip);
@@ -389,8 +378,7 @@ pub fn golay_pair_audio(
     let samples_per_chip = wave_a.len() / length_bits;
     let gap = silence(gap_s);
     let tail = silence(gap_s);
-    let mut out =
-        Vec::with_capacity(wave_a.len() + gap.len() + wave_b.len() + tail.len());
+    let mut out = Vec::with_capacity(wave_a.len() + gap.len() + wave_b.len() + tail.len());
     out.extend(wave_a);
     out.extend(gap);
     out.extend(wave_b);
@@ -503,8 +491,7 @@ mod tests {
         // RMS close to target (skip fade zones).
         let mid = &a[480..a.len() - 480];
         let mean: f32 = mid.iter().sum::<f32>() / mid.len() as f32;
-        let var: f32 = mid.iter().map(|&x| (x - mean).powi(2)).sum::<f32>()
-            / mid.len() as f32;
+        let var: f32 = mid.iter().map(|&x| (x - mean).powi(2)).sum::<f32>() / mid.len() as f32;
         let rms = var.sqrt();
         assert!(
             (rms - rms_target).abs() / rms_target < 0.05,
@@ -524,8 +511,7 @@ mod tests {
         let levels = [0.0, -6.0, -12.0];
         let probe_dur = 0.2;
         let gap = 0.1;
-        let (audio, stamps) =
-            level_sweep(|amp| tone(1500.0, probe_dur, amp), &levels, gap);
+        let (audio, stamps) = level_sweep(|amp| tone(1500.0, probe_dur, amp), &levels, gap);
         assert_eq!(stamps.len(), 3);
         let probe_samples = (probe_dur * AUDIO_RATE as f64) as usize;
         let gap_samples = (gap * AUDIO_RATE as f64) as usize;
@@ -544,8 +530,7 @@ mod tests {
     #[test]
     fn level_sweep_amplitude_decreases_with_level() {
         let levels = [0.0, -6.0, -12.0];
-        let (audio, stamps) =
-            level_sweep(|amp| tone(1500.0, 0.5, amp), &levels, 0.1);
+        let (audio, stamps) = level_sweep(|amp| tone(1500.0, 0.5, amp), &levels, 0.1);
         // Skip 10 ms of fade at both ends of each segment when measuring
         // the steady peak.
         let mut peaks = Vec::with_capacity(levels.len());
@@ -581,10 +566,8 @@ mod tests {
             assert_eq!(b.len(), n);
             // Autocorrelation: R_x[k] = Σ x[i]·x[i+k] for i in [0, n-k).
             for k in 0..n {
-                let ra: i64 =
-                    (0..n - k).map(|i| (a[i] as i64) * (a[i + k] as i64)).sum();
-                let rb: i64 =
-                    (0..n - k).map(|i| (b[i] as i64) * (b[i + k] as i64)).sum();
+                let ra: i64 = (0..n - k).map(|i| (a[i] as i64) * (a[i + k] as i64)).sum();
+                let rb: i64 = (0..n - k).map(|i| (b[i] as i64) * (b[i + k] as i64)).sum();
                 let sum = ra + rb;
                 if k == 0 {
                     assert_eq!(sum, 2 * n as i64, "n={n} k=0 sum={sum}");
@@ -597,8 +580,7 @@ mod tests {
 
     #[test]
     fn golay_pair_audio_layout_matches_bits() {
-        let (audio, samples_per_chip) =
-            golay_pair_audio(64, 1200.0, 1500.0, 0.5, 0.05);
+        let (audio, samples_per_chip) = golay_pair_audio(64, 1200.0, 1500.0, 0.5, 0.05);
         // Two BPSK sequences of 64 chips at ≈ 40 samples/chip + a
         // 50 ms gap + a 50 ms trailing tail (matching the gap).
         let expected_seq_len = 64 * samples_per_chip;
@@ -606,10 +588,17 @@ mod tests {
         let expected_total = 2 * expected_seq_len + 2 * gap_len;
         // Allow ±2 sample slack on rounding.
         let dev = (audio.len() as i64 - expected_total as i64).abs();
-        assert!(dev <= 2, "len {} expected ≈ {}", audio.len(), expected_total);
+        assert!(
+            dev <= 2,
+            "len {} expected ≈ {}",
+            audio.len(),
+            expected_total
+        );
         // Most samples in each sequence should be non-zero.
-        let nonzero =
-            audio[..expected_seq_len].iter().filter(|&&x| x.abs() > 1e-6).count();
+        let nonzero = audio[..expected_seq_len]
+            .iter()
+            .filter(|&&x| x.abs() > 1e-6)
+            .count();
         assert!(
             nonzero > expected_seq_len / 2,
             "first half mostly zero ({nonzero}/{expected_seq_len})",

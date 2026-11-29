@@ -21,6 +21,7 @@
 //!    `rspDxParams` for the three antenna ports (A/B/C), bias-T,
 //!    FM/DAB notches and HDR mode (gated to ≤ 2 MHz). The gain
 //!    table is frequency-dependent (see [`SdrplayHardware::lna_state_count_at`]).
+//!
 //! RSP2 still surfaces as [`SdrplayError::Api`] until it grows its
 //! own branch.
 
@@ -29,8 +30,8 @@ use std::ptr;
 
 use crate::api::{
     api, check, check_open, cstr_field_to_string, sdrplay_api_AgcControlT, sdrplay_api_Bw_MHzT,
-    sdrplay_api_DeviceParamsT, sdrplay_api_DeviceT, sdrplay_api_If_kHzT,
-    sdrplay_api_RspDuoModeT, sdrplay_api_RspDuo_AmPortSelectT, sdrplay_api_RspDx_AntennaSelectT,
+    sdrplay_api_DeviceParamsT, sdrplay_api_DeviceT, sdrplay_api_If_kHzT, sdrplay_api_RspDuoModeT,
+    sdrplay_api_RspDuo_AmPortSelectT, sdrplay_api_RspDx_AntennaSelectT,
     sdrplay_api_RspDx_HdrModeBwT, sdrplay_api_TunerSelectT,
 };
 use crate::error::SdrplayError;
@@ -104,7 +105,10 @@ impl SdrplayHardware {
     /// RSPduo's tuner-A has Hi-Z vs 50 Ω; RSPdx has three. RSP1A
     /// only has a single SMA so the GUI hides the dropdown.
     pub fn has_antenna_selector(&self) -> bool {
-        matches!(self, Self::RspDuo | Self::RspDx | Self::RspDxR2 | Self::Rsp2)
+        matches!(
+            self,
+            Self::RspDuo | Self::RspDx | Self::RspDxR2 | Self::Rsp2
+        )
     }
 
     /// Number of LNA-state indices the device's gain table exposes — valid
@@ -352,7 +356,6 @@ pub const PREFERRED_AUDIO_RATIO: usize = 12;
 /// don't need this — `sdr-pluto` programs the LO straight on the user
 /// frequency and passes `lo_offset_hz = 0` into the chain.
 pub const DEFAULT_LO_OFFSET_HZ: i32 = 75_000;
-
 
 /// Live device handle — owns the daemon-side selection. Dropping
 /// this releases the device through `sdrplay_api_ReleaseDevice` and
@@ -649,10 +652,7 @@ fn program_params(
         // rxChannel sub-struct (handled below). RSP1 has no notch
         // hardware so there's nothing to write. Programmed here so
         // we touch `dev_params` exactly once.
-        if matches!(
-            hardware,
-            SdrplayHardware::Rsp1a | SdrplayHardware::Rsp1b
-        ) {
+        if matches!(hardware, SdrplayHardware::Rsp1a | SdrplayHardware::Rsp1b) {
             let rsp1a = &mut (*dev_params).rsp1aParams;
             rsp1a.rfNotchEnable = if config.fm_notch { 1 } else { 0 };
             rsp1a.rfDabNotchEnable = if config.dab_notch { 1 } else { 0 };
@@ -680,8 +680,7 @@ fn program_params(
         // `NbfmRxChain` via its `lo_offset_hz` parameter, so the
         // wanted channel still ends up at DC for the discriminator.
         let tuner_params = &mut (*rx_chan_ptr).tunerParams;
-        tuner_params.rfFreq.rfHz =
-            (config.rf_freq_hz as i64 + DEFAULT_LO_OFFSET_HZ as i64) as f64;
+        tuner_params.rfFreq.rfHz = (config.rf_freq_hz as i64 + DEFAULT_LO_OFFSET_HZ as i64) as f64;
         tuner_params.gain.gRdB = config.if_gain_reduction_db;
         // Clamp to the device's LNA table at THIS frequency — an out-of-range
         // index makes the daemon abort the service (see `lna_state_count_at`).

@@ -232,7 +232,9 @@ impl SdrDevice for PlutoDevice {
         pluto_capabilities()
     }
 
-    fn start_rx(&mut self) -> Result<(SdrCaptureHandle, std::sync::mpsc::Receiver<Vec<f32>>), SdrError> {
+    fn start_rx(
+        &mut self,
+    ) -> Result<(SdrCaptureHandle, std::sync::mpsc::Receiver<Vec<f32>>), SdrError> {
         // Always wire the Radio-tab channels: the telemetry/control
         // overhead is negligible and the GUI decides whether to consume
         // them. Keeps one code path for the SDR RX session.

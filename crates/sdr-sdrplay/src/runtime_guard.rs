@@ -62,7 +62,10 @@ pub(crate) fn discover_library_path() -> Result<OsString, SdrplayError> {
     }
 
     fn to_wide(s: &str) -> Vec<u16> {
-        OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
+        OsStr::new(s)
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect()
     }
 
     let sub_key = to_wide(r"SOFTWARE\SDRplay\Service\API");
@@ -91,5 +94,7 @@ pub(crate) fn discover_library_path() -> Result<OsString, SdrplayError> {
 
     // Always resolve against the SDK's `x64` subdir — workspace
     // targets `x86_64-pc-windows-msvc` only.
-    Ok(OsString::from(format!(r"{install_dir}\x64\sdrplay_api.dll")))
+    Ok(OsString::from(format!(
+        r"{install_dir}\x64\sdrplay_api.dll"
+    )))
 }

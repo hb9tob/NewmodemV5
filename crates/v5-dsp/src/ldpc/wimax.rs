@@ -17,8 +17,8 @@ pub type BaseEntry = i16;
 
 /// Base matrix for a given rate.
 pub struct BaseMatrix {
-    pub n_rows: usize,  // m_b (check nodes)
-    pub n_cols: usize,  // n_b (always 24)
+    pub n_rows: usize, // m_b (check nodes)
+    pub n_cols: usize, // n_b (always 24)
     pub data: &'static [BaseEntry],
 }
 
@@ -274,9 +274,7 @@ mod tests {
         let bm = base_matrix(LdpcRate::R1_2);
         let h = expand(&bm);
         for br in 0..bm.n_rows {
-            let expected_degree: usize = (0..bm.n_cols)
-                .filter(|&bc| bm.get(br, bc) >= 0)
-                .count();
+            let expected_degree: usize = (0..bm.n_cols).filter(|&bc| bm.get(br, bc) >= 0).count();
             // Each expanded row within this base row should have exactly `expected_degree` ones
             for i in 0..Z {
                 let row = br * Z + i;
@@ -306,7 +304,12 @@ mod tests {
 
     #[test]
     fn shift_values_in_range() {
-        for rate in [LdpcRate::R1_2, LdpcRate::R2_3, LdpcRate::R3_4, LdpcRate::R5_6] {
+        for rate in [
+            LdpcRate::R1_2,
+            LdpcRate::R2_3,
+            LdpcRate::R3_4,
+            LdpcRate::R5_6,
+        ] {
             let bm = base_matrix(rate);
             for r in 0..bm.n_rows {
                 for c in 0..bm.n_cols {

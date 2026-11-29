@@ -21,3 +21,6 @@ libloading = "0.8"
 # carries a SAFETY: comment. Lint stays off at the crate level so the
 # usual `unsafe_code = "forbid"` would block the FFI shim; we confine
 # unsafe to `ffi.rs` instead.
+
+[lints]
+workspace = true

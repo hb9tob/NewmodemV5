@@ -45,10 +45,7 @@ pub enum RtlsdrError {
     /// Sample-rate or front-end parameter rejected. Returned with the
     /// offending value so callers can fall back to a supported rate.
     #[error("rtlsdr parameter '{param}' rejected: {detail}")]
-    BadParam {
-        param: &'static str,
-        detail: String,
-    },
+    BadParam { param: &'static str, detail: String },
 
     /// USB read thread error — `rtlsdr_read_async` returned, the
     /// mpsc receiver hung up, or the supervisor saw too many

@@ -28,6 +28,8 @@
 //! gated by per-backend cargo features. Putting it there (not here)
 //! keeps `sdr-core` cycle-free w.r.t. the backend crates.
 
+#![forbid(unsafe_code)]
+
 pub mod capabilities;
 pub mod config;
 pub mod device;

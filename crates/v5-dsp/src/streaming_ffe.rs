@@ -63,6 +63,9 @@ pub struct SpanDemod {
 }
 
 /// Streaming fractionally-spaced FFE block. See module docs.
+/// Forward DD-LMS slicer: equalised symbol -> (target point, reliability).
+pub type ForwardSlicer = Box<dyn Fn(Complex64) -> (Complex64, f64) + Send + Sync>;
+
 pub struct StreamingFfe {
     /// Fractional FFE length (taps at T/`pitch_fse` spacing).
     n_taps: usize,
@@ -90,7 +93,7 @@ pub struct StreamingFfe {
     /// RELIABILITY `w ∈ (0, 1]` that scales the step. `w < 1` on a low-confidence
     /// symbol keeps the taps from chasing noise at low SNR (the FRUE shared
     /// reliability weight applied to `h`); a hard slicer returns `w = 1`.
-    forward_slice: Option<Box<dyn Fn(Complex64) -> (Complex64, f64) + Send + Sync>>,
+    forward_slice: Option<ForwardSlicer>,
     forward_mu: f64,
     /// Fractionally-spaced (T/`pitch_fse`) matched-filter samples.
     frac_buf: Vec<Complex64>,
@@ -224,7 +227,7 @@ impl StreamingFfe {
         // output; these only keep out_buf.len() consistent with the new
         // start_abs so its in-buffer span check passes.
         let mut out = Vec::with_capacity(n_symbols + self.out_buf.len());
-        out.extend(std::iter::repeat(Complex64::new(0.0, 0.0)).take(n_symbols));
+        out.extend(std::iter::repeat_n(Complex64::new(0.0, 0.0), n_symbols));
         out.extend_from_slice(&self.out_buf);
         self.out_buf = out;
 
@@ -305,11 +308,7 @@ impl StreamingFfe {
     /// weight `w ∈ (0, 1]` that scales the step; `mu` is the base NLMS step (0
     /// disables the update). Passed as a closure to stay decoupled from any
     /// concrete `Constellation` type.
-    pub fn set_forward_lms(
-        &mut self,
-        slice: Box<dyn Fn(Complex64) -> (Complex64, f64) + Send + Sync>,
-        mu: f64,
-    ) {
+    pub fn set_forward_lms(&mut self, slice: ForwardSlicer, mu: f64) {
         self.forward_slice = Some(slice);
         self.forward_mu = mu;
     }
@@ -477,8 +476,14 @@ impl StreamingFfe {
             let sof_rel = (sof_abs - self.start_abs) as usize;
             let cycle_end = (sof_rel + cycle_period).min(self.out_buf.len());
             for i in sof_rel..cycle_end {
-                self.out_buf[i] =
-                    equalise_sym(&self.frac_buf, i, Some(&taps), self.n_taps, pitch, self.mf_delay_frac);
+                self.out_buf[i] = equalise_sym(
+                    &self.frac_buf,
+                    i,
+                    Some(&taps),
+                    self.n_taps,
+                    pitch,
+                    self.mf_delay_frac,
+                );
             }
         }
         self.current_taps = Some(taps);
@@ -678,8 +683,7 @@ impl StreamingFfe {
                     }
                     let mu_eff = mu / r_pow;
                     for i in 0..n_ff {
-                        taps[i] +=
-                            Complex64::new(mu_eff, 0.0) * e * self.frac_buf[lo + i].conj();
+                        taps[i] += Complex64::new(mu_eff, 0.0) * e * self.frac_buf[lo + i].conj();
                     }
                 }
             }
@@ -919,8 +923,7 @@ impl StreamingFfe {
             // for safety (a noisy fit can't kick the loop hard).
             if carrier_pred.is_some() {
                 if n_g >= 2 {
-                    let mean_x =
-                        gain_pos.iter().map(|&p| p as f64).sum::<f64>() / n_g as f64;
+                    let mean_x = gain_pos.iter().map(|&p| p as f64).sum::<f64>() / n_g as f64;
                     let mean_p = phases.iter().sum::<f64>() / n_g as f64;
                     let (mut sxx, mut sxp) = (0.0f64, 0.0f64);
                     for i in 0..n_g {
@@ -928,7 +931,11 @@ impl StreamingFfe {
                         sxx += dx * dx;
                         sxp += dx * (phases[i] - mean_p);
                     }
-                    resid_freq = if sxx > 1e-9 { (sxp / sxx).clamp(-0.1, 0.1) } else { 0.0 };
+                    resid_freq = if sxx > 1e-9 {
+                        (sxp / sxx).clamp(-0.1, 0.1)
+                    } else {
+                        0.0
+                    };
                     resid_phase_last = mean_p + resid_freq * ((span - 1) as f64 - mean_x);
                 } else {
                     resid_phase_last = phases[0];
@@ -1062,9 +1069,8 @@ impl StreamingFfe {
                         let e_ffe = e_rot / a;
                         let taps = self.current_taps.as_mut().unwrap();
                         for i in 0..n_ff {
-                            taps[i] += Complex64::new(mu_eff, 0.0)
-                                * e_ffe
-                                * self.frac_buf[lo + i].conj();
+                            taps[i] +=
+                                Complex64::new(mu_eff, 0.0) * e_ffe * self.frac_buf[lo + i].conj();
                         }
                     }
                 }
@@ -1288,9 +1294,9 @@ fn gauss_solve(mut a: Vec<Vec<Complex64>>, mut b: Vec<Complex64>) -> Option<Vec<
         b.swap(p, pivot_row);
         let pivot = a[p][p];
         for j in p..n {
-            a[p][j] = a[p][j] / pivot;
+            a[p][j] /= pivot;
         }
-        b[p] = b[p] / pivot;
+        b[p] /= pivot;
         let pivot_row_snapshot: Vec<Complex64> = a[p][p..n].to_vec();
         let b_p = b[p];
         for i in 0..n {
@@ -1361,7 +1367,15 @@ mod tests {
         let pred: Vec<f64> = (0..span).map(|k| omega * k as f64).collect();
         let sd = ffe
             .reequalise_span_joint(
-                sof, span, &span_refs, &weights, &is_pilot, 0.0, 0.0, 0.0, Some(&pred),
+                sof,
+                span,
+                &span_refs,
+                &weights,
+                &is_pilot,
+                0.0,
+                0.0,
+                0.0,
+                Some(&pred),
             )
             .expect("reequalise span");
         // Predicted +ω removed → residual rotates at −ω.
@@ -1388,19 +1402,37 @@ mod tests {
         let mut ffe = StreamingFfe::new(9, 64, 16, 2, 3);
         // Push enough symbols (> retention = 2*64+16+9) that the buffer trims and
         // start_abs advances past the prepend count.
-        let fwd: Vec<Complex64> = (0..800).map(|i| Complex64::new(i as f64 * 0.01, 0.0)).collect();
+        let fwd: Vec<Complex64> = (0..800)
+            .map(|i| Complex64::new(i as f64 * 0.01, 0.0))
+            .collect();
         ffe.push_raw(&fwd);
         let start_before = ffe.start_abs();
-        assert!(start_before >= 8, "precondition: start_abs {start_before} too small");
+        assert!(
+            start_before >= 8,
+            "precondition: start_abs {start_before} too small"
+        );
         let len_before = ffe.out_buf().len();
         let raw_before = ffe.raw_buf().len();
         let n_sym = 8usize;
-        let earlier: Vec<Complex64> =
-            (0..n_sym * 2).map(|i| Complex64::new(-(i as f64) * 0.01, 0.0)).collect();
+        let earlier: Vec<Complex64> = (0..n_sym * 2)
+            .map(|i| Complex64::new(-(i as f64) * 0.01, 0.0))
+            .collect();
         assert!(ffe.prepend_raw(&earlier, n_sym), "prepend rejected");
-        assert_eq!(ffe.start_abs(), start_before - n_sym as u64, "start_abs not lowered");
-        assert_eq!(ffe.out_buf().len(), len_before + n_sym, "out_buf not extended");
-        assert_eq!(ffe.raw_buf().len(), raw_before + n_sym, "raw_buf not extended");
+        assert_eq!(
+            ffe.start_abs(),
+            start_before - n_sym as u64,
+            "start_abs not lowered"
+        );
+        assert_eq!(
+            ffe.out_buf().len(),
+            len_before + n_sym,
+            "out_buf not extended"
+        );
+        assert_eq!(
+            ffe.raw_buf().len(),
+            raw_before + n_sym,
+            "raw_buf not extended"
+        );
         // First prepended on-symbol grid point is earlier[0].
         assert_eq!(ffe.raw_buf()[0], earlier[0]);
         // Contract violations are no-ops.

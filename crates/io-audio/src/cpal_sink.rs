@@ -47,7 +47,9 @@ impl SampleSink for CpalSink {
             .collect::<Vec<_>>();
         let supports_rate: Vec<_> = configs
             .into_iter()
-            .filter(|c| c.min_sample_rate().0 <= sample_rate && sample_rate <= c.max_sample_rate().0)
+            .filter(|c| {
+                c.min_sample_rate().0 <= sample_rate && sample_rate <= c.max_sample_rate().0
+            })
             .collect();
         if supports_rate.is_empty() {
             return Err(IoError::UnsupportedSampleRate {

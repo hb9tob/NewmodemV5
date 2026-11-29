@@ -135,7 +135,10 @@ async fn main() -> anyhow::Result<()> {
         .route("/", get(index_html))
         .route("/sondage/:date/:folder", get(sondage_detail))
         .route("/api/v1/sondage", post(submit_sondage).layer(upload_limit))
-        .route("/api/v1/journal", post(journals::submit).layer(journal_limit))
+        .route(
+            "/api/v1/journal",
+            post(journals::submit).layer(journal_limit),
+        )
         .route("/journals", get(journals::index))
         .route("/api/v1/journals", get(journals::list))
         .route("/journals/:date/:folder/:file", get(journals::download))
@@ -271,7 +274,9 @@ async fn submit_sondage(
 
     let callsign = callsign_field.ok_or_else(|| ApiError::bad("missing 'callsign' field"))?;
     if !valid_callsign(&callsign) {
-        return Err(ApiError::bad("callsign must be ASCII alphanumeric (slash allowed)"));
+        return Err(ApiError::bad(
+            "callsign must be ASCII alphanumeric (slash allowed)",
+        ));
     }
     let metadata_bytes = metadata_bytes.ok_or_else(|| ApiError::bad("missing 'metadata' field"))?;
     let report_bytes = report_bytes.ok_or_else(|| ApiError::bad("missing 'report' field"))?;
@@ -389,9 +394,11 @@ fn render_index(rows: &[IndexRow]) -> String {
     if rows.is_empty() {
         html.push_str("<p class=\"empty\">No soundings yet.</p>");
     } else {
-        html.push_str("<table><thead><tr>\
+        html.push_str(
+            "<table><thead><tr>\
             <th>Date</th><th>Callsign</th><th>Profile</th><th>Locator</th>\
-            <th>TX</th><th>Relay</th><th>Folder</th></tr></thead><tbody>");
+            <th>TX</th><th>Relay</th><th>Folder</th></tr></thead><tbody>",
+        );
         for row in rows {
             let meta_default = ReportMeta {
                 callsign: "?".to_string(),
@@ -579,7 +586,10 @@ fn verify_signature(
 }
 
 fn valid_callsign(callsign: &str) -> bool {
-    !callsign.is_empty() && callsign.chars().all(|c| c.is_ascii_alphanumeric() || c == '/')
+    !callsign.is_empty()
+        && callsign
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '/')
 }
 
 /// A validated callsign as ONE path segment. Callsigns may contain `/`
@@ -672,7 +682,11 @@ mod tests {
         for callsign in ["HB9TOB", "HB9TOB/P", "F/HB9TOB/P", "/TMP/X", "///"] {
             let folder = format!("{}_120000_abcd1234", callsign_segment(callsign));
             assert!(is_safe_segment(&folder), "{folder}");
-            assert_eq!(root.join(&folder).parent(), Some(root.as_path()), "{folder}");
+            assert_eq!(
+                root.join(&folder).parent(),
+                Some(root.as_path()),
+                "{folder}"
+            );
         }
     }
 }

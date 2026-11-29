@@ -195,7 +195,11 @@ impl FreqXlatingFir {
 
             // 2. Push into the circular history.
             self.history[self.write_pos] = mixed;
-            self.write_pos = if self.write_pos + 1 == n { 0 } else { self.write_pos + 1 };
+            self.write_pos = if self.write_pos + 1 == n {
+                0
+            } else {
+                self.write_pos + 1
+            };
 
             // 3. Advance the NCO phase: phase *= phase_inc. Renormalise
             //    every PHASE_RENORM_EVERY samples to undo f32 modulus
@@ -222,7 +226,11 @@ impl FreqXlatingFir {
                 // y = Σ taps[k] · history[(write_pos − 1 − k) mod n].
                 // Real taps × complex history → 2 real mults per tap,
                 // half the cost of a complex-coefficient FIR.
-                let mut idx = if self.write_pos == 0 { n - 1 } else { self.write_pos - 1 };
+                let mut idx = if self.write_pos == 0 {
+                    n - 1
+                } else {
+                    self.write_pos - 1
+                };
                 let mut y_re = 0.0_f32;
                 let mut y_im = 0.0_f32;
                 for &tap in &self.taps {
@@ -240,7 +248,9 @@ impl FreqXlatingFir {
     /// Reset internal state — clears the FIR history and resets the
     /// NCO phase to (1, 0). Call between unrelated input streams.
     pub fn reset(&mut self) {
-        self.history.iter_mut().for_each(|v| *v = Complex32::new(0.0, 0.0));
+        self.history
+            .iter_mut()
+            .for_each(|v| *v = Complex32::new(0.0, 0.0));
         self.write_pos = 0;
         self.counter = 0;
         self.phase = Complex32::new(1.0, 0.0);
@@ -306,7 +316,10 @@ mod tests {
         // value of magnitude `amp` and a fixed (initial-condition)
         // phase. Check magnitude is preserved and phase is steady.
         let steady = &out[200..];
-        let mag_avg: f32 = steady.iter().map(|c| (c.re * c.re + c.im * c.im).sqrt()).sum::<f32>()
+        let mag_avg: f32 = steady
+            .iter()
+            .map(|c| (c.re * c.re + c.im * c.im).sqrt())
+            .sum::<f32>()
             / steady.len() as f32;
         let mag_err_db = 20.0 * (mag_avg / amp).log10();
         assert!(

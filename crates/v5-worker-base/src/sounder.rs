@@ -35,14 +35,13 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use v5_dsp::probe::{
-    awgn, chirp_linear, golay_pair_audio, multitone, silence, sync_chirp, tone,
-    two_tone, wake_up_tone, LevelStamp,
+    awgn, chirp_linear, golay_pair_audio, multitone, silence, sync_chirp, tone, two_tone,
+    wake_up_tone, LevelStamp,
 };
 use v5_dsp::probe_analyze::{
-    find_sync_chirp, measure_chirp, measure_golay, measure_level_sweep,
-    measure_multitone, measure_tone, measure_two_tone, ChirpMeasure,
-    GolayMeasure, LevelSweepMeasure, MultiToneMeasure, ToneMeasure,
-    TwoToneMeasure,
+    find_sync_chirp, measure_chirp, measure_golay, measure_level_sweep, measure_multitone,
+    measure_tone, measure_two_tone, ChirpMeasure, GolayMeasure, LevelSweepMeasure,
+    MultiToneMeasure, ToneMeasure, TwoToneMeasure,
 };
 use v5_dsp::types::AUDIO_RATE;
 
@@ -72,9 +71,17 @@ pub enum ProbeSpec {
     Tone { freq_hz: f64, amplitude: f32 },
     /// Two equal-amplitude tones — IMD3 measurement. `amp_each` ≤ 0.5
     /// to keep the sum in [-1, 1].
-    TwoTone { f1_hz: f64, f2_hz: f64, amp_each: f32 },
+    TwoTone {
+        f1_hz: f64,
+        f2_hz: f64,
+        amp_each: f32,
+    },
     /// Linear chirp from `f0_hz` to `f1_hz` — group delay + -3 dB BW.
-    ChirpLinear { f0_hz: f64, f1_hz: f64, amplitude: f32 },
+    ChirpLinear {
+        f0_hz: f64,
+        f1_hz: f64,
+        amplitude: f32,
+    },
     /// Multitone — frequency response (gain vs freq).
     Multitone { freqs_hz: Vec<f64>, amp_each: f32 },
     /// AWGN — noise-floor shape, AGC behaviour.
@@ -240,10 +247,18 @@ pub fn build_probe_schedule(req: &SoundingRequest) -> (Vec<f32>, ProbeSchedule) 
             ProbeSpec::Tone { freq_hz, amplitude } => {
                 audio.extend(tone(*freq_hz, dur, *amplitude));
             }
-            ProbeSpec::TwoTone { f1_hz, f2_hz, amp_each } => {
+            ProbeSpec::TwoTone {
+                f1_hz,
+                f2_hz,
+                amp_each,
+            } => {
                 audio.extend(two_tone(*f1_hz, *f2_hz, dur, *amp_each));
             }
-            ProbeSpec::ChirpLinear { f0_hz, f1_hz, amplitude } => {
+            ProbeSpec::ChirpLinear {
+                f0_hz,
+                f1_hz,
+                amplitude,
+            } => {
                 audio.extend(chirp_linear(*f0_hz, *f1_hz, dur, *amplitude));
             }
             ProbeSpec::Multitone { freqs_hz, amp_each } => {
@@ -260,12 +275,11 @@ pub fn build_probe_schedule(req: &SoundingRequest) -> (Vec<f32>, ProbeSchedule) 
             } => {
                 let probe_dur = *duration_s_per_level;
                 let probe_freq = *inner_tone_freq_hz;
-                let (seg_audio, mut seg_stamps) =
-                    v5_dsp::probe::level_sweep(
-                        |amp| tone(probe_freq, probe_dur, amp),
-                        levels_db,
-                        *gap_s,
-                    );
+                let (seg_audio, mut seg_stamps) = v5_dsp::probe::level_sweep(
+                    |amp| tone(probe_freq, probe_dur, amp),
+                    levels_db,
+                    *gap_s,
+                );
                 // Shift each stamp into the absolute frame of `audio`.
                 for s in seg_stamps.iter_mut() {
                     s.start_sample += start;
@@ -281,23 +295,14 @@ pub fn build_probe_schedule(req: &SoundingRequest) -> (Vec<f32>, ProbeSchedule) 
                 amplitude,
                 gap_s,
             } => {
-                let (seg_audio, _spc) = golay_pair_audio(
-                    *length_bits,
-                    *chip_rate_hz,
-                    *carrier_hz,
-                    *amplitude,
-                    *gap_s,
-                );
+                let (seg_audio, _spc) =
+                    golay_pair_audio(*length_bits, *chip_rate_hz, *carrier_hz, *amplitude, *gap_s);
                 audio.extend(&seg_audio);
             }
         }
         let end = audio.len();
         audio.extend(&gap);
-        let level_db = req
-            .probe_levels_db
-            .get(idx)
-            .copied()
-            .flatten();
+        let level_db = req.probe_levels_db.get(idx).copied().flatten();
         probes_out.push(ProbeSegment {
             idx,
             spec: spec.clone(),
@@ -327,11 +332,32 @@ pub fn build_probe_schedule(req: &SoundingRequest) -> (Vec<f32>, ProbeSchedule) 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProbeMeasurement {
-    Tone { idx: usize, freq_hz: f64, result: ToneMeasure },
-    TwoTone { idx: usize, f1_hz: f64, f2_hz: f64, result: TwoToneMeasure },
-    Chirp { idx: usize, f0_hz: f64, f1_hz: f64, result: ChirpMeasure },
-    Multitone { idx: usize, freqs_hz: Vec<f64>, result: MultiToneMeasure },
-    Awgn { idx: usize, rms_measured: f32 },
+    Tone {
+        idx: usize,
+        freq_hz: f64,
+        result: ToneMeasure,
+    },
+    TwoTone {
+        idx: usize,
+        f1_hz: f64,
+        f2_hz: f64,
+        result: TwoToneMeasure,
+    },
+    Chirp {
+        idx: usize,
+        f0_hz: f64,
+        f1_hz: f64,
+        result: ChirpMeasure,
+    },
+    Multitone {
+        idx: usize,
+        freqs_hz: Vec<f64>,
+        result: MultiToneMeasure,
+    },
+    Awgn {
+        idx: usize,
+        rms_measured: f32,
+    },
     LevelSweep {
         idx: usize,
         inner_tone_freq_hz: f64,
@@ -497,8 +523,7 @@ pub fn analyze_capture(
     //    pass 3 can group multi-level families by intended TX level
     //    and pick the sweet-spot measurement for the headline numbers.
     let sr = schedule.sample_rate;
-    let mut measurements: Vec<ProbeMeasurement> =
-        Vec::with_capacity(schedule.probes.len());
+    let mut measurements: Vec<ProbeMeasurement> = Vec::with_capacity(schedule.probes.len());
     // Parallel array: `levels[i]` is the level_db (or NaN if unknown)
     // associated with `measurements[i]`. We use NaN as a sentinel
     // rather than Option to keep the second-pass picker terse.
@@ -574,11 +599,7 @@ pub fn analyze_capture(
                 // ratio offline).
                 let n = seg_audio.len() as f32;
                 let mean = seg_audio.iter().sum::<f32>() / n;
-                let var = seg_audio
-                    .iter()
-                    .map(|&x| (x - mean).powi(2))
-                    .sum::<f32>()
-                    / n;
+                let var = seg_audio.iter().map(|&x| (x - mean).powi(2)).sum::<f32>() / n;
                 measurements.push(ProbeMeasurement::Awgn {
                     idx: seg.idx,
                     rms_measured: var.sqrt(),
@@ -598,14 +619,7 @@ pub fn analyze_capture(
                 // tail and starve `measure_golay` of the IR-window
                 // samples it needs.
                 let raw = &capture_audio[cap_start..cap_end];
-                let r = measure_golay(
-                    raw,
-                    sr,
-                    *length_bits,
-                    *chip_rate_hz,
-                    *carrier_hz,
-                    *gap_s,
-                );
+                let r = measure_golay(raw, sr, *length_bits, *chip_rate_hz, *carrier_hz, *gap_s);
                 measurements.push(ProbeMeasurement::GolayPair {
                     idx: seg.idx,
                     length_bits: *length_bits,
@@ -616,7 +630,9 @@ pub fn analyze_capture(
                 });
                 levels.push(lvl);
             }
-            ProbeSpec::LevelSweep { inner_tone_freq_hz, .. } => {
+            ProbeSpec::LevelSweep {
+                inner_tone_freq_hz, ..
+            } => {
                 // The schedule's level stamps are in TX-side
                 // coordinates; shift them into the capture's frame
                 // before handing to the analyser. Sort highest-level
@@ -628,10 +644,8 @@ pub fn analyze_capture(
                     .unwrap_or(&[])
                     .iter()
                     .map(|s| LevelStamp {
-                        start_sample: (s.start_sample as i64 + shift)
-                            .max(0) as usize,
-                        end_sample: ((s.end_sample as i64 + shift)
-                            .max(0) as usize)
+                        start_sample: (s.start_sample as i64 + shift).max(0) as usize,
+                        end_sample: ((s.end_sample as i64 + shift).max(0) as usize)
                             .min(capture_audio.len()),
                         level_db: s.level_db,
                     })
@@ -641,12 +655,7 @@ pub fn analyze_capture(
                         .partial_cmp(&a.level_db)
                         .unwrap_or(std::cmp::Ordering::Equal)
                 });
-                let r = measure_level_sweep(
-                    capture_audio,
-                    sr,
-                    &stamps,
-                    *inner_tone_freq_hz,
-                );
+                let r = measure_level_sweep(capture_audio, sr, &stamps, *inner_tone_freq_hz);
                 p1db = r.p1db_dbfs;
                 sweet = r.sweet_spot_dbfs;
                 measurements.push(ProbeMeasurement::LevelSweep {
@@ -711,7 +720,11 @@ pub fn analyze_capture(
                 continue;
             }
             let lv = levels[i];
-            let dist = if lv.is_finite() { (lv - target).abs() } else { 1e9 };
+            let dist = if lv.is_finite() {
+                (lv - target).abs()
+            } else {
+                1e9
+            };
             match best {
                 None => best = Some((i, dist)),
                 Some((_, d)) if dist < d => best = Some((i, dist)),
@@ -745,7 +758,7 @@ pub fn analyze_capture(
     let is_two_tone = |m: &ProbeMeasurement| matches!(m, ProbeMeasurement::TwoTone { .. });
     let is_chirp = |m: &ProbeMeasurement| matches!(m, ProbeMeasurement::Chirp { .. });
     let is_multitone = |m: &ProbeMeasurement| matches!(m, ProbeMeasurement::Multitone { .. });
-    let is_golay = |m: &ProbeMeasurement| matches!(m, ProbeMeasurement::GolayPair { .. });
+    let _is_golay = |m: &ProbeMeasurement| matches!(m, ProbeMeasurement::GolayPair { .. });
 
     let mut ip3 = f32::NAN;
     let mut imd3_sweet_dbc = f32::NAN;
@@ -834,8 +847,9 @@ pub fn analyze_capture(
         // (chip_rate, idx, peak). Use rounded ints to bucket noisy
         // floating-point keys.
         use std::collections::HashMap;
-        let mut groups: HashMap<(i32, i32), Vec<(f64, usize, f32)>> =
-            HashMap::new();
+        // (level, carrier) -> [(chip_rate, measurement index, peak)]
+        type GolayGroups = HashMap<(i32, i32), Vec<(f64, usize, f32)>>;
+        let mut groups: GolayGroups = HashMap::new();
         for (i, m) in measurements.iter().enumerate() {
             if let ProbeMeasurement::GolayPair {
                 chip_rate_hz,
@@ -910,10 +924,8 @@ pub fn analyze_capture(
                     let smear_at_lo = (d_lo - d_hi) * bhi / (bhi - blo);
                     (m.max(0.0), smear_at_lo.max(0.0))
                 };
-                let (m50, smear50) =
-                    solve(r_lo.delay_spread_50_us, r_hi.delay_spread_50_us);
-                let (m90, _) =
-                    solve(r_lo.delay_spread_90_us, r_hi.delay_spread_90_us);
+                let (m50, smear50) = solve(r_lo.delay_spread_50_us, r_hi.delay_spread_50_us);
+                let (m90, _) = solve(r_lo.delay_spread_90_us, r_hi.delay_spread_90_us);
                 multipath_50 = m50;
                 multipath_90 = m90;
                 // Report the smear at the low-BW probe — the value the
@@ -961,6 +973,9 @@ pub fn analyze_capture(
     })
 }
 
+/// Picks the measurement index of the highest level matching a predicate.
+type PickHighest<'a> = dyn Fn(&dyn Fn(&ProbeMeasurement) -> bool) -> Option<usize> + 'a;
+
 /// Assemble the over-modulation verdict from the per-level
 /// measurements. Compares the IMD3 at sweet-spot level vs the IMD3 at
 /// the highest level the schedule tested. If the schedule didn't run
@@ -972,7 +987,7 @@ fn build_verdict(
     levels: &[f32],
     imd3_at_sweet_dbc: f32,
     is_two_tone: &dyn Fn(&ProbeMeasurement) -> bool,
-    pick_highest: &dyn Fn(&dyn Fn(&ProbeMeasurement) -> bool) -> Option<usize>,
+    pick_highest: &PickHighest,
 ) -> OverModulationVerdict {
     if !sweet_spot_dbfs.is_finite() || !imd3_at_sweet_dbc.is_finite() {
         return OverModulationVerdict::default();
@@ -998,8 +1013,7 @@ fn build_verdict(
         format!(
             "⚠️ Niveau max testé {:.0} dBFS = +{:.1} dB au-dessus du sweet-spot ({:.0} dBFS). \
              IMD3 passe de {:.1} dBc (sweet) à {:.1} dBc (max) — dégradation {:+.1} dB.",
-            max_level, over_db, sweet_spot_dbfs,
-            imd3_at_sweet_dbc, imd3_at_max_dbc, imd3_deg,
+            max_level, over_db, sweet_spot_dbfs, imd3_at_sweet_dbc, imd3_at_max_dbc, imd3_deg,
         )
     };
     OverModulationVerdict {
@@ -1059,7 +1073,10 @@ mod tests {
         SoundingRequest {
             channel_family: ChannelFamily::Fm,
             probes: vec![
-                ProbeSpec::Tone { freq_hz: 1500.0, amplitude: 0.5 },
+                ProbeSpec::Tone {
+                    freq_hz: 1500.0,
+                    amplitude: 0.5,
+                },
                 ProbeSpec::ChirpLinear {
                     f0_hz: 300.0,
                     f1_hz: 2500.0,
@@ -1094,12 +1111,11 @@ mod tests {
             last_end = p.end_sample;
         }
         // The wake-up tone segment looks right (5 s @ 1750 Hz).
-        let wake_dur = (sched.wake_up_end - sched.wake_up_start) as f64
-            / sched.sample_rate as f64;
+        let wake_dur = (sched.wake_up_end - sched.wake_up_start) as f64 / sched.sample_rate as f64;
         assert!((wake_dur - 5.0).abs() < 0.01, "wake-up dur {wake_dur}");
         // The sync chirp segment is 0.5 s.
-        let sync_dur = (sched.sync_chirp_end - sched.sync_chirp_start) as f64
-            / sched.sample_rate as f64;
+        let sync_dur =
+            (sched.sync_chirp_end - sched.sync_chirp_start) as f64 / sched.sample_rate as f64;
         assert!((sync_dur - 0.5).abs() < 0.01, "sync dur {sync_dur}");
     }
 
@@ -1115,14 +1131,11 @@ mod tests {
         let tx_start = capture.len();
         capture.extend(&probe_audio);
         capture.extend(v5_dsp::probe::awgn(0.6, 0.02, 9)); // post-roll
-        // Add a tiny gaussian noise on top of the probes themselves
-        // (clean channel ≠ noise-free channel — real life always has some).
+                                                           // Add a tiny gaussian noise on top of the probes themselves
+                                                           // (clean channel ≠ noise-free channel — real life always has some).
         let probe_range = tx_start..tx_start + probe_audio.len();
-        let inj_noise = v5_dsp::probe::awgn(
-            probe_audio.len() as f64 / AUDIO_RATE as f64,
-            0.005,
-            13,
-        );
+        let inj_noise =
+            v5_dsp::probe::awgn(probe_audio.len() as f64 / AUDIO_RATE as f64, 0.005, 13);
         for (i, &n) in inj_noise.iter().enumerate() {
             capture[probe_range.start + i] += n;
         }
@@ -1149,7 +1162,11 @@ mod tests {
         assert_eq!(sig.measurements.len(), 3);
         // SNR on the tone probe should be reasonable (signal 0.5,
         // noise rms 0.005 → SNR ≈ 33 dB).
-        assert!(sig.derived.snr_est_db > 25.0, "snr {}", sig.derived.snr_est_db);
+        assert!(
+            sig.derived.snr_est_db > 25.0,
+            "snr {}",
+            sig.derived.snr_est_db
+        );
         // Chirp should give a non-degenerate BW range.
         assert!(sig.derived.bw_3db_hz.1 > sig.derived.bw_3db_hz.0);
         // Level sweep on a linear chain → no compression → p1db NaN
@@ -1164,8 +1181,7 @@ mod tests {
         let req = synthetic_request();
         let (_audio, sched) = build_probe_schedule(&req);
         let noise = v5_dsp::probe::awgn(5.0, 0.1, 41);
-        let r =
-            analyze_capture(&noise, &sched, ChannelFamily::Fm, req.metadata.clone(), 6.0);
+        let r = analyze_capture(&noise, &sched, ChannelFamily::Fm, req.metadata.clone(), 6.0);
         assert!(matches!(r, Err(AnalysisError::SyncNotFound(_))));
     }
 
@@ -1194,8 +1210,10 @@ mod tests {
         // -3 dBFS gets attenuated extra by 0.5·(level + 3) dB.
         // Find the LevelSweep's level stamps to apply this per-segment.
         let sweep_seg = &sched.probes[0];
-        let stamps =
-            sweep_seg.level_stamps.as_ref().expect("level sweep has stamps");
+        let stamps = sweep_seg
+            .level_stamps
+            .as_ref()
+            .expect("level sweep has stamps");
         let mut capture = vec![0.0_f32; sched.sync_chirp_end + probe_audio.len() + 48000];
         // Pre-roll pad: nothing to add (zeros == silence).
         // Place the probe audio at offset 0 of the pre-roll for simplicity.
@@ -1224,8 +1242,7 @@ mod tests {
         )
         .expect("analyze ok");
         assert!(
-            sig.derived.p1db_dbfs.is_finite()
-                && (sig.derived.p1db_dbfs - (-1.0)).abs() < 1.5,
+            sig.derived.p1db_dbfs.is_finite() && (sig.derived.p1db_dbfs - (-1.0)).abs() < 1.5,
             "p1db {}",
             sig.derived.p1db_dbfs,
         );
@@ -1233,8 +1250,7 @@ mod tests {
         // sounder-collector-upload bundle so the operator stays well
         // below compression on a long burst).
         assert!(
-            (sig.derived.sweet_spot_dbfs - (sig.derived.p1db_dbfs - 6.0)).abs()
-                < 0.1,
+            (sig.derived.sweet_spot_dbfs - (sig.derived.p1db_dbfs - 6.0)).abs() < 0.1,
             "sweet {} vs p1db {}",
             sig.derived.sweet_spot_dbfs,
             sig.derived.p1db_dbfs,
@@ -1319,8 +1335,16 @@ mod tests {
                     duration_s_per_level: 0.3,
                     gap_s: 0.15,
                 },
-                ProbeSpec::TwoTone { f1_hz: f1, f2_hz: f2, amp_each: 0.5 * 0.1778 }, // -15 dBFS
-                ProbeSpec::TwoTone { f1_hz: f1, f2_hz: f2, amp_each: 0.5 },        // 0 dBFS
+                ProbeSpec::TwoTone {
+                    f1_hz: f1,
+                    f2_hz: f2,
+                    amp_each: 0.5 * 0.1778,
+                }, // -15 dBFS
+                ProbeSpec::TwoTone {
+                    f1_hz: f1,
+                    f2_hz: f2,
+                    amp_each: 0.5,
+                }, // 0 dBFS
             ],
             wake_up_amplitude: 0.5,
             sync_chirp_amplitude: 0.7,
@@ -1376,8 +1400,7 @@ mod tests {
         );
         // Message exists and warns.
         assert!(
-            sig.verdict.message.contains("surmodulé")
-                || sig.verdict.message.contains("au-dessus"),
+            sig.verdict.message.contains("surmodulé") || sig.verdict.message.contains("au-dessus"),
             "message {} should warn about over-modulation",
             sig.verdict.message,
         );

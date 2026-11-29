@@ -52,7 +52,6 @@ impl DdPll {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::f64::consts::PI;
 
     #[test]
     fn pll_tracks_constant_phase() {
@@ -83,7 +82,7 @@ mod tests {
         let freq_offset = 0.01; // rad/symbol
 
         let d = Complex64::new(1.0, 0.0);
-        let mut last_err = f64::INFINITY;
+        let _last_err = f64::INFINITY;
 
         for k in 0..200 {
             let phase = freq_offset * k as f64;

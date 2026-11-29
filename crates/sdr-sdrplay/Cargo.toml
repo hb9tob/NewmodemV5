@@ -34,3 +34,6 @@ bindgen = "0.69"
 # upstream, so unsafe is unavoidable. Every unsafe block carries a
 # SAFETY: comment explaining why the contract is honoured. No
 # crate-level lint override needed — Rust's default permits unsafe.
+
+[lints]
+workspace = true

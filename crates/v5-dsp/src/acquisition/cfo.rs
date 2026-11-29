@@ -139,8 +139,8 @@ pub fn coarse_psd(window: &[f32]) -> Option<Vec<f64>> {
     let mut psd = welch_psd(window, n);
     let half = n / 2;
     psd.truncate(half); // only the positive half is relevant (the band is a real passband signal)
-    // Subtract a robust global noise floor (median of the positive half) so the
-    // out-of-band noise plateau doesn't bias the correlation; clamp at 0.
+                        // Subtract a robust global noise floor (median of the positive half) so the
+                        // out-of-band noise plateau doesn't bias the correlation; clamp at 0.
     let floor = median(&psd);
     for p in &mut psd {
         *p = (*p - floor).max(0.0);
@@ -232,7 +232,7 @@ fn median(v: &[f64]) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let m = s.len() / 2;
-    if s.len() % 2 == 0 {
+    if s.len().is_multiple_of(2) {
         0.5 * (s[m - 1] + s[m])
     } else {
         s[m]
@@ -360,7 +360,9 @@ mod tests {
     fn coarse_recovers_offset_with_qrm() {
         let band = test_band();
         let n = COARSE_FFT_SIZE * 2;
-        for &delta in &[-250.0, -200.0, -108.0, -50.0, 0.0, 50.0, 108.0, 200.0, 250.0] {
+        for &delta in &[
+            -250.0, -200.0, -108.0, -50.0, 0.0, 50.0, 108.0, 200.0, 250.0,
+        ] {
             let sig = synth_band(&band, delta, n, 10.0);
             let est = estimate_coarse_cfo(&sig, &band);
             assert!(

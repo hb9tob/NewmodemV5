@@ -53,8 +53,7 @@ impl PolyphaseInterpolator {
         assert!(factor >= 1, "interpolation factor must be >= 1");
         let l = factor;
         let branch_len = taps.len().div_ceil(l);
-        let mut branches: Vec<Vec<f32>> =
-            (0..l).map(|_| Vec::with_capacity(branch_len)).collect();
+        let mut branches: Vec<Vec<f32>> = (0..l).map(|_| Vec::with_capacity(branch_len)).collect();
         // Distribute taps into branches by index mod L, scaling by L
         // to recover unit DC gain after zero-stuffing.
         let scale = l as f32;
@@ -94,7 +93,10 @@ impl PolyphaseInterpolator {
         num_taps: usize,
     ) -> Self {
         assert!(input_rate_hz > 0);
-        assert!(num_taps >= 3 && num_taps % 2 == 1, "num_taps must be odd ≥ 3");
+        assert!(
+            num_taps >= 3 && num_taps % 2 == 1,
+            "num_taps must be odd ≥ 3"
+        );
         assert!(
             cutoff_hz > 0.0 && cutoff_hz < (input_rate_hz / 2) as f32,
             "cutoff_hz must be in (0, input_rate/2)"
@@ -105,11 +107,8 @@ impl PolyphaseInterpolator {
             "output rate {output_rate_hz} must be integer multiple of input rate {input_rate_hz}"
         );
         let factor = (output_rate_hz / input_rate_hz) as usize;
-        let taps = PolyphaseDecimator::hamming_sinc_taps(
-            output_rate_hz as f32,
-            cutoff_hz,
-            num_taps,
-        );
+        let taps =
+            PolyphaseDecimator::hamming_sinc_taps(output_rate_hz as f32, cutoff_hz, num_taps);
         Self::with_taps(taps, factor)
     }
 
@@ -132,13 +131,21 @@ impl PolyphaseInterpolator {
         let mut out = Vec::with_capacity(input.len() * self.factor);
         for &x in input {
             self.history[self.write_pos] = x;
-            self.write_pos = if self.write_pos + 1 == n { 0 } else { self.write_pos + 1 };
+            self.write_pos = if self.write_pos + 1 == n {
+                0
+            } else {
+                self.write_pos + 1
+            };
             // For each input we emit `factor` outputs, one per branch.
             // Branch order matters: branch 0 is the "earliest" output
             // sample of the group (matching what GR's
             // interp_fir_filter_fff produces).
             for branch in &self.branches {
-                let mut idx = if self.write_pos == 0 { n - 1 } else { self.write_pos - 1 };
+                let mut idx = if self.write_pos == 0 {
+                    n - 1
+                } else {
+                    self.write_pos - 1
+                };
                 let mut y = 0.0_f32;
                 for &tap in branch {
                     y += tap * self.history[idx];
@@ -178,7 +185,10 @@ mod tests {
         // attenuation, so steady-state ripple from residual aliasing
         // images is ~3e-3 of the signal — relax the bound to match.
         let steady: Vec<f32> = out.iter().skip(110).copied().collect();
-        let max_err = steady.iter().map(|v| (v - 1.0).abs()).fold(0.0_f32, f32::max);
+        let max_err = steady
+            .iter()
+            .map(|v| (v - 1.0).abs())
+            .fold(0.0_f32, f32::max);
         assert!(max_err < 5e-3, "max DC error after interp = {max_err}");
     }
 
@@ -234,9 +244,8 @@ mod tests {
 
         // Drop the first 100 samples (full-cascade transient) and
         // compare RMS values.
-        let in_rms: f32 = (signal[100..].iter().map(|v| v * v).sum::<f32>()
-            / (signal.len() - 100) as f32)
-            .sqrt();
+        let in_rms: f32 =
+            (signal[100..].iter().map(|v| v * v).sum::<f32>() / (signal.len() - 100) as f32).sqrt();
         let out_rms: f32 = (recovered[100..].iter().map(|v| v * v).sum::<f32>()
             / (recovered.len() - 100) as f32)
             .sqrt();

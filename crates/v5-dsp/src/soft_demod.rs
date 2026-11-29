@@ -12,18 +12,18 @@ use crate::types::Complex64;
 ///
 /// Returns flat vector: [sym0_bit0, sym0_bit1, ..., sym1_bit0, ...].
 /// Length = symbols.len() * constellation.bits_per_sym.
-pub fn llr_maxlog(
-    symbols: &[Complex64],
-    constellation: &Constellation,
-    sigma2: f64,
-) -> Vec<f32> {
+pub fn llr_maxlog(symbols: &[Complex64], constellation: &Constellation, sigma2: f64) -> Vec<f32> {
     assert!(sigma2 > 0.0, "sigma2 must be > 0");
     let bps = constellation.bits_per_sym;
     let mut llr = Vec::with_capacity(symbols.len() * bps);
 
     for &y in symbols {
         // Compute distance^2 to each constellation point
-        let d2: Vec<f64> = constellation.points.iter().map(|&s| (y - s).norm_sqr()).collect();
+        let d2: Vec<f64> = constellation
+            .points
+            .iter()
+            .map(|&s| (y - s).norm_sqr())
+            .collect();
 
         for k in 0..bps {
             // Min distance for bit k = 0 and bit k = 1
@@ -94,20 +94,17 @@ pub fn llr_maxlog_per_ring(
     sigma2_per_ring: &[f64],
 ) -> Vec<f32> {
     let (radii, ring_of_point) = constellation.rings();
-    assert_eq!(sigma2_per_ring.len(), radii.len(),
-               "sigma2_per_ring length must match constellation rings");
+    assert_eq!(
+        sigma2_per_ring.len(),
+        radii.len(),
+        "sigma2_per_ring length must match constellation rings"
+    );
     for &s in sigma2_per_ring {
         assert!(s > 0.0, "every per-ring sigma2 must be > 0");
     }
     // Pre-compute σ²(s) and log σ²(s) for each constellation point.
-    let sigma2_per_point: Vec<f64> = ring_of_point
-        .iter()
-        .map(|&r| sigma2_per_ring[r])
-        .collect();
-    let log_sigma2_per_point: Vec<f64> = sigma2_per_point
-        .iter()
-        .map(|s| s.ln())
-        .collect();
+    let sigma2_per_point: Vec<f64> = ring_of_point.iter().map(|&r| sigma2_per_ring[r]).collect();
+    let log_sigma2_per_point: Vec<f64> = sigma2_per_point.iter().map(|s| s.ln()).collect();
 
     let bps = constellation.bits_per_sym;
     let n_points = constellation.points.len();
@@ -125,9 +122,13 @@ pub fn llr_maxlog_per_ring(
             let mut min_b1 = f64::INFINITY;
             for (idx, &val) in neg_log_p.iter().enumerate() {
                 if constellation.bit_map[idx][bit_pos] == 0 {
-                    if val < min_b0 { min_b0 = val; }
+                    if val < min_b0 {
+                        min_b0 = val;
+                    }
                 } else {
-                    if val < min_b1 { min_b1 = val; }
+                    if val < min_b1 {
+                        min_b1 = val;
+                    }
                 }
             }
             // LLR = log p(b=0) − log p(b=1) = −neg_log_p_b0 − (−neg_log_p_b1)
@@ -185,9 +186,13 @@ pub fn llr_maxlog_per_sym_per_ring(
             let mut min_b1 = f64::INFINITY;
             for (idx, &val) in neg_log_p.iter().enumerate() {
                 if constellation.bit_map[idx][bit_pos] == 0 {
-                    if val < min_b0 { min_b0 = val; }
+                    if val < min_b0 {
+                        min_b0 = val;
+                    }
                 } else {
-                    if val < min_b1 { min_b1 = val; }
+                    if val < min_b1 {
+                        min_b1 = val;
+                    }
                 }
             }
             llr.push((min_b1 - min_b0) as f32);
@@ -209,23 +214,33 @@ pub fn llr_maxlog_per_symbol(
     constellation: &Constellation,
     sigma2_per_symbol: &[f64],
 ) -> Vec<f32> {
-    assert_eq!(symbols.len(), sigma2_per_symbol.len(),
-               "sigma2_per_symbol must match symbols length");
+    assert_eq!(
+        symbols.len(),
+        sigma2_per_symbol.len(),
+        "sigma2_per_symbol must match symbols length"
+    );
     let bps = constellation.bits_per_sym;
     let mut llr = Vec::with_capacity(symbols.len() * bps);
     for (yi, &y) in symbols.iter().enumerate() {
         let sigma2 = sigma2_per_symbol[yi];
         assert!(sigma2 > 0.0, "sigma2 must be > 0 at symbol {yi}");
-        let d2: Vec<f64> = constellation.points.iter()
-            .map(|&s| (y - s).norm_sqr()).collect();
+        let d2: Vec<f64> = constellation
+            .points
+            .iter()
+            .map(|&s| (y - s).norm_sqr())
+            .collect();
         for k in 0..bps {
             let mut min_d2_0 = f64::INFINITY;
             let mut min_d2_1 = f64::INFINITY;
             for (idx, &dist) in d2.iter().enumerate() {
                 if constellation.bit_map[idx][k] == 0 {
-                    if dist < min_d2_0 { min_d2_0 = dist; }
+                    if dist < min_d2_0 {
+                        min_d2_0 = dist;
+                    }
                 } else {
-                    if dist < min_d2_1 { min_d2_1 = dist; }
+                    if dist < min_d2_1 {
+                        min_d2_1 = dist;
+                    }
                 }
             }
             llr.push(((min_d2_1 - min_d2_0) / sigma2) as f32);
@@ -322,13 +337,13 @@ pub fn soft_symbols_from_posterior_llr(
         // Normalise (≈1 already under per-bit independence, but guard
         // against numerical drift from many tiny products).
         if sum_p > 0.0 {
-            mean = mean / sum_p;
+            mean /= sum_p;
             sum_pmag2 /= sum_p;
             for r in ring_prob.iter_mut() {
                 *r /= sum_p;
             }
             for r in ring_cond_num.iter_mut() {
-                *r = *r / sum_p;
+                *r /= sum_p;
             }
         }
         // Convert ring_cond_num (un-normalised, currently a posterior-
@@ -338,10 +353,21 @@ pub fn soft_symbols_from_posterior_llr(
         let ring_cond_mean: Vec<Complex64> = ring_cond_num
             .iter()
             .zip(ring_prob.iter())
-            .map(|(&n, &p)| if p > 1e-12 { n / p } else { Complex64::new(0.0, 0.0) })
+            .map(|(&n, &p)| {
+                if p > 1e-12 {
+                    n / p
+                } else {
+                    Complex64::new(0.0, 0.0)
+                }
+            })
             .collect();
         let var = (sum_pmag2 - mean.norm_sqr()).max(0.0);
-        out.push(SoftSymbol { mean, var, ring_prob, ring_cond_mean });
+        out.push(SoftSymbol {
+            mean,
+            var,
+            ring_prob,
+            ring_cond_mean,
+        });
     }
     out
 }
@@ -362,7 +388,7 @@ pub fn sigma2_from_residuals(outputs: &[Complex64], decisions: &[Complex64]) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constellation::{qpsk_gray, psk8_gray, apsk16_dvbs2, apsk32_dvbs2};
+    use crate::constellation::{apsk16_dvbs2, apsk32_dvbs2, psk8_gray, qpsk_gray};
 
     #[test]
     fn llr_maxlog_per_ring_matches_scalar_when_sigma2_uniform() {
@@ -372,7 +398,7 @@ mod tests {
         // which is the same across all candidates when σ² is uniform
         // → cancels in the LLR difference).
         let c = apsk16_dvbs2(2.85);
-        let symbols: Vec<Complex64> = c.points.iter().copied().collect();
+        let symbols: Vec<Complex64> = c.points.to_vec();
         let sigma2 = 0.1_f64;
         let llr_scalar = llr_maxlog(&symbols, &c, sigma2);
         let n_rings = c.rings().0.len();
@@ -412,8 +438,10 @@ mod tests {
             .iter()
             .zip(llr_per_sym.iter())
             .any(|(&a, &b)| (a - b).abs() > 0.1);
-        assert!(any_diff,
-                "per-ring and per-symbol LLR must differ under anisotropy");
+        assert!(
+            any_diff,
+            "per-ring and per-symbol LLR must differ under anisotropy"
+        );
     }
 
     #[test]
@@ -452,13 +480,13 @@ mod tests {
     #[test]
     fn llr_length_all_constellations() {
         let syms = vec![Complex64::new(0.5, 0.5); 10];
-        for (c, bps) in [
-            (qpsk_gray(), 2),
-            (psk8_gray(), 3),
-            (apsk16_dvbs2(2.85), 4),
-        ] {
+        for (c, bps) in [(qpsk_gray(), 2), (psk8_gray(), 3), (apsk16_dvbs2(2.85), 4)] {
             let llr = llr_maxlog(&syms, &c, 1.0);
-            assert_eq!(llr.len(), 10 * bps, "Wrong LLR length for {bps}-bit constellation");
+            assert_eq!(
+                llr.len(),
+                10 * bps,
+                "Wrong LLR length for {bps}-bit constellation"
+            );
         }
     }
 
@@ -482,7 +510,11 @@ mod tests {
         let s = &out[0];
         let err = (s.mean - c.points[pt_idx]).norm();
         assert!(err < 1e-6, "soft mean should match hard point: err={err}");
-        assert!(s.var < 1e-6, "Var should be ~0 at saturated LLR: var={}", s.var);
+        assert!(
+            s.var < 1e-6,
+            "Var should be ~0 at saturated LLR: var={}",
+            s.var
+        );
         // Ring prob mass: ≈1 on the ring containing point pt_idx.
         let (_radii, ring_of_point) = c.rings();
         let r = ring_of_point[pt_idx];
@@ -501,8 +533,11 @@ mod tests {
         assert_eq!(out.len(), 1);
         let s = &out[0];
         assert!(s.mean.norm() < 1e-9, "uniform posterior must center at 0");
-        assert!((s.var - 1.0).abs() < 1e-6,
-                "Var should be ≈Es=1 at uniform posterior; got {}", s.var);
+        assert!(
+            (s.var - 1.0).abs() < 1e-6,
+            "Var should be ≈Es=1 at uniform posterior; got {}",
+            s.var
+        );
         // Ring prob: only 1 ring for QPSK, mass = 1.
         assert!((s.ring_prob[0] - 1.0).abs() < 1e-9);
     }
@@ -513,21 +548,21 @@ mod tests {
         // (sym, ring) pairs, the per-sym-per-ring LLR must equal the
         // per-ring LLR with that uniform σ²-per-ring vector.
         let c = apsk16_dvbs2(2.85);
-        let symbols: Vec<Complex64> = c.points.iter().copied().collect();
+        let symbols: Vec<Complex64> = c.points.to_vec();
         let sigma2 = 0.1_f64;
         let n_rings = c.rings().0.len();
         let sigma2_per_ring = vec![sigma2; n_rings];
         let llr_per_ring = llr_maxlog_per_ring(&symbols, &c, &sigma2_per_ring);
         // Build (sym, ring) matrix with same scalar throughout.
-        let per_sym_per_ring: Vec<Vec<f64>> = symbols
-            .iter()
-            .map(|_| vec![sigma2; n_rings])
-            .collect();
+        let per_sym_per_ring: Vec<Vec<f64>> =
+            symbols.iter().map(|_| vec![sigma2; n_rings]).collect();
         let llr_per_sym = llr_maxlog_per_sym_per_ring(&symbols, &c, &per_sym_per_ring);
         assert_eq!(llr_per_ring.len(), llr_per_sym.len());
         for (i, (&a, &b)) in llr_per_ring.iter().zip(llr_per_sym.iter()).enumerate() {
-            assert!((a - b).abs() < 1e-3,
-                    "per-sym-per-ring should match per-ring at uniform σ²: bit {i} {a} vs {b}");
+            assert!(
+                (a - b).abs() < 1e-3,
+                "per-sym-per-ring should match per-ring at uniform σ²: bit {i} {a} vs {b}"
+            );
         }
     }
 
@@ -537,7 +572,9 @@ mod tests {
         let c = apsk32_dvbs2(2.84, 5.27);
         let bps = c.bits_per_sym;
         // 3 symbols with arbitrary LLR patterns.
-        let llr: Vec<f32> = (0..3 * bps).map(|i| ((i * 7 + 3) as f32 % 11.0) - 5.0).collect();
+        let llr: Vec<f32> = (0..3 * bps)
+            .map(|i| ((i * 7 + 3) as f32 % 11.0) - 5.0)
+            .collect();
         let out = soft_symbols_from_posterior_llr(&llr, &c);
         for s in out {
             let sum: f64 = s.ring_prob.iter().sum();
@@ -548,14 +585,8 @@ mod tests {
 
     #[test]
     fn sigma2_estimation() {
-        let outputs = vec![
-            Complex64::new(1.1, 0.1),
-            Complex64::new(-0.9, -0.1),
-        ];
-        let decisions = vec![
-            Complex64::new(1.0, 0.0),
-            Complex64::new(-1.0, 0.0),
-        ];
+        let outputs = vec![Complex64::new(1.1, 0.1), Complex64::new(-0.9, -0.1)];
+        let decisions = vec![Complex64::new(1.0, 0.0), Complex64::new(-1.0, 0.0)];
         let s2 = sigma2_from_residuals(&outputs, &decisions);
         // (0.1^2 + 0.1^2 + 0.1^2 + 0.1^2) / 2 = 0.04 / 2 = 0.02
         assert!((s2 - 0.02).abs() < 1e-10);

@@ -54,10 +54,7 @@ pub enum SdrplayError {
     /// out-of-range. Returned with the offending value so callers can
     /// fall back (e.g. retry at the next standard rate).
     #[error("sdrplay parameter '{param}' rejected: {detail}")]
-    BadParam {
-        param: &'static str,
-        detail: String,
-    },
+    BadParam { param: &'static str, detail: String },
 
     /// I/Q stream callback or post-init configuration failure (e.g.
     /// the streaming thread couldn't push to the mpsc).

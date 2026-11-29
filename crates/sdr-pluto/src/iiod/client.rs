@@ -214,10 +214,7 @@ impl IiodClient {
         value: &str,
     ) -> Result<(), IiodError> {
         let payload = nul_terminated(value);
-        let ctx = format!(
-            "WRITE {device} {} {chan} {attr}",
-            dir.as_iiod_token()
-        );
+        let ctx = format!("WRITE {device} {} {chan} {attr}", dir.as_iiod_token());
         let cmd = format!(
             "WRITE {device} {} {chan} {attr} {}",
             dir.as_iiod_token(),
@@ -323,9 +320,7 @@ impl IiodClient {
         cyclic: bool,
     ) -> Result<(), IiodError> {
         let cyclic_token = if cyclic { " CYCLIC" } else { "" };
-        let cmd = format!(
-            "OPEN {device} {samples_per_buffer} {mask:08x}{cyclic_token}"
-        );
+        let cmd = format!("OPEN {device} {samples_per_buffer} {mask:08x}{cyclic_token}");
         self.transport.send_line(&cmd)?;
         let line = self.transport.recv_line()?;
         let status = parse_status(&line, &cmd)?;
@@ -375,11 +370,7 @@ impl IiodClient {
     /// just consume it. Returns the number of bytes actually written
     /// into `dest`. Short reads can happen on EOF; the caller
     /// decides whether that's an error.
-    pub fn read_buffer_into(
-        &mut self,
-        device: &str,
-        dest: &mut [u8],
-    ) -> Result<usize, IiodError> {
+    pub fn read_buffer_into(&mut self, device: &str, dest: &mut [u8]) -> Result<usize, IiodError> {
         let cmd = format!("READBUF {device} {}", dest.len());
         self.transport.send_line(&cmd)?;
 

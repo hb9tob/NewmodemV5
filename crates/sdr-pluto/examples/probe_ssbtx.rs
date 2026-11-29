@@ -26,19 +26,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let uri = std::env::args()
         .nth(1)
         .expect("usage: probe_ssbtx <ip:HOST> [atten_db] [secs]");
-    let atten_db: f64 = std::env::args().nth(2).and_then(|s| s.parse().ok()).unwrap_or(30.0);
-    let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(8);
+    let atten_db: f64 = std::env::args()
+        .nth(2)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(30.0);
+    let secs: u64 = std::env::args()
+        .nth(3)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(8);
     // Test-signal mode (arg 4): "sweep" (default, a repeating 300→2600 Hz audio
     // chirp → the RF line visibly sweeps up = proves the SSB datapath carries
     // audio, and its LSB mirror sweeps down = image-rejection readout), "two"
     // (700+1900 Hz two-tone for an IMD3/linearity check), or a number = a fixed
     // audio tone in Hz (single RF line at LO+that, the old behaviour).
-    let mode = std::env::args().nth(4).unwrap_or_else(|| "sweep".to_string());
+    let mode = std::env::args()
+        .nth(4)
+        .unwrap_or_else(|| "sweep".to_string());
     // Two-tone frequencies (args 5 & 6, Hz) — default 400 + 2000. Two clean,
     // well-separated RF lines at LO+400 / LO+2000, easy to peak-mark for precise
     // carrier-suppression / image / IMD3 measurements.
-    let f1: f32 = std::env::args().nth(5).and_then(|s| s.parse().ok()).unwrap_or(400.0);
-    let f2: f32 = std::env::args().nth(6).and_then(|s| s.parse().ok()).unwrap_or(2000.0);
+    let f1: f32 = std::env::args()
+        .nth(5)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(400.0);
+    let f2: f32 = std::env::args()
+        .nth(6)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(2000.0);
     let tx_lo: u64 = 2_400_250_000;
 
     if atten_db < 20.0 {
@@ -70,7 +84,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("[1] device::open (SSB reprogram) on {uri} @ {atten_db} dB atten");
     let session = device::open(&config)?;
-    println!("    negotiated rate = {} Hz", session.negotiated_rate.sample_rate_hz);
+    println!(
+        "    negotiated rate = {} Hz",
+        session.negotiated_rate.sample_rate_hz
+    );
 
     // Belt-and-suspenders: force the SAFE TX attenuation into the AD9361 register
     // before any RF leaves the chip (device::open should already have, but be sure).
@@ -92,7 +109,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     0.15 * (TAU * f1 * t).sin() + 0.15 * (TAU * f2 * t).sin()
                 })
                 .collect();
-            (a, format!("two-tone {f1}+{f2} Hz (lines at LO+{f1}/LO+{f2}; IMD3/carrier/image check)"))
+            (
+                a,
+                format!(
+                    "two-tone {f1}+{f2} Hz (lines at LO+{f1}/LO+{f2}; IMD3/carrier/image check)"
+                ),
+            )
         }
         // Sweep (default): a repeating linear chirp 300→2600 Hz. Phase-accumulated
         // so it is continuous. The wanted USB line sweeps UP across the passband;
@@ -113,8 +135,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // A number = fixed audio tone in Hz (single RF line at LO+tone).
         other => {
             let tone: f32 = other.parse().unwrap_or(1500.0);
-            let a = (0..n).map(|k| 0.3 * (TAU * tone * k as f32 / fs).sin()).collect();
-            (a, format!("fixed tone {tone} Hz (single line at LO+{tone} Hz)"))
+            let a = (0..n)
+                .map(|k| 0.3 * (TAU * tone * k as f32 / fs).sin())
+                .collect();
+            (
+                a,
+                format!("fixed tone {tone} Hz (single line at LO+{tone} Hz)"),
+            )
         }
     };
 

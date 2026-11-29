@@ -37,6 +37,8 @@
 //! 48 kHz audio rate so no rational resampler / Farrow interpolator
 //! is needed — a single Kaiser-window polyphase FIR is enough.
 
+#![forbid(unsafe_code)]
+
 pub mod traits;
 
 pub mod audio_filters;

@@ -19,7 +19,7 @@ pub fn fse_decim_factor(sps: usize, pitch: usize) -> usize {
     let g = gcd(sps, pitch);
     let mut best = 1;
     for d in 1..=g {
-        if g % d == 0 && d <= sps / 2 {
+        if g.is_multiple_of(d) && d <= sps / 2 {
             best = d;
         }
     }
@@ -42,11 +42,7 @@ pub fn decimate_for_fse(
     let history_syms = 4;
 
     let first_peak = sync_pos;
-    let mut start_idx = if first_peak >= history_syms * pitch {
-        first_peak - history_syms * pitch
-    } else {
-        0
-    };
+    let mut start_idx = first_peak.saturating_sub(history_syms * pitch);
 
     // Align start_idx to same phase mod d_fse as first_peak
     let phase_diff = (start_idx as isize - first_peak as isize).rem_euclid(d_fse as isize) as usize;
@@ -68,7 +64,11 @@ pub fn decimate_for_fse(
 }
 
 fn gcd(a: usize, b: usize) -> usize {
-    if b == 0 { a } else { gcd(b, a % b) }
+    if b == 0 {
+        a
+    } else {
+        gcd(b, a % b)
+    }
 }
 
 /// LS-train a complex FFE on known reference symbols.
@@ -188,9 +188,9 @@ fn gauss_solve(mut a: Vec<Vec<Complex64>>, mut b: Vec<Complex64>) -> Option<Vec<
 
         let pivot = a[p][p];
         for j in p..n {
-            a[p][j] = a[p][j] / pivot;
+            a[p][j] /= pivot;
         }
-        b[p] = b[p] / pivot;
+        b[p] /= pivot;
 
         // Snapshot pivot row to resolve mutable-vs-immutable borrow
         let pivot_row_snapshot: Vec<Complex64> = a[p][p..n].to_vec();

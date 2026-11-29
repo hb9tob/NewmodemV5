@@ -57,7 +57,10 @@ impl TemplateMatchedFilter {
     /// correlation fits with zero-padding (no circular wrap).
     pub fn new(template: &[f32], max_window: usize) -> Self {
         let n_template = template.len();
-        let template_energy = template.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>();
+        let template_energy = template
+            .iter()
+            .map(|&x| (x as f64) * (x as f64))
+            .sum::<f64>();
         let fft_size = (max_window + n_template).next_power_of_two();
         let mut planner = FftPlanner::<f64>::new();
         let fwd = planner.plan_fft_forward(fft_size);
@@ -457,7 +460,9 @@ mod tests {
         let mut s = seed | 1;
         (0..n)
             .map(|_| {
-                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                s = s
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
                 (((s >> 33) as f32 / (1u64 << 31) as f32) - 1.0) * amp
             })
             .collect()
@@ -567,12 +572,8 @@ mod tests {
             }
         }
 
-        let r1 = mf
-            .refine_peak_timedomain(&window, off1, 6)
-            .expect("copy 1");
-        let r2 = mf
-            .refine_peak_timedomain(&window, off2, 6)
-            .expect("copy 2");
+        let r1 = mf.refine_peak_timedomain(&window, off1, 6).expect("copy 1");
+        let r2 = mf.refine_peak_timedomain(&window, off2, 6).expect("copy 2");
 
         let measured = r2.refined_pos() - r1.refined_pos();
         let truth = dist as f64 + (frac2 - frac1);
@@ -779,7 +780,8 @@ mod tests {
         // spectral coarse estimator is); fine grid ±15 Hz at 3 Hz steps.
         let grid: Vec<f64> = (-5..=5).map(|k| 135.0 + k as f64 * 3.0).collect();
 
-        for &(noise_amp, seed, metric_tol) in &[(0.1f32, 0x55AA_u64, 0.06f64), (0.5, 0x9E37, 0.12)] {
+        for &(noise_amp, seed, metric_tol) in &[(0.1f32, 0x55AA_u64, 0.06f64), (0.5, 0x9E37, 0.12)]
+        {
             let window_len = 20000usize;
             let offset = 8000usize;
             let mut window = noise(window_len, noise_amp, seed);

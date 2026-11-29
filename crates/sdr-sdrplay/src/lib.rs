@@ -56,8 +56,8 @@ pub mod backend;
 pub mod device;
 pub mod error;
 mod hardware;
-pub mod rx;
 mod runtime_guard;
+pub mod rx;
 
 pub use backend::{SdrplayBackend, SdrplayDevice};
 pub use device::{

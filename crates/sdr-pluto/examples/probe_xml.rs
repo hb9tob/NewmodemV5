@@ -22,13 +22,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(start) = xml.find(&format!("name=\"{dev}\"")) {
             // back up to the enclosing <device
             let s = xml[..start].rfind("<device").unwrap_or(start);
-            let e = xml[start..].find("</device>").map(|i| start + i + 9).unwrap_or(xml.len());
+            let e = xml[start..]
+                .find("</device>")
+                .map(|i| start + i + 9)
+                .unwrap_or(xml.len());
             let block = &xml[s..e];
             println!("\n===== {dev} =====");
             // Only print channel + attr lines to keep it readable.
             for line in block.split('>') {
                 let l = line.trim();
-                if l.contains("<channel") || l.contains("<attribute") || l.contains("scan-element") {
+                if l.contains("<channel") || l.contains("<attribute") || l.contains("scan-element")
+                {
                     println!("  {l}>");
                 }
             }

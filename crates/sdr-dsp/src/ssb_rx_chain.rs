@@ -166,12 +166,15 @@ impl SsbRxChain {
     /// integer multiple of [`AUDIO_RATE`].
     pub fn new(cfg: SsbRxChainConfig) -> Self {
         assert!(
-            cfg.input_rate_hz > 0 && cfg.input_rate_hz % AUDIO_RATE == 0,
+            cfg.input_rate_hz > 0 && cfg.input_rate_hz.is_multiple_of(AUDIO_RATE),
             "input_rate_hz {} must be a positive integer multiple of AUDIO_RATE {}",
             cfg.input_rate_hz,
             AUDIO_RATE
         );
-        assert!(cfg.ssb_bandwidth_hz > 0.0, "ssb_bandwidth_hz must be positive");
+        assert!(
+            cfg.ssb_bandwidth_hz > 0.0,
+            "ssb_bandwidth_hz must be positive"
+        );
         assert!(
             cfg.audio_low_edge_hz >= 0.0 && cfg.audio_low_edge_hz < cfg.ssb_bandwidth_hz,
             "audio_low_edge_hz {} must be in [0, ssb_bandwidth_hz {})",
@@ -299,7 +302,11 @@ impl SsbRxChain {
             sumsq += m2;
             // Fast-attack / slow-release envelope follower on |z|.
             let env = m2.sqrt();
-            let coef = if env > self.agc_env { self.agc_attack } else { self.agc_release };
+            let coef = if env > self.agc_env {
+                self.agc_attack
+            } else {
+                self.agc_release
+            };
             self.agc_env += coef * (env - self.agc_env);
             let gain = if self.agc {
                 (AGC_TARGET_ENV / self.agc_env.max(floor)).min(AGC_MAX_GAIN)
@@ -365,7 +372,7 @@ mod tests {
     fn usb_tone_lands_in_audio_and_mirror_is_rejected() {
         let input_rate = 576_000.0_f32;
         let n = 576_000usize; // 1 s
-        // Pluto-style: lo_offset 0, carrier at DC of the captured band.
+                              // Pluto-style: lo_offset 0, carrier at DC of the captured band.
         let mut chain = SsbRxChain::new(cfg_no_agc(576_000, 2700.0, 0.0));
         let usb = synth_usb_iq(1000.0, 0.0, input_rate, n);
         let audio = chain.process(&usb);
@@ -383,7 +390,10 @@ mod tests {
             / (audio2.len() - skip) as f32)
             .sqrt();
         let rej_db = 20.0 * (rms_lsb / rms_usb).log10();
-        assert!(rej_db <= -60.0, "LSB mirror rejection = {rej_db:.1} dB (want <= -60)");
+        assert!(
+            rej_db <= -60.0,
+            "LSB mirror rejection = {rej_db:.1} dB (want <= -60)"
+        );
     }
 
     /// RMS (dBFS) of the settled tail of a 1 kHz USB tone of baseband
@@ -413,19 +423,29 @@ mod tests {
     fn agc_normalises_level() {
         // Strong input (|z|=0.5, −6 dBFS) settles near target (≈ −12 dBFS).
         let strong = ssb_tone_tail_dbfs(0.5, true);
-        assert!(strong > -16.0 && strong < -8.0, "strong AGC out = {strong:.1} dBFS (want -16..-8)");
+        assert!(
+            strong > -16.0 && strong < -8.0,
+            "strong AGC out = {strong:.1} dBFS (want -16..-8)"
+        );
 
         // A signal within AGC range (|z|=0.03, −30 dBFS) is normalised up to
         // about the same target as the strong one — that's normalisation.
         let mid = ssb_tone_tail_dbfs(0.03, true);
-        assert!((mid - strong).abs() < 4.0, "AGC residual spread = {:.1} dB (want < 4)", mid - strong);
+        assert!(
+            (mid - strong).abs() < 4.0,
+            "AGC residual spread = {:.1} dB (want < 4)",
+            mid - strong
+        );
 
         // A very weak signal (|z|=0.004, −48 dBFS) is gain-capped but still
         // lifted by close to the +24 dB max vs AGC-off.
         let weak_on = ssb_tone_tail_dbfs(0.004, true);
         let weak_off = ssb_tone_tail_dbfs(0.004, false);
         let lift = weak_on - weak_off;
-        assert!(lift > 18.0, "AGC lift on weak signal = {lift:.1} dB (want > 18)");
+        assert!(
+            lift > 18.0,
+            "AGC lift on weak signal = {lift:.1} dB (want > 18)"
+        );
     }
 
     /// The LO-offset path (SDRplay) lands the carrier at DC too: a USB
@@ -459,7 +479,11 @@ mod tests {
         out_b.extend(b.process(&usb[mid..]));
         assert_eq!(out_a.len(), out_b.len());
         for (i, (x, y)) in out_a.iter().zip(out_b.iter()).enumerate() {
-            assert_eq!(x.to_bits(), y.to_bits(), "audio mismatch at {i}: a={x} b={y}");
+            assert_eq!(
+                x.to_bits(),
+                y.to_bits(),
+                "audio mismatch at {i}: a={x} b={y}"
+            );
         }
     }
 }

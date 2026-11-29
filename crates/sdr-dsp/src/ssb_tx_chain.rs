@@ -70,9 +70,14 @@ pub fn ssb_tx_interp_taps(if_rate_hz: u32) -> Vec<f32> {
 /// This is the transmit inverse of the `ssb_loopback` synthesis but uses the
 /// streaming filters (so the on-air result has no ZOH images), and is the
 /// shared spec the Pluto TX loop reproduces chunk-by-chunk.
-pub fn ssb_usb_iq(audio: &[f32], if_rate_hz: u32, ssb_bandwidth_hz: f32, sideband: Sideband) -> Vec<Complex32> {
+pub fn ssb_usb_iq(
+    audio: &[f32],
+    if_rate_hz: u32,
+    ssb_bandwidth_hz: f32,
+    sideband: Sideband,
+) -> Vec<Complex32> {
     assert!(
-        if_rate_hz % AUDIO_RATE == 0,
+        if_rate_hz.is_multiple_of(AUDIO_RATE),
         "if_rate_hz {if_rate_hz} must be a multiple of AUDIO_RATE {AUDIO_RATE}"
     );
     let ratio = (if_rate_hz / AUDIO_RATE) as usize;
@@ -89,7 +94,11 @@ pub fn ssb_usb_iq(audio: &[f32], if_rate_hz: u32, ssb_bandwidth_hz: f32, sideban
     let im: Vec<f32> = z.iter().map(|c| c.im).collect();
     let re_if = ire.process(&re);
     let im_if = iim.process(&im);
-    re_if.iter().zip(im_if.iter()).map(|(&r, &i)| Complex32::new(r, i)).collect()
+    re_if
+        .iter()
+        .zip(im_if.iter())
+        .map(|(&r, &i)| Complex32::new(r, i))
+        .collect()
 }
 
 #[cfg(test)]
@@ -120,6 +129,9 @@ mod tests {
             neg += c * Complex32::new(ph.cos(), ph.sin()); // mix down -f
         }
         let rej_db = 20.0 * (neg.norm() / pos.norm().max(1e-12)).log10();
-        assert!(rej_db <= -50.0, "USB image rejection = {rej_db:.1} dB (want <= -50)");
+        assert!(
+            rej_db <= -50.0,
+            "USB image rejection = {rej_db:.1} dB (want <= -50)"
+        );
     }
 }

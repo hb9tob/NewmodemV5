@@ -16,22 +16,41 @@ use sdr_pluto::iiod::{ChanDir, IiodClient};
 use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let uri = std::env::args().nth(1).expect("usage: probe_ssb_cal <ip:HOST> [none|txquad|auto] [secs] [atten_db]");
-    let calmode = std::env::args().nth(2).unwrap_or_else(|| "txquad".to_string());
-    let secs: u64 = std::env::args().nth(3).and_then(|s| s.parse().ok()).unwrap_or(15);
+    let uri = std::env::args()
+        .nth(1)
+        .expect("usage: probe_ssb_cal <ip:HOST> [none|txquad|auto] [secs] [atten_db]");
+    let calmode = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "txquad".to_string());
+    let secs: u64 = std::env::args()
+        .nth(3)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(15);
     // TX attenuation in dB (default 30 = LEILA / analyzer-safe). NEVER default to
     // 0: 20 W single carrier on QO-100 is forbidden and trips LEILA.
-    let atten_db: f64 = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(30.0);
+    let atten_db: f64 = std::env::args()
+        .nth(4)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(30.0);
     let tx_lo: u64 = 2_400_250_000;
     let rate = sdr_pluto::PREFERRED_SAMPLE_RATE_HZ; // 576 kHz
     let tone = 1500.0_f64;
 
     let config = PlutoConfig {
-        uri: uri.clone(), rx_freq_hz: 739_750_000, tx_freq_hz: tx_lo,
-        rx_gain_mode: RxGainMode::Manual, rx_gain_db: 30, tx_attenuation_db: 0.0,
-        rf_bandwidth_hz: 540_000, prefer_low_rate: true, rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: sdr_core::telemetry::DemodMode::SsbUsb, rx_ssb_bandwidth_hz: 2700.0,
-        tx_deviation_hz: 5000.0, ctcss_freq_hz: 0.0, ctcss_level: 0.1,
+        uri: uri.clone(),
+        rx_freq_hz: 739_750_000,
+        tx_freq_hz: tx_lo,
+        rx_gain_mode: RxGainMode::Manual,
+        rx_gain_db: 30,
+        tx_attenuation_db: 0.0,
+        rf_bandwidth_hz: 540_000,
+        prefer_low_rate: true,
+        rx_max_deviation_hz: 5000.0,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::SsbUsb,
+        rx_ssb_bandwidth_hz: 2700.0,
+        tx_deviation_hz: 5000.0,
+        ctcss_freq_hz: 0.0,
+        ctcss_level: 0.1,
     };
     println!("device::open on {uri} (calmode={calmode})");
     let _session = device::open(&config)?;
@@ -59,7 +78,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if calmode == "auto" {
             // The firmware only traps `powerdown`, so re-writing the LO frequency
             // keeps the relays OFF while triggering the auto cal sequence.
-            let _ = c.write_chn_attr(phy, ChanDir::Output, "altvoltage1", "frequency", &tx_lo.to_string());
+            let _ = c.write_chn_attr(
+                phy,
+                ChanDir::Output,
+                "altvoltage1",
+                "frequency",
+                &tx_lo.to_string(),
+            );
             println!("    LO re-written to trigger the auto cal sequence");
         }
         match c.read_dev_attr(phy, "calib_mode") {
@@ -79,10 +104,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         // Key the PA + emit a pure USB tone (single complex exponential at +tone).
         println!("[3] KEYING PA (relays engage NOW) — USB tone {tone} Hz for {secs}s at {atten_db} dB atten");
-        let _ = c.write_chn_attr(phy, ChanDir::Output, "altvoltage1", "frequency", &tx_lo.to_string());
+        let _ = c.write_chn_attr(
+            phy,
+            ChanDir::Output,
+            "altvoltage1",
+            "frequency",
+            &tx_lo.to_string(),
+        );
         let _ = c.write_chn_attr(phy, ChanDir::Output, "altvoltage1", "powerdown", "0"); // relays ON
         let gain = -(atten_db.clamp(0.0, 89.75)); // AD9361 wants negative dB
-        let _ = c.write_chn_attr(phy, ChanDir::Output, "voltage0", "hardwaregain", &format!("{gain}"));
+        let _ = c.write_chn_attr(
+            phy,
+            ChanDir::Output,
+            "voltage0",
+            "hardwaregain",
+            &format!("{gain}"),
+        );
 
         let period = (rate as f64 / tone).round().max(1.0) as usize;
         let n = period * 8;
@@ -111,6 +148,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = c2.write_chn_attr(phy, ChanDir::Output, "altvoltage1", "powerdown", "1");
         let _ = c2.close();
     }
-    println!("[4] done — relays OFF, USB tone at {:.4} MHz + {tone} Hz; image is at −{tone} Hz", tx_lo as f64 / 1e6);
+    println!(
+        "[4] done — relays OFF, USB tone at {:.4} MHz + {tone} Hz; image is at −{tone} Hz",
+        tx_lo as f64 / 1e6
+    );
     Ok(())
 }

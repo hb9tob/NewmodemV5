@@ -156,7 +156,6 @@ impl PayloadEnvelope {
             content,
         })
     }
-
 }
 
 #[cfg(test)]
@@ -165,12 +164,8 @@ mod tests {
 
     #[test]
     fn roundtrip_basic() {
-        let env = PayloadEnvelope::new(
-            "photo.avif",
-            "HB9TOB",
-            vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE],
-        )
-        .unwrap();
+        let env = PayloadEnvelope::new("photo.avif", "HB9TOB", vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE])
+            .unwrap();
         let bytes = env.encode();
         assert_eq!(bytes.len(), env.encoded_len());
         let decoded = PayloadEnvelope::decode(&bytes).expect("decode");
@@ -187,8 +182,7 @@ mod tests {
 
     #[test]
     fn roundtrip_empty_names() {
-        let env =
-            PayloadEnvelope::new("", "", b"0123456789".to_vec()).unwrap();
+        let env = PayloadEnvelope::new("", "", b"0123456789".to_vec()).unwrap();
         let bytes = env.encode();
         let decoded = PayloadEnvelope::decode(&bytes).unwrap();
         assert_eq!(decoded, env);
@@ -197,12 +191,7 @@ mod tests {
     #[test]
     fn roundtrip_utf8_filename() {
         // French accent + emoji should roundtrip
-        let env = PayloadEnvelope::new(
-            "éléphant_📷.jpg",
-            "HB9XYZ",
-            vec![1u8; 10],
-        )
-        .unwrap();
+        let env = PayloadEnvelope::new("éléphant_📷.jpg", "HB9XYZ", vec![1u8; 10]).unwrap();
         let bytes = env.encode();
         let decoded = PayloadEnvelope::decode(&bytes).unwrap();
         assert_eq!(decoded, env);
@@ -278,8 +267,7 @@ mod tests {
 
     #[test]
     fn encoded_len_matches_encode() {
-        let env =
-            PayloadEnvelope::new("test.bin", "HB9ABC", vec![7u8; 128]).unwrap();
+        let env = PayloadEnvelope::new("test.bin", "HB9ABC", vec![7u8; 128]).unwrap();
         assert_eq!(env.encode().len(), env.encoded_len());
     }
 }

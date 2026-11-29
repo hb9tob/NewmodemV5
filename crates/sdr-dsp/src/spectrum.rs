@@ -54,7 +54,10 @@ impl SpectrumAnalyzer {
     /// # Panics
     /// * `size` is 0 or not even.
     pub fn new(size: usize) -> Self {
-        assert!(size >= 2 && size % 2 == 0, "FFT size must be even and >= 2");
+        assert!(
+            size >= 2 && size.is_multiple_of(2),
+            "FFT size must be even and >= 2"
+        );
         let mut planner = FftPlanner::<f32>::new();
         let fft = planner.plan_fft_forward(size);
 
@@ -94,7 +97,10 @@ impl SpectrumAnalyzer {
     /// `out`, `fftshift`-ed: `out[0]` = −fs/2, `out[size/2]` = DC,
     /// `out[size−1]` ≈ +fs/2 − bin. `out` is resized as needed.
     pub fn process_complex(&mut self, iq: &[Complex32], out: &mut Vec<f32>) {
-        debug_assert!(iq.len() >= self.size, "process_complex needs >= size samples");
+        debug_assert!(
+            iq.len() >= self.size,
+            "process_complex needs >= size samples"
+        );
         for i in 0..self.size {
             let w = self.window[i];
             let s = iq[i];
@@ -119,7 +125,10 @@ impl SpectrumAnalyzer {
     /// (`out[0]` = 0 Hz, `out[size/2−1]` ≈ audio_rate/2). `out` is
     /// resized as needed.
     pub fn process_real(&mut self, audio: &[f32], out: &mut Vec<f32>) {
-        debug_assert!(audio.len() >= self.size, "process_real needs >= size samples");
+        debug_assert!(
+            audio.len() >= self.size,
+            "process_real needs >= size samples"
+        );
         for i in 0..self.size {
             self.scratch[i] = Complex32::new(audio[i] * self.window[i], 0.0);
         }
@@ -191,7 +200,9 @@ mod tests {
     fn real_tone_lands_in_correct_bin() {
         let size = 1024;
         let mut sa = SpectrumAnalyzer::new(size);
-        let signal: Vec<f32> = (0..size).map(|n| (2.0 * PI * (n as f32) / 4.0).sin()).collect();
+        let signal: Vec<f32> = (0..size)
+            .map(|n| (2.0 * PI * (n as f32) / 4.0).sin())
+            .collect();
         let mut out = Vec::new();
         sa.process_real(&signal, &mut out);
         assert_eq!(out.len(), size / 2);

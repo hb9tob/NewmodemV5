@@ -62,24 +62,17 @@ pub struct RtlsdrLib {
     pub open: unsafe extern "C" fn(dev: *mut *mut rtlsdr_dev_t, index: c_uint) -> c_int,
     pub close: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t) -> c_int,
     pub get_tuner_type: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t) -> c_int,
-    pub get_tuner_gains:
-        unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, gains: *mut c_int) -> c_int,
-    pub set_center_freq:
-        unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, freq: u32) -> c_int,
-    pub set_sample_rate:
-        unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, rate: u32) -> c_int,
-    pub set_tuner_gain_mode:
-        unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, manual: c_int) -> c_int,
+    pub get_tuner_gains: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, gains: *mut c_int) -> c_int,
+    pub set_center_freq: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, freq: u32) -> c_int,
+    pub set_sample_rate: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, rate: u32) -> c_int,
+    pub set_tuner_gain_mode: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, manual: c_int) -> c_int,
     pub set_tuner_gain:
         unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, gain_tenths_db: c_int) -> c_int,
-    pub set_tuner_bandwidth:
-        unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, bw_hz: u32) -> c_int,
+    pub set_tuner_bandwidth: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, bw_hz: u32) -> c_int,
     pub set_agc_mode: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, on: c_int) -> c_int,
     pub set_bias_tee: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, on: c_int) -> c_int,
-    pub set_freq_correction:
-        unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, ppm: c_int) -> c_int,
-    pub set_direct_sampling:
-        unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, on: c_int) -> c_int,
+    pub set_freq_correction: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, ppm: c_int) -> c_int,
+    pub set_direct_sampling: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t, on: c_int) -> c_int,
     pub reset_buffer: unsafe extern "C" fn(dev: *mut rtlsdr_dev_t) -> c_int,
     pub read_async: unsafe extern "C" fn(
         dev: *mut rtlsdr_dev_t,
@@ -193,17 +186,16 @@ unsafe fn load_all() -> Result<RtlsdrLib, RtlsdrError> {
     // Helper that turns a missing symbol into our Api error. Using a
     // closure lets us keep all the `library.get(...)` calls compact.
     let resolve = |name: &'static [u8]| -> Result<*mut c_void, RtlsdrError> {
-        let sym: Symbol<unsafe extern "C" fn()> =
-            library.get(name).map_err(|e| {
-                eprintln!(
-                    "[rtlsdr] librtlsdr loaded but missing symbol '{}': {e}",
-                    String::from_utf8_lossy(name.strip_suffix(b"\0").unwrap_or(name))
-                );
-                RtlsdrError::Api {
-                    call: "dlsym",
-                    code: -1,
-                }
-            })?;
+        let sym: Symbol<unsafe extern "C" fn()> = library.get(name).map_err(|e| {
+            eprintln!(
+                "[rtlsdr] librtlsdr loaded but missing symbol '{}': {e}",
+                String::from_utf8_lossy(name.strip_suffix(b"\0").unwrap_or(name))
+            );
+            RtlsdrError::Api {
+                call: "dlsym",
+                code: -1,
+            }
+        })?;
         Ok(*sym.into_raw() as *mut c_void)
     };
 
@@ -222,22 +214,17 @@ unsafe fn load_all() -> Result<RtlsdrLib, RtlsdrError> {
     let lib = RtlsdrLib {
         get_device_count: load!("rtlsdr_get_device_count" as unsafe extern "C" fn() -> c_uint),
         get_device_usb_strings: load!(
-            "rtlsdr_get_device_usb_strings" as unsafe extern "C" fn(
-                c_uint,
-                *mut c_char,
-                *mut c_char,
-                *mut c_char,
-            ) -> c_int
+            "rtlsdr_get_device_usb_strings"
+                as unsafe extern "C" fn(c_uint, *mut c_char, *mut c_char, *mut c_char) -> c_int
         ),
-        open: load!(
-            "rtlsdr_open" as unsafe extern "C" fn(*mut *mut rtlsdr_dev_t, c_uint) -> c_int
-        ),
+        open: load!("rtlsdr_open" as unsafe extern "C" fn(*mut *mut rtlsdr_dev_t, c_uint) -> c_int),
         close: load!("rtlsdr_close" as unsafe extern "C" fn(*mut rtlsdr_dev_t) -> c_int),
         get_tuner_type: load!(
             "rtlsdr_get_tuner_type" as unsafe extern "C" fn(*mut rtlsdr_dev_t) -> c_int
         ),
         get_tuner_gains: load!(
-            "rtlsdr_get_tuner_gains" as unsafe extern "C" fn(*mut rtlsdr_dev_t, *mut c_int) -> c_int
+            "rtlsdr_get_tuner_gains"
+                as unsafe extern "C" fn(*mut rtlsdr_dev_t, *mut c_int) -> c_int
         ),
         set_center_freq: load!(
             "rtlsdr_set_center_freq" as unsafe extern "C" fn(*mut rtlsdr_dev_t, u32) -> c_int
@@ -270,13 +257,14 @@ unsafe fn load_all() -> Result<RtlsdrLib, RtlsdrError> {
             "rtlsdr_reset_buffer" as unsafe extern "C" fn(*mut rtlsdr_dev_t) -> c_int
         ),
         read_async: load!(
-            "rtlsdr_read_async" as unsafe extern "C" fn(
-                *mut rtlsdr_dev_t,
-                rtlsdr_read_async_cb_t,
-                *mut c_void,
-                u32,
-                u32,
-            ) -> c_int
+            "rtlsdr_read_async"
+                as unsafe extern "C" fn(
+                    *mut rtlsdr_dev_t,
+                    rtlsdr_read_async_cb_t,
+                    *mut c_void,
+                    u32,
+                    u32,
+                ) -> c_int
         ),
         cancel_async: load!(
             "rtlsdr_cancel_async" as unsafe extern "C" fn(*mut rtlsdr_dev_t) -> c_int

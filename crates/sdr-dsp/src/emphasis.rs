@@ -85,7 +85,7 @@ impl DeemphasisFilter {
     //   Normalised by a0 = 73 →
     const B0: f32 = 0.112_328_77; // 8.2 / 73
     const B1: f32 = -0.084_931_51; // -6.2 / 73
-    const A1: f32 = -0.972_602_75; // -71 / 73
+    const A1: f32 = -0.972_602_7; // -71 / 73
 
     pub fn new() -> Self {
         Self {

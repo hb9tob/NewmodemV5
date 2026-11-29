@@ -6,8 +6,8 @@ use sdr_core::{
     DeviceDescriptor, GainSetting, ManualGainShape, ManualGainValue, SdrBackend, SdrConfig,
 };
 use sdr_sdrplay::backend::{
-    build_sdrplay_config, capabilities_for_hint, SdrplayBackend, BACKEND_ID, HINT_RSP1,
-    HINT_RSP1A, HINT_RSP1B, HINT_RSPDUO, HINT_RSPDX, HINT_RSPDXR2,
+    build_sdrplay_config, capabilities_for_hint, SdrplayBackend, BACKEND_ID, HINT_RSP1, HINT_RSP1A,
+    HINT_RSP1B, HINT_RSPDUO, HINT_RSPDX, HINT_RSPDXR2,
 };
 use sdr_sdrplay::device::{AgcMode, AntennaPort, SdrplayHardware, Tuner};
 use serde_json::json;
@@ -264,7 +264,10 @@ fn capabilities_for_hint_returns_per_device_caps() {
 
     // RSP1B reuses RSP1A's caps cell verbatim — same backing pointer.
     let rsp1b = capabilities_for_hint(Some(HINT_RSP1B));
-    assert!(std::ptr::eq(rsp1a, rsp1b), "RSP1A and RSP1B share one caps cell");
+    assert!(
+        std::ptr::eq(rsp1a, rsp1b),
+        "RSP1A and RSP1B share one caps cell"
+    );
 
     let rsp1 = capabilities_for_hint(Some(HINT_RSP1));
     assert!(rsp1.tuner_options.is_empty());
@@ -408,7 +411,10 @@ fn rspdx_lna_state_count_is_band_aware() {
         SdrplayHardware::RspDuo.lna_state_count_at(1_500_000_000, false),
         10
     );
-    assert_eq!(SdrplayHardware::Rsp1.lna_state_count_at(145_000_000, false), 4);
+    assert_eq!(
+        SdrplayHardware::Rsp1.lna_state_count_at(145_000_000, false),
+        4
+    );
 }
 
 #[test]

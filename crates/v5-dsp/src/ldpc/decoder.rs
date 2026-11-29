@@ -251,8 +251,8 @@ impl WithSimd for LayeredKernel<'_> {
                             let isarg = simd.equal_f32s(idxf[k], ef);
                             let mag = simd.select_f32s_m32s(isarg, min2[k], min1[k]);
                             let qneg = simd.less_than_f32s(q, zero);
-                            let sj = simd
-                                .select_f32s_m32s(qneg, simd.sub_f32s(zero, sign[k]), sign[k]);
+                            let sj =
+                                simd.select_f32s_m32s(qneg, simd.sub_f32s(zero, sign[k]), sign[k]);
                             // (ALPHA * sign_j) * mag, then clamp — same order and
                             // strict compares as the scalar `f32::clamp`.
                             let mut nr = simd.mul_f32s(simd.mul_f32s(alpha, sj), mag);

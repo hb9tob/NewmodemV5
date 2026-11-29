@@ -14,8 +14,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let _ = c.write_chn_attr(dds, ChanDir::Output, chan, "scale", "0");
         let _ = c.write_chn_attr(dds, ChanDir::Output, chan, "raw", "0");
     }
-    let _ = c.write_chn_attr(iio_names::PHY, ChanDir::Output, "voltage0", "hardwaregain", "-89.75");
-    match c.write_chn_attr(iio_names::PHY, ChanDir::Output, "altvoltage1", "powerdown", "1") {
+    let _ = c.write_chn_attr(
+        iio_names::PHY,
+        ChanDir::Output,
+        "voltage0",
+        "hardwaregain",
+        "-89.75",
+    );
+    match c.write_chn_attr(
+        iio_names::PHY,
+        ChanDir::Output,
+        "altvoltage1",
+        "powerdown",
+        "1",
+    ) {
         Ok(()) => println!("TX_LO powered down"),
         Err(e) => println!("TX_LO powerdown err: {e}"),
     }

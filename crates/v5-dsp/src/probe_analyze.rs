@@ -251,17 +251,20 @@ pub fn hilbert_fft(re: &[f32]) -> Vec<Complex64> {
     let mut planner = FftPlanner::<f64>::new();
     let forward: Arc<dyn Fft<f64>> = planner.plan_fft_forward(n);
     let inverse: Arc<dyn Fft<f64>> = planner.plan_fft_inverse(n);
-    let mut buf: Vec<Complex64> =
-        re.iter().map(|&x| Complex64::new(x as f64, 0.0)).collect();
+    let mut buf: Vec<Complex64> = re.iter().map(|&x| Complex64::new(x as f64, 0.0)).collect();
     forward.process(&mut buf);
     // Hilbert mask: keep DC + Nyquist (if exists), double positives, zero negatives.
-    let half = if n % 2 == 0 { n / 2 } else { (n + 1) / 2 };
+    let half = if n.is_multiple_of(2) {
+        n / 2
+    } else {
+        n.div_ceil(2)
+    };
     for (i, b) in buf.iter_mut().enumerate() {
         if i == 0 {
             // DC unchanged
         } else if i < half {
             *b *= 2.0;
-        } else if i == half && n % 2 == 0 {
+        } else if i == half && n.is_multiple_of(2) {
             // Nyquist bin, unchanged
         } else {
             *b = Complex64::new(0.0, 0.0);
@@ -334,12 +337,7 @@ pub fn measure_tone(audio: &[f32], sr: u32, f_hz: f64) -> ToneMeasure {
 /// Two-tone IMD3 measurement. Extracts amplitudes at f1, f2 (fundamentals)
 /// and at 2·f1-f2, 2·f2-f1 (third-order intermods). Reports dBc relative
 /// to the corresponding fundamental + output-referred IP3 estimate.
-pub fn measure_two_tone(
-    audio: &[f32],
-    sr: u32,
-    f1: f64,
-    f2: f64,
-) -> TwoToneMeasure {
+pub fn measure_two_tone(audio: &[f32], sr: u32, f1: f64, f2: f64) -> TwoToneMeasure {
     let (a1, _) = goertzel(audio, sr, f1);
     let (a2, _) = goertzel(audio, sr, f2);
     let (imd_lo, _) = goertzel(audio, sr, 2.0 * f1 - f2);
@@ -374,12 +372,7 @@ pub fn measure_two_tone(
 /// Group delay is reported as a delta from the median (centred chart) —
 /// useful for spotting bumps near the audio LPF / sub-audio HPF edges
 /// without committing to an absolute reference.
-pub fn measure_chirp(
-    audio: &[f32],
-    sr: u32,
-    f0: f64,
-    f1: f64,
-) -> ChirpMeasure {
+pub fn measure_chirp(audio: &[f32], sr: u32, f0: f64, f1: f64) -> ChirpMeasure {
     let n = audio.len();
     if n < 64 {
         return ChirpMeasure {
@@ -475,7 +468,10 @@ pub fn measure_chirp(
     // smoothed envelope as the reference instead: it's the level at
     // which the signal actually sits inside the passband, regardless
     // of any monotonic slope from emphasis or AGC.
-    let env_raw: Vec<f64> = z.iter().map(|c| (c.re * c.re + c.im * c.im).sqrt()).collect();
+    let env_raw: Vec<f64> = z
+        .iter()
+        .map(|c| (c.re * c.re + c.im * c.im).sqrt())
+        .collect();
     // Smooth envelope with a 20 ms boxcar — kills tone-period
     // ripple but keeps roll-off edges visible.
     let env_w = ((sr as f64 * 0.020) as usize).max(1);
@@ -527,11 +523,7 @@ pub fn measure_chirp(
 // --- Multitone -----------------------------------------------------------
 
 /// Per-frequency gain (normalised to the strongest bin) + noise floor.
-pub fn measure_multitone(
-    audio: &[f32],
-    sr: u32,
-    freqs_hz: &[f64],
-) -> MultiToneMeasure {
+pub fn measure_multitone(audio: &[f32], sr: u32, freqs_hz: &[f64]) -> MultiToneMeasure {
     let mut bins: Vec<(f64, f32)> = freqs_hz
         .iter()
         .map(|&f| {
@@ -598,21 +590,15 @@ pub fn measure_level_sweep(
         samples.push((s.level_db, out_dbfs, m.phase_rad, m.snr_db));
     }
     // Ascending input order for AM-AM.
-    samples.sort_by(|a, b| {
-        a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)
-    });
-    let am_am: Vec<(f32, f32)> =
-        samples.iter().map(|t| (t.0, t.1)).collect();
+    samples.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let am_am: Vec<(f32, f32)> = samples.iter().map(|t| (t.0, t.1)).collect();
     // Reference phase = lowest-level segment (least distorted). Walk
     // up the levels and *accumulate* phase deltas, each delta wrapped
     // into (-π, π]. This unwraps cleanly across the ±π boundary —
     // without unwrap, a gradual AM-PM shift of e.g. −3 → −π → +π
     // would jump to a fake +3 rad on the chart, hiding the real
     // monotonic compression-induced phase drift.
-    let ref_phase = samples
-        .first()
-        .map(|t| t.2)
-        .unwrap_or(0.0);
+    let ref_phase = samples.first().map(|t| t.2).unwrap_or(0.0);
     let mut am_pm: Vec<(f32, f32)> = Vec::with_capacity(samples.len());
     let mut acc = 0.0_f32;
     let mut prev = ref_phase;
@@ -628,8 +614,7 @@ pub fn measure_level_sweep(
         prev = t.2;
         am_pm.push((t.0, acc));
     }
-    let snr: Vec<(f32, f32)> =
-        samples.iter().map(|t| (t.0, t.3)).collect();
+    let snr: Vec<(f32, f32)> = samples.iter().map(|t| (t.0, t.3)).collect();
 
     // P1dB: take the lowest two levels as the small-signal slope
     // reference, then walk upward and find the first level where the
@@ -668,9 +653,7 @@ pub fn measure_level_sweep(
         // segment as a fallback recommendation.
         samples
             .iter()
-            .max_by(|a, b| {
-                a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal)
-            })
+            .max_by(|a, b| a.3.partial_cmp(&b.3).unwrap_or(std::cmp::Ordering::Equal))
             .map(|t| t.0)
             .unwrap_or(f32::NAN)
     } else {
@@ -737,8 +720,7 @@ pub fn measure_golay(
     // -36 dB attenuation at 2·fc = 3 kHz for the production params
     // (sr=48 k, spc=40), which is plenty.
     let bb_rx = complex_downmix_lpf(audio, carrier_hz, sr, samples_per_chip);
-    let bb_ref =
-        complex_downmix_lpf(&ref_audio, carrier_hz, sr, samples_per_chip);
+    let bb_ref = complex_downmix_lpf(&ref_audio, carrier_hz, sr, samples_per_chip);
 
     let rx_a = &bb_rx[..seq_len + gap_len];
     let rx_b = &bb_rx[seq_len + gap_len..2 * seq_len + 2 * gap_len];
@@ -769,9 +751,7 @@ pub fn measure_golay(
         .iter()
         .enumerate()
         .map(|(i, &v)| (i, v))
-        .max_by(|a, b| {
-            a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal)
-        })
+        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
         .unwrap_or((0, 0.0));
 
     let retain_end = (peak_idx + GOLAY_IR_RETAIN_SAMPLES).min(h_mag.len());
@@ -853,8 +833,7 @@ pub fn measure_golay(
         let mut running_min = smoothed[echo_search_start];
         for i in (echo_search_start + 1)..smoothed.len() - 1 {
             running_min = running_min.min(smoothed[i]);
-            let is_local_max = smoothed[i] > smoothed[i - 1]
-                && smoothed[i] > smoothed[i + 1];
+            let is_local_max = smoothed[i] > smoothed[i - 1] && smoothed[i] > smoothed[i + 1];
             if !is_local_max {
                 continue;
             }
@@ -957,10 +936,7 @@ fn complex_downmix_lpf(
 
 /// Complex-domain FFT cross-correlation: returns
 /// `corr[k] = Σ_n x[n+k]·conj(y[n])` for `k in [0, len(x) - len(y)]`.
-fn fft_xcorr_complex(
-    x: &[Complex64],
-    y: &[Complex64],
-) -> Vec<Complex64> {
+fn fft_xcorr_complex(x: &[Complex64], y: &[Complex64]) -> Vec<Complex64> {
     let n_x = x.len();
     let n_y = y.len();
     if n_y == 0 || n_x < n_y {
@@ -1021,8 +997,7 @@ mod tests {
         capture.extend(&gap);
         capture.extend(&probe);
         capture.extend(&trail);
-        let found = find_sync_chirp(&capture, &template, 6.0)
-            .expect("sync chirp should be found");
+        let found = find_sync_chirp(&capture, &template, 6.0).expect("sync chirp should be found");
         // Allow up to ±5 samples (≈100 µs) of slop from the corr peak.
         let dev = (found as i64 - sync_start as i64).abs();
         assert!(
@@ -1046,14 +1021,17 @@ mod tests {
         // Skip fade zones and DC ramp at the analytic-signal edges.
         let skip = audio.len() / 5;
         let mid = &z[skip..z.len() - skip];
-        let mags: Vec<f64> = mid.iter().map(|c| (c.re * c.re + c.im * c.im).sqrt()).collect();
+        let mags: Vec<f64> = mid
+            .iter()
+            .map(|c| (c.re * c.re + c.im * c.im).sqrt())
+            .collect();
         let mean: f64 = mags.iter().sum::<f64>() / mags.len() as f64;
-        let max_dev = mags.iter().map(|m| (m - mean).abs()).fold(0.0_f64, f64::max);
+        let max_dev = mags
+            .iter()
+            .map(|m| (m - mean).abs())
+            .fold(0.0_f64, f64::max);
         // Expect magnitude ≈ 0.7 with small ripple from the FFT edges.
-        assert!(
-            (mean - 0.7).abs() < 0.02,
-            "mean mag {mean} expected ≈ 0.7",
-        );
+        assert!((mean - 0.7).abs() < 0.02, "mean mag {mean} expected ≈ 0.7",);
         assert!(
             max_dev / mean < 0.02,
             "ripple {} / {} too large",
@@ -1161,22 +1139,25 @@ mod tests {
             assert!(g > -3.0, "freq gain {} too low", g);
         }
         // Noise floor should be way below 0 dBFS (no noise injected).
-        assert!(m.noise_floor_dbfs < -40.0, "noise_floor {}", m.noise_floor_dbfs);
+        assert!(
+            m.noise_floor_dbfs < -40.0,
+            "noise_floor {}",
+            m.noise_floor_dbfs
+        );
     }
 
     #[test]
     fn measure_level_sweep_linear_chain() {
         let levels = [0.0_f32, -3.0, -6.0, -9.0, -12.0];
-        let (audio, stamps) =
-            level_sweep(|amp| tone(1500.0, 0.4, amp), &levels, 0.15);
+        let (audio, stamps) = level_sweep(|amp| tone(1500.0, 0.4, amp), &levels, 0.15);
         let m = measure_level_sweep(&audio, AUDIO_RATE, &stamps, 1500.0);
         assert_eq!(m.am_am_curve.len(), 5);
         // No compression -> P1dB NaN; sweet spot = highest-SNR level.
         assert!(m.p1db_dbfs.is_nan(), "p1db {} should be NaN", m.p1db_dbfs);
         // AM-AM slope ≈ 1 (input dB → output dB).
         let (x0, y0) = m.am_am_curve[0];
-        let (xN, yN) = *m.am_am_curve.last().unwrap();
-        let slope = (yN - y0) / (xN - x0);
+        let (x_n, y_n) = *m.am_am_curve.last().unwrap();
+        let slope = (y_n - y0) / (x_n - x0);
         assert!((slope - 1.0).abs() < 0.05, "slope {} ≠ 1", slope);
     }
 
@@ -1198,9 +1179,13 @@ mod tests {
             let start = all_audio.len();
             all_audio.extend(raw.iter().map(|&x| x * scale));
             let end = all_audio.len();
-            stamps.push(LevelStamp { start_sample: start, end_sample: end, level_db });
+            stamps.push(LevelStamp {
+                start_sample: start,
+                end_sample: end,
+                level_db,
+            });
             // gap
-            all_audio.extend(std::iter::repeat(0.0_f32).take(7200));
+            all_audio.extend(std::iter::repeat_n(0.0_f32, 7200));
         }
         let m = measure_level_sweep(&all_audio, AUDIO_RATE, &stamps, 1500.0);
         // P1dB should fall in the range where compression has lifted
@@ -1236,12 +1221,9 @@ mod tests {
         let chip_rate = 1200.0_f64;
         let carrier = 1500.0_f64;
         let gap_s = 0.05_f64;
-        let (audio, _spc) = crate::probe::golay_pair_audio(
-            length_bits, chip_rate, carrier, 0.5, gap_s,
-        );
-        let m = measure_golay(
-            &audio, AUDIO_RATE, length_bits, chip_rate, carrier, gap_s,
-        );
+        let (audio, _spc) =
+            crate::probe::golay_pair_audio(length_bits, chip_rate, carrier, 0.5, gap_s);
+        let m = measure_golay(&audio, AUDIO_RATE, length_bits, chip_rate, carrier, gap_s);
         assert!(
             m.peak_amplitude > 0.1,
             "peak amplitude {} should be strong on a clean channel",
@@ -1273,28 +1255,28 @@ mod tests {
         let chip_rate = 1200.0_f64;
         let carrier = 1500.0_f64;
         let gap_s = 0.05_f64;
-        let (tx, _spc) = crate::probe::golay_pair_audio(
-            length_bits, chip_rate, carrier, 0.5, gap_s,
-        );
+        let (tx, _spc) =
+            crate::probe::golay_pair_audio(length_bits, chip_rate, carrier, 0.5, gap_s);
         let delay = 240_usize; // 5 ms @ 48 kHz
         let alpha = 0.3_f32;
         let mut rx = vec![0.0_f32; tx.len()];
         for i in 0..tx.len() {
-            rx[i] = tx[i] + if i >= delay { alpha * tx[i - delay] } else { 0.0 };
+            rx[i] = tx[i]
+                + if i >= delay {
+                    alpha * tx[i - delay]
+                } else {
+                    0.0
+                };
         }
-        let m = measure_golay(
-            &rx, AUDIO_RATE, length_bits, chip_rate, carrier, gap_s,
-        );
+        let m = measure_golay(&rx, AUDIO_RATE, length_bits, chip_rate, carrier, gap_s);
         // Echo should land near 5 ms with amplitude ≈ -10 dBc (20·log10 0.3).
         assert!(
-            m.strongest_echo_dbc.is_finite()
-                && (m.strongest_echo_dbc - (-10.0)).abs() < 3.0,
+            m.strongest_echo_dbc.is_finite() && (m.strongest_echo_dbc - (-10.0)).abs() < 3.0,
             "echo {} dBc expected ≈ -10",
             m.strongest_echo_dbc,
         );
         assert!(
-            m.strongest_echo_us.is_finite()
-                && (m.strongest_echo_us - 5000.0).abs() < 800.0,
+            m.strongest_echo_us.is_finite() && (m.strongest_echo_us - 5000.0).abs() < 800.0,
             "echo delay {} µs expected ≈ 5000",
             m.strongest_echo_us,
         );
@@ -1320,9 +1302,8 @@ mod tests {
         let chip_rate = 1200.0_f64;
         let carrier = 1500.0_f64;
         let gap_s = 0.1_f64;
-        let (tx, _spc) = crate::probe::golay_pair_audio(
-            length_bits, chip_rate, carrier, 0.5, gap_s,
-        );
+        let (tx, _spc) =
+            crate::probe::golay_pair_audio(length_bits, chip_rate, carrier, 0.5, gap_s);
         // Apply an order-8 IIR low-pass at 2 kHz (cascaded biquads)
         // to mimic the transceiver's audio-passband LPF. We use a
         // simple cascaded one-pole low-pass (good enough to produce
@@ -1333,21 +1314,17 @@ mod tests {
         for _ in 0..8 {
             let mut y_prev = 0.0_f32;
             for sample in rx.iter_mut() {
-                let y = (1.0 - alpha as f32) * (*sample)
-                    + alpha as f32 * y_prev;
+                let y = (1.0 - alpha as f32) * (*sample) + alpha as f32 * y_prev;
                 *sample = y;
                 y_prev = y;
             }
         }
-        let m = measure_golay(
-            &rx, AUDIO_RATE, length_bits, chip_rate, carrier, gap_s,
-        );
+        let m = measure_golay(&rx, AUDIO_RATE, length_bits, chip_rate, carrier, gap_s);
         // With the fix, the smearing shows up in delay_spread_50_us
         // (large), not in strongest_echo_dbc. The echo must stay deep
         // because no genuine reflection was added.
         assert!(
-            m.strongest_echo_dbc.is_finite()
-                && m.strongest_echo_dbc < -15.0,
+            m.strongest_echo_dbc.is_finite() && m.strongest_echo_dbc < -15.0,
             "echo {} dBc — FM smearing should not be misreported as echo",
             m.strongest_echo_dbc,
         );

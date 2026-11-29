@@ -38,10 +38,7 @@ pub enum SdrError {
     /// `SdrConfig` carried a value the backend rejected (out-of-range
     /// frequency, unknown AGC mode ID, gain shape mismatch).
     #[error("invalid config field '{field}': {detail}")]
-    InvalidConfig {
-        field: &'static str,
-        detail: String,
-    },
+    InvalidConfig { field: &'static str, detail: String },
 
     /// Generic wrapper for the backend's own native error type.
     #[error("backend error: {0}")]

@@ -420,11 +420,9 @@ mod tests {
             PreemphasisHpf::calibrated(fs).process(&mut s);
             DeemphasisLpf::calibrated(fs).process(&mut s);
             // Skip 2000 samples for transients to settle.
-            let in_rms = (signal_in[2000..].iter().map(|v| v * v).sum::<f32>()
-                / (n - 2000) as f32)
-                .sqrt();
-            let out_rms = (s[2000..].iter().map(|v| v * v).sum::<f32>() / (n - 2000) as f32)
-                .sqrt();
+            let in_rms =
+                (signal_in[2000..].iter().map(|v| v * v).sum::<f32>() / (n - 2000) as f32).sqrt();
+            let out_rms = (s[2000..].iter().map(|v| v * v).sum::<f32>() / (n - 2000) as f32).sqrt();
             let mag_db = 20.0 * (out_rms / in_rms).log10();
             // Cascade ≈ 1/(1 + s/ω_pole) at 12 kHz. Worst-case in band
             // at 2.5 kHz: |H| = 1/√(1+(2.5/12)²) ≈ -0.19 dB. ±0.5 dB

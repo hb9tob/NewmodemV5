@@ -52,7 +52,11 @@ impl DeviceDescriptor {
     /// backend ID and device ID, in the canonical `"<backend>:<id>"`
     /// format. Backends should use this rather than hand-formatting
     /// the string to keep parsing/formatting in lock-step.
-    pub fn new(backend_id: &'static str, id: impl Into<String>, friendly_name: impl Into<String>) -> Self {
+    pub fn new(
+        backend_id: &'static str,
+        id: impl Into<String>,
+        friendly_name: impl Into<String>,
+    ) -> Self {
         let id = id.into();
         let composite_name = format!("{backend_id}:{id}");
         Self {

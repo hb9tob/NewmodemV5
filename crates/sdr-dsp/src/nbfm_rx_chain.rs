@@ -203,7 +203,7 @@ impl NbfmRxChain {
     /// a positive integer multiple of [`AUDIO_RATE`].
     pub fn new(cfg: NbfmRxChainConfig) -> Self {
         assert!(
-            cfg.input_rate_hz > 0 && cfg.input_rate_hz % AUDIO_RATE == 0,
+            cfg.input_rate_hz > 0 && cfg.input_rate_hz.is_multiple_of(AUDIO_RATE),
             "input_rate_hz {} must be a positive integer multiple of AUDIO_RATE {}",
             cfg.input_rate_hz,
             AUDIO_RATE
@@ -212,10 +212,7 @@ impl NbfmRxChain {
             cfg.max_deviation_hz > 0.0,
             "max_deviation_hz must be positive"
         );
-        assert!(
-            cfg.stopband_db > 0.0,
-            "stopband_db must be positive"
-        );
+        assert!(cfg.stopband_db > 0.0, "stopband_db must be positive");
         let decim = (cfg.input_rate_hz / AUDIO_RATE) as usize;
 
         // Channel filter: Kaiser LPF sized off max_deviation_hz so
@@ -237,12 +234,7 @@ impl NbfmRxChain {
         // `center_freq` is "the input frequency that gets translated
         // down to DC", so we pass the negation. With Pluto's
         // `lo_offset = 0` this still resolves to a no-op NCO.
-        let xlating = FreqXlatingFir::new(
-            decim,
-            taps,
-            -cfg.lo_offset_hz,
-            cfg.input_rate_hz as f32,
-        );
+        let xlating = FreqXlatingFir::new(decim, taps, -cfg.lo_offset_hz, cfg.input_rate_hz as f32);
 
         let demod = QuadratureDemod::new(AUDIO_RATE as f32, cfg.max_deviation_hz);
         let deemph = DeemphasisLpf::new(AUDIO_RATE as f32, DeemphasisLpf::DEFAULT_CORNER_HZ);
@@ -494,9 +486,7 @@ mod tests {
         // The chain receives the offset in the operator convention
         // ("LO went up by +offset"); it negates internally to
         // translate the −offset signal back to DC.
-        let mut chain = NbfmRxChain::new(NbfmRxChainConfig::new(
-            fs as u32, max_dev, offset,
-        ));
+        let mut chain = NbfmRxChain::new(NbfmRxChainConfig::new(fs as u32, max_dev, offset));
         let audio = chain.process(&iq);
         assert!(audio.len() >= n / 12 - 2);
 
@@ -593,11 +583,7 @@ mod tests {
             .sum::<f32>()
             / len as f32)
             .sqrt();
-        let wanted_rms: f32 = (audio_wanted
-            .iter()
-            .skip(skip)
-            .map(|v| v * v)
-            .sum::<f32>()
+        let wanted_rms: f32 = (audio_wanted.iter().skip(skip).map(|v| v * v).sum::<f32>()
             / (audio_wanted.len() - skip) as f32)
             .sqrt();
         let snr_db = 20.0 * (wanted_rms / diff_rms).log10();
@@ -688,7 +674,10 @@ mod tests {
             "digitally-tuned RMS {rms} (expected ≈ {expected_rms}, err {err_db:.2} dB)"
         );
         // Channel power must be non-trivial now that the signal is in band.
-        assert!(chain.last_channel_power() > 0.0, "channel power not tracked");
+        assert!(
+            chain.last_channel_power() > 0.0,
+            "channel power not tracked"
+        );
     }
 
     /// Pluto fallback rate (2304 kS/s, ÷48). Same chain, just a higher

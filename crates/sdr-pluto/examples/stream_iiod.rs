@@ -64,18 +64,14 @@ fn main() -> ExitCode {
     // Read the current sample rate so we know the expected bps.
     // We don't change it — the user may have configured a specific
     // FIR chain (576 kSa/s) and we don't want to clobber that.
-    let rate_str = match client.read_chn_attr(
-        DEV_PHY,
-        ChanDir::Input,
-        "voltage0",
-        "sampling_frequency",
-    ) {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("could not read sampling_frequency: {e}");
-            return ExitCode::from(2);
-        }
-    };
+    let rate_str =
+        match client.read_chn_attr(DEV_PHY, ChanDir::Input, "voltage0", "sampling_frequency") {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("could not read sampling_frequency: {e}");
+                return ExitCode::from(2);
+            }
+        };
     let rate_hz: f64 = rate_str.trim().parse().unwrap_or(0.0);
     println!("    rate:   {rate_str} Hz");
     println!(
@@ -122,7 +118,7 @@ fn main() -> ExitCode {
     let started = Instant::now();
     while started.elapsed().as_secs_f64() < TARGET_RUNTIME_S {
         match client.read_buffer_into(DEV_RX_BUFFER, &mut scratch) {
-            Ok(n) if n == 0 => {
+            Ok(0) => {
                 eprintln!("READBUF returned 0 bytes — server reports EOF");
                 break;
             }
@@ -173,13 +169,17 @@ fn main() -> ExitCode {
         0.0
     };
     let throughput_mbps = total_bytes as f64 * 8.0 / elapsed / 1e6;
-    let scan_per_buffer_actual = total_bytes as f64 / total_buffers.max(1) as f64 / BYTES_PER_SCAN as f64;
+    let scan_per_buffer_actual =
+        total_bytes as f64 / total_buffers.max(1) as f64 / BYTES_PER_SCAN as f64;
 
     println!();
     println!("==> Streaming summary");
     println!("    runtime:        {elapsed:.3} s");
     println!("    buffers pulled: {total_buffers}");
-    println!("    bytes total:    {total_bytes}  ({:.2} MB)", total_bytes as f64 / 1e6);
+    println!(
+        "    bytes total:    {total_bytes}  ({:.2} MB)",
+        total_bytes as f64 / 1e6
+    );
     println!("    throughput:     {throughput_mbps:.2} Mb/s");
     println!("    scan cycles:    {sample_count}");
     println!(

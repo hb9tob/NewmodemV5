@@ -9,9 +9,9 @@
 //! cargo run -p sdr-dsp --example image_curve --profile release-fast
 //! ```
 
+use num_complex::Complex32;
 use sdr_dsp::complex_fir::{SSB_MIN_TRANSITION_HZ, SSB_TRANSITION_RATIO};
 use sdr_dsp::{analytic_bandpass_taps, ComplexFir, Sideband};
-use num_complex::Complex32;
 use std::f32::consts::PI;
 
 /// Steady-state magnitude gain of the analytic filter for a complex tone at
@@ -28,7 +28,10 @@ fn tone_gain(taps: &[Complex32], fs: f32, f_hz: f32) -> f32 {
         .collect();
     let out = fir.process(&sig);
     let skip = 2 * taps.len();
-    (out.iter().skip(skip).map(|c| c.re * c.re + c.im * c.im).sum::<f32>()
+    (out.iter()
+        .skip(skip)
+        .map(|c| c.re * c.re + c.im * c.im)
+        .sum::<f32>()
         / (out.len() - skip) as f32)
         .sqrt()
 }
@@ -45,7 +48,9 @@ fn main() {
         taps.len()
     );
     println!("  f(Hz) | pass dB | image rej dB");
-    for &f in &[300.0f32, 400.0, 500.0, 600.0, 700.0, 1000.0, 1500.0, 2000.0, 2600.0] {
+    for &f in &[
+        300.0f32, 400.0, 500.0, 600.0, 700.0, 1000.0, 1500.0, 2000.0, 2600.0,
+    ] {
         let pass = tone_gain(&taps, fs, f);
         let image = tone_gain(&taps, fs, -f);
         let pass_db = 20.0 * pass.log10();

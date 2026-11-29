@@ -22,9 +22,7 @@ use std::sync::Mutex;
 use sdr_core::telemetry::DemodMode;
 
 use crate::error::RtlsdrError;
-use crate::ffi::{
-    rtlsdr_dev_t, RtlsdrLib, RTLSDR_TUNER_R820T, RTLSDR_TUNER_R828D,
-};
+use crate::ffi::{rtlsdr_dev_t, RtlsdrLib, RTLSDR_TUNER_R820T, RTLSDR_TUNER_R828D};
 
 /// R820T-family discrete tuner gain table, in **tenths of dB**, as
 /// reported by `rtl_test` on the RTL-SDR Blog V4 and identical on the
@@ -35,8 +33,8 @@ use crate::ffi::{
 /// Values are tenths of dB to dodge floats in the const expression;
 /// divide by 10 for the dB ladder the GUI displays.
 pub const GAIN_TABLE_TENTHS_DB: [i32; 29] = [
-    0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280,
-    297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496,
+    0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372,
+    386, 402, 421, 434, 439, 445, 480, 496,
 ];
 
 /// Master sample rate fed to the dongle, in Sa/s. **2_304_000 =
@@ -372,43 +370,35 @@ pub fn open(cfg: &RtlsdrConfig) -> Result<RtlsdrSession, RtlsdrError> {
         // when this is on (Q-branch routing on V3).
         // SAFETY: dev valid; the call accepts 0|1|2 with anything
         // else clamped librtlsdr-side.
-        check(
-            "rtlsdr_set_direct_sampling",
-            unsafe {
-                (lib.set_direct_sampling)(dev, if cfg.direct_sampling { 2 } else { 0 })
-            },
-        )?;
+        check("rtlsdr_set_direct_sampling", unsafe {
+            (lib.set_direct_sampling)(dev, if cfg.direct_sampling { 2 } else { 0 })
+        })?;
 
         // Sample rate. librtlsdr accepts 225001–300000 or 900001–
         // 3200000; out-of-range is rejected with -EINVAL.
-        check(
-            "rtlsdr_set_sample_rate",
-            unsafe { (lib.set_sample_rate)(dev, cfg.sample_rate_hz) },
-        )?;
+        check("rtlsdr_set_sample_rate", unsafe {
+            (lib.set_sample_rate)(dev, cfg.sample_rate_hz)
+        })?;
 
         // Tuner-bandwidth override (0 lets the driver pick the
         // default; the librtlsdr blog fork accepts 0 explicitly).
-        check(
-            "rtlsdr_set_tuner_bandwidth",
-            unsafe { (lib.set_tuner_bandwidth)(dev, cfg.tuner_bandwidth_hz) },
-        )?;
+        check("rtlsdr_set_tuner_bandwidth", unsafe {
+            (lib.set_tuner_bandwidth)(dev, cfg.tuner_bandwidth_hz)
+        })?;
 
         // Frequency: program the LO above the user's target by
         // DEFAULT_LO_OFFSET_HZ so the wanted carrier sits off the DC
         // spike. NbfmRxChain's NCO will translate it back.
-        let lo_hz = cfg
-            .rf_freq_hz
-            .saturating_add(DEFAULT_LO_OFFSET_HZ as u64);
+        let lo_hz = cfg.rf_freq_hz.saturating_add(DEFAULT_LO_OFFSET_HZ as u64);
         if lo_hz > u32::MAX as u64 {
             return Err(RtlsdrError::BadParam {
                 param: "rf_freq_hz",
                 detail: format!("requested LO {} Hz overflows u32", lo_hz),
             });
         }
-        check(
-            "rtlsdr_set_center_freq",
-            unsafe { (lib.set_center_freq)(dev, lo_hz as u32) },
-        )?;
+        check("rtlsdr_set_center_freq", unsafe {
+            (lib.set_center_freq)(dev, lo_hz as u32)
+        })?;
 
         // PPM correction. librtlsdr returns -2 when the new ppm value
         // equals the currently-programmed one (e.g. 0 == 0 on a fresh
@@ -429,41 +419,32 @@ pub fn open(cfg: &RtlsdrConfig) -> Result<RtlsdrSession, RtlsdrError> {
         // operator drives the IF VGA, `manual = 0` means the tuner's
         // AGC loop does.
         let manual_flag = if cfg.tuner_agc_enabled { 0 } else { 1 };
-        check(
-            "rtlsdr_set_tuner_gain_mode",
-            unsafe { (lib.set_tuner_gain_mode)(dev, manual_flag) },
-        )?;
+        check("rtlsdr_set_tuner_gain_mode", unsafe {
+            (lib.set_tuner_gain_mode)(dev, manual_flag)
+        })?;
         // Always program the gain value, even in AGC mode — it acts as
         // the fallback the tuner uses when the AGC isn't actively
         // adjusting yet.
-        let step = cfg
-            .gain_step_idx
-            .min(GAIN_TABLE_TENTHS_DB.len() - 1);
-        check(
-            "rtlsdr_set_tuner_gain",
-            unsafe { (lib.set_tuner_gain)(dev, GAIN_TABLE_TENTHS_DB[step]) },
-        )?;
+        let step = cfg.gain_step_idx.min(GAIN_TABLE_TENTHS_DB.len() - 1);
+        check("rtlsdr_set_tuner_gain", unsafe {
+            (lib.set_tuner_gain)(dev, GAIN_TABLE_TENTHS_DB[step])
+        })?;
 
         // RTL2832U digital AGC. Independent of tuner AGC.
-        check(
-            "rtlsdr_set_agc_mode",
-            unsafe { (lib.set_agc_mode)(dev, if cfg.rtl_agc_enabled { 1 } else { 0 }) },
-        )?;
+        check("rtlsdr_set_agc_mode", unsafe {
+            (lib.set_agc_mode)(dev, if cfg.rtl_agc_enabled { 1 } else { 0 })
+        })?;
 
         // Bias-T on the antenna port. The blog fork's
         // `rtlsdr_set_bias_tee` is a no-op on dongles without a
         // bias-T GPIO — safe to call unconditionally.
-        check(
-            "rtlsdr_set_bias_tee",
-            unsafe { (lib.set_bias_tee)(dev, if cfg.bias_t { 1 } else { 0 }) },
-        )?;
+        check("rtlsdr_set_bias_tee", unsafe {
+            (lib.set_bias_tee)(dev, if cfg.bias_t { 1 } else { 0 })
+        })?;
 
         // Required before the first read — flushes the FX2-side USB
         // buffer that may carry stale samples from a previous client.
-        check(
-            "rtlsdr_reset_buffer",
-            unsafe { (lib.reset_buffer)(dev) },
-        )?;
+        check("rtlsdr_reset_buffer", unsafe { (lib.reset_buffer)(dev) })?;
 
         Ok(hw)
     };

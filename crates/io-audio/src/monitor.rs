@@ -233,7 +233,12 @@ fn build_stream(
 
 /// Pull one mono sample per frame from the ring, scale by volume, and
 /// duplicate across channels. Underrun → silence.
-fn drain_mono(channels: usize, frames: usize, shared: &Arc<Shared>, mut emit: impl FnMut(usize, f32)) {
+fn drain_mono(
+    channels: usize,
+    frames: usize,
+    shared: &Arc<Shared>,
+    mut emit: impl FnMut(usize, f32),
+) {
     let vol = shared.volume();
     let mut ring = match shared.ring.lock() {
         Ok(r) => r,

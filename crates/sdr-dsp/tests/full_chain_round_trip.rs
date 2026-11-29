@@ -135,8 +135,7 @@ fn round_trip_works_at_pluto_native_min_rate() {
     let mut demod = QuadratureDemod::new(if_rate as f32, MAX_DEVIATION_HZ);
     let if_demod = demod.process_alloc(&iq);
 
-    let mut decim =
-        PolyphaseDecimator::with_hamming_sinc(if_rate, AUDIO_RATE, FIR_CUTOFF_HZ, taps);
+    let mut decim = PolyphaseDecimator::with_hamming_sinc(if_rate, AUDIO_RATE, FIR_CUTOFF_HZ, taps);
     let mut audio_rx = decim.process(&if_demod);
 
     let mut deemp = DeemphasisFilter::new();
@@ -188,8 +187,7 @@ fn round_trip_preserves_multi_tone_amplitude() {
     let iq = modu.process_alloc(&if_real);
     let mut demod = QuadratureDemod::new(IF_RATE as f32, MAX_DEVIATION_HZ);
     let if_demod = demod.process_alloc(&iq);
-    let mut decim =
-        PolyphaseDecimator::with_hamming_sinc(IF_RATE, AUDIO_RATE, cutoff, FIR_TAPS);
+    let mut decim = PolyphaseDecimator::with_hamming_sinc(IF_RATE, AUDIO_RATE, cutoff, FIR_TAPS);
     let mut audio_rx = decim.process(&if_demod);
     let mut deemp = DeemphasisFilter::new();
     deemp.process(&mut audio_rx);
