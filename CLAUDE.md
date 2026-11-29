@@ -1,0 +1,43 @@
+# NewModem V5 — rules for coding agents
+
+Context: NewModem V5 is a broadcast point-to-multipoint data modem for analog
+NBFM voice repeaters (90 % of use goes through a repeater). Single-carrier APSK,
+WiMAX LDPC 2304, RaptorQ fountain. 48 kHz audio. This repository is a clean
+restart: it shares DSP building blocks with the legacy NewModem repository but
+NO frame format, NO wire compatibility and NO legacy code paths.
+
+The frame format is specified in docs/V5_FRAME_SPEC.md. That file is the single
+source of truth. If code and spec disagree, stop and ask; do not improvise.
+
+## Hard rules
+1. No legacy remnants. Never port code, names, constants or comments tied to the
+   legacy frame (preamble families, Golay markers, V3/V4 headers, turbo gate,
+   rx_v2, fmt_version < 5). If a reused DSP file mentions them, delete the mention.
+2. No switches. No feature flags, no env-var toggles (e.g. TURBO_GATED), no
+   `legacy`/`v3`/`v4` branches, no "experimental" modes kept alive behind a bool,
+   no dead code kept "for reference". One implementation per job. Parameters
+   that belong to the physics (profile, channel family) are data, not switches.
+3. Layered architecture, no cycles:
+   v5-dsp (generic DSP, no frame knowledge)
+     <- v5-phy (frame format: TX builder, RX window decoder)
+     <- v5-framing (payload envelope, AppHeader, RaptorQ)  [frame-agnostic]
+     <- v5-worker (streaming orchestration, session store, events)
+     <- cli / gui.  IO crates (audio, SDR) are leaves used by the worker.
+   A lower crate never imports a higher one.
+4. Reuse DSP, don't rewrite it: RRC, Farrow/polyphase resampler, FFE, LDPC,
+   interleaver, constellations, soft demod, scrambler, Kalman-RTS, FFT
+   correlation. Improve in place if needed; never fork a second copy.
+5. Stateless RX windows: each analysis window is decoded from scratch;
+   cross-window state is limited to the session store (decoded CWs by ESI) and
+   a SFO/CFO prior used as a hint, never as a hard commitment.
+6. Thresholds are relative (peak vs. sidelobe/median statistics), never absolute
+   energy fractions.
+7. English for code, comments, identifiers, commits. French only for strings
+   shown to end users in the GUI.
+8. Every DSP module ships unit tests; every PHY feature ships a test that runs
+   TX -> channel simulator -> RX. `cargo test --workspace` and
+   `cargo clippy --workspace -- -D warnings` must pass before you finish.
+9. Performance budget: RX must run at <= 0.5x realtime on a Raspberry Pi 4
+   (aarch64, release-fast profile) for the most expensive profile.
+10. Small commits, one concern each. Update docs/V5_FRAME_SPEC.md only when
+    asked, and docs/CHANGELOG-dev.md at each step.
