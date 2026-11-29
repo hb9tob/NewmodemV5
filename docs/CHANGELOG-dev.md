@@ -543,3 +543,8 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   training on an ISI channel; sparse pilot pairs vs a contiguous block of
   as many symbols (< 0.5 dB); residual vs output MSE; ridge-bounded
   noiseless solution; decision-aided pass gain; LLR gating per bit.
+
+### v5-phy examples: shared study helpers
+- `write_wav`, `read_wav`, `run_python`, `parallel`, `civil_from_days`
+  moved from `examples/acquire_study.rs` to `tests/common` so every study
+  example drives the GNU Radio simulator the same way.

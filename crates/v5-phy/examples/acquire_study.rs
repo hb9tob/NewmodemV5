@@ -19,12 +19,9 @@ mod common;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 use std::time::Instant;
 
-use common::random_burst;
+use common::{civil_from_days, parallel, random_burst, read_wav, run_python, write_wav};
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use v5_phy::profile::PROFILES;
 use v5_phy::rx::acquire::{Acquirer, Detection, DETECTION_K};
@@ -73,52 +70,6 @@ fn parse_args() -> Args {
         a.out = PathBuf::from(format!("results/acquire/{y:04}-{m:02}-{d:02}"));
     }
     a
-}
-
-/// Days since 1970-01-01 -> (year, month, day) (H. Hinnant's algorithm).
-fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + (m <= 2) as i64, m, d)
-}
-
-fn write_wav(path: &Path, x: &[f32]) {
-    let spec = hound::WavSpec {
-        channels: 1,
-        sample_rate: 48_000,
-        bits_per_sample: 16,
-        sample_format: hound::SampleFormat::Int,
-    };
-    let mut w = hound::WavWriter::create(path, spec).expect("create wav");
-    for &v in x {
-        w.write_sample((v.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-            .unwrap();
-    }
-    w.finalize().unwrap();
-}
-
-fn read_wav(path: &Path) -> Vec<f32> {
-    let mut r = hound::WavReader::open(path).expect("open wav");
-    r.samples::<i16>()
-        .map(|s| s.unwrap() as f32 / 32768.0)
-        .collect()
-}
-
-fn run_python(python: &Path, args: &[String]) {
-    let out = Command::new(python).args(args).output().expect("python");
-    if !out.status.success() {
-        panic!(
-            "{} failed:\n{}",
-            args.join(" "),
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
 }
 
 /// One simulated capture.
@@ -271,26 +222,6 @@ fn simulate_and_scan(args: &Args, acq: &Acquirer, c: &Case, speech20: &Path) -> 
         acquire_ms,
         windows,
     }
-}
-
-fn parallel<T: Sync, R: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let next = AtomicUsize::new(0);
-    let out: Mutex<Vec<(usize, R)>> = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..jobs.max(1) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= items.len() {
-                    break;
-                }
-                let r = f(&items[i]);
-                out.lock().unwrap().push((i, r));
-            });
-        }
-    });
-    let mut v = out.into_inner().unwrap();
-    v.sort_by_key(|x| x.0);
-    v.into_iter().map(|x| x.1).collect()
 }
 
 /// Per-SF matching after the channel delay is known.
