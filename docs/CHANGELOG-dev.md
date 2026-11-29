@@ -86,8 +86,6 @@ into `crates/v5-dsp/src/acquisition/`.
 ### Open points
 - Phase smoothing: see P0.3 (the previous RX's bidirectional smoother is
   used for now; spec section 8 asks for Kalman-RTS).
-- `AppHeader.session_id` is 4 bytes; the spec's CTRL block carries a
-  2-byte `session_id`.
 
 ## P0.1 — spec correction, removal of the iterative RX remnants (2026-11-29)
 
@@ -148,3 +146,9 @@ into `crates/v5-dsp/src/acquisition/`.
   first.
 - `DdPll` split into `derotate`, `update` and the free `phase_error`, so the
   smoother reuses the single loop implementation (rule 4).
+
+## P0.4 — session_id in CTRL (2026-11-29, spec change on request)
+- Spec section 6: CTRL `session_id` = `AppHeader.session_id & 0xFFFF`; the
+  full 32-bit value stays in the META AppHeader and keys the session store
+  (same two-level scheme as the previous modem, 16 bits instead of 8 in the
+  frequent block). Closes the 4-byte vs 2-byte open point.

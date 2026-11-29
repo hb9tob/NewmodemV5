@@ -73,6 +73,11 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
     session_id 2 B | base_esi 3 B | sf_counter 2 B | reserved 1 B | crc8 1 B
   flags: bit0 META (CW 0 is META), bit1 LAST_SF, bit2 EOT.
 - base_esi = RaptorQ ESI of the first DATA codeword of this SF.
+- session_id (CTRL) = AppHeader.session_id & 0xFFFF. The full 32-bit
+  session_id (FNV-1a over the content, mixed with the profile) is carried
+  only by the META AppHeader and is the session key of the session store;
+  the 16-bit CTRL value tags every SF so the RX can attribute codewords to a
+  session and detect a session change without waiting for META.
 
 ## 7. Codewords
 - DATA CW: one RaptorQ encoding packet of k_bytes = K_LDPC/8 bytes, scrambled
