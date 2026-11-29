@@ -1,17 +1,17 @@
 //! Fountain-code layer (RaptorQ, RFC 6330) on top of the LDPC codeword grid.
 //!
 //! Each data codeword carries exactly one RaptorQ encoded packet of `T` bytes,
-//! where `T` = `k_bytes` of the current LDPC profile (108 B @ HIGH rate 3/4,
-//! 144 B @ ROBUST rate 1/2, etc.). The packet's ESI is *not* embedded in the
-//! payload — it is reconstructed from the linear position of the codeword in
-//! the data stream (tracked by the marker's `base_esi`).
+//! where `T` = `k_bytes` of the current LDPC rate (144 B at rate 1/2, 216 B at
+//! 3/4, 240 B at 5/6). The packet's ESI is *not* embedded in the payload — the
+//! PHY reconstructs it from the codeword's position in the frame (a base ESI
+//! signalled once per frame plus the codeword index).
 //!
 //! # Rationale
 //! The raptorq crate's `EncodingPacket` is a `(PayloadId, Vec<u8>)` pair.
 //! `PayloadId` is a 32-bit compound of `(SBN: 8 bits, ESI: 24 bits)`. By
 //! forcing a single source block (Z = 1), SBN is always 0 and ESI matches
-//! the linear packet index — exactly what the V3 marker's `base_esi` already
-//! carries. No extra on-the-wire overhead.
+//! the linear packet index, which is exactly what a base ESI plus codeword
+//! index yields. No extra on-the-wire overhead.
 //!
 //! # Minimum K
 //! RaptorQ tolerates K ≥ 1 but the crate rounds up internally — we enforce

@@ -157,17 +157,6 @@ impl PayloadEnvelope {
         })
     }
 
-    /// Try to decode; on any failure return a "fallback" envelope with empty
-    /// filename/callsign and the whole buffer as content. Useful on the RX
-    /// side to handle legacy transmissions that don't carry an envelope.
-    pub fn decode_or_fallback(buf: &[u8]) -> Self {
-        Self::decode(buf).unwrap_or_else(|_| PayloadEnvelope {
-            version: 0,
-            filename: String::new(),
-            callsign: String::new(),
-            content: buf.to_vec(),
-        })
-    }
 }
 
 #[cfg(test)]
@@ -265,23 +254,6 @@ mod tests {
             PayloadEnvelope::decode(&[2, 0, 0]).unwrap_err(),
             EnvelopeError::UnsupportedVersion(2)
         );
-    }
-
-    #[test]
-    fn decode_fallback_on_garbage() {
-        let env = PayloadEnvelope::decode_or_fallback(&[0xFF, 0xFF, 0xFF]);
-        assert_eq!(env.version, 0);
-        assert!(env.filename.is_empty());
-        assert!(env.callsign.is_empty());
-        assert_eq!(env.content, vec![0xFF, 0xFF, 0xFF]);
-    }
-
-    #[test]
-    fn decode_fallback_on_valid_passes_through() {
-        let env = PayloadEnvelope::new("a.bin", "HB9X", vec![1, 2, 3]).unwrap();
-        let bytes = env.encode();
-        let via_fallback = PayloadEnvelope::decode_or_fallback(&bytes);
-        assert_eq!(via_fallback, env);
     }
 
     #[test]

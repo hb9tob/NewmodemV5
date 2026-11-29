@@ -1,9 +1,8 @@
-//! Transport-agnostic framing utilities for the NBFM modem stack.
+//! Frame-agnostic payload framing for NewModem V5.
 //!
-//! Phase 4 of the layered-arch refactor extracts these modules from
-//! `modem-core` so a future modem family (e.g. QO-100) and non-RF
-//! transports (e.g. UDP) can reuse them without depending on the V3
-//! NBFM modem internals:
+//! These modules turn a user file into fountain-coded packets and back. They
+//! know nothing about the radio frame, so non-RF transports (e.g. UDP) can
+//! reuse them unchanged:
 //!
 //! - [`payload_envelope`] — fixed-format wrap of user file bytes
 //!   (filename + callsign + content). Bidirectional encode/decode.
@@ -14,9 +13,7 @@
 //!   T, ESI range), decoder accumulating packets until K is reached.
 //!
 //! No code from these modules references LDPC / RRC / pilots / symbols
-//! — they are pure byte-stream operations. Wire format is byte-for-byte
-//! identical to what `modem-core` produced before the move; existing V3
-//! receivers stay compatible without recompiling.
+//! — they are pure byte-stream operations. `crc` provides the CRCs they use.
 
 pub mod app_header;
 pub mod crc;

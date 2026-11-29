@@ -1,10 +1,11 @@
 [package]
 name = "v5-framing"
 version = "0.1.0"
-edition = "2021"
+edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Transport-agnostic framing utilities — payload envelope, app header, RaptorQ fountain codec. Reusable across modem families and over non-RF transports (UDP, …)."
+description = "Frame-agnostic payload framing for NewModem V5: payload envelope, AppHeader, RaptorQ fountain codec."
+publish = false
 
 [dependencies]
 raptorq = "2.0"
