@@ -57,6 +57,7 @@ fn weight12(v: u16) -> u32 {
 }
 
 /// Hamming weight of a 32-bit value (only low 24 bits matter).
+#[cfg(test)]
 fn weight24(v: u32) -> u32 {
     (v & 0x00FF_FFFF).count_ones()
 }

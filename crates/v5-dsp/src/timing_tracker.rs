@@ -1,5 +1,5 @@
 //! Continuous symbol-timing tracker (the closed-loop counterpart to the
-//! open-loop marker-drift estimate).
+//! open-loop drift estimate).
 //!
 //! Reads the post-matched-filter **T/2** (`pitch_fse` samples/symbol) stream —
 //! the same `sym_buffer` the FFE consumes — computes a Gardner/AbsGardner
@@ -12,11 +12,11 @@
 //!
 //! The TED sits BEFORE the FFE (it reads `sym_buffer`, the FFE reads the same
 //! stream afterwards) and the resampler is the sole timing actuator, upstream
-//! of and separate from the turbo iteration loop — timing is resolved once,
+//! of and separate from any decode iteration loop — timing is resolved once,
 //! continuously, on a fixed symbol stream.
 //!
 //! Seeding: the bulk rate (`base_rate = 1 + slope_ppm·1e-6`) comes from the
-//! 2-preamble drift estimate; the loop only tracks the slow residual, so a
+//! two-point drift estimate; the loop only tracks the slow residual, so a
 //! 0.1–0.2 Hz loop needs no in-burst cold acquisition.
 
 use crate::timing_loop::{TedVariant, TimingLoop};
@@ -157,7 +157,7 @@ impl TimingTracker {
         (n * self.diag_sum_ke - self.diag_sum_k * self.diag_sum_e) / denom
     }
 
-    /// Seed the bulk rate from the preamble slope estimate and reset the loop
+    /// Seed the bulk rate from an external slope estimate and reset the loop
     /// (residual starts at 0). Call at a (re)start boundary, paired with the
     /// resampler's [`timing_seed`](crate::streaming_dsp::StreamingDsp::timing_seed)
     /// for the initial phase τ₀.

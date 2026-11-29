@@ -15,8 +15,7 @@
 //! RX), so the descrambler only ever sees error-free bytes and the
 //! 1-to-3 error multiplication is moot.
 //!
-//! Bit ordering matches the rest of the modem-core2x encoder
-//! (`encode_one_codeword`): MSB-first within each byte. Initial shift-
+//! Bit ordering: MSB-first within each byte. Initial shift-
 //! register state is all-ones (0x1FFFF). Both ends use the same initial
 //! state so the first 17 output bits are deterministic across the link.
 

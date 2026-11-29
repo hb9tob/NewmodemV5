@@ -1,6 +1,7 @@
 //! Modulator: symbols → upsample → RRC → passband.
 //!
-//! Port exact de build_tx() dans modem_apsk16_ftn_bench.py lignes 357-426.
+//! Shapes symbols with an RRC pulse at an integer samples-per-symbol and
+//! upconverts them to a real audio passband at 48 kHz.
 
 use std::f64::consts::PI;
 
@@ -67,7 +68,7 @@ pub fn modulate(
     passband
 }
 
-/// Generate a CW tone (for VOX preamble or marker).
+/// Generate a CW tone with 10 ms raised edges.
 pub fn tone(freq_hz: f64, duration_s: f64, amplitude: f32) -> Vec<f32> {
     let n = (duration_s * AUDIO_RATE as f64) as usize;
     let mut out = Vec::with_capacity(n);
@@ -96,7 +97,7 @@ pub fn silence(duration_s: f64) -> Vec<f32> {
 mod tests {
     use super::*;
     use crate::rrc::{check_integer_constraints, rrc_taps};
-    use crate::types::DATA_CENTER_HZ;
+    const DATA_CENTER_HZ: f64 = 1100.0;
 
     #[test]
     fn modulate_single_symbol() {

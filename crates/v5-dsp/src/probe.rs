@@ -6,7 +6,7 @@
 //! or written directly to a WAV.
 //!
 //! These probes are the "set of signals" used by the sounder to
-//! characterise a radio chain (FM/QO-100/SSB-HF). They are designed so
+//! characterise a radio chain. They are designed so
 //! that a single FFT pass over each probe segment yields a known set of
 //! channel parameters (gain, phase noise, IMD3, group delay, ...).
 //!
@@ -44,7 +44,7 @@ pub fn wake_up_tone(amplitude: f32) -> Vec<f32> {
     tone(1750.0, 5.0, amplitude)
 }
 
-/// Sync marker: a 0.5 s linear chirp 500 → 2500 Hz. The chirp's
+/// Sync chirp: a 0.5 s linear chirp 500 → 2500 Hz. The chirp's
 /// auto-correlation has a sharp main lobe (≈ 0.5 ms FWHM at 1 kHz BW)
 /// and well-suppressed sidelobes — ideal for sample-accurate alignment
 /// of the receiver capture against the transmit schedule when the two
@@ -54,7 +54,7 @@ pub fn wake_up_tone(amplitude: f32) -> Vec<f32> {
 /// probe sequence; the analyser correlates the recording against the
 /// same template to find the anchor sample, then applies every
 /// subsequent probe-segment offset relative to that anchor.
-pub fn sync_marker(amplitude: f32) -> Vec<f32> {
+pub fn sync_chirp(amplitude: f32) -> Vec<f32> {
     chirp_linear(500.0, 2500.0, 0.5, amplitude)
 }
 

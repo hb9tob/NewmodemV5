@@ -157,15 +157,15 @@ pub fn goertzel(audio: &[f32], sr: u32, f_hz: f64) -> (f32, f32) {
     (mag as f32, phase as f32)
 }
 
-// --- Sync-marker cross-correlation ---------------------------------------
+// --- Sync-chirp cross-correlation ----------------------------------------
 
 /// Find the sample index in `audio` where `template` aligns best
 /// (FFT-based cross-correlation, peak picking).
 ///
 /// `audio` is the receiver-side capture (possibly minutes long; will
 /// contain band noise before the TX wake-up tone, the wake-up tone
-/// itself, the sync marker, and the probes). `template` is the
-/// transmit-side chirp returned by [`crate::probe::sync_marker`].
+/// itself, the sync chirp, and the probes). `template` is the
+/// transmit-side chirp returned by [`crate::probe::sync_chirp`].
 ///
 /// Returns the sample index of the start of the matched template if
 /// the correlation peak exceeds `peak_threshold_factor` times the
@@ -175,7 +175,7 @@ pub fn goertzel(audio: &[f32], sr: u32, f_hz: f64) -> (f32, f32) {
 ///
 /// FFT-based: O(N log N) on the audio length. A 60 s capture at
 /// 48 kHz fits in ≈ 4 M-pt FFT, ≈ 80 ms on Pi5.
-pub fn find_sync_marker(
+pub fn find_sync_chirp(
     audio: &[f32],
     template: &[f32],
     peak_threshold_factor: f32,
@@ -687,41 +687,6 @@ pub fn measure_level_sweep(
 
 // --- Golay impulse response ---------------------------------------------
 
-/// FFT-based cross-correlation: returns `corr[k] = Σ_n x[n+k]·y[n]`
-/// for k in `[0, x.len() - y.len()]`. Linear (zero-padded), not
-/// circular. The output length is `x.len() - y.len() + 1`.
-fn fft_xcorr(x: &[f32], y: &[f32]) -> Vec<f32> {
-    let n_x = x.len();
-    let n_y = y.len();
-    if n_y == 0 || n_x < n_y {
-        return Vec::new();
-    }
-    let fft_len = (n_x + n_y).next_power_of_two();
-    let mut planner = FftPlanner::<f64>::new();
-    let fwd: Arc<dyn Fft<f64>> = planner.plan_fft_forward(fft_len);
-    let inv: Arc<dyn Fft<f64>> = planner.plan_fft_inverse(fft_len);
-    let mut bx: Vec<Complex64> = vec![Complex64::new(0.0, 0.0); fft_len];
-    for (i, &v) in x.iter().enumerate() {
-        bx[i] = Complex64::new(v as f64, 0.0);
-    }
-    fwd.process(&mut bx);
-    let mut by: Vec<Complex64> = vec![Complex64::new(0.0, 0.0); fft_len];
-    for (i, &v) in y.iter().enumerate() {
-        by[i] = Complex64::new(v as f64, 0.0);
-    }
-    fwd.process(&mut by);
-    for b in by.iter_mut() {
-        *b = b.conj();
-    }
-    for i in 0..fft_len {
-        bx[i] *= by[i];
-    }
-    inv.process(&mut bx);
-    let scale = 1.0 / fft_len as f64;
-    let valid = n_x - n_y + 1;
-    bx[..valid].iter().map(|c| (c.re * scale) as f32).collect()
-}
-
 /// Run the Golay-pair channel-sounder measurer. `audio` must contain at
 /// least one full pair (A · gap · B) of BPSK-modulated chips, starting
 /// at the segment's first sample (no extra fade slop; the orchestrator
@@ -1035,14 +1000,14 @@ mod tests {
     use crate::probe::{awgn, chirp_linear, level_sweep, multitone, tone, two_tone};
     use crate::types::AUDIO_RATE;
 
-    use crate::probe::{sync_marker, wake_up_tone};
+    use crate::probe::{sync_chirp, wake_up_tone};
 
     #[test]
-    fn find_sync_marker_locks_on_known_offset() {
+    fn find_sync_chirp_locks_on_known_offset() {
         // Build a realistic capture: band noise, wake-up tone, sync,
         // gap, then trailing noise. Verify the finder locates the
         // sync chirp at the exact known sample offset.
-        let template = sync_marker(0.7);
+        let template = sync_chirp(0.7);
         let pre_noise = awgn(0.8, 0.05, 11); // 0.8 s of band noise
         let wake = wake_up_tone(0.6); // 1.5 s
         let gap = crate::probe::silence(0.2);
@@ -1056,8 +1021,8 @@ mod tests {
         capture.extend(&gap);
         capture.extend(&probe);
         capture.extend(&trail);
-        let found = find_sync_marker(&capture, &template, 6.0)
-            .expect("sync marker should be found");
+        let found = find_sync_chirp(&capture, &template, 6.0)
+            .expect("sync chirp should be found");
         // Allow up to ±5 samples (≈100 µs) of slop from the corr peak.
         let dev = (found as i64 - sync_start as i64).abs();
         assert!(
@@ -1067,10 +1032,10 @@ mod tests {
     }
 
     #[test]
-    fn find_sync_marker_returns_none_on_pure_noise() {
-        let template = sync_marker(0.7);
+    fn find_sync_chirp_returns_none_on_pure_noise() {
+        let template = sync_chirp(0.7);
         let noise = awgn(3.0, 0.1, 99);
-        let res = find_sync_marker(&noise, &template, 6.0);
+        let res = find_sync_chirp(&noise, &template, 6.0);
         assert!(res.is_none(), "sync should not lock on pure noise");
     }
 

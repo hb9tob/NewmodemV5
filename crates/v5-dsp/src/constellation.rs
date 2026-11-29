@@ -80,10 +80,10 @@ impl Constellation {
     ///   containing `self.points[i]`.
     ///
     /// QPSK and 8PSK return a single ring at |s|=1. APSK-16/32/64
-    /// return 2/3/4 rings respectively. Used by the per-ring LS gain
-    /// estimator in `modem-core2x::rx_v4` (synchronous-substream-
-    /// decoder à la Meyr/Moeneclaey/Fechtel, Wiley 1998 §8.4) — for
-    /// each ring we run a separate LS gain on the data symbols that
+    /// return 2/3/4 rings respectively. Supports per-ring LS gain
+    /// estimation (synchronous-substream decoder, Meyr/Moeneclaey/
+    /// Fechtel, Wiley 1998 §8.4): for each ring a separate LS gain on
+    /// the data symbols that
     /// decoded to that ring, capturing AM-AM/AM-PM distortion the
     /// pilot-only LS misses (the FM channel's nonlinearity hits
     /// different rings differently, especially on multi-ring 32/64-

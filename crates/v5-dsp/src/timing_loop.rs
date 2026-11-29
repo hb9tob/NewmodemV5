@@ -5,7 +5,7 @@
 //! T_sym/2 in the post-matched-filter domain). Drives a PI loop that
 //! the caller integrates into the strobe position used by
 //! [`crate::farrow`] for fractional resampling — the canonical DVB-S2X
-//! continuous-tracking architecture, replacing the V3 open-loop
+//! continuous-tracking architecture, replacing an open-loop
 //! "Phase 1d" estimate-then-resample.
 //!
 //! Two TED variants are provided:
@@ -24,8 +24,8 @@
 //! be obtained by raising both proportionally, but the noise floor of
 //! the TED makes very tight loops counterproductive for our SNR range.
 //!
-//! Module is isolated from any frame format — the 2x RX pipeline
-//! (`rx_v4`) will wire it next to the Farrow interpolator in Phase C.
+//! Module is isolated from any frame format; a PHY wires it next to
+//! the Farrow interpolator.
 
 use num_complex::Complex64;
 
@@ -113,7 +113,7 @@ impl TimingLoop {
     }
 
     /// Reset the integrator and last-error state, e.g. between
-    /// independent PLHEADER cycles in 2x.
+    /// independent pilot-block cycles.
     pub fn reset(&mut self) {
         self.integ = 0.0;
         self.last_err = 0.0;

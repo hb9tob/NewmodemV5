@@ -8,17 +8,15 @@
 //! sample per symbol, and [`raw_buf`](StreamingFfe::raw_buf) is the
 //! on-symbol (un-equalised) decimation of the fractional input. Both are
 //! indexed by absolute symbol from [`start_abs`](StreamingFfe::start_abs),
-//! so every downstream consumer (marker probe, segment slicer) is
-//! unchanged from the symbol-spaced version.
+//! so every downstream consumer (sync probe, segment slicer) sees a
+//! symbol-spaced stream.
 //!
 //! **Why fractional** (the MER win): a symbol-spaced (T) FFE samples the
 //! matched filter once per symbol at a fixed phase and cannot correct a
 //! sub-symbol timing offset — the residual ISI capped streaming MER at
-//! ~12 dB versus ~22 dB for the batch `rx_v2` path. The batch equaliser
-//! is fractional (T/2) and LS-trained on the preamble; reproducing that
-//! here lets the FFE place its taps across both half-symbol phases and
-//! absorb the timing offset, so the META AppHeader CW and the data CWs
-//! converge on real captures.
+//! ~12 dB versus ~22 dB for a batch T/2 equaliser LS-trained on known
+//! symbols; reproducing that here lets the FFE place its taps across both
+//! half-symbol phases and absorb the timing offset.
 //!
 //! The on-symbol subsample of the T/2 stream is byte-identical to the old
 //! symbol-spaced decimation (`fse[s*pitch_fse] == mf[s*sps]`), so
@@ -28,8 +26,8 @@
 //! design, commit `1f73202`): every [`push_raw`](StreamingFfe::push_raw)
 //! re-equalises the previous push's tail symbols, which had to be emitted
 //! with a boundary fallback because they lacked right-hand FIR context.
-//! Cycle N's marker/PLS decode then runs on a stream already cleaned by
-//! cycle (N − 1)'s taps.
+//! Cycle N's decode then runs on a stream already cleaned by cycle
+//! (N − 1)'s taps.
 //!
 //! All buffers are bounded to `retention = 2*cycle_period + training_len +
 //! n_taps` symbols (the fractional input keeps `pitch_fse×` as many
@@ -42,7 +40,7 @@ use crate::types::Complex64;
 /// heavily oversampled, so on a clean / high-SNR signal the normal-
 /// equations Gram is near rank-deficient and an unregularised solve picks
 /// a huge-norm noise-amplifying equaliser (observed `tap_norm ≈ 54`,
-/// preamble reconstruction RMS ≈ 1.2 — total failure). Diagonal loading
+/// training-symbol reconstruction RMS ≈ 1.2 — total failure). Diagonal loading
 /// selects the minimum-norm solution instead; it is negligible against
 /// real channel noise but rescues the noiseless / loopback case the batch
 /// path never had to handle. This is why the streaming FFE uses its own LS
@@ -57,7 +55,7 @@ pub struct SpanDemod {
     pub sigma2_per_sym: Vec<f64>,
     /// Residual carrier slope (rad/symbol) measured on the pilots AFTER the
     /// predicted-carrier de-rotation — the part the prediction missed. 0.0 when
-    /// `carrier_pred` is `None`. Feeds the session's persistent carrier loop.
+    /// `carrier_pred` is `None`. Feeds the caller's carrier loop.
     pub resid_freq: f64,
     /// Residual carrier phase (rad) at the LAST symbol of the span, after the
     /// prediction. 0.0 when `carrier_pred` is `None`.
@@ -91,7 +89,7 @@ pub struct StreamingFfe {
     /// unbiased, drives the output to full constellation power) and a per-symbol
     /// RELIABILITY `w ∈ (0, 1]` that scales the step. `w < 1` on a low-confidence
     /// symbol keeps the taps from chasing noise at low SNR (the FRUE shared
-    /// reliability weight applied to `h`); a hard slicer returns `w = 1` (legacy).
+    /// reliability weight applied to `h`); a hard slicer returns `w = 1`.
     forward_slice: Option<Box<dyn Fn(Complex64) -> (Complex64, f64) + Send + Sync>>,
     forward_mu: f64,
     /// Fractionally-spaced (T/`pitch_fse`) matched-filter samples.
@@ -169,7 +167,7 @@ impl StreamingFfe {
     }
 
     /// Raw (un-equalised) on-symbol stream, length `len()`, starting at
-    /// `start_abs()`. Used by the FSM's PLHEADER/marker probe.
+    /// `start_abs()`. Used by the caller's sync probe.
     pub fn raw_buf(&self) -> &[Complex64] {
         &self.raw_sym_buf
     }
@@ -239,11 +237,11 @@ impl StreamingFfe {
     /// overwriting the matching `out_buf` / `raw_sym_buf` entries. Used right
     /// after [`prepend_raw`](StreamingFfe::prepend_raw) to populate the
     /// back-extended region's equalised stream (the prepend leaves it zeroed):
-    /// the backward-flywheel marker probe reads `out_buf`, so the prepended
-    /// symbols must carry their real equalised values for the intact markers to
+    /// a backward sync probe reads `out_buf`, so the prepended
+    /// symbols must carry their real equalised values for known symbols to
     /// resync there. The per-segment data decode still re-equalises with the
     /// full joint FBF ([`reequalise_span_joint`](StreamingFfe::reequalise_span_joint));
-    /// this only seeds the marker search. Returns `false` if the span or its FIR
+    /// this only seeds the sync search. Returns `false` if the span or its FIR
     /// window is not fully inside the retained buffer.
     pub fn reequalise_range_static(&mut self, start_sym_abs: u64, span: usize) -> bool {
         let Some(taps) = self.current_taps.as_ref() else {
@@ -326,10 +324,6 @@ impl StreamingFfe {
         if new_frac.is_empty() {
             return;
         }
-        // Forward-apply gate. Default = enabled (cycle (N-1) taps clean up
-        // cycle N's PLHEADER). `STREAMING_FFE_NO_FORWARD=1` makes push_raw
-        // pass-through — used to diagnose drift-induced LTI violations.
-        let no_forward = std::env::var_os("STREAMING_FFE_NO_FORWARD").is_some();
         let pitch = self.pitch_fse;
         let n_ff = self.n_taps;
         let half = n_ff / 2;
@@ -343,7 +337,7 @@ impl StreamingFfe {
                 break;
             }
             let center = on_sym + self.mf_delay_frac;
-            let have_taps = !no_forward && self.current_taps.is_some();
+            let have_taps = self.current_taps.is_some();
             let window_ready = center >= half && center + (n_ff - half) <= frac_len;
             if have_taps && !window_ready {
                 // Defer: the peak window is not in the buffer yet. (Without
@@ -444,15 +438,6 @@ impl StreamingFfe {
                 }
             }
         }
-        if std::env::var_os("V3_FFE_DBG").is_some() {
-            eprintln!(
-                "[ffe_dbg] calibrate: nominal={} best_delay={} best_rms={:.4} frac_len={}",
-                self.mf_delay_frac,
-                best.0,
-                best.1,
-                self.frac_buf.len(),
-            );
-        }
         best.0
     }
 
@@ -501,17 +486,17 @@ impl StreamingFfe {
     }
 
     /// LS-init then **DD-LMS** re-equalise from an anchor — the streaming
-    /// equivalent of the batch `rx_v2` path (`train_ffe_ls` →
+    /// equivalent of the batch path (`train_ffe_ls` →
     /// `apply_ffe_lms_with_training`). The pure LS init alone is too ill-
     /// conditioned at T/2 to decode on a real RRC channel; the DD-LMS pass
-    /// refines it using the known `refs` (preamble + LMS warmup,
+    /// refines it using the known `refs` (training symbols,
     /// `mu_train`) and `slice` (the caller's data-constellation nearest-
     /// point decision) on every other symbol (`mu_dd`). The final adapted
     /// taps become `current_taps` and forward-apply to the DATA symbols
     /// streaming in after the anchor.
     ///
     /// `slice` is passed as a closure so the block stays decoupled from any
-    /// particular `Constellation` type (the V3 and base crates each carry
+    /// particular `Constellation` type (callers may carry
     /// their own).
     ///
     /// Returns `false` when fewer than `n_taps` refs survive in-window.
@@ -519,10 +504,10 @@ impl StreamingFfe {
     ///   * `true`  — solve a fresh LS over the anchor refs (the ACQUISITION
     ///     bootstrap: there is no trustworthy live tap set yet).
     ///   * `false` — keep the existing live taps and only let the DD-LMS passes
-    ///     REFINE them from the anchor refs (the streaming steady state: a META
+    ///     REFINE them from the anchor refs (the streaming steady state: a later
     ///     anchor must never throw away accumulated adaptation, otherwise one bad
     ///     anchor poisons every downstream segment). Falls back to an LS solve if
-    ///     no taps exist yet (defensive — a META can only land after acquisition
+    ///     no taps exist yet (defensive — a later anchor can only land after acquisition
     ///     already built taps).
     pub fn train_lms_at(
         &mut self,
@@ -536,7 +521,6 @@ impl StreamingFfe {
     ) -> bool {
         let pitch = self.pitch_fse;
         let n_ff = self.n_taps;
-        let half = n_ff / 2;
         // In-window reference symbols and their on-symbol (phase-0) frac
         // bases. The actual training centres add the calibrated MF delay.
         let mut bases: Vec<usize> = Vec::with_capacity(refs.len());
@@ -551,7 +535,7 @@ impl StreamingFfe {
         if sym_refs.len() < n_ff {
             return false;
         }
-        // Calibrate the MF-peak delay from the preamble timing (the ML
+        // Calibrate the MF-peak delay from the training-symbol timing (the ML
         // estimate), then commit it so the forward `push_raw` and later
         // anchors share the same window centring.
         self.mf_delay_frac = self.calibrate_delay(&bases, &sym_refs);
@@ -568,13 +552,13 @@ impl StreamingFfe {
             return false;
         }
         // Streaming-FFE design intent: only the acquisition bootstrap BUILDS the
-        // tap set from a fresh LS solve; every later (META) anchor REFINES the
+        // tap set from a fresh LS solve; every later anchor REFINES the
         // live taps instead. A full LS at each anchor discards all accumulated DD
-        // adaptation and lets a single bad anchor (preamble in a fade, or a
-        // slightly-mispositioned-but-validated marker) overwrite good taps with
+        // adaptation and lets a single bad anchor (training block in a fade, or a
+        // slightly mispositioned anchor) overwrite good taps with
         // garbage, destabilising the whole downstream segment.
         let refine_only = !rebuild && self.current_taps.is_some();
-        let mut taps = if refine_only {
+        let taps = if refine_only {
             self.current_taps.clone().unwrap()
         } else {
             train_ls_ridge(&self.frac_buf, &fit_refs, &positions, n_ff)
@@ -594,7 +578,7 @@ impl StreamingFfe {
         }
 
         // Training references relative to the SOF symbol, ascending in k
-        // (refs arrive preamble-then-warmup, already sorted).
+        // (refs arrive sorted).
         let training: Vec<(usize, Complex64)> = refs
             .iter()
             .filter_map(|&(abs, sym)| {
@@ -608,7 +592,7 @@ impl StreamingFfe {
 
         let span = cycle_end - sof_rel;
         // Direction-agnostic training lookup (the ascending cursor cannot run
-        // backward): k → expected symbol at known preamble/warmup positions.
+        // backward): k → expected symbol at known training positions.
         let mut train_at: Vec<Option<Complex64>> = vec![None; span];
         for &(k, sym) in &training {
             if k < span {
@@ -622,11 +606,8 @@ impl StreamingFfe {
         // KNOWN REFS would ALWAYS choose the LS (it minimises exactly that), so
         // instead run BOTH DD-LMS legs and keep whichever GENERALISES better —
         // lower decision-directed residual Σ|slice(y)−y|² over the DATA symbols.
-        // Result ≥ rebuild and ≥ pure-refine on that metric. `V3_FFE_PURE_REFINE`
-        // forces the single refine leg (A/B); `V3_FFE_REBUILD_META` is a single
-        // rebuild leg (handled above via `refine_only == false`).
-        let best_of_two = refine_only && std::env::var_os("V3_FFE_PURE_REFINE").is_none();
-        if best_of_two {
+        // Result ≥ rebuild and ≥ pure-refine on that metric.
+        if refine_only {
             let old = taps; // the live-taps refine seed
             let ls = train_ls_ridge(&self.frac_buf, &fit_refs, &positions, n_ff);
             let snap: Vec<Complex64> = self.out_buf[sof_rel..cycle_end].to_vec();
@@ -644,7 +625,7 @@ impl StreamingFfe {
             }
             return true;
         }
-        // Single leg: rebuild (taps == fresh LS) or forced pure-refine.
+        // Single leg: rebuild (taps == fresh LS).
         let (taps_final, _) =
             self.dd_lms_run(taps, sof_rel, span, &train_at, mu_train, mu_dd, &slice);
         self.current_taps = Some(taps_final);
@@ -652,7 +633,7 @@ impl StreamingFfe {
     }
 
     /// One DD-LMS equalisation of `[sof_rel, sof_rel+span)` seeded from `taps`:
-    /// runs the forward (or FBF, `V3_FFE_FBF`) passes mirroring
+    /// runs one forward pass mirroring
     /// `ffe::apply_ffe_lms_with_training`, writing the equalised symbols into
     /// `out_buf`, and returns the adapted taps plus the decision-directed
     /// residual `Σ|slice(y)−y|²` over the NON-training (data) symbols — a measure
@@ -671,14 +652,8 @@ impl StreamingFfe {
         let n_ff = self.n_taps;
         let half = n_ff / 2;
         let mf = self.mf_delay_frac;
-        let passes: &[bool] = if std::env::var_os("V3_FFE_FBF").is_some() {
-            &[true, false, true] // forward, backward, forward
-        } else {
-            &[true]
-        };
-        for &forward in passes {
-            for kk in 0..span {
-                let k = if forward { kk } else { span - 1 - kk };
+        {
+            for k in 0..span {
                 let center = (sof_rel + k) * pitch + mf;
                 if center < half || center + (n_ff - half) > self.frac_buf.len() {
                     // Boundary symbol: leave the (forward-applied or raw) value.
@@ -730,7 +705,7 @@ impl StreamingFfe {
         (taps, resid)
     }
 
-    /// Canon turbo demodulator — re-equalise the `span` symbols at absolute
+    /// Joint span demodulator — re-equalise the `span` symbols at absolute
     /// symbol `sof_abs` with ONE joint forward-backward-forward (FBF) pass over
     /// the WHOLE estimator chain, **adapting the single live tap set in place**
     /// (no clone — the FIR delay line `frac_buf` is the shared live state).
@@ -741,7 +716,7 @@ impl StreamingFfe {
     /// soft adaptation diverge (the refs are post-derotation, the raw FFE
     /// output is not). Two cascaded estimators, both inside the FBF:
     ///   * coarse per-group gain `g_k` from a least-squares fit of the KNOWN
-    ///     pilots, interpolated across the span (mirrors `rx_v2::track_segment`,
+    ///     pilots, interpolated across the span (batch segment tracking,
     ///     self-contained — pilot groups = contiguous `is_pilot` runs);
     ///   * an intra-group residual phase `θ_k` from a 2nd-order DD-PLL, run
     ///     forward on the forward legs and TIME-REVERSED on the backward leg
@@ -803,8 +778,8 @@ impl StreamingFfe {
         }
 
         // Code-aided (soft-DD) channel estimation: augment the pilot-only gain
-        // and noise-variance fits with the CONFIDENT soft data symbols the turbo
-        // loop already produced — E[a] in `refs`, reliability in `weights` —
+        // and noise-variance fits with the CONFIDENT soft data symbols a decode
+        // iteration already produced — E[a] in `refs`, reliability in `weights` —
         // weighted by reliability, never hard decisions (Colavolpe-Barbieri-Caire
         // 2005; EM / soft-DD channel & noise estimation). The pilots are sparse,
         // so between them the gain is merely linearly interpolated and σ² is
@@ -812,9 +787,7 @@ impl StreamingFfe {
         // noisiest and "drift between frames". Folding in the confident data
         // densifies both. The pilot-run ANCHOR POSITIONS are unchanged, so the
         // interpolation grid is identical; iteration 0 carries no data a-priori
-        // (weights all 0) → pilots only → byte-identical. `V3_NO_CODE_AIDED_EST`
-        // restores the pilot-only fit for A/B.
-        let code_aided = std::env::var_os("V3_NO_CODE_AIDED_EST").is_none();
+        // (weights all 0) → pilots only.
         // Reliability floor for a soft data symbol to JOIN the gain/σ² fit
         // (|E[a]|²/(|E[a]|²+Var) ≥ W_TRUST). Above-average confidence only.
         const W_TRUST: f64 = 0.5;
@@ -838,7 +811,7 @@ impl StreamingFfe {
 
         // Predicted-carrier de-rotation factor at symbol k: e^{−j·carrier_pred[k]}.
         // `None` (or all-zero) ⇒ exactly 1+0j, so every pass below is byte-
-        // identical to the pre-carrier-tracking path. When supplied (session's
+        // identical to the pre-carrier-tracking path. When supplied (caller's
         // persistent carrier loop), this removes the bulk carrier BEFORE the
         // pilot LS, so the LS measures only the RESIDUAL (flat per-group gains,
         // correct edge extrapolation) and the residual slope feeds the loop.
@@ -890,7 +863,7 @@ impl StreamingFfe {
                 }
                 // Code-aided: fold in the confident soft DATA assigned to this
                 // anchor, weighted by reliability (weighted LS). Iter-0 w=0 → no-op.
-                if code_aided {
+                {
                     let (left, right) = data_window(&runs, ri);
                     for kk in left..right {
                         if is_pilot[kk] {
@@ -915,7 +888,7 @@ impl StreamingFfe {
         }
         let n_g = gain_pos.len();
         // Residual carrier model measured on the (now residual) pilot phases,
-        // for the session's persistent loop. Stays 0 unless a prediction was
+        // for the caller's persistent loop. Stays 0 unless a prediction was
         // supplied (carrier tracking enabled).
         let mut resid_freq = 0.0f64;
         let mut resid_phase_last = 0.0f64;
@@ -942,7 +915,7 @@ impl StreamingFfe {
             let ms: Vec<f64> = (0..n_g).map(|i| smooth(&mags, i)).collect();
             // When carrier prediction is active, `phases` ARE the residual phases:
             // LS-fit a line vs symbol position → residual slope (rad/sym) + phase
-            // at the last symbol, for the session's carrier loop. Slope clamped
+            // at the last symbol, for the caller's carrier loop. Slope clamped
             // for safety (a noisy fit can't kick the loop hard).
             if carrier_pred.is_some() {
                 if n_g >= 2 {
@@ -1134,7 +1107,7 @@ impl StreamingFfe {
                 // reliability. A faded/noisy stretch between pilots now raises the
                 // LOCAL σ² from its own symbols instead of being interpolated from
                 // two distant pilots. Iter-0 w=0 → pilots only → byte-identical.
-                if code_aided {
+                {
                     let (left, right) = data_window(&runs, ri);
                     for kk in left..right {
                         if is_pilot[kk] {
@@ -1399,7 +1372,7 @@ mod tests {
             -omega,
         );
         // And the no-prediction path reports zero residual (and is the byte-exact
-        // legacy behaviour).
+        // plain behaviour).
         let sd0 = ffe
             .reequalise_span_joint(
                 sof, span, &span_refs, &weights, &is_pilot, 0.0, 0.0, 0.0, None,

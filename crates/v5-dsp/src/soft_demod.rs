@@ -19,7 +19,6 @@ pub fn llr_maxlog(
 ) -> Vec<f32> {
     assert!(sigma2 > 0.0, "sigma2 must be > 0");
     let bps = constellation.bits_per_sym;
-    let n_points = constellation.points.len();
     let mut llr = Vec::with_capacity(symbols.len() * bps);
 
     for &y in symbols {
@@ -86,7 +85,7 @@ pub fn llr_maxlog(
 /// less probable at a given distance, by `log σ²(s)`. Keeping it
 /// rather than dropping it ("max-log lite") matters when σ² varies by
 /// more than ~×2 across candidates — typical on multi-ring APSK
-/// (HIGH+2X observation: σ²_outer / σ²_inner ≈ 17×).
+/// (observed σ²_outer / σ²_inner ≈ 17× on 32-APSK).
 ///
 /// Length contract: `sigma2_per_ring.len() == constellation.rings().0.len()`.
 pub fn llr_maxlog_per_ring(
@@ -141,9 +140,8 @@ pub fn llr_maxlog_per_ring(
 
 /// Max-log LLR with σ² indexed by **both** symbol position and
 /// candidate ring — the per-symbol generalisation of
-/// [`llr_maxlog_per_ring`]. Used by the turbo Pass 2 EM loop to feed a
-/// time-varying per-ring variance `σ²_r(k)` (produced by the RTS
-/// log-variance smoother) into the re-LLR step.
+/// [`llr_maxlog_per_ring`]: takes a time-varying per-ring variance
+/// `σ²_r(k)` (e.g. from a smoothed log-variance track).
 ///
 /// Per-candidate Bayesian PDF (identical to `llr_maxlog_per_ring`):
 ///
@@ -257,8 +255,8 @@ pub struct SoftSymbol {
     pub ring_prob: Vec<f64>,
     /// Ring-conditional mean `E[s_k | s_k ∈ ring r] = (1/ring_prob[r])
     /// · Σ_{c ∈ ring r} P(s=c) · c`. Falls back to 0 for rings with
-    /// `ring_prob[r] = 0` (no posterior support on that ring). Used by
-    /// turbo EM per-ring gain and per-ring soft-residual σ² estimators.
+    /// `ring_prob[r] = 0` (no posterior support on that ring). Feeds
+    /// per-ring gain and soft-residual σ² estimators.
     pub ring_cond_mean: Vec<Complex64>,
 }
 
@@ -267,9 +265,8 @@ pub struct SoftSymbol {
 ///
 /// LLR convention: positive = bit 0 more likely.
 ///
-/// Used by the turbo Pass 2 EM loop: posterior LLRs from the previous
-/// LDPC pass produce a soft estimate of E[s_k] that drives the channel
-/// parameter refit (per-ring gain, σ², phase smoother). Sharper than
+/// Posterior LLRs from an LDPC pass produce a soft estimate of E[s_k]
+/// that can drive a channel parameter refit (per-ring gain, σ², phase). Sharper than
 /// hard re-encoding when posteriors are intermediate (typical at the
 /// SNR edge where LDPC just barely converges).
 pub fn soft_symbols_from_posterior_llr(
