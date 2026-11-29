@@ -1,15 +1,75 @@
 //! Pilot-trained Feed-Forward Equalizer (FFE) at fractional spacing T/d_fse.
 //!
-//! Closed-form LS training on a set of known reference symbols (preamble, pilots).
+//! Closed-form LS training on a set of known reference symbols (pilots and any
+//! other symbols the frame makes known to the receiver).
 //! The trained FFE is then applied to extract one complex sample per symbol slot,
 //! absorbing sub-sample timing offset and mild channel ISI.
 //!
 //! Usage:
-//! 1. Decimate MF with `sync::decimate_for_fse` → fse_input, fse_start, d_fse
-//! 2. Call `train_ffe_ls` with preamble (or preamble + pilots) as training references
+//! 1. Decimate MF with [`decimate_for_fse`] → fse_input, fse_start, d_fse
+//! 2. Call `train_ffe_ls` with the known symbols as training references
 //! 3. Call `apply_ffe` to extract a symbol-spaced complex stream
 
 use crate::types::Complex64;
+
+/// Compute the FSE decimation factor.
+///
+/// Largest divisor of GCD(sps, pitch) that is <= sps/2.
+pub fn fse_decim_factor(sps: usize, pitch: usize) -> usize {
+    let g = gcd(sps, pitch);
+    let mut best = 1;
+    for d in 1..=g {
+        if g % d == 0 && d <= sps / 2 {
+            best = d;
+        }
+    }
+    best
+}
+
+/// Decimate the matched-filtered signal for FSE input.
+///
+/// Returns (fse_input, fse_start, d_fse) where:
+/// - fse_input: decimated complex signal
+/// - fse_start: index of the symbol at `sync_pos` in fse_input
+/// - d_fse: decimation factor
+pub fn decimate_for_fse(
+    mf: &[Complex64],
+    sync_pos: usize,
+    sps: usize,
+    pitch: usize,
+) -> (Vec<Complex64>, usize, usize) {
+    let d_fse = fse_decim_factor(sps, pitch);
+    let history_syms = 4;
+
+    let first_peak = sync_pos;
+    let mut start_idx = if first_peak >= history_syms * pitch {
+        first_peak - history_syms * pitch
+    } else {
+        0
+    };
+
+    // Align start_idx to same phase mod d_fse as first_peak
+    let phase_diff = (start_idx as isize - first_peak as isize).rem_euclid(d_fse as isize) as usize;
+    if phase_diff != 0 {
+        start_idx += d_fse - phase_diff;
+    }
+
+    let mut indices = Vec::new();
+    let mut idx = start_idx;
+    while idx < mf.len() {
+        indices.push(idx);
+        idx += d_fse;
+    }
+
+    let fse_input: Vec<Complex64> = indices.iter().map(|&i| mf[i]).collect();
+    let fse_start = (first_peak - start_idx) / d_fse;
+
+    (fse_input, fse_start, d_fse)
+}
+
+fn gcd(a: usize, b: usize) -> usize {
+    if b == 0 { a } else { gcd(b, a % b) }
+}
 
 /// LS-train a complex FFE on known reference symbols.
 ///
@@ -159,7 +219,7 @@ fn gauss_solve(mut a: Vec<Vec<Complex64>>, mut b: Vec<Complex64>) -> Option<Vec<
 /// The FFE starts from `initial_taps` (produced by `train_ffe_ls` on a known
 /// training prefix) and then continues to refine the taps for every subsequent
 /// symbol using DD-LMS. This absorbs residual ISI that the truncated FFE could
-/// not capture from the preamble alone — crucial on FTN profiles where the
+/// not capture from the training prefix alone — crucial on FTN profiles where the
 /// RRC pulse tails span more symbols than the FFE's finite length.
 ///
 /// For symbol k, the slicer uses `data_constellation` to pick the nearest point
@@ -217,7 +277,7 @@ pub fn apply_ffe_lms(
 }
 
 /// Hybrid LS-then-DD-LMS apply: iterate over the stream, using KNOWN training
-/// references at positions where they are available (preamble + optionally
+/// references at positions where they are available (training prefix + optionally
 /// trailing pilots once segment layout is known) and slicer-decision references
 /// elsewhere. This is the workhorse used by the v2 RX pipeline.
 ///
@@ -377,5 +437,23 @@ mod tests {
         }
         let rms = (err_sum / count as f64).sqrt();
         assert!(rms < 0.05, "FFE failed to invert channel (rms={rms})");
+    }
+
+    #[test]
+    fn fse_decim_tau1() {
+        // tau=1, sps=32, pitch=32 -> d_fse = 16 (T/2)
+        assert_eq!(fse_decim_factor(32, 32), 16);
+    }
+
+    #[test]
+    fn fse_decim_ftn() {
+        // tau=30/32, sps=32, pitch=30 -> GCD=2, d_fse=2
+        assert_eq!(fse_decim_factor(32, 30), 2);
+    }
+
+    #[test]
+    fn fse_decim_96() {
+        // tau=1, sps=96, pitch=96 -> d_fse=48
+        assert_eq!(fse_decim_factor(96, 96), 48);
     }
 }

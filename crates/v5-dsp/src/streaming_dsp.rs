@@ -41,7 +41,7 @@ pub const N_PHASES: usize = 1024;
 /// fractional OUTPUT phase and normalised to constant DC gain `G = Σ rrc_taps`.
 /// Row 0 (frac = 0) is bit-for-bit `rrc_taps(beta, span_sym, sps)` (the RRC is
 /// symmetric and `G/Σraw₀ = 1/‖raw₀‖`), so at unity rate the fused stage IS the
-/// legacy matched filter.
+/// plain RRC matched filter.
 ///
 /// The RRC is BOTH the fractional interpolator / anti-alias filter AND the
 /// matched filter, so ONE dot product per T/2 output replaces resample + 48 kHz
@@ -83,8 +83,8 @@ fn build_rrc_polyphase_bank(beta: f64, sps: usize, span_sym: usize) -> Vec<Vec<f
 }
 
 /// Process-wide cache of fused RRC banks keyed by `(beta_bits, sps, span_sym)`.
-/// A bank is 3-9 MB; sessions/reboots that share a profile share the Arc so a
-/// `reboot_pipeline_and_replay` (fresh `StreamingDsp`) does not rebuild it.
+/// A bank is 3-9 MB; pipelines that share a profile share the Arc so a fresh
+/// `StreamingDsp` does not rebuild it.
 fn poly_bank_cached(beta: f64, sps: usize, span_sym: usize) -> Arc<Vec<Vec<f64>>> {
     static CACHE: OnceLock<Mutex<HashMap<(u64, usize, usize), Arc<Vec<Vec<f64>>>>>> =
         OnceLock::new();
@@ -99,7 +99,7 @@ fn poly_bank_cached(beta: f64, sps: usize, span_sym: usize) -> Arc<Vec<Vec<f64>>
     bank
 }
 
-/// Top-level streaming pipeline. One instance per RX session.
+/// Top-level streaming pipeline. One instance per RX stream.
 pub struct StreamingDsp {
     sps: usize,
     fc: f64,
@@ -120,7 +120,7 @@ pub struct StreamingDsp {
     cfo_phase0: f64,
 
     /// Index of the next T/2 fse output sample the fused stage will emit
-    /// (cumulative across the whole session).
+    /// (cumulative since construction).
     resampler_next_tx: u64,
     last_drift_ppm: f64,
 
@@ -170,7 +170,7 @@ impl StreamingDsp {
     pub fn new(symbol_rate: f64, tau: f64, beta: f64, center_freq_hz: f64) -> Self {
         let (sps, pitch) = rrc::check_integer_constraints(AUDIO_RATE, symbol_rate, tau)
             .expect("profile must have integer sps");
-        let d_fse = crate::sync::fse_decim_factor(sps, pitch);
+        let d_fse = crate::ffe::fse_decim_factor(sps, pitch);
         let pitch_fse = pitch / d_fse;
         let poly_bank = poly_bank_cached(beta, sps, RRC_SPAN_SYM);
         Self {
@@ -209,7 +209,7 @@ impl StreamingDsp {
         self.timing_enabled
     }
 
-    /// Seed the accumulator state from the preamble estimate: `rate` =
+    /// Seed the accumulator state from an external timing estimate: `rate` =
     /// 1 + slope_ppm·1e-6 (velocity), `pos` = the AUDIO position of the next fse
     /// output's window right edge (the fractional timing phase τ₀). Only
     /// meaningful with the timing loop enabled and at a (re)start boundary.
@@ -554,9 +554,8 @@ impl StreamingDsp {
 mod tests {
     use super::*;
 
-    // HIGH+ V3 primitives — same numerics modem-2x tested with under
-    // the HIGH+2X label, since the streaming pipeline only depends on
-    // (symbol_rate, tau, beta, center_freq).
+    // Representative 1500 Bd profile numerics; the streaming pipeline only
+    // depends on (symbol_rate, tau, beta, center_freq).
     const TEST_SYMBOL_RATE: f64 = 1500.0;
     const TEST_TAU: f64 = 1.0;
     const TEST_BETA: f64 = 0.20;
@@ -712,7 +711,7 @@ mod tests {
         let chunk = 2400; // ~50 ms at 48 kHz
         let mut drained = 0_u64;
         for c in buf.chunks(chunk) {
-            // Model the V3Session-style ingest: each call passes progressively
+            // Model a rolling-buffer ingest: each call passes progressively
             // larger slices of the rolling buffer (drained stays 0).
             let end = drained as usize + c.len();
             dsp_chunked.feed_audio(&buf[..end], 0, drift);
