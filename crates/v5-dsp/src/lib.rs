@@ -13,7 +13,7 @@
 //! - filtering and resampling: [`rrc`], [`farrow`], [`streaming_dsp`]
 //!   (polyphase resampler + NCO downmix + matched filter + decimation);
 //! - equalisation and tracking: [`ffe`] (LS-trained fractionally spaced FFE),
-//!   [`streaming_ffe`], [`pll`], [`timing_loop`], [`timing_tracker`];
+//!   [`pll`];
 //! - acquisition: [`acquisition`] (FFT matched filter on a caller-supplied
 //!   template, CFO estimation);
 //! - channel sounding: [`probe`] (test signal generators) and
@@ -36,7 +36,4 @@ pub mod rrc;
 pub mod scrambler;
 pub mod soft_demod;
 pub mod streaming_dsp;
-pub mod streaming_ffe;
-pub mod timing_loop;
-pub mod timing_tracker;
 pub mod types;
