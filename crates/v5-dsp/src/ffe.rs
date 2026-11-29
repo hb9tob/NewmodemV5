@@ -71,12 +71,22 @@ fn gcd(a: usize, b: usize) -> usize {
     }
 }
 
-/// LS-train a complex FFE on known reference symbols.
+/// Ridge (diagonal-loading) factor of the LS solve, relative to the mean Gram
+/// diagonal. A T/2 matched-filter window is heavily oversampled, so on a clean
+/// signal the Gram matrix is near rank-deficient and an unregularised solve
+/// picks a huge-norm, noise-amplifying equaliser. Loading the diagonal selects
+/// the minimum-norm solution instead; it is negligible against real channel
+/// noise. Relative to the signal energy, never an absolute value.
+pub const FFE_RIDGE_REL: f64 = 1e-2;
+
+/// LS-train a complex FFE on known reference symbols (regularised).
 ///
-/// Solves the overdetermined system `A h = b` in the least-squares sense via the
-/// normal equations `A^H A h = A^H b`, where each row of A is an `n_ff`-sample
-/// window of `fse_input` centered on a training position, and `b[k]` is the
-/// known TX symbol at that position.
+/// Solves the overdetermined system `A h = b` in the regularised least-squares
+/// sense via the normal equations `(A^H A + lambda I) h = A^H b`, where each row
+/// of A is an `n_ff`-sample window of `fse_input` centered on a training
+/// position, `b[k]` is the known TX symbol at that position and
+/// `lambda = FFE_RIDGE_REL * mean(diag(A^H A))`. Training positions whose window
+/// does not fit inside `fse_input` are skipped (positions need not be sorted).
 ///
 /// Parameters
 /// - `fse_input`: decimated matched-filter signal at T/d_fse spacing
@@ -106,7 +116,7 @@ pub fn train_ffe_ls(
         let lo = center - half;
         let hi = center + half + 1;
         if hi > fse_input.len() {
-            break;
+            continue;
         }
         let r = &fse_input[lo..hi];
         let b = training_refs[k];
@@ -116,6 +126,12 @@ pub fn train_ffe_ls(
                 gram[i][j] += r[i].conj() * r[j];
             }
         }
+    }
+
+    let mean_diag = (0..n_ff).map(|i| gram[i][i].re).sum::<f64>() / n_ff as f64;
+    let lambda = FFE_RIDGE_REL * mean_diag.max(1e-12);
+    for (i, row) in gram.iter_mut().enumerate() {
+        row[i] += Complex64::new(lambda, 0.0);
     }
 
     match gauss_solve(gram, rhs) {
@@ -213,142 +229,13 @@ fn gauss_solve(mut a: Vec<Vec<Complex64>>, mut b: Vec<Complex64>) -> Option<Vec<
     Some(b)
 }
 
-/// Apply a LS-trained FFE with continuous LMS adaptation (decision-directed
-/// after the initial training region) across a symbol-rate pass over the stream.
-///
-/// The FFE starts from `initial_taps` (produced by `train_ffe_ls` on a known
-/// training prefix) and then continues to refine the taps for every subsequent
-/// symbol using DD-LMS. This absorbs residual ISI that the truncated FFE could
-/// not capture from the training prefix alone — crucial on FTN profiles where the
-/// RRC pulse tails span more symbols than the FFE's finite length.
-///
-/// For symbol k, the slicer uses `data_constellation` to pick the nearest point
-/// as the training reference. The learning rate is `mu_dd` throughout. (Callers
-/// who want a different mu during a known-training prefix can re-call
-/// `train_ffe_ls` then feed the result here; the DD-LMS tracks from there.)
-///
-/// Returns `(outputs, final_taps)` where `outputs[k]` is the FFE result at
-/// symbol slot k = first_center + k * pitch_fse.
-pub fn apply_ffe_lms(
-    fse_input: &[Complex64],
-    initial_taps: &[Complex64],
-    first_center: usize,
-    pitch_fse: usize,
-    n_total_sym: usize,
-    data_constellation: &crate::constellation::Constellation,
-    mu_dd: f64,
-) -> (Vec<Complex64>, Vec<Complex64>) {
-    let n_ff = initial_taps.len();
-    let half = n_ff / 2;
-    let zero = Complex64::new(0.0, 0.0);
-    let mut taps = initial_taps.to_vec();
-    let mut outputs = Vec::with_capacity(n_total_sym);
-
-    for k in 0..n_total_sym {
-        let center = first_center + k * pitch_fse;
-        if center < half || center + half + 1 > fse_input.len() {
-            outputs.push(zero);
-            continue;
-        }
-        // FFE output
-        let lo = center - half;
-        let mut y = zero;
-        for i in 0..n_ff {
-            y += taps[i] * fse_input[lo + i];
-        }
-        outputs.push(y);
-
-        // DD-LMS update using slicer on data constellation
-        let idx = data_constellation.slice_nearest(&[y])[0];
-        let d = data_constellation.points[idx];
-        let e = d - y;
-        // Normalise by input power to stabilise — classic NLMS
-        let mut r_pow = 1e-12f64;
-        for i in 0..n_ff {
-            r_pow += fse_input[lo + i].norm_sqr();
-        }
-        let mu_eff = mu_dd / r_pow;
-        for i in 0..n_ff {
-            taps[i] += Complex64::new(mu_eff, 0.0) * e * fse_input[lo + i].conj();
-        }
-    }
-
-    (outputs, taps)
-}
-
-/// Hybrid LS-then-DD-LMS apply: iterate over the stream, using KNOWN training
-/// references at positions where they are available (training prefix + optionally
-/// trailing pilots once segment layout is known) and slicer-decision references
-/// elsewhere. This is the workhorse used by the v2 RX pipeline.
-///
-/// `training` is a slice of `(symbol_index, reference_symbol)` sorted by
-/// symbol_index. At those indices, the LMS update uses the given reference
-/// with learning rate `mu_train`. At all other indices, the update uses the
-/// data-constellation slicer with rate `mu_dd`. Setting either rate to 0
-/// freezes the taps for that class of symbol.
-pub fn apply_ffe_lms_with_training(
-    fse_input: &[Complex64],
-    initial_taps: &[Complex64],
-    first_center: usize,
-    pitch_fse: usize,
-    n_total_sym: usize,
-    training: &[(usize, Complex64)],
-    data_constellation: &crate::constellation::Constellation,
-    mu_train: f64,
-    mu_dd: f64,
-) -> (Vec<Complex64>, Vec<Complex64>) {
-    let n_ff = initial_taps.len();
-    let half = n_ff / 2;
-    let zero = Complex64::new(0.0, 0.0);
-    let mut taps = initial_taps.to_vec();
-    let mut outputs = Vec::with_capacity(n_total_sym);
-
-    let mut train_cursor = 0usize;
-    for k in 0..n_total_sym {
-        let center = first_center + k * pitch_fse;
-        if center < half || center + half + 1 > fse_input.len() {
-            outputs.push(zero);
-            continue;
-        }
-        let lo = center - half;
-        let mut y = zero;
-        for i in 0..n_ff {
-            y += taps[i] * fse_input[lo + i];
-        }
-        outputs.push(y);
-
-        // Advance training cursor to catch up
-        while train_cursor < training.len() && training[train_cursor].0 < k {
-            train_cursor += 1;
-        }
-        let (d, mu) = if train_cursor < training.len() && training[train_cursor].0 == k {
-            (training[train_cursor].1, mu_train)
-        } else {
-            let idx = data_constellation.slice_nearest(&[y])[0];
-            (data_constellation.points[idx], mu_dd)
-        };
-        if mu > 0.0 {
-            let e = d - y;
-            let mut r_pow = 1e-12f64;
-            for i in 0..n_ff {
-                r_pow += fse_input[lo + i].norm_sqr();
-            }
-            let mu_eff = mu / r_pow;
-            for i in 0..n_ff {
-                taps[i] += Complex64::new(mu_eff, 0.0) * e * fse_input[lo + i].conj();
-            }
-        }
-    }
-
-    (outputs, taps)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// On an ideal channel (impulse), FFE should recover the delta-like response
-    /// that perfectly reconstructs the training symbols.
+    /// that reconstructs the training symbols, up to the small gain shrink of
+    /// the ridge term (about `FFE_RIDGE_REL`, relative).
     #[test]
     fn ffe_learns_identity_on_ideal_channel() {
         // Simulate: fse_input[fse_start + k*pitch_fse] = training_refs[k]
@@ -357,9 +244,14 @@ mod tests {
         let fse_start = 10;
         let n_train = 32;
 
+        // Pseudo-random QPSK: a periodic pattern would make neighbouring taps
+        // fully correlated and let the ridge spread the gain across them.
+        let mut lcg = 0xC0FF_EE11_u32;
         let refs: Vec<Complex64> = (0..n_train)
-            .map(|k| {
-                let phase = (k % 4) as f64 * std::f64::consts::PI / 2.0;
+            .map(|_| {
+                lcg = lcg.wrapping_mul(1103515245).wrapping_add(12345);
+                let q = ((lcg >> 16) & 3) as f64;
+                let phase = q * std::f64::consts::PI / 2.0;
                 Complex64::new(phase.cos(), phase.sin())
             })
             .collect();
@@ -379,7 +271,7 @@ mod tests {
         let out = apply_ffe(&fse_input, &taps, fse_start, pitch_fse, n_train);
         for (k, (&y, &r)) in out.iter().zip(refs.iter()).enumerate() {
             assert!(
-                (y - r).norm() < 1e-6,
+                (y - r).norm() < 0.05,
                 "symbol {k}: got {:?}, want {:?}",
                 y,
                 r
@@ -455,5 +347,45 @@ mod tests {
     fn fse_decim_96() {
         // tau=1, sps=96, pitch=96 -> d_fse=48
         assert_eq!(fse_decim_factor(96, 96), 48);
+    }
+
+    /// On a noiseless T/2 stream the Gram matrix is near-singular; the ridge
+    /// term must keep the equaliser norm bounded while still reproducing the
+    /// training symbols.
+    #[test]
+    fn ridge_keeps_noiseless_solution_bounded() {
+        let pitch = 2usize;
+        let n_sym = 400usize;
+        let mut s = 0x1234_5678_u32;
+        let syms: Vec<Complex64> = (0..n_sym)
+            .map(|_| {
+                s = s.wrapping_mul(1103515245).wrapping_add(12345);
+                let re = if (s >> 16) & 1 == 0 { 1.0 } else { -1.0 };
+                let im = if (s >> 17) & 1 == 0 { 1.0 } else { -1.0 };
+                Complex64::new(re, im) / 2f64.sqrt()
+            })
+            .collect();
+        // T/2 stream: symbol on even samples, midpoint average on odd ones.
+        let mut fse = vec![Complex64::new(0.0, 0.0); n_sym * pitch];
+        for k in 0..n_sym {
+            fse[k * pitch] = syms[k];
+            if k + 1 < n_sym {
+                fse[k * pitch + 1] = (syms[k] + syms[k + 1]) * 0.5;
+            }
+        }
+        let n_ff = 11;
+        let positions: Vec<usize> = (10..n_sym - 10).map(|k| k * pitch).collect();
+        let refs: Vec<Complex64> = (10..n_sym - 10).map(|k| syms[k]).collect();
+        let taps = train_ffe_ls(&fse, &refs, &positions, n_ff);
+        let norm: f64 = taps.iter().map(|t| t.norm_sqr()).sum::<f64>().sqrt();
+        assert!(norm < 3.0, "tap norm {norm:.2} not bounded");
+        let out = apply_ffe(&fse, &taps, 10 * pitch, pitch, n_sym - 20);
+        let mse: f64 = out
+            .iter()
+            .zip(&refs)
+            .map(|(y, r)| (y - r).norm_sqr())
+            .sum::<f64>()
+            / refs.len() as f64;
+        assert!(mse < 0.05, "reconstruction MSE {mse:.4}");
     }
 }
