@@ -728,6 +728,72 @@ fn part_cpu(acq: &Acquirer, report: &mut String) {
         writeln!(report, "| {name} | {best:.1} | {bank:.1} |").unwrap();
     }
     writeln!(report).unwrap();
+    part_stream(acq, report);
+}
+
+/// Real-time load of the search on a continuous 48 kHz stream: sliding
+/// stateless windows of WINDOW_S every HOP_S, one thread, all 8 profiles.
+/// Load = processing time / stream duration.
+fn part_stream(acq: &Acquirer, report: &mut String) {
+    // Stream A: every profile in turn (2 SF each), separated by speech.
+    let mut traffic = Vec::new();
+    for (i, p) in PROFILES.iter().enumerate() {
+        let ch = common::Channel {
+            snr_db: 15.0,
+            drift_ppm: [-105.0, 50.0, 200.0, -50.0][i % 4],
+            seed: 500 + i as u64,
+        };
+        let gap = common::speech_like((4.0 * FS) as usize, 600 + i as u64);
+        traffic.extend(
+            ch.capture(p, &random_burst(p, 2, 500 + i as u64), &gap)
+                .audio,
+        );
+    }
+    // Stream B: open-squelch noise only, same length.
+    let quiet = common::Channel {
+        snr_db: 20.0,
+        drift_ppm: 0.0,
+        seed: 700,
+    }
+    .run(&common::Gauss::new(701).vec(traffic.len()), &[]);
+    writeln!(
+        report,
+        "## Real-time load (continuous 48 kHz stream, {WINDOW_S} s windows every {HOP_S} s, 1 thread, this machine)\n"
+    )
+    .unwrap();
+    writeln!(
+        report,
+        "| stream | duration (s) | windows | detections | mean ms/window | max ms/window | load (% of one core) |"
+    )
+    .unwrap();
+    writeln!(report, "|---|---:|---:|---:|---:|---:|---:|").unwrap();
+    for (name, x) in [
+        ("8 profiles x 2 SF + speech gaps", &traffic),
+        ("noise only", &quiet),
+    ] {
+        let (w, h) = ((WINDOW_S * FS) as usize, (HOP_S * FS) as usize);
+        let (mut a, mut times, mut n_det) = (0usize, Vec::new(), 0usize);
+        // Steady state: one hop of new audio per window, as in a live stream.
+        while a + w <= x.len() {
+            let t = Instant::now();
+            n_det += std::hint::black_box(acq.acquire(&x[a..a + w])).len();
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+            a += h;
+        }
+        let total: f64 = times.iter().sum();
+        let max = times.iter().cloned().fold(0.0, f64::max);
+        let processed_s = times.len() as f64 * HOP_S;
+        writeln!(
+            report,
+            "| {name} | {:.0} | {} | {n_det} | {:.1} | {max:.1} | {:.2} |",
+            x.len() as f64 / FS,
+            times.len(),
+            total / times.len() as f64,
+            100.0 * total / (processed_s * 1e3)
+        )
+        .unwrap();
+    }
+    writeln!(report).unwrap();
 }
 
 fn main() {

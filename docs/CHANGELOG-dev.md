@@ -482,6 +482,11 @@ into `crates/v5-dsp/src/acquisition/`.
   per window on average across the study (12 jobs in parallel). Pi 4 not
   measured here (no Pi 4 at hand): run `cargo run --profile release-fast
   -p v5-phy --example acquire_study -- --part cpu` on it.
+- Real-time load on a continuous 48 kHz stream (`--part cpu`, 10 s
+  windows every 5 s, 1 thread, release-fast, Ryzen 9 5900HX): 1.07 % of
+  one core with traffic (8 profiles, 2 SF each, speech gaps; 54 ms mean,
+  60 ms max per window), 0.98 % on noise only. The load is the cost of
+  one window divided by the hop.
 
 ### Open points
 - SFO bias per profile on the simulated channel (HIGH+ about -1.2 ppm,
