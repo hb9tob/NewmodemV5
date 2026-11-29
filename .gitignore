@@ -2,3 +2,7 @@
 **/__pycache__/
 *.pyc
 crates/collector/secret.txt
+
+# Dated bench runs stay local; the baseline is committed.
+/results/bench/*
+!/results/bench/baseline/

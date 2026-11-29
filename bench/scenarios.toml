@@ -1,0 +1,173 @@
+# Bench scenarios (data). Run with:
+#   cargo run --release -p v5-bench -- --python <python with GNU Radio> \
+#       --oracle-bin <path to nbfm-modem>
+# Each case = simulator flags (study/nbfm_channel_sim.py, without "--")
+# + seed + payload; every case is swept over [bench].snr_db.
+
+[bench]
+snr_db = [10, 15, 20, 25, 30]
+chunk_ms = 20
+redecode_s = 1.0
+latency_resolution_s = 0.1
+start_delay_s = 3.0
+tx_peak_dbfs = -8.0
+
+[payload.p4k]
+bytes = 4000
+seed = 1
+
+[asset.speech20]
+script = "study/gen_speech_like.py"
+args = ["--duration", "20", "--seed", "1"]
+
+[modem.oracle]
+profile = "NORMAL"
+repair_pct = 30
+callsign = "BENCH"
+session_id = "0BE7C4A5"
+
+[group]
+S1 = "clean"
+S2 = "20 s of open-squelch noise before"
+S3 = "20 s of speech before"
+S4 = "speech before, repeater (2 hops)"
+S5 = "RX starts 6 s into the burst"
+S6 = "head truncated"
+S7 = "clock offset"
+S8 = "carrier dropout 10 s into the burst"
+S9 = "speech before, repeater, -105 ppm"
+
+[[case]]
+id = "S1"
+group = "S1"
+title = ""
+seed = 101
+payload = "p4k"
+
+[[case]]
+id = "S2"
+group = "S2"
+title = ""
+seed = 102
+payload = "p4k"
+sim = { start-delay = 20.0, gap = ["20@-20"] }
+
+[[case]]
+id = "S3"
+group = "S3"
+title = ""
+seed = 103
+payload = "p4k"
+sim = { prefix-wav = "@speech20", prefix-gain-db = -6.0, prefix-gap = 0.3 }
+
+[[case]]
+id = "S4"
+group = "S4"
+title = ""
+seed = 104
+payload = "p4k"
+sim = { prefix-wav = "@speech20", prefix-gain-db = -6.0, prefix-gap = 0.3, hops = 2 }
+
+[[case]]
+id = "S5"
+group = "S5"
+title = ""
+seed = 105
+payload = "p4k"
+rx_start_s = 6.0
+
+[[case]]
+id = "S6-150"
+group = "S6"
+title = "150 ms"
+seed = 106
+payload = "p4k"
+sim = { truncate-head = 150 }
+
+[[case]]
+id = "S6-300"
+group = "S6"
+title = "300 ms"
+seed = 106
+payload = "p4k"
+sim = { truncate-head = 300 }
+
+[[case]]
+id = "S6-600"
+group = "S6"
+title = "600 ms"
+seed = 106
+payload = "p4k"
+sim = { truncate-head = 600 }
+
+[[case]]
+id = "S7+20"
+group = "S7"
+title = "+20 ppm"
+seed = 107
+payload = "p4k"
+sim = { drift-ppm = 20.0 }
+
+[[case]]
+id = "S7+50"
+group = "S7"
+title = "+50 ppm"
+seed = 107
+payload = "p4k"
+sim = { drift-ppm = 50.0 }
+
+[[case]]
+id = "S7+105"
+group = "S7"
+title = "+105 ppm"
+seed = 107
+payload = "p4k"
+sim = { drift-ppm = 105.0 }
+
+[[case]]
+id = "S7-105"
+group = "S7"
+title = "-105 ppm"
+seed = 107
+payload = "p4k"
+sim = { drift-ppm = -105.0 }
+
+[[case]]
+id = "S7+200"
+group = "S7"
+title = "+200 ppm"
+seed = 107
+payload = "p4k"
+sim = { drift-ppm = 200.0 }
+
+[[case]]
+id = "S8-0.5"
+group = "S8"
+title = "0.5 s"
+seed = 108
+payload = "p4k"
+sim = { gap = ["0.5@10"] }
+
+[[case]]
+id = "S8-1"
+group = "S8"
+title = "1 s"
+seed = 108
+payload = "p4k"
+sim = { gap = ["1@10"] }
+
+[[case]]
+id = "S8-2"
+group = "S8"
+title = "2 s"
+seed = 108
+payload = "p4k"
+sim = { gap = ["2@10"] }
+
+[[case]]
+id = "S9"
+group = "S9"
+title = ""
+seed = 109
+payload = "p4k"
+sim = { prefix-wav = "@speech20", prefix-gain-db = -6.0, prefix-gap = 0.3, hops = 2, drift-ppm = -105.0 }

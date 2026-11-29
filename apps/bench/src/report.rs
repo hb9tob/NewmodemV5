@@ -1,0 +1,298 @@
+//! CSV and Markdown output: one row per case x SNR x modem x pacing; one
+//! Markdown table per scenario group, V5 next to the oracle, with V5
+//! flagged when it does worse.
+
+use std::fmt::Write as _;
+
+use crate::pacing::Outcome;
+
+/// Modem ids in report column order.
+pub const MODEM_COLUMNS: [&str; 2] = ["v5", "oracle"];
+/// Pacing ids in report order.
+pub const PACINGS: [&str; 2] = ["fast", "realtime"];
+
+/// One measured run.
+#[derive(Clone, Debug)]
+pub struct Record {
+    pub case_id: String,
+    pub group: String,
+    pub snr_db: f64,
+    pub snr_measured_db: Option<f64>,
+    pub modem: String,
+    pub pacing: String,
+    pub true_ppm: f64,
+    pub audio_s: f64,
+    pub outcome: Outcome,
+}
+
+fn opt(v: Option<f64>, prec: usize) -> String {
+    v.map(|x| format!("{x:.prec$}")).unwrap_or_default()
+}
+
+/// CSV with a header line.
+pub fn csv(records: &[Record]) -> String {
+    let mut s = String::from(
+        "case,group,snr_db,snr_measured_db,modem,pacing,entry_ok,file_ok,\
+         entry_latency_s,cw_ok,k,lost_sessions,cpu_duty,max_lag_s,\
+         applied_ppm,true_ppm,audio_s,decodes\n",
+    );
+    for r in records {
+        let o = &r.outcome;
+        let _ = writeln!(
+            s,
+            "{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{},{},{},{:.2},{}",
+            r.case_id,
+            r.group,
+            r.snr_db,
+            opt(r.snr_measured_db, 2),
+            r.modem,
+            r.pacing,
+            u8::from(o.entry_ok),
+            u8::from(o.file_ok),
+            opt(o.latency_s, 3),
+            o.cw_ok,
+            o.k.map(|k| k.to_string()).unwrap_or_default(),
+            o.lost,
+            o.duty,
+            opt(o.max_lag_s, 3),
+            opt(o.ppm, 2),
+            r.true_ppm,
+            r.audio_s,
+            o.decodes
+        );
+    }
+    s
+}
+
+/// Direction of a metric: is a larger value better?
+#[derive(Clone, Copy)]
+enum Better {
+    Higher,
+    Lower,
+}
+
+/// Numeric value of each compared metric, in table column order.
+fn metrics(r: &Record) -> [Option<f64>; 7] {
+    let o = &r.outcome;
+    [
+        Some(f64::from(u8::from(o.entry_ok))),
+        o.latency_s,
+        o.k.map(|k| f64::from(o.cw_ok) / f64::from(k.max(1))),
+        Some(f64::from(o.lost)),
+        Some(o.duty),
+        o.max_lag_s,
+        o.ppm.map(|p| (p - r.true_ppm).abs()),
+    ]
+}
+
+const METRIC_HEADERS: [&str; 7] = [
+    "entry",
+    "latency s",
+    "CW ok / K",
+    "lost",
+    "CPU duty",
+    "max lag s",
+    "ppm applied (true)",
+];
+const METRIC_DIR: [Better; 7] = [
+    Better::Higher,
+    Better::Lower,
+    Better::Higher,
+    Better::Lower,
+    Better::Lower,
+    Better::Lower,
+    Better::Lower,
+];
+
+fn cell(r: &Record, i: usize) -> String {
+    let o = &r.outcome;
+    match i {
+        0 => if o.entry_ok { "ok" } else { "no" }.into(),
+        1 => opt(o.latency_s, 2),
+        2 => match o.k {
+            Some(k) => format!("{}/{}", o.cw_ok, k),
+            None => o.cw_ok.to_string(),
+        },
+        3 => o.lost.to_string(),
+        4 => format!("{:.3}", o.duty),
+        5 => opt(o.max_lag_s, 2),
+        _ => match o.ppm {
+            Some(p) => format!("{p:+.1} ({:+.0})", r.true_ppm),
+            None => format!("— ({:+.0})", r.true_ppm),
+        },
+    }
+}
+
+/// True when `v5` does worse than `reference` on metric `i`. A missing
+/// value counts as worse when the reference has one (no entry, no
+/// latency).
+fn worse(i: usize, v5: Option<f64>, reference: Option<f64>) -> bool {
+    match (v5, reference) {
+        (None, Some(_)) => true,
+        (Some(a), Some(b)) => match METRIC_DIR[i] {
+            Better::Higher => a < b - 1e-9,
+            Better::Lower => a > b + 1e-9,
+        },
+        _ => false,
+    }
+}
+
+/// Header block written above the tables.
+pub struct ReportHeader<'a> {
+    pub title: &'a str,
+    pub lines: Vec<String>,
+}
+
+/// Markdown report: header, metric definitions, one table per group.
+pub fn markdown(
+    header: &ReportHeader,
+    groups: &[(String, String)],
+    case_titles: &[(String, String)],
+    records: &[Record],
+) -> String {
+    let mut s = format!("# {}\n\n", header.title);
+    for l in &header.lines {
+        let _ = writeln!(s, "- {l}");
+    }
+    s.push_str(
+        "\nCells read `v5 / oracle`; 🔴 marks a V5 value worse than the oracle's. \
+         An empty V5 side means the V5 RX did not run.\n\n\
+         - entry: at least one codeword decoded by the end of the capture.\n\
+         - latency: signal start -> first codeword decoded. fast: shortest \
+         capture prefix that decodes (audio time); realtime: wall time of the \
+         first result holding a codeword.\n\
+         - CW ok / K: codewords decoded / RaptorQ K (the oracle counts every \
+         converged LDPC block, so it can exceed the unique-ESI count).\n\
+         - lost: sessions not recovered bit-exact at the end (0/1 per run).\n\
+         - CPU duty: decode wall time / audio duration.\n\
+         - max lag: realtime only, worst delay between the end of a decoded \
+         audio prefix and the moment its result is out.\n\
+         - ppm: clock offset applied by the RX (median of its estimates), \
+         true simulator value in brackets.\n",
+    );
+    let title_of = |id: &str| -> &str {
+        case_titles
+            .iter()
+            .find(|(c, _)| c == id)
+            .map(|(_, t)| t.as_str())
+            .unwrap_or("")
+    };
+    for (gid, gtitle) in groups {
+        let rows: Vec<&Record> = records.iter().filter(|r| &r.group == gid).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        let _ = write!(s, "\n## {gid} — {gtitle}\n\n| case | SNR dB | pacing |");
+        for h in METRIC_HEADERS {
+            let _ = write!(s, " {h} |");
+        }
+        s.push_str("\n|---|---|---|");
+        s.push_str(&"---|".repeat(METRIC_HEADERS.len()));
+        s.push('\n');
+        // Distinct (case, snr, pacing) keys in record order.
+        let mut keys: Vec<(&str, f64, &str)> = Vec::new();
+        for r in &rows {
+            let k = (r.case_id.as_str(), r.snr_db, r.pacing.as_str());
+            if !keys.contains(&k) {
+                keys.push(k);
+            }
+        }
+        for (case, snr, pacing) in keys {
+            let find = |m: &str| {
+                rows.iter().copied().find(|r| {
+                    r.case_id == case && r.snr_db == snr && r.pacing == pacing && r.modem == m
+                })
+            };
+            let v5 = find(MODEM_COLUMNS[0]);
+            let reference = find(MODEM_COLUMNS[1]);
+            let label = match title_of(case) {
+                "" => case.to_string(),
+                t => format!("{case} {t}"),
+            };
+            let _ = write!(s, "| {label} | {snr} | {pacing} |");
+            let mv = v5.map(metrics);
+            let mr = reference.map(metrics);
+            for i in 0..METRIC_HEADERS.len() {
+                let a = v5.map(|r| cell(r, i)).unwrap_or_default();
+                let b = reference.map(|r| cell(r, i)).unwrap_or_default();
+                let flag = match (&mv, &mr) {
+                    (Some(x), Some(y)) if worse(i, x[i], y[i]) => "🔴 ",
+                    _ => "",
+                };
+                let c = format!("{flag}{a} / {b}");
+                let _ = write!(s, " {} |", c.trim_start());
+            }
+            s.push('\n');
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(modem: &str, entry: bool, latency: Option<f64>) -> Record {
+        Record {
+            case_id: "S1".into(),
+            group: "S1".into(),
+            snr_db: 20.0,
+            snr_measured_db: Some(20.01),
+            modem: modem.into(),
+            pacing: "fast".into(),
+            true_ppm: 0.0,
+            audio_s: 40.0,
+            outcome: Outcome {
+                entry_ok: entry,
+                file_ok: entry,
+                latency_s: latency,
+                cw_ok: 50,
+                k: Some(42),
+                lost: u32::from(!entry),
+                duty: 0.0125,
+                max_lag_s: None,
+                ppm: Some(0.4),
+                decodes: 9,
+            },
+        }
+    }
+
+    #[test]
+    fn csv_has_one_line_per_record() {
+        let c = csv(&[rec("oracle", true, Some(1.234))]);
+        let lines: Vec<&str> = c.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines[1],
+            "S1,S1,20,20.01,oracle,fast,1,1,1.234,50,42,0,0.0125,,0.40,0,40.00,9"
+        );
+    }
+
+    #[test]
+    fn markdown_flags_v5_only_when_worse() {
+        let header = ReportHeader {
+            title: "t",
+            lines: vec![],
+        };
+        let groups = [("S1".to_string(), "clean".to_string())];
+        let titles = [("S1".to_string(), String::new())];
+        let only_ref = markdown(&header, &groups, &titles, &[rec("oracle", true, Some(1.0))]);
+        assert!(only_ref.contains("| S1 | 20 | fast | / ok | / 1.00 | / 50/42 |"));
+        assert_eq!(only_ref.matches("🔴").count(), 1, "legend only");
+        let worse_v5 = markdown(
+            &header,
+            &groups,
+            &titles,
+            &[rec("v5", false, None), rec("oracle", true, Some(1.0))],
+        );
+        assert!(worse_v5.contains("🔴 no / ok"));
+        assert!(worse_v5.contains("🔴  / 1.00"));
+        let better_v5 = markdown(
+            &header,
+            &groups,
+            &titles,
+            &[rec("v5", true, Some(0.5)), rec("oracle", true, Some(1.0))],
+        );
+        assert_eq!(better_v5.matches("🔴").count(), 1, "legend only");
+    }
+}

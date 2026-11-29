@@ -307,3 +307,25 @@ into `crates/v5-dsp/src/acquisition/`.
   before and after drift). Default static drift is now 0 ppm.
 - Dropped: IF multipath, post-demod audio noise, carrier offset
   injector (not part of the FM-only channel family).
+
+### Bench runner and scenarios (2026-11-29)
+- `bench/scenarios.toml`: the cases as data (simulator flags + seed +
+  payload), SNR sweep 10/15/20/25/30 dB: S1 clean, S2 20 s open-squelch
+  noise before (carrier off), S3 20 s speech before
+  (`study/gen_speech_like.py`), S4 S3 over 2 hops, S5 RX joins 6 s into
+  the burst, S6 head truncated 150/300/600 ms, S7 clock offset
+  +20/+50/+105/-105/+200 ppm, S8 carrier dropout 0.5/1/2 s at 10 s,
+  S9 S4 at -105 ppm. Payload 4000 pseudo-random bytes.
+- `apps/bench` (`v5-bench`): each modem's TX audio is re-levelled to
+  -8 dBFS peak, simulated per case x SNR, then decoded in two pacing
+  modes. fast: one full decode (CPU duty) + bisection on the capture
+  prefix for the entry latency (0.1 s). realtime: 20 ms chunks every
+  20 ms of wall time, batch re-decode every 1 s of new audio; wall-clock
+  entry latency, max lag and CPU duty.
+- Metrics: entry ok, entry latency, CW ok / K, lost sessions (not
+  recovered bit-exact), CPU duty, max lag, applied vs true ppm.
+  `report.md` (one table per group, `v5 / oracle`, V5 flagged when
+  worse) and `results.csv`.
+- The previous modem's `nbfm-modem` binary is an external oracle only
+  (`--oracle-bin`, command line in, stderr log parsed); no code link.
+  The V5 column stays empty until the V5 RX exists.
