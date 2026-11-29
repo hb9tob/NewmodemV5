@@ -249,3 +249,15 @@ into `crates/v5-dsp/src/acquisition/`.
 - The layer list now has `v5-link` between `v5-framing`/`v5-phy` and
   `v5-worker`; `v5-phy` is the physical layer only and `v5-phy` and
   `v5-framing` never import each other.
+
+### Spec precisions (on request, points validated 2026-11-29)
+- Section 3: lead-in at unit radius; EOT base_esi = next unsent ESI,
+  sf_counter = number of SFs.
+- Section 4: group padding = PN bits mapped with the codeword's
+  constellation, indexed across the SF; L_CW_META definition; exact META
+  placement rule.
+- Section 5: pilot index k runs across all codewords, META included.
+- Section 6: reserved = 0, CRC-8 parameters, sf_counter from 0 per burst.
+- Section 7: AppHeader.mode_code = profile_index, hash_short = low 16 bits
+  of the envelope CRC-32.
+- Still open: PN seeding and bit extraction (section 5), under discussion.

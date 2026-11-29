@@ -34,26 +34,39 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 ## 3. Burst structure
 [LEAD-IN][SF 0][SF 1]...[SF n-1][EOT]
 - LEAD-IN: LEAD_IN_MS = 400 ms of random QPSK symbols at the profile's Rs
-  (fixed seed). Only purpose: open the repeater, settle squelch/AGC.
+  (fixed seed), at unit radius (the mean power of the Es = 1 data
+  constellations). Only purpose: open the repeater, settle squelch/AGC.
   Never used for synchronisation.
 - EOT: one CTRL block with flag EOT, sent twice back to back, no codewords.
+  Its base_esi is the next unsent ESI (base_esi of the last SF + N) and its
+  sf_counter the number of SFs of the burst.
 
 ## 4. Superframe (SF)
 [CTRL (128 sym)][CW 0][CW 1]...[CW N-1]
 - N = max(1, floor((SF_TARGET_S * Rs - 128) / L_CW)), SF_TARGET_S = 4.0.
 - L_CW = codeword length in symbols including its pilots:
   data symbols ceil(2304 / bps), then after every d data symbols p pilot
-  symbols (last group padded to d with data padding).
+  symbols (last group padded to d with padding symbols). Padding symbols
+  carry PN bits (bps bits per symbol, MSB first) mapped with the
+  constellation of their codeword; the padding PN sequence restarts at
+  every SF and is indexed by the padding symbol's index k inside the SF
+  (META included). Only 32APSK has padding (461 data symbols in 15 groups
+  of 32: 19 padding symbols per codeword).
 - L_SF = 128 + N * L_CW. Constant per profile: the RX knows the exact grid.
 - If the SF carries META (flag in CTRL), CW 0 is the META codeword and the SF
-  carries N+1 codewords (it is longer by one L_CW_META). META is sent in SF 0
-  of every burst and then at least every META_EVERY_S = 16 s.
+  carries N+1 codewords (it is longer by one L_CW_META). L_CW_META is the
+  L_CW formula applied to a QPSK codeword (1152 data symbols) with the
+  profile's d/p pilot pattern.
+- META placement: SF 0 of every burst carries META; a later SF carries META
+  when, without it, the next SF would start more than META_EVERY_S = 16 s
+  after the start of the last SF that carried META. The interval between two
+  META SFs therefore never exceeds 16 s, and META is not sent more often.
 
 ## 5. Pilots (the synchronisation carrier)
 - Pilot symbols are QPSK exp(j*(pi/4 + q*pi/2)), q from a PN generator
   (xorshift64*, documented) seeded by (profile_index) and indexed by the
   pilot's absolute index k inside the SF (k = 0 at the first pilot after
-  CTRL). The sequence restarts at every SF: the pilot pattern of one SF is a
+  CTRL; k runs across all codewords of the SF, META included). The sequence restarts at every SF: the pilot pattern of one SF is a
   fixed template per profile.
 - Pilot and CTRL symbols are emitted at the outer-ring radius R_out of the
   data constellation. Every constellation has outer-ring points at the four
@@ -72,6 +85,9 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
     fmt_version 1 B (= 5) | profile_index 1 B | flags 1 B |
     session_id 2 B | base_esi 3 B | sf_counter 2 B | reserved 1 B | crc8 1 B
   flags: bit0 META (CW 0 is META), bit1 LAST_SF, bit2 EOT.
+  reserved = 0. crc8: CRC-8, polynomial 0x07, init 0xFF, no reflection,
+  over the 11 preceding bytes.
+- sf_counter = index of the SF in its burst, starting at 0.
 - base_esi = RaptorQ ESI of the first DATA codeword of this SF.
 - session_id (CTRL) = AppHeader.session_id & 0xFFFF. The full 32-bit
   session_id (FNV-1a over the content, mixed with the profile) is carried
@@ -84,7 +100,9 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
   (existing G3RUH scrambler), LDPC encoded, interleaved, mapped with the
   profile constellation. ESI(CW j of SF) = base_esi + j (META excluded).
 - META CW: AppHeader, always QPSK + LDPC 1/2 regardless of profile, so any
-  receiver able to decode data can decode META.
+  receiver able to decode data can decode META. AppHeader.mode_code =
+  profile_index; AppHeader.hash_short = low 16 bits of the CRC-32 (IEEE) of
+  the payload envelope bytes.
 
 ## 8. Receiver contract (normative behaviour)
 - Detection = FFT cross-correlation of the raw passband against one template
