@@ -83,19 +83,49 @@ into `crates/v5-dsp/src/acquisition/`.
 - `collector/build.rs`: embeds `secret.txt.example` when the gitignored
   `secret.txt` is absent; the binary refuses to start on a non-hex secret.
 
-### Open points (not changed, need a decision)
-- `streaming_dsp.rs` keeps two resampler rate models selected by
-  `timing_enable(bool)`; `timing_tracker.rs` keeps `set_open_loop` and
-  `enable_ted_log` diagnostic modes. Both are rule-2 candidates; which one
-  survives depends on the timing path `v5-phy` adopts (the spec's
-  line-fit SFO may make the closed-loop tracker unnecessary).
-- `streaming_ffe.rs` is a stateful, LMS-refined streaming equaliser; the
-  spec's RX uses a per-superframe LS FFE (`ffe.rs` already provides it).
-  It may become redundant once `v5-phy` RX exists.
+### Open points
 - No Kalman-RTS phase smoother exists in the imported code (the previous
   one lived in the RX session, not ported). It must be written for
   `v5-phy` RX.
 - `AppHeader.session_id` is 4 bytes; the spec's CTRL block carries a
   2-byte `session_id`.
-- `docs/V5_FRAME_SPEC.md` (as provided) begins with a copy of the CLAUDE.md
-  rules and a French preface before the `# V5 frame specification` heading.
+
+## P0.1 — spec correction, removal of the iterative RX remnants (2026-11-29)
+
+### Spec (`docs/V5_FRAME_SPEC.md`, on request)
+- Removed the duplicated copy of the agent rules and the French preface
+  that preceded the spec heading; the preface's frozen decisions are kept
+  as an English summary under the heading.
+- APSK ring ratios (16APSK 2.85; 32APSK 2.84 / 5.27; 64APSK 2.4 / 4.3 /
+  7.0) and the pilot/CTRL outer-ring radius formulas are now stated in the
+  spec instead of referring to the previous profiles.
+- The spec now passes the forbidden-term grep; `scripts/check.sh` no
+  longer exempts it (only CLAUDE.md, which names the terms to forbid them).
+
+### Removed from `v5-dsp`
+- `streaming_ffe.rs`: stateful LMS-refined streaming equaliser of the
+  previous iterative RX (anchor refine, best-of-two, joint span
+  re-equalisation with code-aided estimation). Its ridge regularisation is
+  kept, moved into `ffe::train_ffe_ls` (see below).
+- `timing_tracker.rs`, `timing_loop.rs`: closed-loop Gardner timing
+  tracking that drove the streaming resampler rate, with its open-loop and
+  TED-log diagnostic modes. The spec's RX estimates timing/SFO by a line
+  fit over template sub-blocks.
+- `streaming_dsp.rs`: the `timing_enable(bool)` accumulator rate model
+  (`timing_seed`, `resample_step`, `set_resample_step`, `resample_pos`)
+  and the phase-continuous CFO ramp (`advance_cfo_ramp`, `cfo_freq_now`,
+  `cfo_rate_hz_s`, `cfo_anchor_abs`). One rate model remains: output `n`
+  at `n·d_fse·(1 + drift_ppm·1e-6)`, plus a static `set_cfo_hz`.
+- `soft_demod.rs`: posterior soft symbols (`SoftSymbol`,
+  `soft_symbols_from_posterior_llr`), per-symbol-per-ring LLR
+  (`llr_maxlog_per_sym_per_ring`) and the deprecated scalar-per-symbol LLR
+  (`llr_maxlog_per_symbol`), all used only by the iterative EM loop. Kept:
+  `llr_maxlog`, `llr_maxlog_per_ring`, `sigma2_from_residuals`.
+- `ffe.rs`: `apply_ffe_lms` and `apply_ffe_lms_with_training` (the spec's
+  equaliser is LS on known symbols, no LMS).
+
+### Changed
+- `ffe::train_ffe_ls` is now ridge-regularised (diagonal loading
+  `FFE_RIDGE_REL = 1e-2` times the mean Gram diagonal, relative to signal
+  energy) as the spec requires, and skips rather than stops at training
+  positions whose window does not fit. New test on a noiseless T/2 stream.
