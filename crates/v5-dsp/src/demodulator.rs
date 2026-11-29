@@ -1,6 +1,7 @@
 //! Demodulator: passband → baseband → matched filter.
 //!
-//! Port de rx_matched_and_timing() lignes 458-543.
+//! Complex downmix of the real 48 kHz passband followed by the RRC matched
+//! filter (direct or FFT overlap path, whichever is cheaper).
 
 use std::collections::HashMap;
 use std::f64::consts::PI;
@@ -125,12 +126,12 @@ fn matched_filter_fft(bb: &[Complex64], taps: &[f64]) -> Vec<Complex64> {
     out
 }
 
-struct FftPlans {
-    forward: Arc<dyn Fft<f64>>,
-    inverse: Arc<dyn Fft<f64>>,
+pub(crate) struct FftPlans {
+    pub(crate) forward: Arc<dyn Fft<f64>>,
+    pub(crate) inverse: Arc<dyn Fft<f64>>,
 }
 
-fn get_or_build_plans(fft_len: usize) -> Arc<FftPlans> {
+pub(crate) fn get_or_build_plans(fft_len: usize) -> Arc<FftPlans> {
     static CACHE: OnceLock<Mutex<HashMap<usize, Arc<FftPlans>>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = cache.lock().expect("matched_filter FFT cache poisoned");
@@ -191,7 +192,7 @@ fn next_pow2(n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::DATA_CENTER_HZ;
+    const DATA_CENTER_HZ: f64 = 1100.0;
 
     #[test]
     fn downmix_length() {
@@ -208,7 +209,7 @@ mod tests {
         assert_eq!(mf.len(), 1000); // same mode
     }
 
-    /// Cheap reproducible Lcg, same shape as preamble::build_with_lcg_seed.
+    /// Cheap reproducible LCG noise source.
     fn pseudo_random_buf(n: usize, seed: u64) -> Vec<Complex64> {
         let mut s = seed;
         (0..n)
