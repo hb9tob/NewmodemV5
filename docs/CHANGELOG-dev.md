@@ -329,3 +329,13 @@ into `crates/v5-dsp/src/acquisition/`.
 - The previous modem's `nbfm-modem` binary is an external oracle only
   (`--oracle-bin`, command line in, stderr log parsed); no code link.
   The V5 column stays empty until the V5 RX exists.
+
+### Bench baseline (2026-11-29)
+- `results/bench/baseline/`: first full run, oracle only (85 captures x
+  2 pacings). Oracle recovers the file in every case except S5 (RX joins
+  6 s in: 29 blocks but no file, all SNRs) and S7 +200 ppm (16-23 / 28,
+  no file). Entry latency ~1.4 s fast, ~2 s realtime. It already decodes
+  at 10 dB everywhere, so the sweep has no floor for it yet.
+- Realtime CPU duty (up to 0.90) and max lag (up to 7 s, S2) measure the
+  batch oracle re-decoding the whole capture every second, not the
+  oracle's own streaming RX.
