@@ -9,6 +9,7 @@
 //! The spec is the single source of truth: if code and spec disagree, the
 //! spec wins and the discrepancy is raised, not improvised around.
 
+pub mod codeword;
 pub mod ctrl;
 pub mod pn;
 pub mod profile;

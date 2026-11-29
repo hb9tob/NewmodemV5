@@ -187,3 +187,16 @@ into `crates/v5-dsp/src/acquisition/`.
   trips, 3 errors per Golay word corrected, 4 errors rejected.
 - `v5-framing::crc::crc8` removed: it had no caller, and the CTRL CRC lives
   in `v5-phy` (which never imports `v5-framing`), so one copy remains.
+
+### v5-phy: codewords and superframe grid
+- `codeword::CwEncoder`: payload -> G3RUH (fresh per codeword) -> LDPC ->
+  zero pad to a multiple of bps -> BICM interleaver -> mapping; DATA (the
+  profile's constellation/rate) and META (QPSK, 1/2). Hard-decision round
+  trip tested for every profile.
+- `superframe`: `superframe_map(profile, has_meta)` is the single grid
+  description (`SymbolKind` per position: CTRL sync/payload, pilot k, DATA
+  cw/i, META i, padding k); `build_superframe` fills it. Pilot and padding
+  indices run across the whole superframe, META included. Group padding
+  (only 32APSK: 19 symbols per codeword) carries PN bits mapped with the
+  codeword's constellation, so no symbol is a constant filler. The spec
+  says only "data padding": proposed precision, spec unchanged.
