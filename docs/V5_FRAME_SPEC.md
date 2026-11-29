@@ -1,49 +1,8 @@
-# NewModem V5 — rules for coding agents
-
-Context: NewModem V5 is a broadcast point-to-multipoint data modem for analog
-NBFM voice repeaters (90 % of use goes through a repeater). Single-carrier APSK,
-WiMAX LDPC 2304, RaptorQ fountain. 48 kHz audio. This repository is a clean
-restart: it shares DSP building blocks with the legacy NewModem repository but
-NO frame format, NO wire compatibility and NO legacy code paths.
-
-The frame format is specified in docs/V5_FRAME_SPEC.md. That file is the single
-source of truth. If code and spec disagree, stop and ask; do not improvise.
-
-## Hard rules
-1. No legacy remnants. Never port code, names, constants or comments tied to the
-   legacy frame (preamble families, Golay markers, V3/V4 headers, turbo gate,
-   rx_v2, fmt_version < 5). If a reused DSP file mentions them, delete the mention.
-2. No switches. No feature flags, no env-var toggles (e.g. TURBO_GATED), no
-   `legacy`/`v3`/`v4` branches, no "experimental" modes kept alive behind a bool,
-   no dead code kept "for reference". One implementation per job. Parameters
-   that belong to the physics (profile, channel family) are data, not switches.
-3. Layered architecture, no cycles:
-   v5-dsp (generic DSP, no frame knowledge)
-     <- v5-phy (frame format: TX builder, RX window decoder)
-     <- v5-framing (payload envelope, AppHeader, RaptorQ)  [frame-agnostic]
-     <- v5-worker (streaming orchestration, session store, events)
-     <- cli / gui.  IO crates (audio, SDR) are leaves used by the worker.
-   A lower crate never imports a higher one.
-4. Reuse DSP, don't rewrite it: RRC, Farrow/polyphase resampler, FFE, LDPC,
-   interleaver, constellations, soft demod, scrambler, Kalman-RTS, FFT
-   correlation. Improve in place if needed; never fork a second copy.
-5. Stateless RX windows: each analysis window is decoded from scratch;
-   cross-window state is limited to the session store (decoded CWs by ESI) and
-   a SFO/CFO prior used as a hint, never as a hard commitment.
-6. Thresholds are relative (peak vs. sidelobe/median statistics), never absolute
-   energy fractions.
-7. English for code, comments, identifiers, commits. French only for strings
-   shown to end users in the GUI.
-8. Every DSP module ships unit tests; every PHY feature ships a test that runs
-   TX -> channel simulator -> RX. `cargo test --workspace` and
-   `cargo clippy --workspace -- -D warnings` must pass before you finish.
-9. Performance budget: RX must run at <= 0.5x realtime on a Raspberry Pi 4
-   (aarch64, release-fast profile) for the most expensive profile.
-10. Small commits, one concern each. Update docs/V5_FRAME_SPEC.md only when
-    asked, and docs/CHANGELOG-dev.md at each step.
-Spécification V5 figée
-Ce texte devient docs/V5_FRAME_SPEC.md en P0. Il fixe les décisions prises : pas de préambule ni de marqueurs, pilotes PN qui portent toute la synchronisation, un seul CTRL par supertrame, centre à 1 400 Hz pour les profils à 1 500 Bd. FAST et MEGA disparaissent.
 # V5 frame specification (fmt_version = 5)
+
+Frozen decisions: no preamble and no sync words; PN pilots carry all of the
+synchronisation; one CTRL block per superframe; centre 1400 Hz for the
+1500 Bd profiles; the FAST and MEGA profiles are dropped.
 
 ## 1. Channel and audio
 - Audio 48 kHz mono. Channel family: FM only in this phase (NBFM via repeater).
@@ -52,6 +11,7 @@ Ce texte devient docs/V5_FRAME_SPEC.md en P0. Il fixe les décisions prises : pa
 
 ## 2. Profiles (data, not switches)
 | name    | const   | LDPC | Rs (Bd) | sps | beta | pilots d/p | centre Hz |
+|---------|---------|------|---------|-----|------|------------|-----------|
 | ULTRA   | QPSK    | 1/2  | 500     | 96  | 0.25 | 16/2       | 1200      |
 | ROBUST  | QPSK    | 1/2  | 1000    | 48  | 0.25 | 32/2       | 1300      |
 | NORMAL  | 8PSK    | 1/2  | 1500    | 32  | 0.20 | 32/2       | 1400      |
@@ -60,8 +20,16 @@ Ce texte devient docs/V5_FRAME_SPEC.md en P0. Il fixe les décisions prises : pa
 | HIGH+   | 32APSK  | 3/4  | 1500    | 32  | 0.20 | 32/2       | 1400      |
 | HIGH+56 | 32APSK  | 5/6  | 1500    | 32  | 0.20 | 32/2       | 1400      |
 | HIGH++  | 64APSK  | 3/4  | 1500    | 32  | 0.20 | 16/2       | 1400      |
-APSK radii as in the legacy profiles (DVB-S2/S2X tables). profile_index 0..7
-in this table order. LDPC: WiMAX N=2304 (Z=96).
+profile_index 0..7 in this table order. LDPC: WiMAX N=2304 (Z=96).
+
+APSK ring ratios (DVB-S2 EN 302 307-1 / DVB-S2X EN 302 307-2 layouts, every
+constellation normalised to Es = 1):
+| const  | rings        | gamma (R2/R1, R3/R1, R4/R1) |
+|--------|--------------|-----------------------------|
+| 16APSK | 4+12         | 2.85                        |
+| 32APSK | 4+12+16      | 2.84, 5.27                  |
+| 64APSK | 4+12+20+28   | 2.4, 4.3, 7.0               |
+The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 
 ## 3. Burst structure
 [LEAD-IN][SF 0][SF 1]...[SF n-1][EOT]
@@ -87,8 +55,13 @@ in this table order. LDPC: WiMAX N=2304 (Z=96).
   pilot's absolute index k inside the SF (k = 0 at the first pilot after
   CTRL). The sequence restarts at every SF: the pilot pattern of one SF is a
   fixed template per profile.
-- Pilot and CTRL symbols are emitted at the outer-ring radius of the data
-  constellation (same rule as the legacy training amplitude).
+- Pilot and CTRL symbols are emitted at the outer-ring radius R_out of the
+  data constellation. Every constellation has outer-ring points at the four
+  QPSK angles, so pilots coincide with data points:
+    QPSK, 8PSK: R_out = 1
+    16APSK:     R_out = sqrt(4 / (1/g^2 + 3))
+    32APSK:     R_out = g2 * sqrt(8 / (1 + 3 g1^2 + 4 g2^2))
+    64APSK:     R_out = g3 * sqrt(16 / (1 + 3 g1^2 + 5 g2^2 + 7 g3^2))
 - No periodic pattern anywhere (no n mod 4 pilots).
 
 ## 6. CTRL block (128 QPSK symbols)
@@ -126,6 +99,7 @@ in this table order. LDPC: WiMAX N=2304 (Z=96).
 - Net bit rates within 2 % of the values computed from this spec
   (P1 deliverable). Reference without META, from the design study:
   ULTRA 404, ROBUST 909, NORMAL 2071, HIGH 4139, HIGH++ 5866 bit/s.
-- On bench scenarios S1-S4: decode success >= legacy on every scenario.
+- On bench scenarios S1-S4: decode success >= the previous NewModem release
+  on every scenario.
 - SFO: correct lock over -200..+200 ppm, including -105 ppm (measured OTA).
 - CPU: RX <= 0.5x realtime on Raspberry Pi 4 for HIGH++.
