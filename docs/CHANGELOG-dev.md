@@ -360,3 +360,11 @@ into `crates/v5-dsp/src/acquisition/`.
 - `docs/BENCH.md`: how to run the bench, simulator chain and preset
   calibration, scenarios, metrics, oracle, baseline table and findings,
   known limits.
+
+## P1 RX — superframe acquisition (2026-11-29)
+
+### v5-dsp: modulator
+- `modulator::shape_passband`: RRC shaping + upconversion without level
+  normalisation (linear in the symbols); `modulate` is now that waveform
+  peak-normalised (TX output unchanged). RX templates are built through
+  exactly the TX chain with it.

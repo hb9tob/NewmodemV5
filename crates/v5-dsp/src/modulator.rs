@@ -7,17 +7,10 @@ use std::f64::consts::PI;
 
 use crate::types::{Complex64, AUDIO_RATE};
 
-/// Modulate complex symbols to passband audio samples.
-///
-/// Pipeline:
-/// 1. Polyphase-shape: each symbol scatters its contribution across
-///    `taps.len()` samples starting at index `k * pitch`. Mathematically
-///    equivalent to upsample-then-convolve, but skips the `pitch-1` zero
-///    multiplications per symbol — a ~96× speedup on ULTRA (sps=96).
-/// 2. Upmix to `center_freq_hz` via an incremental oscillator (one complex
-///    multiply per sample instead of a fresh sin/cos).
-/// 3. Peak-normalize to `peak` (linear full-scale fraction, e.g. 0.398
-///    for -8 dBFS).
+/// Modulate complex symbols to passband audio samples, peak-normalised to
+/// `peak` (linear full-scale fraction, e.g. 0.398 for -8 dBFS): the
+/// waveform of [`shape_passband`] scaled so that its largest sample has
+/// magnitude `peak`.
 ///
 /// Returns real-valued passband samples at `AUDIO_RATE`.
 pub fn modulate(
@@ -28,27 +21,56 @@ pub fn modulate(
     center_freq_hz: f64,
     peak: f32,
 ) -> Vec<f32> {
+    let mut passband = shape_passband(symbols, pitch, taps, center_freq_hz);
+    let max_abs = passband.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
+    if max_abs > 0.0 {
+        let scale = peak / max_abs;
+        for s in &mut passband {
+            *s *= scale;
+        }
+    }
+    passband
+}
+
+/// Pulse-shape and upconvert complex symbols to real passband samples,
+/// without any level normalisation (the waveform is linear in `symbols`:
+/// the sum of the shapes of two symbol vectors is the shape of their sum).
+///
+/// Pipeline:
+/// 1. Polyphase-shape: each symbol scatters its contribution across
+///    `taps.len()` samples starting at index `k * pitch`. Mathematically
+///    equivalent to upsample-then-convolve, but skips the `pitch-1` zero
+///    multiplications per symbol.
+/// 2. Upmix to `center_freq_hz` via an incremental oscillator (one complex
+///    multiply per sample instead of a fresh sin/cos); the carrier phase is
+///    0 at output sample 0.
+///
+/// Output length `(symbols.len() - 1) * pitch + taps.len()`; symbol `k` is
+/// centred at sample `k * pitch + (taps.len() - 1) / 2`.
+pub fn shape_passband(
+    symbols: &[Complex64],
+    pitch: usize,
+    taps: &[f64],
+    center_freq_hz: f64,
+) -> Vec<f32> {
     if symbols.is_empty() {
         return Vec::new();
     }
 
     let total_len = (symbols.len() - 1) * pitch + taps.len();
 
-    // 1. Polyphase pulse shaping: accumulate each symbol * taps at its
-    //    upsampled position. Equivalent to upsample-then-convolve, but drops
-    //    the 0-valued samples between symbols (which dominate the sparse
-    //    signal at sps=96 under Nyquist).
     let mut baseband = vec![Complex64::new(0.0, 0.0); total_len];
     for (k, &sym) in symbols.iter().enumerate() {
+        if sym == Complex64::new(0.0, 0.0) {
+            continue;
+        }
         let base = k * pitch;
         for (t, &tap) in taps.iter().enumerate() {
             baseband[base + t] += sym * tap;
         }
     }
 
-    // 2. Upmix to passband: Re(baseband * exp(j * 2π * fc * t)).
-    //    Incremental oscillator: carrier[i+1] = carrier[i] * step, where
-    //    step = exp(j·ω). One sin/cos upfront instead of per-sample.
+    // Re(baseband * exp(j * 2 pi * fc * t)), incremental oscillator.
     let phase_inc = 2.0 * PI * center_freq_hz / AUDIO_RATE as f64;
     let step = Complex64::new(phase_inc.cos(), phase_inc.sin());
     let mut carrier = Complex64::new(1.0, 0.0);
@@ -57,16 +79,6 @@ pub fn modulate(
         passband.push((bb * carrier).re as f32);
         carrier *= step;
     }
-
-    // 3. Peak normalize.
-    let max_abs = passband.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
-    if max_abs > 0.0 {
-        let scale = peak / max_abs;
-        for s in &mut passband {
-            *s *= scale;
-        }
-    }
-
     passband
 }
 
@@ -136,6 +148,31 @@ mod tests {
         assert!(!out.is_empty());
         let peak = out.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
         assert!((peak - TEST_PEAK).abs() < 0.01);
+    }
+
+    #[test]
+    fn shape_is_linear_and_modulate_is_its_normalisation() {
+        let taps = rrc_taps(0.20, 12, 32);
+        let a: Vec<Complex64> = (0..40)
+            .map(|k| Complex64::new((k % 3) as f64 - 1.0, (k % 2) as f64))
+            .collect();
+        let b: Vec<Complex64> = (0..40)
+            .map(|k| Complex64::new(0.5, -((k % 5) as f64)))
+            .collect();
+        let ab: Vec<Complex64> = a.iter().zip(&b).map(|(x, y)| x + y).collect();
+        let (sa, sb, sab) = (
+            shape_passband(&a, 32, &taps, DATA_CENTER_HZ),
+            shape_passband(&b, 32, &taps, DATA_CENTER_HZ),
+            shape_passband(&ab, 32, &taps, DATA_CENTER_HZ),
+        );
+        for i in 0..sab.len() {
+            assert!((sa[i] + sb[i] - sab[i]).abs() < 1e-5);
+        }
+        let m = modulate(&a, 32, 32, &taps, DATA_CENTER_HZ, TEST_PEAK);
+        let max_abs = sa.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        for i in 0..m.len() {
+            assert!((m[i] - sa[i] * TEST_PEAK / max_abs).abs() < 1e-6);
+        }
     }
 
     #[test]
