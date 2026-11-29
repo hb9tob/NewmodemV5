@@ -165,3 +165,9 @@ into `crates/v5-dsp/src/acquisition/`.
 - `modulator::modulate` takes the output peak level as a parameter
   (linear full-scale fraction) instead of the fixed `PEAK_NORMALIZE = 0.9`,
   which is removed: the TX level is a PHY option (default -8 dBFS).
+
+### v5-phy: profile table
+- `profile::PROFILES`: the eight profiles of spec section 2 (the only
+  profile list of the workspace) with derived bps, k_bytes, L_CW,
+  L_CW_META, N, L_SF, overhead and net bit rate; APSK ring ratios and the
+  outer-ring radius R_out (tested against the spec formulas).
