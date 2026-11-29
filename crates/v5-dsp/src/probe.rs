@@ -2,7 +2,7 @@
 //!
 //! Pure functions that return `Vec<f32>` at [`crate::types::AUDIO_RATE`]
 //! (48 kHz), peak ≤ 1.0 — ready to be fed through the existing TX
-//! playback pipeline (`run_playback` in `modem-worker-base/tx_runtime.rs`)
+//! playback pipeline (`run_playback` in `v5-worker-base/tx_runtime.rs`)
 //! or written directly to a WAV.
 //!
 //! These probes are the "set of signals" used by the sounder to

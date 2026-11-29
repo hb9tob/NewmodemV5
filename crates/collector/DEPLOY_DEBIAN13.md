@@ -13,8 +13,8 @@ TCP/443 (HTTPS).
 Côté poste de dev (Windows) — **génère le secret HMAC partagé** :
 
 ```bash
-openssl rand -hex 32 > rust/newmodem-collector/secret.txt
-cp rust/newmodem-collector/secret.txt rust/modem-gui/src-tauri/secret.txt
+openssl rand -hex 32 > crates/collector/secret.txt
+cp crates/collector/secret.txt rust/modem-gui/src-tauri/secret.txt
 # Les deux fichiers sont gitignored. Ne PAS commit.
 ```
 
@@ -65,7 +65,7 @@ cd NewModem/rust/newmodem-collector
 #   rsync -av --exclude target rust/ root@<vps>:/opt/NewModem/rust/
 
 # AVANT le build : poser le secret.txt à côté du Cargo.toml.
-scp rust/newmodem-collector/secret.txt root@<vps>:/opt/NewModem/rust/newmodem-collector/
+scp crates/collector/secret.txt root@<vps>:/opt/NewModem/crates/collector/
 ```
 
 Build release sur le VPS :
@@ -228,7 +228,7 @@ le flux complet HMAC + multipart :
 ```bash
 /c/Users/tous/radioconda/python.exe - <<'PY'
 import hashlib, hmac, json, time, requests
-SECRET = open('rust/newmodem-collector/secret.txt').read().strip().encode()
+SECRET = open('crates/collector/secret.txt').read().strip().encode()
 URL = 'https://hb9tob-modem.duckdns.org/api/v1/sondage'
 ts = int(time.time())
 callsign = 'HB9TOB'

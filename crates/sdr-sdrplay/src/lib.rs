@@ -7,9 +7,9 @@
 //! * **RX**: [`rx::start`] returns
 //!   `(CaptureHandle, mpsc::Receiver<Vec<f32>>)` — a 48 kHz mono
 //!   `Vec<f32>` stream identical in shape to
-//!   `modem_io::cpal_capture::start` and `modem_pluto::rx::start`.
+//!   `io_audio::cpal_capture::start` and `sdr_pluto::rx::start`.
 //!   The capture chain runs the radio-faithful demod from
-//!   `modem-sdr-dsp` (QuadratureDemod → PolyphaseDecimator →
+//!   `sdr-dsp` (QuadratureDemod → PolyphaseDecimator →
 //!   DeemphasisLpf → SubAudioHpf), so `rx_worker` is agnostic to
 //!   which SDR fed it.
 //! * **TX**: out of scope — RSPduo is RX-only hardware.
@@ -34,7 +34,7 @@
 //!
 //! ## Sample-rate strategy
 //!
-//! Same convention as `modem_pluto`: pick rates that divide cleanly
+//! Same convention as `sdr_pluto`: pick rates that divide cleanly
 //! to 48 kHz with small-prime composites only. The RSPduo's master
 //! clock supports a wide range; we target [`PREFERRED_SAMPLE_RATE_HZ`]
 //! = 2.304 MS/s with the API's internal `decimation = 4` so the host

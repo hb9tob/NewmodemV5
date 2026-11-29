@@ -3,7 +3,7 @@
 //! Started life as the shared base between the V3 (`modem-core`) and the 2x
 //! (`modem-core2x`) PHYs. The 2x track was retired on the `feat/v3-turbo`
 //! branch; `modem-core` is now the only consumer, but the crate is kept
-//! separate so the sounder (`modem-worker-base/src/sounder.rs`) and any
+//! separate so the sounder (`v5-worker-base/src/sounder.rs`) and any
 //! future RX work (turbo Pass 2 / closed-loop timing) can pull primitives
 //! from one place without cycling through `modem-core`.
 //!
@@ -50,7 +50,7 @@ pub mod timing_tracker;
 // (transceiver + soundcard + SDR). The matching analyser lives in
 // `probe_analyze`. Both modules are pure functions; the TX
 // orchestration (PTT, soundcard playback, raw RX capture) is wired in
-// `modem-worker-base/src/sounder.rs`.
+// `v5-worker-base/src/sounder.rs`.
 pub mod probe;
 pub mod probe_analyze;
 

@@ -1,7 +1,7 @@
 //! Live end-to-end loopback test: TX chain → AD9361 FPGA digital
 //! loopback → RX chain.
 //!
-//! What this proves: the full modem-pluto code path (chunked stream
+//! What this proves: the full sdr-pluto code path (chunked stream
 //! TX, S16 pack, AD9361 buffer push, AD9361 buffer refill, S12
 //! unpack, QuadratureDemod, polyphase decim, emphasis filters) round-
 //! trips a known audio signal back to itself within deemph-passband
@@ -17,12 +17,12 @@
 //!
 //! `industrial-io 0.6` doesn't expose debug-attribute writes, so we
 //! shell out to `iio_attr -D ad9361-phy loopback <0|1>`. This is the
-//! one place modem-pluto cheats around the Rust API.
+//! one place sdr-pluto cheats around the Rust API.
 //!
 //! ## Run
 //!
 //! ```text
-//! cargo run -p modem-pluto --example loopback_demo
+//! cargo run -p sdr-pluto --example loopback_demo
 //! ```
 //!
 //! Optional positional arg: libiio URI (default `usb:1.6.5`).
@@ -33,8 +33,8 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use modem_pluto::device::{self, PlutoConfig};
-use modem_pluto::{rx, tx};
+use sdr_pluto::device::{self, PlutoConfig};
+use sdr_pluto::{rx, tx};
 
 const TONE_HZ: f32 = 1_000.0;
 const TONE_AMP: f32 = 0.5; // peak audio amplitude, well below clipping
@@ -44,7 +44,7 @@ const RX_DRAIN_S: f32 = 3.0;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let uri = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| modem_pluto::DEFAULT_URI.to_string());
+        .unwrap_or_else(|| sdr_pluto::DEFAULT_URI.to_string());
     let config = PlutoConfig {
         uri: uri.clone(),
         // The freqs don't matter for FPGA loopback (the analog
@@ -52,13 +52,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // tuner settings. 145.5 MHz is a fine ham-band default.
         rx_freq_hz: 145_500_000,
         tx_freq_hz: 145_500_000,
-        rx_gain_mode: modem_pluto::device::RxGainMode::Manual,
+        rx_gain_mode: sdr_pluto::device::RxGainMode::Manual,
         rx_gain_db: 30,
         tx_attenuation_db: 30.0,
         rf_bandwidth_hz: 200_000,
         prefer_low_rate: true,
         rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: modem_sdr::telemetry::DemodMode::Nbfm,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::Nbfm,
         rx_ssb_bandwidth_hz: 2700.0,
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,

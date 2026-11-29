@@ -1,17 +1,17 @@
 [package]
-name = "modem-pluto"
+name = "sdr-pluto"
 version = "0.1.0"
 edition = "2021"
 authors.workspace = true
 license.workspace = true
-description = "PlutoSDR (ADALM-PLUTO / AD9363) backend for the NBFM modem. Streams I/Q via the iiod TCP protocol (pure Rust, no libiio FFI), runs the radio-faithful PM TX + LPF/HPF RX chain from modem-sdr-dsp, and exposes the same SampleSink (TX) and mpsc::Receiver<Vec<f32>> (RX) seams as the cpal soundcard backend."
+description = "PlutoSDR (ADALM-PLUTO / AD9363) backend for the NBFM modem. Streams I/Q via the iiod TCP protocol (pure Rust, no libiio FFI), runs the radio-faithful PM TX + LPF/HPF RX chain from sdr-dsp, and exposes the same SampleSink (TX) and mpsc::Receiver<Vec<f32>> (RX) seams as the cpal soundcard backend."
 publish = false
 
 [dependencies]
-modem-sdr-dsp = { path = "../modem-sdr-dsp" }
-modem-sdr = { path = "../modem-sdr" }
-modem-sdr-radio = { path = "../modem-sdr-radio" }
-modem-io = { path = "../modem-io" }
+sdr-dsp = { path = "../sdr-dsp" }
+sdr-core = { path = "../sdr-core" }
+sdr-radio = { path = "../sdr-radio" }
+io-audio = { path = "../io-audio" }
 num-complex = { workspace = true }
 thiserror = { workspace = true }
 

@@ -1,4 +1,4 @@
-# modem-io
+# io-audio
 
 Sample IO layer — audio device enumeration, capture, and playback.
 Isolates `cpal` (and, later, `libiio` for Pluto-SDR) from `modem-core`

@@ -1,5 +1,5 @@
 //! Typed errors for the RTL-SDR backend. Mirrors the shape of
-//! [`modem_sdrplay::error::SdrplayError`] so the worker / GUI surface
+//! [`sdr_sdrplay::error::SdrplayError`] so the worker / GUI surface
 //! looks consistent across SDR backends.
 
 use thiserror::Error;

@@ -31,9 +31,9 @@ use std::time::{Duration, Instant};
 
 use num_complex::Complex32;
 
-use modem_sdr::config::GainSetting;
-use modem_sdr::telemetry::{DemodMode, RadioCommand, RadioTelemetry, SpectrumFrame, TuneState};
-use modem_sdr_dsp::{NbfmRxChainConfig, RxChain, SpectrumAnalyzer, SsbRxChainConfig, AUDIO_RATE};
+use sdr_core::config::GainSetting;
+use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry, SpectrumFrame, TuneState};
+use sdr_dsp::{NbfmRxChainConfig, RxChain, SpectrumAnalyzer, SsbRxChainConfig, AUDIO_RATE};
 
 /// FFT size for the wideband RF spectrum / waterfall. 8192 bins over a
 /// 576 kHz span ≈ 70 Hz/bin — fine enough for the SSB fine-tuning zoom (the

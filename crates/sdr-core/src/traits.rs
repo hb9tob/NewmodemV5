@@ -92,7 +92,7 @@ pub trait SdrDevice: Send {
 
     /// Start a 48 kHz mono f32 RX capture. Returns a teardown
     /// handle (drop = stop) and an mpsc Receiver — same shape as
-    /// `modem_io::cpal_capture::start`, so `rx_worker::spawn`
+    /// `io_audio::cpal_capture::start`, so `rx_worker::spawn`
     /// plugs in unchanged.
     ///
     /// Backends that are TX-only or RX-disabled return
@@ -103,7 +103,7 @@ pub trait SdrDevice: Send {
 
     /// A `SampleSink` for TX, or `None` if this device is RX-only.
     /// `tx_worker` polls for `is_done` after `play_buffer(...)`.
-    fn tx_sink(&self) -> Option<Arc<dyn modem_io::SampleSink>>;
+    fn tx_sink(&self) -> Option<Arc<dyn io_audio::SampleSink>>;
 
     // ---- live-retune scaffolding ----
     //

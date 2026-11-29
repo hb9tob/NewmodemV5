@@ -7,7 +7,7 @@
 //!
 //! Run with:
 //! ```text
-//! cd rust && cargo run -p modem-sdrplay --example probe_demo
+//! cd rust && cargo run -p sdr-sdrplay --example probe_demo
 //! ```
 //!
 //! Requires the SDRplay API service (`sdrplay`) to be running and an
@@ -15,15 +15,15 @@
 
 use std::time::{Duration, Instant};
 
-use modem_sdrplay::{rx, AntennaPort, SdrplayConfig, Tuner};
+use sdr_sdrplay::{rx, AntennaPort, SdrplayConfig, Tuner};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Discover devices first — surfaces a clear error if the daemon
     // is offline or the udev rules are missing.
-    let serials = modem_sdrplay::list_serials()?;
+    let serials = sdr_sdrplay::list_serials()?;
     eprintln!(
         "[probe] SDRplay API {:.2} reports {} device(s): {:?}",
-        modem_sdrplay::device::api_version(),
+        sdr_sdrplay::device::api_version(),
         serials.len(),
         serials
     );
@@ -52,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         config.decimation,
         config.sample_rate_hz / config.decimation as f64 / 1e3,
         rx::AUDIO_RATE,
-        modem_sdrplay::PREFERRED_AUDIO_RATIO
+        sdr_sdrplay::PREFERRED_AUDIO_RATIO
     );
     let (handle, samples) = rx::start(&config)?;
     eprintln!(

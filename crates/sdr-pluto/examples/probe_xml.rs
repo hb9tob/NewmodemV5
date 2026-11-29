@@ -2,11 +2,11 @@
 //! channels/attributes + the PHY `ensm_mode`. No transmission, no writes.
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_xml -- ip:pluto.local
+//! cargo run -p sdr-pluto --example probe_xml -- ip:pluto.local
 //! ```
 
-use modem_pluto::device::iio_names;
-use modem_pluto::iiod::{ChanDir, IiodClient};
+use sdr_pluto::device::iio_names;
+use sdr_pluto::iiod::{ChanDir, IiodClient};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let uri = std::env::args().nth(1).expect("usage: probe_xml <ip:HOST>");

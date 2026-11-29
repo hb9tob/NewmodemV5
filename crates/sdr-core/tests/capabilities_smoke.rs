@@ -1,14 +1,14 @@
-//! Sanity tests on the `modem-sdr` types in isolation.
+//! Sanity tests on the `sdr-core` types in isolation.
 //!
 //! Phase-A gate: this crate compiles and tests pass with no backend
 //! impls present. The asserts here protect the trait surface from
 //! accidental drift (default trait shape, serialization invariants,
 //! enum-variant coverage) — they're called by `cargo test -p
-//! modem-sdr`. Once backend crates exist, each will add its own
+//! sdr-core`. Once backend crates exist, each will add its own
 //! `tests/backend_smoke.rs` to walk the registered impl through
 //! the same asserts.
 
-use modem_sdr::{
+use sdr_core::{
     AgcMode, AntennaChoice, BackendCapabilities, BackendFeatures, GainSetting, ManualGainShape,
     ManualGainValue, SampleRateStrategy, SdrConfig,
 };

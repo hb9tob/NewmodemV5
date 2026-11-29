@@ -102,7 +102,7 @@ fn default_include_dir() -> &'static str {
 fn install_help_message(missing_header: &std::path::Path) -> String {
     if cfg!(windows) {
         format!(
-            "modem-sdrplay: cannot find {}.\n\n\
+            "sdr-sdrplay: cannot find {}.\n\n\
              Install the SDRplay API 3.x SDK for Windows:\n\
              1. Download the .msi from https://www.sdrplay.com/api/ \
              (free account required)\n\
@@ -122,7 +122,7 @@ fn install_help_message(missing_header: &std::path::Path) -> String {
         )
     } else {
         format!(
-            "modem-sdrplay: cannot find {} — install the SDRplay API \
+            "sdr-sdrplay: cannot find {} — install the SDRplay API \
              3.x SDK from https://www.sdrplay.com/api/ (the .run \
              installer, accept the EULA, restart the daemon with \
              `sudo systemctl restart sdrplay`). Override the search \

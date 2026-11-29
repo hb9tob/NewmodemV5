@@ -1,6 +1,6 @@
 //! Pluto RX path: iiod-TCP I/Q stream → 48 kHz mono `Vec<f32>` audio.
 //!
-//! Mirrors the shape of [`modem_io::cpal_capture`] so `modem-worker`
+//! Mirrors the shape of [`io_audio::cpal_capture`] so `modem-worker`
 //! can plug a Pluto into the same `Receiver<Vec<f32>>` consumer it
 //! already uses for the soundcard. The capture thread owns its own
 //! [`IiodClient`] (one TCP connection per stream — iiod allocates one
@@ -10,7 +10,7 @@
 //! mpsc.
 //!
 //! Chain — delegates the DSP entirely to
-//! [`modem_sdr_dsp::NbfmRxChain`]; this module owns transport (iiod
+//! [`sdr_dsp::NbfmRxChain`]; this module owns transport (iiod
 //! buffer pump, S12-in-S16 sample format, AD9363 rate negotiation)
 //! and the shared crate owns the math. SDRplay uses the same chain
 //! with a non-zero `lo_offset_hz` to compensate the LO-offset tuning
@@ -41,10 +41,10 @@ use std::time::Duration;
 
 use num_complex::Complex32;
 
-use modem_sdr::config::{GainSetting, ManualGainValue};
-use modem_sdr::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
-use modem_sdr_dsp::{NbfmRxChainConfig, RxChain, SsbRxChainConfig};
-use modem_sdr_radio::{RadioHardware, RadioInit, RadioRuntime};
+use sdr_core::config::{GainSetting, ManualGainValue};
+use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
+use sdr_dsp::{NbfmRxChainConfig, RxChain, SsbRxChainConfig};
+use sdr_radio::{RadioHardware, RadioInit, RadioRuntime};
 
 use crate::device::{self, NegotiatedRate, PlutoConfig, PlutoSession, RxGainMode};
 use crate::error::PlutoError;
@@ -54,7 +54,7 @@ use crate::iiod::{ChanDir, IiodClient};
 /// `AUDIO_RATE`. Decimation ratio against the AD9361's IF rate is
 /// [`crate::PREFERRED_RATIO`] (or [`crate::FALLBACK_RATIO`] on
 /// fallback).
-pub const AUDIO_RATE: u32 = modem_sdr_dsp::AUDIO_RATE;
+pub const AUDIO_RATE: u32 = sdr_dsp::AUDIO_RATE;
 
 /// IIO buffer size, in scan cycles (= I/Q sample pairs). At 576 kHz,
 /// 8192 is ~14 ms per refill — small enough that the GUI feels
@@ -84,12 +84,12 @@ const TARGET_CHUNK_SAMPLES: usize = 1200;
 const RX_S12_PEAK: f32 = 2047.0;
 
 /// How often the capture thread emits a status / error tick to stderr.
-/// Mirrors the throttling pattern from `modem_io::cpal_capture` so a
+/// Mirrors the throttling pattern from `io_audio::cpal_capture` so a
 /// USB hiccup doesn't flood the terminal.
 const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
 
 // Radio-tab FFT sizes and emit-rate throttles now live in the shared
-// `modem_sdr_radio::RadioRuntime`.
+// `sdr_radio::RadioRuntime`.
 
 /// The two channel ends the worker hands the capture thread to drive
 /// the Radio tab: telemetry out (spectra / S-meter / tune state) and
@@ -132,7 +132,7 @@ impl Drop for CaptureHandle {
 /// Open a Pluto for receive, kick off the capture thread, and return a
 /// channel of 48 kHz mono f32 batches.
 ///
-/// The signature mirrors `modem_io::cpal_capture::start(&str)` — same
+/// The signature mirrors `io_audio::cpal_capture::start(&str)` — same
 /// `(handle, mpsc::Receiver<Vec<f32>>)` tuple — so the worker doesn't
 /// know it's talking to an SDR rather than a soundcard.
 pub fn start(config: &PlutoConfig) -> Result<(CaptureHandle, Receiver<Vec<f32>>), PlutoError> {

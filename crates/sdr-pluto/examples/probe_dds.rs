@@ -3,11 +3,11 @@
 //! TX1_I_F1 / TX1_Q_F1 tone generators (90°/0° → single-sideband at TX_LO+f).
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_dds -- ip:pluto.local [atten_db] [secs]
+//! cargo run -p sdr-pluto --example probe_dds -- ip:pluto.local [atten_db] [secs]
 //! ```
 
-use modem_pluto::device::{self, iio_names, PlutoConfig, RxGainMode};
-use modem_pluto::iiod::{ChanDir, IiodClient};
+use sdr_pluto::device::{self, iio_names, PlutoConfig, RxGainMode};
+use sdr_pluto::iiod::{ChanDir, IiodClient};
 use std::time::Duration;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         uri: uri.clone(), rx_freq_hz: 739_750_000, tx_freq_hz: tx_lo,
         rx_gain_mode: RxGainMode::Manual, rx_gain_db: 30, tx_attenuation_db: atten_db,
         rf_bandwidth_hz: 540_000, prefer_low_rate: true, rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: modem_sdr::telemetry::DemodMode::Nbfm, rx_ssb_bandwidth_hz: 2700.0,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::Nbfm, rx_ssb_bandwidth_hz: 2700.0,
         tx_deviation_hz: 5000.0, ctcss_freq_hz: 0.0, ctcss_level: 0.1,
     };
     println!("device::open (configure) on {uri}");

@@ -50,7 +50,7 @@ Il faut au moins 1,5 Go libre sur `/` (build) et de la RAM + swap libres
 
 ```powershell
 ssh <vps> "cd /opt/NewModem && git status --short && git branch --show-current && git log --oneline -1"
-ssh <vps> "test -s /opt/NewModem/rust/newmodem-collector/secret.txt && wc -c < /opt/NewModem/rust/newmodem-collector/secret.txt"
+ssh <vps> "test -s /opt/NewModem/crates/collector/secret.txt && wc -c < /opt/NewModem/crates/collector/secret.txt"
 ```
 
 - `git status` doit être vide (hormis des fichiers non suivis). Des fichiers
@@ -129,13 +129,13 @@ curl.exe -s -o NUL -w "%{http_code}\n" https://hb9tob.duckdns.org/            # 
 ### Envoi de test d'un journal
 
 Depuis la copie du dépôt sur le poste, avec le Python de radioconda. Le script
-lit `rust/newmodem-collector/secret.txt` **du poste** (le même secret que le
+lit `crates/collector/secret.txt` **du poste** (le même secret que le
 VPS) sans l'afficher.
 
 ```bash
 /c/Users/tous/radioconda/python.exe - <<'PY'
 import gzip, hashlib, hmac, json, time, requests
-SECRET = open('rust/newmodem-collector/secret.txt').read().strip().encode()
+SECRET = open('crates/collector/secret.txt').read().strip().encode()
 URL = 'https://hb9tob.duckdns.org/api/v1/journal'
 callsign = 'HB9TOB'
 ts = int(time.time())

@@ -1,6 +1,6 @@
 //! RTL-SDR RX path: USB u8 I/Q → 48 kHz mono `Vec<f32>` audio batches.
 //!
-//! Mirrors `modem_sdrplay::rx` and `modem_io::cpal_capture` so
+//! Mirrors `sdr_sdrplay::rx` and `io_audio::cpal_capture` so
 //! `modem-worker` plugs into the same `Receiver<Vec<f32>>` consumer
 //! it already uses for the soundcard / Pluto / SDRplay paths. The
 //! shape difference vs cpal/Pluto: librtlsdr is **callback-driven** —
@@ -10,7 +10,7 @@
 //! 48 kHz audio over an mpsc.
 //!
 //! Chain — delegates the DSP entirely to
-//! [`modem_sdr_dsp::NbfmRxChain`], so this module owns transport
+//! [`sdr_dsp::NbfmRxChain`], so this module owns transport
 //! (callback plumbing, u8 → Complex32, FFI lifetime) and the shared
 //! crate owns the math. SDRplay passes
 //! `DEFAULT_LO_OFFSET_HZ = +75_000`; the RTL-SDR's R820T-family DC
@@ -36,9 +36,9 @@ use std::time::Duration;
 
 use num_complex::Complex32;
 
-use modem_sdr::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
-use modem_sdr_dsp::{NbfmRxChainConfig, RxChain, SsbRxChainConfig};
-use modem_sdr_radio::{RadioInit, RadioRuntime};
+use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
+use sdr_dsp::{NbfmRxChainConfig, RxChain, SsbRxChainConfig};
+use sdr_radio::{RadioInit, RadioRuntime};
 
 use crate::device::{
     self, RtlsdrSession, DEFAULT_LO_OFFSET_HZ, READ_BUF_LEN, READ_BUF_NUM,
@@ -57,7 +57,7 @@ pub struct RadioWiring {
 
 /// Audio rate the chain produces. Locked to the modem core's
 /// `AUDIO_RATE` (48 kHz).
-pub const AUDIO_RATE: u32 = modem_sdr_dsp::AUDIO_RATE;
+pub const AUDIO_RATE: u32 = sdr_dsp::AUDIO_RATE;
 
 /// Audio samples per `Vec<f32>` pushed into the worker mpsc. 1200 =
 /// 25 ms at 48 kHz, matches what cpal / Pluto / SDRplay deliver per
@@ -178,8 +178,8 @@ const STATUS_TICK_PERIOD: std::time::Duration = std::time::Duration::from_secs(2
 
 /// Open an RTL-SDR device for receive, kick off the async USB stream,
 /// and return a 48 kHz mono f32 mpsc channel. Mirrors
-/// `modem_io::cpal_capture::start(&str)` and
-/// `modem_sdrplay::rx::start(&SdrplayConfig)` — same
+/// `io_audio::cpal_capture::start(&str)` and
+/// `sdr_sdrplay::rx::start(&SdrplayConfig)` — same
 /// `(handle, mpsc::Receiver<Vec<f32>>)` tuple — so the worker doesn't
 /// know it's talking to an RTL-SDR rather than a soundcard.
 pub fn start(

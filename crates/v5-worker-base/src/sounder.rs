@@ -1,7 +1,7 @@
 //! Channel sounder — TX/RX orchestration.
 //!
-//! Wires the probe generators (`modem-core-base::probe`) and the
-//! analysers (`modem-core-base::probe_analyze`) into a workflow that
+//! Wires the probe generators (`v5-dsp::probe`) and the
+//! analysers (`v5-dsp::probe_analyze`) into a workflow that
 //! survives the realistic deployment where TX and RX run on two
 //! **distinct machines**, each driven by a different operator, with
 //! band noise on the capture and no common clock:
@@ -34,17 +34,17 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use modem_core_base::probe::{
+use v5_dsp::probe::{
     awgn, chirp_linear, golay_pair_audio, multitone, silence, sync_marker, tone,
     two_tone, wake_up_tone, LevelStamp,
 };
-use modem_core_base::probe_analyze::{
+use v5_dsp::probe_analyze::{
     find_sync_marker, measure_chirp, measure_golay, measure_level_sweep,
     measure_multitone, measure_tone, measure_two_tone, ChirpMeasure,
     GolayMeasure, LevelSweepMeasure, MultiToneMeasure, ToneMeasure,
     TwoToneMeasure,
 };
-use modem_core_base::types::AUDIO_RATE;
+use v5_dsp::types::AUDIO_RATE;
 
 // --- Channel family ------------------------------------------------------
 
@@ -63,7 +63,7 @@ pub enum ChannelFamily {
 // --- Probe schedule ------------------------------------------------------
 
 /// Description of a single probe within a sounding schedule. Matches
-/// the [`modem_core_base::probe`] generator vocabulary.
+/// the [`v5_dsp::probe`] generator vocabulary.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ProbeSpec {
@@ -261,7 +261,7 @@ pub fn build_probe_schedule(req: &SoundingRequest) -> (Vec<f32>, ProbeSchedule) 
                 let probe_dur = *duration_s_per_level;
                 let probe_freq = *inner_tone_freq_hz;
                 let (seg_audio, mut seg_stamps) =
-                    modem_core_base::probe::level_sweep(
+                    v5_dsp::probe::level_sweep(
                         |amp| tone(probe_freq, probe_dur, amp),
                         levels_db,
                         *gap_s,
@@ -518,7 +518,7 @@ pub fn analyze_capture(
         }
         // Skip the first/last 12 ms (fade ramp) of every probe segment
         // when measuring steady-state quantities — every generator in
-        // `modem_core_base::probe` applies a 10 ms head/tail ramp.
+        // `v5_dsp::probe` applies a 10 ms head/tail ramp.
         let fade = (0.012 * sr as f64) as usize;
         let inner_start = cap_start + fade;
         let inner_end = cap_end.saturating_sub(fade);
@@ -1111,14 +1111,14 @@ mod tests {
         let req = synthetic_request();
         let (probe_audio, sched) = build_probe_schedule(&req);
         let mut capture: Vec<f32> = Vec::new();
-        capture.extend(modem_core_base::probe::awgn(1.2, 0.02, 7)); // pre-roll band noise
+        capture.extend(v5_dsp::probe::awgn(1.2, 0.02, 7)); // pre-roll band noise
         let tx_start = capture.len();
         capture.extend(&probe_audio);
-        capture.extend(modem_core_base::probe::awgn(0.6, 0.02, 9)); // post-roll
+        capture.extend(v5_dsp::probe::awgn(0.6, 0.02, 9)); // post-roll
         // Add a tiny gaussian noise on top of the probes themselves
         // (clean channel ≠ noise-free channel — real life always has some).
         let probe_range = tx_start..tx_start + probe_audio.len();
-        let inj_noise = modem_core_base::probe::awgn(
+        let inj_noise = v5_dsp::probe::awgn(
             probe_audio.len() as f64 / AUDIO_RATE as f64,
             0.005,
             13,
@@ -1163,7 +1163,7 @@ mod tests {
         // Pure noise capture — sync chirp won't match.
         let req = synthetic_request();
         let (_audio, sched) = build_probe_schedule(&req);
-        let noise = modem_core_base::probe::awgn(5.0, 0.1, 41);
+        let noise = v5_dsp::probe::awgn(5.0, 0.1, 41);
         let r =
             analyze_capture(&noise, &sched, ChannelFamily::Fm, req.metadata.clone(), 6.0);
         assert!(matches!(r, Err(AnalysisError::SyncNotFound(_))));
@@ -1265,9 +1265,9 @@ mod tests {
         };
         let (probe_audio, sched) = build_probe_schedule(&req);
         let mut capture: Vec<f32> = Vec::new();
-        capture.extend(modem_core_base::probe::awgn(1.0, 0.005, 21));
+        capture.extend(v5_dsp::probe::awgn(1.0, 0.005, 21));
         capture.extend(&probe_audio);
-        capture.extend(modem_core_base::probe::awgn(0.5, 0.005, 23));
+        capture.extend(v5_dsp::probe::awgn(0.5, 0.005, 23));
         let sig = analyze_capture(
             &capture,
             &sched,

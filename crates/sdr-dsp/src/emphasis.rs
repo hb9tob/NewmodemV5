@@ -18,7 +18,7 @@
 //!
 //! Moved here from `modem-worker` (commit history pre-`feat/sdr-pluto`
 //! has the original location) so that the SDR backend crates
-//! (`modem-pluto` / `modem-rtlsdr` / `modem-sdrplay`) can reuse the
+//! (`sdr-pluto` / `sdr-rtlsdr` / `sdr-sdrplay`) can reuse the
 //! exact same filters as the cpal soundcard path — the radio that
 //! the SDR is replacing applies the same emphasis curve, so the
 //! modem-side compensation is identical regardless of which sample

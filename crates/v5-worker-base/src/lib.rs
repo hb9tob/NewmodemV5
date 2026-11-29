@@ -6,7 +6,7 @@
 //! tee-to-WAV recording sink. The V3 and V4 state machines themselves
 //! sit in their respective sibling crates, each consuming these types.
 //!
-//! This crate has no DSP dependencies (only `modem-core-base` for
+//! This crate has no DSP dependencies (only `v5-dsp` for
 //! `AUDIO_RATE`); the contract is "GUI-visible types and the IO glue
 //! every worker needs".
 //!
@@ -21,7 +21,7 @@ pub mod worker_handle;
 
 // Channel sounder — TX-side probe-schedule build + RX-side capture
 // analyse, designed for two-machine deployments (one operator TX, one
-// RX). Wires the `modem-core-base::probe` generators and the matching
+// RX). Wires the `v5-dsp::probe` generators and the matching
 // `probe_analyze` measurers into a workflow protected by a wake-up
 // tone (VOX/squelch chain) + sync chirp (sample-accurate alignment).
 pub mod sounder;

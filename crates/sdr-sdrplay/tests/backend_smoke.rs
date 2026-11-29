@@ -2,14 +2,14 @@
 //! required — these only validate the static capabilities and the
 //! `SdrConfig` ↔ `SdrplayConfig` mapping.
 
-use modem_sdr::{
+use sdr_core::{
     DeviceDescriptor, GainSetting, ManualGainShape, ManualGainValue, SdrBackend, SdrConfig,
 };
-use modem_sdrplay::backend::{
+use sdr_sdrplay::backend::{
     build_sdrplay_config, capabilities_for_hint, SdrplayBackend, BACKEND_ID, HINT_RSP1,
     HINT_RSP1A, HINT_RSP1B, HINT_RSPDUO, HINT_RSPDX, HINT_RSPDXR2,
 };
-use modem_sdrplay::device::{AgcMode, AntennaPort, SdrplayHardware, Tuner};
+use sdr_sdrplay::device::{AgcMode, AntennaPort, SdrplayHardware, Tuner};
 use serde_json::json;
 
 #[test]

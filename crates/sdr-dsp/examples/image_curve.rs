@@ -6,11 +6,11 @@
 //! against the bench (measured -24.4 dBc @400 Hz). No hardware, no TX.
 //!
 //! ```text
-//! cargo run -p modem-sdr-dsp --example image_curve --profile release-fast
+//! cargo run -p sdr-dsp --example image_curve --profile release-fast
 //! ```
 
-use modem_sdr_dsp::complex_fir::{SSB_MIN_TRANSITION_HZ, SSB_TRANSITION_RATIO};
-use modem_sdr_dsp::{analytic_bandpass_taps, ComplexFir, Sideband};
+use sdr_dsp::complex_fir::{SSB_MIN_TRANSITION_HZ, SSB_TRANSITION_RATIO};
+use sdr_dsp::{analytic_bandpass_taps, ComplexFir, Sideband};
 use num_complex::Complex32;
 use std::f32::consts::PI;
 

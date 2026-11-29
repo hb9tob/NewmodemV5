@@ -1,4 +1,4 @@
-# modem-framing
+# v5-framing
 
 Transport-agnostic framing utilities — no DSP, no audio IO. Reusable
 across modem families and over non-RF transports (UDP, file, …).
@@ -16,7 +16,7 @@ across modem families and over non-RF transports (UDP, file, …).
   `try_decode`.
 - `crc` — CRC-8 / CRC-16 used by `app_header` and the V3 superframe
   marker. Lives here because `app_header::crc16` needs it and
-  `modem-framing` cannot depend on `modem-core` (would create a cycle).
+  `v5-framing` cannot depend on `modem-core` (would create a cycle).
 
 ## Why a separate crate
 

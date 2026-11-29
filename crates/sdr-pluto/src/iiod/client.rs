@@ -1,6 +1,6 @@
 //! High-level iiod client built on top of [`crate::iiod::codec`].
 //!
-//! This file holds the `IiodClient` type the rest of `modem-pluto`
+//! This file holds the `IiodClient` type the rest of `sdr-pluto`
 //! uses. Today it covers connection setup + the *control-plane* slice
 //! of the protocol (VERSION, PRINT, READ/WRITE attrs, TIMEOUT, EXIT)
 //! — exactly what `device::open` needs to program the AD9361. The

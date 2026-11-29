@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hound::{SampleFormat, WavSpec, WavWriter};
-use modem_core_base::types::AUDIO_RATE;
+use v5_dsp::types::AUDIO_RATE;
 
 type WavFileWriter = WavWriter<BufWriter<std::fs::File>>;
 

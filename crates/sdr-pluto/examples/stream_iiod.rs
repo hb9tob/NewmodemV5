@@ -14,15 +14,15 @@
 //! Usage:
 //!
 //! ```text
-//! cargo run -p modem-pluto --example stream_iiod
-//! cargo run -p modem-pluto --example stream_iiod -- ip:pluto.local
-//! cargo run -p modem-pluto --example stream_iiod -- 192.168.10.50:31000
+//! cargo run -p sdr-pluto --example stream_iiod
+//! cargo run -p sdr-pluto --example stream_iiod -- ip:pluto.local
+//! cargo run -p sdr-pluto --example stream_iiod -- 192.168.10.50:31000
 //! ```
 
 use std::process::ExitCode;
 use std::time::Instant;
 
-use modem_pluto::iiod::{ChanDir, IiodClient};
+use sdr_pluto::iiod::{ChanDir, IiodClient};
 
 /// IIO buffer size in scan cycles. 32768 × 4 B/sample = 128 kB per
 /// kernel buffer. At 2.304 MS/s (Pluto's stock no-FIR rate), that's

@@ -1,7 +1,7 @@
 //! SDRplay RX path: USB I/Q (via the daemon) → 48 kHz mono `Vec<f32>`
 //! audio batches.
 //!
-//! Mirrors `modem_pluto::rx` and `modem_io::cpal_capture` so
+//! Mirrors `sdr_pluto::rx` and `io_audio::cpal_capture` so
 //! `modem-worker` plugs into the same `Receiver<Vec<f32>>` consumer
 //! it already uses for the soundcard / Pluto. The big shape
 //! difference vs. those two: SDRplay is **callback-driven**. The API
@@ -11,7 +11,7 @@
 //! mpsc.
 //!
 //! Chain — delegates the DSP entirely to
-//! [`modem_sdr_dsp::NbfmRxChain`], so this module owns transport
+//! [`sdr_dsp::NbfmRxChain`], so this module owns transport
 //! (callback plumbing, sample format, FFI lifetime) and the shared
 //! crate owns the math. Pluto uses the same chain with
 //! `lo_offset_hz = 0`; SDRplay passes
@@ -36,9 +36,9 @@ use std::time::Duration;
 
 use num_complex::Complex32;
 
-use modem_sdr::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
-use modem_sdr_dsp::{NbfmRxChainConfig, RxChain, SsbRxChainConfig};
-use modem_sdr_radio::{RadioInit, RadioRuntime};
+use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
+use sdr_dsp::{NbfmRxChainConfig, RxChain, SsbRxChainConfig};
+use sdr_radio::{RadioInit, RadioRuntime};
 
 use crate::api::{
     self, sdrplay_api_CallbackFnsT, sdrplay_api_EventParamsT, sdrplay_api_EventT,
@@ -60,7 +60,7 @@ pub struct RadioWiring {
 /// Audio rate the chain produces. Locked to the modem core's
 /// `AUDIO_RATE` (48 kHz). Decim ratio against the host I/Q rate is
 /// [`PREFERRED_AUDIO_RATIO`].
-pub const AUDIO_RATE: u32 = modem_sdr_dsp::AUDIO_RATE;
+pub const AUDIO_RATE: u32 = sdr_dsp::AUDIO_RATE;
 
 /// Audio samples per `Vec<f32>` pushed into the worker mpsc. 1200 =
 /// 25 ms at 48 kHz, matches what cpal/Pluto deliver per callback so
@@ -74,8 +74,8 @@ const TARGET_CHUNK_SAMPLES: usize = 1200;
 const RX_S16_PEAK: f32 = 32768.0;
 
 /// How often the capture thread emits a status / error tick to
-/// stderr. Same throttling pattern `modem_io::cpal_capture` and
-/// `modem_pluto::rx` use.
+/// stderr. Same throttling pattern `io_audio::cpal_capture` and
+/// `sdr_pluto::rx` use.
 const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
 
 /// Live handle on an SDRplay capture stream. Drop / call [`stop`] to
@@ -117,7 +117,7 @@ impl Drop for CaptureHandle {
 /// `cbContext` void pointer the API hands back to us.
 struct CallbackState {
     /// The whole RX DSP (NBFM or SSB), in one struct. Same chain
-    /// construction as `modem_pluto::rx`; backends differ only in the
+    /// construction as `sdr_pluto::rx`; backends differ only in the
     /// `lo_offset_hz` they pass at construction.
     chain: RxChain,
     pending: Vec<f32>,
@@ -170,8 +170,8 @@ impl CallbackState {
 /// Open an SDRplay device for receive, kick off the API stream, and
 /// return a 48 kHz mono f32 mpsc channel.
 ///
-/// Mirrors `modem_io::cpal_capture::start(&str)` and
-/// `modem_pluto::rx::start(&PlutoConfig)` — same
+/// Mirrors `io_audio::cpal_capture::start(&str)` and
+/// `sdr_pluto::rx::start(&PlutoConfig)` — same
 /// `(handle, mpsc::Receiver<Vec<f32>>)` tuple — so the worker doesn't
 /// know it's talking to an RSPduo rather than a soundcard.
 pub fn start(config: &SdrplayConfig) -> Result<(CaptureHandle, Receiver<Vec<f32>>), SdrplayError> {

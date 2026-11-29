@@ -6,13 +6,13 @@
 //! improves the image rejection.
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_ssb_cal -- ip:pluto.local [cal 0|1] [secs]
+//! cargo run -p sdr-pluto --example probe_ssb_cal -- ip:pluto.local [cal 0|1] [secs]
 //! ```
 //! SAFETY: relays must stay OFF during the "calibrating" phase; they should
 //! only click when it prints "keying PA". Watch them.
 
-use modem_pluto::device::{self, iio_names, PlutoConfig, RxGainMode};
-use modem_pluto::iiod::{ChanDir, IiodClient};
+use sdr_pluto::device::{self, iio_names, PlutoConfig, RxGainMode};
+use sdr_pluto::iiod::{ChanDir, IiodClient};
 use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -23,14 +23,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 0: 20 W single carrier on QO-100 is forbidden and trips LEILA.
     let atten_db: f64 = std::env::args().nth(4).and_then(|s| s.parse().ok()).unwrap_or(30.0);
     let tx_lo: u64 = 2_400_250_000;
-    let rate = modem_pluto::PREFERRED_SAMPLE_RATE_HZ; // 576 kHz
+    let rate = sdr_pluto::PREFERRED_SAMPLE_RATE_HZ; // 576 kHz
     let tone = 1500.0_f64;
 
     let config = PlutoConfig {
         uri: uri.clone(), rx_freq_hz: 739_750_000, tx_freq_hz: tx_lo,
         rx_gain_mode: RxGainMode::Manual, rx_gain_db: 30, tx_attenuation_db: 0.0,
         rf_bandwidth_hz: 540_000, prefer_low_rate: true, rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: modem_sdr::telemetry::DemodMode::SsbUsb, rx_ssb_bandwidth_hz: 2700.0,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::SsbUsb, rx_ssb_bandwidth_hz: 2700.0,
         tx_deviation_hz: 5000.0, ctcss_freq_hz: 0.0, ctcss_level: 0.1,
     };
     println!("device::open on {uri} (calmode={calmode})");

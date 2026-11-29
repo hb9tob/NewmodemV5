@@ -26,7 +26,7 @@
 //! composite of 48 kHz audio).
 
 use crate::error::PlutoError;
-use modem_sdr::telemetry::DemodMode;
+use sdr_core::telemetry::DemodMode;
 
 use crate::iiod::{ChanDir, IiodClient};
 
@@ -106,7 +106,7 @@ pub struct PlutoConfig {
     /// audio to open repeater squelches. `0.0` = disabled (no tone
     /// added). Otherwise one of the 39 EIA standard values
     /// (67.0 Hz – 254.1 Hz, see
-    /// [`modem_sdr_dsp::ctcss_gen::EIA_CTCSS_TONES_HZ`]).
+    /// [`sdr_dsp::ctcss_gen::EIA_CTCSS_TONES_HZ`]).
     pub ctcss_freq_hz: f32,
     /// Linear amplitude of the CTCSS tone vs the unit-amplitude
     /// voice signal. `0.1` (= -20 dB) gives ±500 Hz deviation on
@@ -685,12 +685,12 @@ mod tests {
         assert_eq!(NegotiatedRate::FALLBACK.ratio, crate::FALLBACK_RATIO);
         assert_eq!(
             NegotiatedRate::PREFERRED.sample_rate_hz as usize,
-            modem_sdr_dsp::AUDIO_RATE as usize * NegotiatedRate::PREFERRED.ratio,
+            sdr_dsp::AUDIO_RATE as usize * NegotiatedRate::PREFERRED.ratio,
             "preferred rate must be an integer multiple of the audio rate"
         );
         assert_eq!(
             NegotiatedRate::FALLBACK.sample_rate_hz as usize,
-            modem_sdr_dsp::AUDIO_RATE as usize * NegotiatedRate::FALLBACK.ratio,
+            sdr_dsp::AUDIO_RATE as usize * NegotiatedRate::FALLBACK.ratio,
             "fallback rate must be an integer multiple of the audio rate"
         );
     }

@@ -12,14 +12,14 @@
 //! cdc-ncm assigns on Linux). Override via the first argument:
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_iiod
-//! cargo run -p modem-pluto --example probe_iiod -- ip:pluto.local
-//! cargo run -p modem-pluto --example probe_iiod -- 192.168.10.50:31000
+//! cargo run -p sdr-pluto --example probe_iiod
+//! cargo run -p sdr-pluto --example probe_iiod -- ip:pluto.local
+//! cargo run -p sdr-pluto --example probe_iiod -- 192.168.10.50:31000
 //! ```
 
 use std::process::ExitCode;
 
-use modem_pluto::iiod::{ChanDir, IiodClient};
+use sdr_pluto::iiod::{ChanDir, IiodClient};
 
 fn main() -> ExitCode {
     let target = std::env::args().nth(1).unwrap_or_else(|| {

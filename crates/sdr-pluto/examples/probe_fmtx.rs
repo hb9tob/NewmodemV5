@@ -4,11 +4,11 @@
 //! fine and the tune code differs; if not, it's the device/firmware/setup.
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_fmtx -- ip:pluto.local [atten_db] [secs]
+//! cargo run -p sdr-pluto --example probe_fmtx -- ip:pluto.local [atten_db] [secs]
 //! ```
 
-use modem_pluto::device::{PlutoConfig, RxGainMode};
-use modem_pluto::tx::PlutoSink;
+use sdr_pluto::device::{PlutoConfig, RxGainMode};
+use sdr_pluto::tx::PlutoSink;
 use std::time::{Duration, Instant};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,7 +27,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rf_bandwidth_hz: 540_000,
         prefer_low_rate: true,
         rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: modem_sdr::telemetry::DemodMode::Nbfm,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::Nbfm,
         rx_ssb_bandwidth_hz: 2700.0,
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,

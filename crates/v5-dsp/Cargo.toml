@@ -1,5 +1,5 @@
 [package]
-name = "modem-core-base"
+name = "v5-dsp"
 version = "0.1.0"
 edition = "2021"
 authors.workspace = true

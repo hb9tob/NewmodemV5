@@ -1,5 +1,5 @@
 [package]
-name = "modem-rtlsdr"
+name = "sdr-rtlsdr"
 version = "0.1.0"
 edition = "2021"
 authors.workspace = true
@@ -8,10 +8,10 @@ description = "RTL-SDR (RTL2832U + Rafael Micro tuners, including the RTL-SDR Bl
 publish = false
 
 [dependencies]
-modem-sdr-dsp = { path = "../modem-sdr-dsp" }
-modem-sdr = { path = "../modem-sdr" }
-modem-sdr-radio = { path = "../modem-sdr-radio" }
-modem-io = { path = "../modem-io" }
+sdr-dsp = { path = "../sdr-dsp" }
+sdr-core = { path = "../sdr-core" }
+sdr-radio = { path = "../sdr-radio" }
+io-audio = { path = "../io-audio" }
 num-complex = { workspace = true }
 thiserror = { workspace = true }
 libloading = "0.8"

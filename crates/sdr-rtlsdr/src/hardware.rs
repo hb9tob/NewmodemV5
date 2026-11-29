@@ -10,8 +10,8 @@
 //! `set_center_freq` / `set_tuner_gain*` — never `rtlsdr_close`, which the
 //! capture thread owns. So there is exactly one close and no double-free.
 
-use modem_sdr::config::{GainSetting, ManualGainValue};
-use modem_sdr_radio::RadioHardware;
+use sdr_core::config::{GainSetting, ManualGainValue};
+use sdr_radio::RadioHardware;
 
 use crate::device::GAIN_TABLE_TENTHS_DB;
 use crate::ffi::{rtlsdr_dev_t, RtlsdrLib};

@@ -1,4 +1,4 @@
-//! `modem_sdr::SdrBackend` implementation for SDRplay RX devices
+//! `sdr_core::SdrBackend` implementation for SDRplay RX devices
 //! (RSPduo, RSP1, RSP1A/B and RSPdx / RSPdx-R2 wired; RSP2 scaffolded
 //! but gated off until its per-device sub-struct programming lands).
 //!
@@ -31,7 +31,7 @@
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use modem_sdr::{
+use sdr_core::{
     AgcMode as SdrAgcModeDescriptor, AntennaChoice, BackendCapabilities, BackendFeatures,
     DeviceDescriptor, GainSetting, ManualGainShape, ManualGainValue, RadioTuning,
     SampleRateStrategy, SdrBackend, SdrCaptureHandle, SdrConfig, SdrDevice, SdrError, TunerOption,
@@ -355,7 +355,7 @@ impl SdrplayBackend {
     /// Returns `true` when the SDRplay API shared library can be
     /// loaded on this host. Triggers the one-shot dlopen via
     /// `crate::api::api()` if it hasn't run yet — same caching shape
-    /// as `modem-rtlsdr::backend::RtlsdrBackend::library_available`.
+    /// as `sdr-rtlsdr::backend::RtlsdrBackend::library_available`.
     /// The GUI calls this when the operator ticks the Paramètres
     /// SDRplay checkbox.
     pub fn library_available(&self) -> bool {
@@ -476,7 +476,7 @@ impl SdrDevice for SdrplayDevice {
         ))
     }
 
-    fn tx_sink(&self) -> Option<Arc<dyn modem_io::SampleSink>> {
+    fn tx_sink(&self) -> Option<Arc<dyn io_audio::SampleSink>> {
         // RSPduo is RX-only hardware. No TX adapter to give back.
         None
     }

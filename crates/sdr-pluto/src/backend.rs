@@ -1,4 +1,4 @@
-//! `modem_sdr::SdrBackend` implementation for the ADALM-PLUTO.
+//! `sdr_core::SdrBackend` implementation for the ADALM-PLUTO.
 //!
 //! [`PlutoBackend`] is a zero-sized type that registers in
 //! `modem-gui/src-tauri/src/sdr_registry.rs` behind the `pluto`
@@ -40,7 +40,7 @@ use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use modem_sdr::{
+use sdr_core::{
     AgcMode, AntennaChoice, BackendCapabilities, BackendFeatures, DeviceDescriptor, GainSetting,
     ManualGainShape, ManualGainValue, RadioTuning, SampleRateStrategy, SdrBackend,
     SdrCaptureHandle, SdrConfig, SdrDevice, SdrError,
@@ -241,7 +241,7 @@ impl SdrDevice for PlutoDevice {
         Ok((SdrCaptureHandle::with_radio(handle, telemetry, control), rx))
     }
 
-    fn tx_sink(&self) -> Option<Arc<dyn modem_io::SampleSink>> {
+    fn tx_sink(&self) -> Option<Arc<dyn io_audio::SampleSink>> {
         Some(Arc::new(PlutoSink::new(self.pluto_config.clone())))
     }
 

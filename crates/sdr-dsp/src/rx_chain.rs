@@ -1,7 +1,7 @@
 //! Demod-mode dispatch for the SDR RX chain.
 //!
 //! [`RxChain`] is a thin sum type over the two concrete chains so the
-//! orchestration ([`RadioRuntime`](../../modem_sdr_radio) and the backend
+//! orchestration ([`RadioRuntime`](../../sdr_radio) and the backend
 //! RX loops) can run either demodulator behind one type. The NBFM arm
 //! forwards verbatim to the over-the-air-validated
 //! [`NbfmRxChain`](crate::nbfm_rx_chain::NbfmRxChain) — its DSP stays

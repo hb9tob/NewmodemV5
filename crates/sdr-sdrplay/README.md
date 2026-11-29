@@ -1,14 +1,14 @@
-# modem-sdrplay — SDRplay backend (RX-only)
+# sdr-sdrplay — SDRplay backend (RX-only)
 
 Wraps the closed-binary [SDRplay API 3.x][sdrplay-api] into the same
 seam the Pluto and cpal backends use:
 
 ```rust
-let (handle, samples) = modem_sdrplay::rx::start(&config)?;
+let (handle, samples) = sdr_sdrplay::rx::start(&config)?;
 //                          ^^^^^^^^^^^^^^^^^^^^^^^^^
 // Returns (CaptureHandle, mpsc::Receiver<Vec<f32>>) at 48 kHz mono —
-// identical shape to modem_io::cpal_capture::start and
-// modem_pluto::rx::start, so rx_worker is agnostic to which radio
+// identical shape to io_audio::cpal_capture::start and
+// sdr_pluto::rx::start, so rx_worker is agnostic to which radio
 // fed it.
 ```
 
@@ -98,7 +98,7 @@ The crate targets:
 | `PolyphaseDecimator` (audio) | 48 000 Sa/s | × 1 |
 
 Both ratios are even multiples of 48 kHz. Same numbers as
-`modem-pluto`'s preferred path, so the existing `modem-sdr-dsp` chain
+`sdr-pluto`'s preferred path, so the existing `sdr-dsp` chain
 works unchanged.
 
 ## Knobs exposed in `SdrplayConfig`
@@ -125,7 +125,7 @@ sees it).
 ## Status
 
 - Phase 1 — driver layer: **done**. `rx::start` produces 48 kHz audio
-  via the radio-faithful chain from `modem-sdr-dsp` (QuadratureDemod
+  via the radio-faithful chain from `sdr-dsp` (QuadratureDemod
   → PolyphaseDecimator → DeemphasisLpf → SubAudioHpf). Validated on
   a real RSPduo at 145 MHz: 240 000 audio samples in 5 s = exact
   48 kHz, 0 frame errors.
@@ -156,7 +156,7 @@ sees it).
 
 ```bash
 cd rust
-cargo run -p modem-sdrplay --example probe_demo
+cargo run -p sdr-sdrplay --example probe_demo
 ```
 
 Opens the first SDRplay on the bus, configures the front-end at
@@ -172,7 +172,7 @@ Three reasons:
    same closed `libsdrplay_api.so` we're calling directly — adding
    Soapy in between buys flexibility we don't need (the modem only
    ever talks to one specific radio at a time).
-2. **Consistency with `modem-pluto`**: that crate already does
+2. **Consistency with `sdr-pluto`**: that crate already does
    direct FFI via `industrial-io`. Same dependency story.
 3. **Smaller dep tree on the Pi**: SoapySDRPlay3 isn't packaged in
    Debian 13's repos and would need a manual build alongside the

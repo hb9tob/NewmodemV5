@@ -3,34 +3,34 @@
 //! Plug a Pluto over USB (or reach it via Ethernet) and run:
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_open
+//! cargo run -p sdr-pluto --example probe_open
 //! ```
 //!
 //! Optionally override the URI via the first positional arg, e.g.
-//! `cargo run -p modem-pluto --example probe_open -- ip:pluto.local`.
+//! `cargo run -p sdr-pluto --example probe_open -- ip:pluto.local`.
 //!
 //! What we want to see: the FIR loads, `sampling_frequency` ends up at
 //! 576000 (or 2304000 fallback), and the LO + gain read back match
 //! what we programmed.
 
-use modem_pluto::device::{self, iio_names, PlutoConfig};
-use modem_pluto::iiod::{ChanDir, IiodClient};
+use sdr_pluto::device::{self, iio_names, PlutoConfig};
+use sdr_pluto::iiod::{ChanDir, IiodClient};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let uri = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| modem_pluto::DEFAULT_URI.to_string());
+        .unwrap_or_else(|| sdr_pluto::DEFAULT_URI.to_string());
     let config = PlutoConfig {
         uri: uri.clone(),
         rx_freq_hz: 145_500_000,
         tx_freq_hz: 145_500_000,
-        rx_gain_mode: modem_pluto::device::RxGainMode::Manual,
+        rx_gain_mode: sdr_pluto::device::RxGainMode::Manual,
         rx_gain_db: 30,
         tx_attenuation_db: 30.0, // safe, way below max output
         rf_bandwidth_hz: 200_000,
         prefer_low_rate: true,
         rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: modem_sdr::telemetry::DemodMode::Nbfm,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::Nbfm,
         rx_ssb_bandwidth_hz: 2700.0,
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,

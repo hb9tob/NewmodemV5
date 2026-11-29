@@ -1,8 +1,8 @@
-# modem-pluto
+# sdr-pluto
 
 PlutoSDR (ADALM-PLUTO / AD9363) backend for the NBFM modem. Streams I/Q
 through libiio and runs the radio-faithful TX/RX chain from
-[`modem-sdr-dsp`](../modem-sdr-dsp). Plugs into `modem-worker` through
+[`sdr-dsp`](../sdr-dsp). Plugs into `modem-worker` through
 the same seams the cpal soundcard backend uses (`SampleSink`-shaped
 TX, `mpsc::Receiver<Vec<f32>>` RX).
 
@@ -84,7 +84,7 @@ Pi. Override with `--pluto-uri=...` on the CLI.
 
 ## DSP chain
 
-The [`modem-sdr-dsp`](../modem-sdr-dsp) crate ships the per-block
+The [`sdr-dsp`](../sdr-dsp) crate ships the per-block
 math; this crate just orchestrates them. The blocks used here are:
 
 - TX: `interpolator::PolyphaseInterpolator`, then
@@ -98,11 +98,11 @@ math; this crate just orchestrates them. The blocks used here are:
 
 ```bash
 # Verify device::open and FIR loading on the plugged-in Pluto:
-cargo run -p modem-pluto --example probe_open
+cargo run -p sdr-pluto --example probe_open
 
 # Full end-to-end loopback (uses AD9361 FPGA digital loopback,
 # no RF cable needed): pushes a 1 kHz tone through TX,
 # captures it through RX, asserts ZC-rate matches:
-cargo run -p modem-pluto --example loopback_demo
+cargo run -p sdr-pluto --example loopback_demo
 # Captured audio is dumped to /tmp/pluto_loopback.wav for inspection.
 ```

@@ -18,7 +18,7 @@
 //! across calls so chunk boundaries don't introduce discontinuities.
 //!
 //! ```rust,no_run
-//! use modem_sdr_dsp::ctcss_gen::CtcssToneGen;
+//! use sdr_dsp::ctcss_gen::CtcssToneGen;
 //! let mut tone = CtcssToneGen::new(88.5, 48_000.0, 0.1);
 //! let mut audio: Vec<f32> = vec![0.0; 4_096];
 //! tone.process_add(&mut audio);

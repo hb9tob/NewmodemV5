@@ -1,14 +1,14 @@
-//! `modem_io::SampleSink` adapter for [`crate::tx::PlutoSink`].
+//! `io_audio::SampleSink` adapter for [`crate::tx::PlutoSink`].
 //!
 //! The TX worker drives every backend through `Arc<dyn SampleSink>`.
 //! Pluto's existing inherent method [`crate::tx::PlutoSink::play_buffer`]
 //! takes only a `Vec<f32>` (URI + rate already baked into the
 //! [`PlutoConfig`] held by the sink), whereas
-//! [`modem_io::SampleSink::play_buffer`] is the cpal-shaped
+//! [`io_audio::SampleSink::play_buffer`] is the cpal-shaped
 //! `(device_name, sample_rate, samples)` trio. This module bridges
 //! the two: the trait method ignores `device_name`, asserts
 //! `sample_rate == 48_000`, calls the inherent method, and wraps the
-//! returned [`crate::tx::TxJob`] into a [`modem_io::PlaybackHandle`]
+//! returned [`crate::tx::TxJob`] into a [`io_audio::PlaybackHandle`]
 //! whose progress fields point at the same `Arc<AtomicUsize>` —
 //! polling stays cheap, the job's existing `Drop` impl is what
 //! actually stops TX when the handle is dropped.
@@ -18,7 +18,7 @@
 //! Phase E flips the call sites, both Pluto and cpal share one
 //! polling loop on `PlaybackHandle`.
 
-use modem_io::{IoError, PlaybackHandle, SampleSink};
+use io_audio::{IoError, PlaybackHandle, SampleSink};
 
 use crate::tx::PlutoSink;
 
@@ -35,7 +35,7 @@ impl SampleSink for PlutoSink {
         // `sample_rate` IS meaningful: the chain assumes 48 kHz
         // throughout. Anything else is an upstream bug; defend with
         // a clean error rather than silently distorting.
-        if sample_rate != modem_sdr_dsp::AUDIO_RATE {
+        if sample_rate != sdr_dsp::AUDIO_RATE {
             return Err(IoError::UnsupportedSampleRate {
                 device: "pluto".to_string(),
                 rate: sample_rate,

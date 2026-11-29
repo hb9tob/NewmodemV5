@@ -13,9 +13,9 @@
 //! * **RX**: [`rx::start`] returns
 //!   `(CaptureHandle, mpsc::Receiver<Vec<f32>>)` — a 48 kHz mono
 //!   `Vec<f32>` stream identical in shape to
-//!   `modem_io::cpal_capture::start`, `modem_pluto::rx::start`, and
-//!   `modem_sdrplay::rx::start`. The capture thread runs the
-//!   radio-faithful demod from `modem-sdr-dsp` (FreqXlatingFir at
+//!   `io_audio::cpal_capture::start`, `sdr_pluto::rx::start`, and
+//!   `sdr_sdrplay::rx::start`. The capture thread runs the
+//!   radio-faithful demod from `sdr-dsp` (FreqXlatingFir at
 //!   `+250 kHz` LO offset → QuadratureDemod → DeemphasisLpf →
 //!   SubAudioHpf), so `rx_worker` is agnostic to which radio fed it.
 //! * **TX**: out of scope — the RTL2832U is an RX-only ADC.
@@ -38,7 +38,7 @@
 //! `apt` pulls it in by default but the package installs cleanly
 //! without it.
 //!
-//! ## RTL-SDR-specific keys recognised in [`modem_sdr::SdrConfig::backend_extras`]
+//! ## RTL-SDR-specific keys recognised in [`sdr_core::SdrConfig::backend_extras`]
 //!
 //! - `ppm_correction: i32` — crystal-error correction in ppm
 //!   (`rtlsdr_set_freq_correction`). Default `0`.

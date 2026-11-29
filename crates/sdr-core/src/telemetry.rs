@@ -7,7 +7,7 @@
 //! (digital fine-tune, hardware LO retune, gain, …). The soundcard RX
 //! path never produces or consumes either — the Radio tab is SDR-only.
 //!
-//! Why here and not in `modem-sdr-dsp`: the DSP crate stays serde-free
+//! Why here and not in `sdr-dsp`: the DSP crate stays serde-free
 //! (pure math, no IPC concern). The transport/handle layer is the right
 //! home for the wire types that cross the capture-thread → worker →
 //! Tauri-event boundary.

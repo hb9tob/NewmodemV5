@@ -21,7 +21,7 @@
 //! math). When we have measured radio data we'll calibrate `k_p`
 //! and the corners against it.
 
-use modem_sdr_dsp::{
+use sdr_dsp::{
     audio_filters::{DeemphasisLpf, SubAudioHpf},
     decimator::PolyphaseDecimator,
     fm_demod::QuadratureDemod,
@@ -161,7 +161,7 @@ fn two_khz_tone_matches_one_khz() {
 /// Sweep across the audio band and emit a quick frequency response
 /// table. Doesn't assert hard bounds — it's documentation of the
 /// chain's actual response for human review and future
-/// regression-snapshot. Run with `cargo test -p modem-sdr-dsp
+/// regression-snapshot. Run with `cargo test -p sdr-dsp
 /// --test radio_faithful_chain print_freq_response -- --nocapture`.
 #[test]
 fn print_freq_response() {

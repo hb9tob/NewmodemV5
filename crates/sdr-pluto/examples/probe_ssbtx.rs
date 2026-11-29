@@ -8,7 +8,7 @@
 //! wedged) together pinpoint exactly where the SSB TX wedges the AD9361.
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_ssbtx -- ip:pluto.local [atten_db] [secs]
+//! cargo run -p sdr-pluto --example probe_ssbtx -- ip:pluto.local [atten_db] [secs]
 //! ```
 //!
 //! Then run `probe_tune` to check whether this TX wedged the chip.
@@ -17,8 +17,8 @@
 //! carrier on QO-100 is forbidden and trips LEILA — never push this to 0 dB on an
 //! antenna; low attenuation is only for a dummy load / the analyzer input.
 
-use modem_pluto::device::{self, PlutoConfig, RxGainMode};
-use modem_pluto::tx::PlutoSink;
+use sdr_pluto::device::{self, PlutoConfig, RxGainMode};
+use sdr_pluto::tx::PlutoSink;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
@@ -61,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rf_bandwidth_hz: 540_000,
         prefer_low_rate: true,
         rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: modem_sdr::telemetry::DemodMode::SsbUsb,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::SsbUsb,
         rx_ssb_bandwidth_hz: 2700.0,
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,
@@ -74,7 +74,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Belt-and-suspenders: force the SAFE TX attenuation into the AD9361 register
     // before any RF leaves the chip (device::open should already have, but be sure).
-    modem_pluto::tx::set_tx_hardwaregain(&uri, atten_db)?;
+    sdr_pluto::tx::set_tx_hardwaregain(&uri, atten_db)?;
 
     // Synthetic audio at 48 kHz. `play_on` runs the REAL run_tx_loop_ssb (analytic
     // + interp + set_buffers_count + open + key + stream) — the exact modem TX chip

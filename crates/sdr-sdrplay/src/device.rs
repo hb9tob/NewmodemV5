@@ -1,6 +1,6 @@
 //! Open + configure any SDRplay RX device (RSPduo, RSP1A, …) for receive.
 //!
-//! Mirrors `modem_pluto::device`'s split: a [`SdrplayConfig`] describes
+//! Mirrors `sdr_pluto::device`'s split: a [`SdrplayConfig`] describes
 //! the front-end knobs the GUI lets the user touch, [`open`] turns it
 //! into a live [`SdrplaySession`] (device selected on the daemon side,
 //! params programmed) ready for [`crate::rx::start`] to drape an I/Q
@@ -34,7 +34,7 @@ use crate::api::{
     sdrplay_api_RspDx_HdrModeBwT, sdrplay_api_TunerSelectT,
 };
 use crate::error::SdrplayError;
-use modem_sdr::telemetry::DemodMode;
+use sdr_core::telemetry::DemodMode;
 
 /// SDRplay hardware family — derived from `sdrplay_api_DeviceT::hwVer`.
 /// The daemon tells us which device is on the bus; we use that to
@@ -261,7 +261,7 @@ pub struct SdrplayConfig {
     /// where it is valid); ignored on every other part. Default false.
     pub hdr: bool,
     /// RF tuner LO frequency in Hz. 145.5 MHz default (matches the
-    /// modem-pluto default — 2 m simplex).
+    /// sdr-pluto default — 2 m simplex).
     pub rf_freq_hz: u64,
     /// Master / ADC sample rate in samples per second. The host I/Q
     /// rate is `sample_rate_hz / decimation`.
@@ -269,8 +269,8 @@ pub struct SdrplayConfig {
     /// API decimation factor (1, 2, 4, 8, 16, 32). Applied
     /// internally before the I/Q callback. With
     /// [`PREFERRED_SAMPLE_RATE_HZ`] (2.304 MS/s) and decim 4, the
-    /// host receives 576 kSa/s — same rate as `modem_pluto` and the
-    /// existing `modem_sdr_dsp` chain.
+    /// host receives 576 kSa/s — same rate as `sdr_pluto` and the
+    /// existing `sdr_dsp` chain.
     pub decimation: u32,
     /// LNA state index — front-end attenuator setting. RSPduo VHF
     /// table has 10 states (0 = least attenuation = most gain). 4
@@ -329,7 +329,7 @@ impl Default for SdrplayConfig {
 /// small-prime composites only (factor 48 = 2⁴·3). With
 /// [`PREFERRED_DECIMATION`] applied by the API, the host I/Q rate
 /// is 576 kSa/s — ÷12 (also = 2²·3) to 48 kHz audio in
-/// `modem-sdr-dsp`'s polyphase decimator. Matches `modem_pluto`'s
+/// `sdr-dsp`'s polyphase decimator. Matches `sdr_pluto`'s
 /// preferred rate exactly so the same DSP chain works unchanged.
 pub const PREFERRED_SAMPLE_RATE_HZ: u64 = 2_304_000;
 pub const PREFERRED_DECIMATION: u32 = 4;
@@ -349,7 +349,7 @@ pub const PREFERRED_AUDIO_RATIO: usize = 12;
 /// 1.536 MHz front-end bandwidth.
 ///
 /// Compatible backends with hardware DC compensation (Pluto's AD9363)
-/// don't need this — `modem-pluto` programs the LO straight on the user
+/// don't need this — `sdr-pluto` programs the LO straight on the user
 /// frequency and passes `lo_offset_hz = 0` into the chain.
 pub const DEFAULT_LO_OFFSET_HZ: i32 = 75_000;
 

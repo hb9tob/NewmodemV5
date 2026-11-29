@@ -1,4 +1,4 @@
-//! `modem_sdr::SdrBackend` implementation for RTL-SDR (Blog V3, V4, and
+//! `sdr_core::SdrBackend` implementation for RTL-SDR (Blog V3, V4, and
 //! any compatible RTL2832U + R820T-family dongle).
 //!
 //! [`RtlsdrBackend`] is a zero-sized type registered by
@@ -17,7 +17,7 @@
 use std::sync::Arc;
 use std::sync::OnceLock;
 
-use modem_sdr::{
+use sdr_core::{
     AgcMode as SdrAgcModeDescriptor, AntennaChoice, BackendCapabilities, BackendFeatures,
     DeviceDescriptor, GainSetting, ManualGainShape, ManualGainValue, RadioTuning,
     SampleRateStrategy, SdrBackend, SdrCaptureHandle, SdrConfig, SdrDevice, SdrError, TunerOption,
@@ -203,7 +203,7 @@ impl SdrDevice for RtlsdrDevice {
             rx,
         ))
     }
-    fn tx_sink(&self) -> Option<Arc<dyn modem_io::SampleSink>> {
+    fn tx_sink(&self) -> Option<Arc<dyn io_audio::SampleSink>> {
         None
     }
     fn update_rx_freq(&mut self, _hz: u64) -> Result<(), SdrError> {

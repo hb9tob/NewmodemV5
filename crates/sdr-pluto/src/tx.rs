@@ -1,13 +1,13 @@
 //! Pluto TX path: 48 kHz mono audio `Vec<f32>` → iiod-TCP I/Q at 576 / 2304 kSa/s.
 //!
-//! The contract mirrors `modem_io::traits::SampleSink` (one-shot full
+//! The contract mirrors `io_audio::traits::SampleSink` (one-shot full
 //! buffer submit, returns a progress handle). The TX worker owns its
 //! own [`IiodClient`] (one TCP connection per stream — cleanly
 //! independent of any concurrent RX worker), runs the radio-faithful
 //! upsample + PM chain, packs the result to S16 I/Q, and pushes it
 //! into the AD9361 over WRITEBUF.
 //!
-//! Chain (matches `modem_sdr_dsp`'s integration test layout):
+//! Chain (matches `sdr_dsp`'s integration test layout):
 //!
 //! ```text
 //! Vec<f32> @ 48 kHz audio
@@ -36,11 +36,11 @@ use std::time::{Duration, Instant};
 
 use num_complex::Complex32;
 
-use modem_sdr::telemetry::DemodMode;
-use modem_sdr_dsp::ctcss_gen::CtcssToneGen;
-use modem_sdr_dsp::interpolator::PolyphaseInterpolator;
-use modem_sdr_dsp::pm_mod::PhaseMod;
-use modem_sdr_dsp::{ssb_tx_analytic_taps, ssb_tx_interp_taps, ComplexFir, Sideband};
+use sdr_core::telemetry::DemodMode;
+use sdr_dsp::ctcss_gen::CtcssToneGen;
+use sdr_dsp::interpolator::PolyphaseInterpolator;
+use sdr_dsp::pm_mod::PhaseMod;
+use sdr_dsp::{ssb_tx_analytic_taps, ssb_tx_interp_taps, ComplexFir, Sideband};
 
 use crate::device::{self, PlutoConfig, PlutoSession};
 use crate::error::PlutoError;
@@ -150,7 +150,7 @@ impl PlutoSink {
 }
 
 /// Live handle on a TX job. Same pos / total_samples shape as
-/// `modem_io::traits::PlaybackHandle` so the worker's progress code
+/// `io_audio::traits::PlaybackHandle` so the worker's progress code
 /// stays unchanged.
 pub struct TxJob {
     pub pos: Arc<AtomicUsize>,
@@ -397,9 +397,9 @@ fn run_tx_loop(
     // The interpolator's prototype taps: same windowed-sinc design as
     // the matching decimator. 99 taps is plenty for 24 kHz cutoff
     // anti-imaging in front of the AD9361's HB chain.
-    let interp_taps = modem_sdr_dsp::decimator::PolyphaseDecimator::hamming_sinc_taps(
+    let interp_taps = sdr_dsp::decimator::PolyphaseDecimator::hamming_sinc_taps(
         if_rate,
-        modem_sdr_dsp::AUDIO_RATE as f32 / 2.0,
+        sdr_dsp::AUDIO_RATE as f32 / 2.0,
         99,
     );
     let mut interp = PolyphaseInterpolator::with_taps(interp_taps, ratio);
@@ -416,7 +416,7 @@ fn run_tx_loop(
     let mut ctcss = if session.ctcss_freq_hz > 0.0 {
         Some(CtcssToneGen::new(
             session.ctcss_freq_hz,
-            modem_sdr_dsp::AUDIO_RATE as f32,
+            sdr_dsp::AUDIO_RATE as f32,
             session.ctcss_level,
         ))
     } else {

@@ -1,8 +1,8 @@
 //! Integration test — full SDR DSP chain round-trip.
 //!
 //! Mirrors the planned TX → RX path end-to-end at the level of
-//! abstraction the SDR backend crates (`modem-pluto`,
-//! `modem-rtlsdr`, `modem-sdrplay`) will see:
+//! abstraction the SDR backend crates (`sdr-pluto`,
+//! `sdr-rtlsdr`, `sdr-sdrplay`) will see:
 //!
 //! ```text
 //!   48 kHz audio
@@ -25,7 +25,7 @@
 //! alignment is intentionally not asserted — `modem-core` doesn't
 //! care about audio-domain phase, only the demodulated symbols.
 
-use modem_sdr_dsp::{
+use sdr_dsp::{
     decimator::PolyphaseDecimator,
     emphasis::{preemphasis_nbfm_48k, DeemphasisFilter},
     fm_demod::QuadratureDemod,
@@ -108,7 +108,7 @@ fn round_trip_preserves_audio_amplitude() {
 
 /// Same round-trip with the Pluto-native fallback rate (no
 /// programmable FIR loaded). Confirms the chain works equally
-/// well when modem-pluto can't get 528 kS/s and falls back to
+/// well when sdr-pluto can't get 528 kS/s and falls back to
 /// 2.112 MS/s × ÷44.
 #[test]
 fn round_trip_works_at_pluto_native_min_rate() {
@@ -162,7 +162,7 @@ fn round_trip_works_at_pluto_native_min_rate() {
 /// and starts attenuating the 2 kHz component (≈ 0.3 dB per filter,
 /// 0.6 dB cascaded). With cutoff = 12 kHz the audio band sits
 /// firmly in the pass band and the cascade is < 0.1 dB-tilt across
-/// 200 Hz – 2 kHz. Real modem-pluto operation can pick the cutoff
+/// 200 Hz – 2 kHz. Real sdr-pluto operation can pick the cutoff
 /// per use case (narrow for SNR, wide for amplitude fidelity).
 #[test]
 fn round_trip_preserves_multi_tone_amplitude() {

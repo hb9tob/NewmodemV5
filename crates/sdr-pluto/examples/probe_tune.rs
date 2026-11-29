@@ -4,10 +4,10 @@
 //! calibrate the attenuation for a target output (e.g. −10 dBm).
 //!
 //! ```text
-//! cargo run -p modem-pluto --example probe_tune -- ip:pluto.local <atten_db> <secs>
+//! cargo run -p sdr-pluto --example probe_tune -- ip:pluto.local <atten_db> <secs>
 //! ```
 
-use modem_pluto::device::{self, PlutoConfig, RxGainMode};
+use sdr_pluto::device::{self, PlutoConfig, RxGainMode};
 use std::sync::atomic::{AtomicBool, AtomicU32};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rf_bandwidth_hz: 540_000,
         prefer_low_rate: true,
         rx_max_deviation_hz: 5000.0,
-        rx_demod_mode: modem_sdr::telemetry::DemodMode::SsbUsb,
+        rx_demod_mode: sdr_core::telemetry::DemodMode::SsbUsb,
         rx_ssb_bandwidth_hz: 2700.0,
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,
@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
              tx_lo as f64 / 1e6);
     let stop = AtomicBool::new(false);
     let atten = AtomicU32::new((atten_db.clamp(0.0, 89.75) * 100.0) as u32);
-    modem_pluto::tx::run_tune_carrier(&uri, tx_lo, rate, &stop, &atten, secs)?;
+    sdr_pluto::tx::run_tune_carrier(&uri, tx_lo, rate, &stop, &atten, secs)?;
     println!("done.");
     Ok(())
 }

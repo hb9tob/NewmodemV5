@@ -6,7 +6,7 @@
 //! plan to add (RTL-SDR, Lime). Anything that doesn't fit here
 //! goes into [`SdrConfig::backend_extras`] as `serde_json::Value`,
 //! and the backend's module-level docs list which keys it
-//! recognizes (see `modem-pluto::backend` and `modem-sdrplay::backend`).
+//! recognizes (see `sdr-pluto::backend` and `sdr-sdrplay::backend`).
 //!
 //! The GUI persists this struct (one per backend ID) inside
 //! `Settings::sdr_settings.backends[backend_id].config` — not as

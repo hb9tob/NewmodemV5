@@ -3,19 +3,19 @@
 //! ADALM-PLUTO (AD9363) wired into the same seams the cpal soundcard
 //! backend uses:
 //!
-//! * **TX**: [`tx::PlutoSink`] implements [`modem_io::traits::SampleSink`] —
+//! * **TX**: [`tx::PlutoSink`] implements [`io_audio::traits::SampleSink`] —
 //!   the worker hands a 48 kHz mono `Vec<f32>` over and the sink runs it
-//!   through [`modem_sdr_dsp::interpolator::PolyphaseInterpolator`] then
-//!   [`modem_sdr_dsp::pm_mod::PhaseMod`] (radio-faithful PM with the
+//!   through [`sdr_dsp::interpolator::PolyphaseInterpolator`] then
+//!   [`sdr_dsp::pm_mod::PhaseMod`] (radio-faithful PM with the
 //!   built-in +6 dB/oct preemphasis), packs the I/Q to S16LE, and pushes
 //!   buffers into `cf-ad9361-dds-core-lpc` via iiod WRITEBUF.
 //! * **RX**: [`rx::start`] returns `(CaptureHandle, Receiver<Vec<f32>>)`,
-//!   the same shape as `modem_io::cpal_capture::start`. The capture
+//!   the same shape as `io_audio::cpal_capture::start`. The capture
 //!   thread reads S12-in-S16 from `cf-ad9361-lpc` via iiod READBUF,
-//!   runs [`modem_sdr_dsp::fm_demod::QuadratureDemod`],
-//!   [`modem_sdr_dsp::decimator::PolyphaseDecimator`] (÷12 → 48 kHz),
-//!   [`modem_sdr_dsp::audio_filters::DeemphasisLpf`], then
-//!   [`modem_sdr_dsp::audio_filters::SubAudioHpf`].
+//!   runs [`sdr_dsp::fm_demod::QuadratureDemod`],
+//!   [`sdr_dsp::decimator::PolyphaseDecimator`] (÷12 → 48 kHz),
+//!   [`sdr_dsp::audio_filters::DeemphasisLpf`], then
+//!   [`sdr_dsp::audio_filters::SubAudioHpf`].
 //!
 //! ## Pure-Rust transport (no libiio FFI)
 //!
@@ -80,7 +80,7 @@ pub const PREFERRED_SAMPLE_RATE_HZ: u64 = 576_000;
 pub const FALLBACK_SAMPLE_RATE_HZ: u64 = 2_304_000;
 
 /// Decimation / interpolation ratio for [`PREFERRED_SAMPLE_RATE_HZ`]
-/// against [`modem_sdr_dsp::AUDIO_RATE`].
+/// against [`sdr_dsp::AUDIO_RATE`].
 pub const PREFERRED_RATIO: usize = 12;
 
 /// Decimation / interpolation ratio for [`FALLBACK_SAMPLE_RATE_HZ`].

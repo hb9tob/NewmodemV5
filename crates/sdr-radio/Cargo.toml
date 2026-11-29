@@ -1,5 +1,5 @@
 [package]
-name = "modem-sdr-radio"
+name = "sdr-radio"
 version = "0.1.0"
 edition = "2021"
 authors.workspace = true
@@ -8,8 +8,8 @@ description = "Backend-agnostic Radio-tab runtime for the NBFM modem: wideband R
 publish = false
 
 [dependencies]
-modem-sdr = { path = "../modem-sdr" }
-modem-sdr-dsp = { path = "../modem-sdr-dsp" }
+sdr-core = { path = "../sdr-core" }
+sdr-dsp = { path = "../sdr-dsp" }
 num-complex = { workspace = true }
 
 [lints.rust]

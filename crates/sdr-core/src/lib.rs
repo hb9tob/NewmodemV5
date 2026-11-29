@@ -13,20 +13,20 @@
 //!   modem-gui   ── ne use aucun backend nommé
 //!         │
 //!         ▼
-//!   modem-sdr  (this crate; pure traits, no optional backend deps)
+//!   sdr-core  (this crate; pure traits, no optional backend deps)
 //!         ▲
 //!         │ impl
 //!   ┌─────┴───────┬────────────────┬──────────────┐
-//!   │ modem-pluto │ modem-sdrplay  │ modem-rtlsdr │ (futur)
+//!   │ sdr-pluto │ sdr-sdrplay  │ sdr-rtlsdr │ (futur)
 //!   └──────┬──────┴────────┬───────┴──────────────┘
 //!          │               │
-//!          └─ modem-sdr-dsp (decim / demod / emphasis / CTCSS)
+//!          └─ sdr-dsp (decim / demod / emphasis / CTCSS)
 //! ```
 //!
 //! The registry that turns this into a runtime list of compiled-in
 //! backends lives in `modem-gui/src-tauri/src/sdr_registry.rs`,
 //! gated by per-backend cargo features. Putting it there (not here)
-//! keeps `modem-sdr` cycle-free w.r.t. the backend crates.
+//! keeps `sdr-core` cycle-free w.r.t. the backend crates.
 
 pub mod capabilities;
 pub mod config;

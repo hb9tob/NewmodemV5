@@ -2,9 +2,9 @@
 //! required — these only validate the static capabilities and the
 //! `SdrConfig` ↔ `PlutoConfig` mapping.
 
-use modem_pluto::backend::{build_pluto_config, PlutoBackend, BACKEND_ID};
-use modem_pluto::device::RxGainMode;
-use modem_sdr::{
+use sdr_pluto::backend::{build_pluto_config, PlutoBackend, BACKEND_ID};
+use sdr_pluto::device::RxGainMode;
+use sdr_core::{
     DeviceDescriptor, GainSetting, ManualGainShape, ManualGainValue, SdrBackend, SdrConfig,
 };
 use serde_json::json;

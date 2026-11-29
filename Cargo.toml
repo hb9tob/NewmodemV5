@@ -1,0 +1,39 @@
+[workspace]
+members = ["crates/*", "apps/cli"]
+resolver = "2"
+
+[workspace.package]
+authors = ["Olivier Maillard (HB9TOB) <hb9tob@gmail.com>"]
+license = "GPL-3.0-or-later"
+edition = "2021"
+
+[workspace.dependencies]
+num-complex = "0.4"
+rustfft = "6"
+realfft = "3"
+thiserror = "2"
+hound = "3.5"
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false
+overflow-checks = false
+
+# Quick release build for development iteration and for the Raspberry Pi 4
+# performance budget (CLAUDE.md rule 9): no LTO, opt-level 1, 256 codegen
+# units, incremental on. `cargo build --profile release-fast`.
+[profile.release-fast]
+inherits = "release"
+opt-level = 1
+lto = false
+codegen-units = 256
+incremental = true
+strip = false

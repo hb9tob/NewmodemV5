@@ -6,7 +6,7 @@
 //! and returns a typed measurement struct. The structs are
 //! `serde::Serialize`-able so they slot directly into the
 //! `ChannelSignature` JSON written by
-//! `modem-worker-base/src/sounder.rs`.
+//! `v5-worker-base/src/sounder.rs`.
 //!
 //! All public helpers use single-bin Goertzel DFTs where possible
 //! (O(N) per frequency, no plan allocation, lower noise than a full

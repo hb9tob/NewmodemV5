@@ -1,6 +1,6 @@
 //! Open + configure an RTL-SDR dongle for receive.
 //!
-//! Mirrors `modem_sdrplay::device`'s split: a [`RtlsdrConfig`] carries
+//! Mirrors `sdr_sdrplay::device`'s split: a [`RtlsdrConfig`] carries
 //! the front-end knobs the GUI exposes; [`open`] turns it into a live
 //! [`RtlsdrSession`] (device claimed, programmed, ready for the RX
 //! callback path in [`crate::rx`]).
@@ -19,7 +19,7 @@ use std::os::raw::{c_char, c_int};
 use std::ptr;
 use std::sync::Mutex;
 
-use modem_sdr::telemetry::DemodMode;
+use sdr_core::telemetry::DemodMode;
 
 use crate::error::RtlsdrError;
 use crate::ffi::{
@@ -30,7 +30,7 @@ use crate::ffi::{
 /// reported by `rtl_test` on the RTL-SDR Blog V4 and identical on the
 /// V3. We hardcode it (rather than calling `rtlsdr_get_tuner_gains` at
 /// every `capabilities()` query) so the GUI's
-/// [`modem_sdr::BackendCapabilities`] can be a `static` cell.
+/// [`sdr_core::BackendCapabilities`] can be a `static` cell.
 ///
 /// Values are tenths of dB to dodge floats in the const expression;
 /// divide by 10 for the dB ladder the GUI displays.
@@ -42,7 +42,7 @@ pub const GAIN_TABLE_TENTHS_DB: [i32; 29] = [
 /// Master sample rate fed to the dongle, in Sa/s. **2_304_000 =
 /// 48 × 48000** — clean even multiple of the 48 kHz audio rate with
 /// small-prime composites only (factor 48 = 2⁴·3). The DSP chain
-/// decimates ÷48 in [`modem_sdr_dsp::NbfmRxChain`]; tap budget lands in
+/// decimates ÷48 in [`sdr_dsp::NbfmRxChain`]; tap budget lands in
 /// the bracket already DSP-tested by
 /// `nbfm_rx_chain::pluto_fallback_rate_works`.
 pub const PREFERRED_SAMPLE_RATE_HZ: u32 = 2_304_000;
@@ -94,7 +94,7 @@ impl RtlsdrHardware {
     }
 
     /// `DeviceDescriptor::hardware_hint` stamp. Lowercase snake-case per
-    /// the convention documented in `modem_sdr::DeviceDescriptor`.
+    /// the convention documented in `sdr_core::DeviceDescriptor`.
     pub fn hint(&self) -> &'static str {
         match self {
             Self::BlogV4 => "blog_v4",
@@ -129,7 +129,7 @@ pub struct RtlsdrConfig {
     /// librtlsdr enumeration returns.
     pub serial: String,
     /// RF tuner LO frequency in Hz. 145.5 MHz default (2 m simplex —
-    /// matches the modem-sdrplay default).
+    /// matches the sdr-sdrplay default).
     pub rf_freq_hz: u64,
     /// Sample rate handed to `rtlsdr_set_sample_rate`. Defaults to
     /// [`PREFERRED_SAMPLE_RATE_HZ`].

@@ -1,5 +1,5 @@
 //! Typed errors for the SDRplay backend. Mirrors the shape of
-//! [`modem_pluto::error::PlutoError`] so the worker / GUI surface
+//! [`sdr_pluto::error::PlutoError`] so the worker / GUI surface
 //! looks consistent across SDR backends.
 
 use thiserror::Error;

@@ -1,9 +1,9 @@
 //! Fully silence the Pluto TX: disable all 4 DDS tones (scale 0 + raw 0), max
 //! the TX attenuation, and power down the TX LO. Kills any residual carrier /
-//! LO leakage. `cargo run -p modem-pluto --example tx_off -- ip:pluto.local`
+//! LO leakage. `cargo run -p sdr-pluto --example tx_off -- ip:pluto.local`
 
-use modem_pluto::device::iio_names;
-use modem_pluto::iiod::{ChanDir, IiodClient};
+use sdr_pluto::device::iio_names;
+use sdr_pluto::iiod::{ChanDir, IiodClient};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let uri = std::env::args().nth(1).expect("usage: tx_off <ip:HOST>");

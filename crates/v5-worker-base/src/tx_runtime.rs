@@ -23,17 +23,17 @@
 //!   module's `run_playback`.
 //! - Profile-arithmetic (`tx_plan`) — also family-specific.
 //!
-//! Dependency consequence: `modem-worker-base` gains direct deps on
-//! `modem-io` (SampleSink trait), `modem-sdr-dsp` (NBFM pre-emphasis),
-//! and `modem-framing` (mime byte enum for the archive metadata). All
+//! Dependency consequence: `v5-worker-base` gains direct deps on
+//! `io-audio` (SampleSink trait), `sdr-dsp` (NBFM pre-emphasis),
+//! and `v5-framing` (mime byte enum for the archive metadata). All
 //! three are family-independent transport / DSP layers, so this stays
 //! consistent with the "shared infrastructure" charter the rest of the
 //! crate follows.
 
 use hound::{SampleFormat, WavSpec, WavWriter};
-use modem_core_base::types::AUDIO_RATE;
-use modem_io::SampleSink;
-use modem_sdr_dsp::audio_filters::PreemphasisHpf;
+use v5_dsp::types::AUDIO_RATE;
+use io_audio::SampleSink;
+use sdr_dsp::audio_filters::PreemphasisHpf;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -292,7 +292,7 @@ pub fn run_playback(
 
     // The Tauri layer resolved `tx_sink` upfront (Pluto SampleSink for a
     // composite SDR device name, or CpalSink for a plain cpal name).
-    // Both implementations return `modem_io::PlaybackHandle`, so the
+    // Both implementations return `io_audio::PlaybackHandle`, so the
     // polling loop below is uniform — one trait dispatch on
     // `play_buffer`, then direct method calls on the handle. The
     // `device_name` arg is ignored by the Pluto adapter (it already
@@ -401,9 +401,9 @@ pub fn archive_payload(
         .and_then(|s| s.to_str())
         .unwrap_or("bin");
     let mime_type: u8 = match ext {
-        "avif" => modem_framing::app_header::mime::IMAGE_AVIF,
-        "zst" => modem_framing::app_header::mime::ZSTD,
-        _ => modem_framing::app_header::mime::BINARY,
+        "avif" => v5_framing::app_header::mime::IMAGE_AVIF,
+        "zst" => v5_framing::app_header::mime::ZSTD,
+        _ => v5_framing::app_header::mime::BINARY,
     };
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)

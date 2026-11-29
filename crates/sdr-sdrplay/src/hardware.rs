@@ -10,8 +10,8 @@
 //! and stay valid until `ReleaseDevice` (session `Drop`), which runs after
 //! the supervisor loop exits — so a command never touches a freed pointer.
 
-use modem_sdr::config::{GainSetting, ManualGainValue};
-use modem_sdr_radio::RadioHardware;
+use sdr_core::config::{GainSetting, ManualGainValue};
+use sdr_radio::RadioHardware;
 
 use crate::api::{
     self, sdrplay_api_ReasonForUpdateExtension1T, sdrplay_api_ReasonForUpdateT,
