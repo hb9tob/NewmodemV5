@@ -559,3 +559,18 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   taps), ridge (1e-4..1e-1), DA threshold; MSE on every DATA symbol,
   post-LDPC BER, required SNR for BER < 1e-5 by 0.25 dB bisection over
   >= 2e5 bits. The D block exists only in the test stream.
+
+### LS FFE study results (results/ls_ffe, verdict GO)
+- Output MSE, A minus D: -0.11..+0.12 dB over every profile, channel and
+  SNR 10..30 dB (worst +0.12 dB, ULTRA); C is 0.15..0.40 dB better than D;
+  B 0.05..0.2 dB better than A. MSE follows the channel SNR about 1:1:
+  the equaliser is noise-limited on this channel.
+- Required SNR for BER < 1e-5, A minus D: -0.25..+0.25 dB on every
+  channel (the bisection step, Monte Carlo level). HIGH++ 15.5-16.5 dB,
+  HIGH 9.75-11 dB; ROBUST/ULTRA decode at negative simulator SNR.
+- Best settings: L = 17 T/2 taps at 1500 Bd (25 on 2 hops for HIGH++),
+  L = 25 for ROBUST/ULTRA, ridge 1e-4..1e-3 relative; the decision-aided
+  pass helps MSE but not consistently the required SNR (C +0.5 dB on one
+  HIGH channel, -0.5 dB on another: codeword-count noise).
+- Verdict GO: no contiguous training block needed in CTRL; spec section 8
+  (LS on pilots + CTRL sync) stands as written. Spec untouched.
