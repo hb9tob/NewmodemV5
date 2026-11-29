@@ -548,3 +548,14 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
 - `write_wav`, `read_wav`, `run_python`, `parallel`, `civil_from_days`
   moved from `examples/acquire_study.rs` to `tests/common` so every study
   example drives the GNU Radio simulator the same way.
+
+### v5-phy: `examples/ls_ffe_study.rs`
+- Sparse-pilot LS training vs a contiguous block through the GNU Radio
+  simulator (hb9mm, 1/2 hops, 0/-105 ppm undone with the true SFO, genie
+  timing = truth + delay measured by `rx::acquire`). Training sets A (CTRL
+  sync + pilots of 1 SF), B (2 SF), C (A + decision-aided pass), D
+  (test-only 256-symbol contiguous block before the SF), E_M (A + M
+  contiguous symbols glued to CTRL, M = 32/64/128). Sweeps L (5..33 T/2
+  taps), ridge (1e-4..1e-1), DA threshold; MSE on every DATA symbol,
+  post-LDPC BER, required SNR for BER < 1e-5 by 0.25 dB bisection over
+  >= 2e5 bits. The D block exists only in the test stream.
