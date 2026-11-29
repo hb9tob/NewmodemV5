@@ -131,12 +131,12 @@ fn gain_setting_variants_round_trip() {
 }
 
 #[test]
-fn legacy_agc_mode_json_without_lna_state_deserializes() {
+fn agc_mode_json_without_lna_state_deserializes() {
     // Old persisted GUI settings.json predates the `lna_state`
     // overlay on the AGC variant. Make sure they still load —
     // the missing field defaults to `None` (cf. `#[serde(default)]`).
-    let legacy = r#"{"kind":"agc_mode","id":"mid"}"#;
-    let g: GainSetting = serde_json::from_str(legacy).expect("legacy gain deserialize");
+    let json = r#"{"kind":"agc_mode","id":"mid"}"#;
+    let g: GainSetting = serde_json::from_str(json).expect("gain deserialize");
     match g {
         GainSetting::AgcMode { id, lna_state } => {
             assert_eq!(id, "mid");

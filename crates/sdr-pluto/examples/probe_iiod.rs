@@ -172,7 +172,7 @@ fn main() -> ExitCode {
             "*** mismatch: expected {probe} got {readback} \
              — driver may have snapped"
         );
-        // Not a hard failure; some legacy AD9361 driver versions
+        // Not a hard failure; some older AD9361 driver versions
         // reject sub-1 kHz fractions silently.
     }
 

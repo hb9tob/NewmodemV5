@@ -2,7 +2,7 @@
 //!
 //! Built by `SdrBackend::list_devices()` and round-trippable to
 //! `SdrBackend::open()`. The `composite_name` field is the
-//! GUI-facing handle that replaces the legacy magic-prefix scheme
+//! GUI-facing handle that replaces a magic-prefix scheme
 //! (`pluto:usb:1.6.5`, `sdrplay:22340A2A34`) — same string format,
 //! but now produced by the backend rather than concatenated in
 //! `modem-gui/src-tauri/src/main.rs`.

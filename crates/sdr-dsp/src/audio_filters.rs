@@ -194,7 +194,7 @@ impl SubAudioHpf {
 ///
 /// Cascaded with [`DeemphasisLpf::calibrated`] the round-trip is flat
 /// to within fractions of a dB across the audio band. The use case is
-/// the legacy-FM-radio opt-in in the GUI Settings: a radio that does
+/// the plain-FM-radio opt-in in the GUI Settings: a radio that does
 /// real FM (no intrinsic PM `±6 dB/oct`) needs the modem to apply this
 /// pre-emphasis on TX so the over-the-air signal matches what a PM
 /// radio would produce.
@@ -406,7 +406,7 @@ mod tests {
     /// across the useful NBFM audio band (300 Hz – 2.6 kHz). Tone-by-tone
     /// amplitude check — the cascade has non-zero phase response (IIR), so
     /// a per-sample SNR test would be pessimistic. Magnitude is what
-    /// matters for the legacy-FM-radio PM-emulation use case.
+    /// matters for the plain-FM-radio PM-emulation use case.
     #[test]
     fn preemph_deemph_pm_cascade_flat_in_audio_band() {
         let fs = 48_000.0_f32;

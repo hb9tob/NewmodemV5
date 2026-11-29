@@ -43,7 +43,7 @@ use crate::device::{
 };
 use crate::rx;
 
-/// Stable backend ID. Matches the `sdrplay:` prefix the legacy GUI
+/// Stable backend ID. Matches the `sdrplay:` prefix the GUI
 /// code uses, so a saved `device_name = "sdrplay:22340A2A34"` parses
 /// back to (this backend, "22340A2A34") through the registry.
 pub const BACKEND_ID: &str = "sdrplay";

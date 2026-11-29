@@ -212,17 +212,17 @@ mod tests {
         assert_eq!(t2.socket_addr_str(), "192.168.2.1:31000");
     }
 
-    /// Legacy URIs from before the iiod-TCP switch must surface a
+    /// libiio-only URIs (usb:, serial:, local:) must surface a
     /// clear error instead of silently failing later at connect time.
     #[test]
-    fn rejects_legacy_libiio_transports() {
-        for legacy in ["usb:1.6.5", "serial:/dev/ttyACM0,115200", "local:"] {
-            let err = parse_pluto_target(legacy)
-                .expect_err(&format!("expected error for {legacy:?}"));
+    fn rejects_libiio_only_transports() {
+        for uri in ["usb:1.6.5", "serial:/dev/ttyACM0,115200", "local:"] {
+            let err = parse_pluto_target(uri)
+                .expect_err(&format!("expected error for {uri:?}"));
             let msg = err.to_string();
             assert!(
                 msg.contains("ip:"),
-                "error message for {legacy:?} should hint at ip: form, got {msg:?}"
+                "error message for {uri:?} should hint at ip: form, got {msg:?}"
             );
         }
     }

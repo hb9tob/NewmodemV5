@@ -281,7 +281,7 @@ pub fn start_on(
     // Supervisor thread — keeps the SdrplaySession alive, runs the
     // heartbeat ticker, and tears down the API on stop. We can't
     // capture `cb_ctx_ptr: *mut c_void` directly (raw pointers aren't
-    // `Send` and a local marker-struct workaround triggers an
+    // `Send` and a local wrapper-struct workaround triggers an
     // overly-conservative auto-trait inference in the closure body
     // — see Rust issue #29625). Trip it through `usize` instead:
     // every platform we target has `sizeof(*mut c_void) == sizeof(usize)`.

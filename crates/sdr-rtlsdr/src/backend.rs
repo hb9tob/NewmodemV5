@@ -77,7 +77,7 @@ fn rtlsdr_capabilities() -> &'static BackendCapabilities {
             // DC via a deliberate LO offset and a guard band. `lo_offset_hz`
             // MUST match `device::DEFAULT_LO_OFFSET_HZ` (250 kHz) — the
             // capture chain and the RadioTuner both derive the tuned-channel
-            // position from it, so a mismatch puts the marker off the signal.
+            // position from it, so a mismatch puts the cursor off the signal.
             radio_tuning: RadioTuning {
                 dc_tunable: false,
                 lo_offset_hz: 250_000.0,

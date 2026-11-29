@@ -576,7 +576,7 @@ fn run_tx_loop_ssb(
         .unwrap_or_else(|e| format!("<err {e}>"));
     eprintln!("[pluto-tx ssb] START (post device::open): ensm_mode={ensm0}");
 
-    // Per-burst AD9361 TX quadrature calibration — SKIPPED by default. It used to
+    // No per-burst AD9361 TX quadrature calibration. It used to
     // be issued here with `altvoltage1 powerdown = 1` (TX LO commanded OFF): on
     // stock AD9361 semantics (which F5OEO keeps) that powers down the TX RFPLL
     // synth, so `calib_mode = tx_quad` ran against a DEAD LO. tx_quad injects a
@@ -589,28 +589,6 @@ fn run_tx_loop_ssb(
     // per-burst I/Q image rejection (a faint lower-sideband image remains); a
     // proper ONE-TIME cal with the LO UP belongs in device::open and is bench-
     // gated (LO-up engages the F5OEO PA relays during the ~1 s cal).
-    //
-    // `PLUTO_SSB_TXQUAD=legacy` restores the exact old (wedging) sequence for a
-    // bench A/B — with the cal result and ENSM state now LOGGED, not swallowed.
-    let txquad_legacy = std::env::var("PLUTO_SSB_TXQUAD").as_deref() == Ok("legacy");
-    if txquad_legacy {
-        let _ = client.write_chn_attr(
-            device::iio_names::PHY,
-            crate::iiod::ChanDir::Output,
-            "altvoltage1",
-            "powerdown",
-            "1",
-        );
-        let cal = client.write_dev_attr(device::iio_names::PHY, "calib_mode", "tx_quad");
-        let ensm = client
-            .read_dev_attr(device::iio_names::PHY, "ensm_mode")
-            .unwrap_or_else(|e| format!("<err {e}>"));
-        eprintln!("[pluto-tx ssb] LEGACY tx_quad (LO down): cal={cal:?} ensm_mode={ensm}");
-    } else {
-        eprintln!(
-            "[pluto-tx ssb] per-burst tx_quad SKIPPED (default; set PLUTO_SSB_TXQUAD=legacy to restore old behaviour)"
-        );
-    }
 
     // From here on, ANY exit path must free the buffer and un-key the PA. Hand the
     // connection to the RAII guard and drive it through `tx.client()`.
@@ -636,23 +614,8 @@ fn run_tx_loop_ssb(
         analytic.process(&audio_c) // audio_c freed here, only z48 persists
     };
     let peak = z48.iter().fold(0.0f32, |m, c| m.max(c.re.hypot(c.im)));
-    // Optional digital drive back-off (dB) below the SSB_TX_PEAK_TARGET peak. SSB
-    // is linear, so a two-tone (or real modem) signal driven at ~0.92 full scale
-    // sits right at the AD9361 TX compression knee → strong in-Pluto IMD3 that RF
-    // attenuation (applied AFTER the mixer) cannot remove. Backing the *digital*
-    // level down trades output power for linearity. Default 0 dB = byte-identical
-    // to the previous behaviour (OTA-preserving); a bench sweep of this vs. the RF
-    // attenuation separates Pluto-generated IMD3 from external-amp IMD3.
-    let backoff_db: f32 = std::env::var("PLUTO_SSB_DIGITAL_BACKOFF_DB")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0.0);
-    let backoff_lin = 10f32.powf(-backoff_db.abs() / 20.0);
-    if backoff_db.abs() > 1e-3 {
-        eprintln!("[pluto-tx ssb] digital drive back-off {backoff_db:.1} dB (×{backoff_lin:.3} below peak target)");
-    }
     let scale =
-        if peak > 1e-6 { backoff_lin * SSB_TX_PEAK_TARGET * i16::MAX as f32 / peak } else { 0.0 };
+        if peak > 1e-6 { SSB_TX_PEAK_TARGET * i16::MAX as f32 / peak } else { 0.0 };
 
     // Quad-buffer the kernel TX so the DAC DMA stays fed across a high-latency
     // transport (ethernet) — the single-buffer default underruns between
@@ -670,7 +633,7 @@ fn run_tx_loop_ssb(
     // strand the relays ON. Released by the guard's Drop on every exit path.
     tx_lo_power_up(tx.client());
     // Read back the ENSM state at stream time: 'fdd'/'tx' = healthy; 'alert' means
-    // the chip is wedged (e.g. by a legacy tx_quad against a dead LO) and no RF
+    // the chip is wedged (e.g. by a tx_quad cal against a dead LO) and no RF
     // will leave the DAC — pinpoints a wedge without a Pluto in hand.
     let ensm = tx
         .client()

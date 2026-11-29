@@ -78,7 +78,7 @@ pub enum RtlsdrHardware {
     /// RTL-SDR Blog V4 (R828D tuner). Product string contains `"V4"`.
     BlogV4,
     /// RTL-SDR Blog V3 (R820T2 tuner). Product string contains `"V3"`
-    /// or is the legacy `"RTL2838UHIDIR"` / `"Blog"` w/ R820T tuner.
+    /// or is the older `"RTL2838UHIDIR"` / `"Blog"` w/ R820T tuner.
     BlogV3,
     /// Anything else that opens — generic RTL2832U + R820T/R828D dongle.
     Generic,
@@ -277,7 +277,7 @@ pub fn list_devices_meta() -> Result<Vec<(String, String, RtlsdrHardware)>, Rtls
         // Tuner type is only available after open() — but we don't
         // want to open every device just for the friendly name. Use
         // the product string alone to classify; classify() falls
-        // through to Generic if no V3/V4 marker is present, which is
+        // through to Generic if no V3/V4 tag is present, which is
         // safe (just the label).
         let hw = classify(&product_s, /* tuner_type */ 0);
         let id = if serial_s.is_empty() {
