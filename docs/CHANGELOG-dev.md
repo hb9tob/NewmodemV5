@@ -488,6 +488,26 @@ into `crates/v5-dsp/src/acquisition/`.
   60 ms max per window), 0.98 % on noise only. The load is the cost of
   one window divided by the hop.
 
+### Effect of the residual SFO on decoding (estimate, decoder not built yet)
+For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
+- Timing drift 0.36 sample: 0.011 symbol at 1500 Bd (sps 32), 0.004 symbol
+  for ULTRA (sps 96). ISI from it about -45 dB (RRC 0.2) even uncorrected,
+  far below the ~25 dB SNR HIGH++ needs.
+- Carrier residual fc*d_eps = 2.8 mHz at 1400 Hz: 3.8 deg over the whole SF
+  (3.2 deg ULTRA), 0.02 deg between two pilot pairs. Too much to leave
+  uncorrected on 64APSK (about +-6 deg outer-ring margin), trivial for the
+  bidirectional phase smoother.
+- No accumulation: every SF gets its own estimate, every window starts
+  from scratch. One SFO for a whole 10 s window would still give only
+  0.03 symbol / ~10 deg; resampling per SF is preferred.
+- The ~1 ppm per-profile bias is inside the 2 ppm and has the same effect.
+- The SF start error (up to 0.05 symbol) matters more: about -21 dB ISI
+  uncorrected, which counts for HIGH++. The pilot-trained FFE removes it
+  (constant fractional delay); check this first in the equaliser.
+- CTRL (QPSK) decoded at 100 % of the detections without equalisation.
+- To do in the window-decoder test: inject a deliberate residual SFO
+  (+-5 ppm) and timing offset (+-0.1 symbol), measure the EVM/BER loss.
+
 ### Open points
 - SFO bias per profile on the simulated channel (HIGH+ about -1.2 ppm,
   HIGH56 about +0.8 ppm, constant across clock offsets and seeds): with
