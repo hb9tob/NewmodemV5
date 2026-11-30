@@ -18,7 +18,7 @@ use std::sync::Mutex;
 
 use clap::Parser;
 
-use modem::{Modem, Oracle};
+use modem::{Modem, Oracle, V5};
 use pacing::{RxInput, FS};
 use report::{Record, ReportHeader, PACINGS};
 use scenario::{payload_bytes, BenchFile, Case};
@@ -41,9 +41,12 @@ struct Args {
     /// Python interpreter with GNU Radio and scipy.
     #[arg(long, default_value = "python")]
     python: PathBuf,
-    /// Path of the oracle `nbfm-modem` binary.
+    /// Path of the oracle `nbfm-modem` binary (no oracle runs without it).
     #[arg(long)]
-    oracle_bin: PathBuf,
+    oracle_bin: Option<PathBuf>,
+    /// V5 profiles to run (comma separated), instead of the file's list.
+    #[arg(long, value_delimiter = ',')]
+    v5_profiles: Vec<String>,
     /// Only these case ids (comma separated).
     #[arg(long, value_delimiter = ',')]
     cases: Vec<String>,
@@ -208,8 +211,24 @@ fn main() -> BenchResult<()> {
     }
     std::fs::create_dir_all(&out_dir)?;
 
-    let oracle = Oracle::new(args.oracle_bin.clone(), file.modem.oracle.clone())?;
-    let modems: Vec<&dyn Modem> = vec![&oracle];
+    let v5_names = if args.v5_profiles.is_empty() {
+        file.modem.v5.profiles.clone()
+    } else {
+        args.v5_profiles.clone()
+    };
+    let v5s: Vec<V5> = v5_names
+        .iter()
+        .map(|n| V5::new(n, file.modem.v5.clone()))
+        .collect::<BenchResult<_>>()?;
+    let oracle = args
+        .oracle_bin
+        .clone()
+        .map(|bin| Oracle::new(bin, file.modem.oracle.clone()))
+        .transpose()?;
+    let mut modems: Vec<&dyn Modem> = v5s.iter().map(|m| m as &dyn Modem).collect();
+    if let Some(o) = &oracle {
+        modems.push(o);
+    }
 
     // Assets (generated once per run).
     let mut assets = BTreeMap::new();
@@ -393,7 +412,6 @@ fn main() -> BenchResult<()> {
             file.bench.redecode_s,
             file.bench.latency_resolution_s
         ),
-        "v5: RX not available yet (column empty)".to_string(),
     ];
     for m in &modems {
         lines.push(format!("{}: {}", m.id(), m.describe()));
@@ -404,7 +422,16 @@ fn main() -> BenchResult<()> {
     };
     std::fs::write(
         out_dir.join("report.md"),
-        report::markdown(&header, &groups, &titles, &records),
+        report::markdown(
+            &header,
+            &modems
+                .iter()
+                .map(|m| m.id().to_string())
+                .collect::<Vec<_>>(),
+            &groups,
+            &titles,
+            &records,
+        ),
     )?;
     std::fs::write(out_dir.join("results.csv"), report::csv(&records))?;
     eprintln!("[bench] report in {}", out_dir.display());

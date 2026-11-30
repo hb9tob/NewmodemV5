@@ -59,6 +59,16 @@ pub struct Asset {
 #[derive(Debug, Deserialize)]
 pub struct ModemSettings {
     pub oracle: OracleSettings,
+    pub v5: V5Settings,
+}
+
+/// Settings of the V5 modem; one bench modem per profile.
+#[derive(Debug, Clone, Deserialize)]
+pub struct V5Settings {
+    /// Profile names (spec section 2), e.g. "HIGH+".
+    pub profiles: Vec<String>,
+    pub repair_pct: u32,
+    pub callsign: String,
 }
 
 /// Settings of the external WAV-in oracle (`nbfm-modem`).
@@ -249,6 +259,11 @@ args = ["--duration", "20"]
 
 [group]
 A = "group a"
+
+[modem.v5]
+profiles = ["NORMAL"]
+repair_pct = 30
+callsign = "BENCH"
 
 [modem.oracle]
 profile = "NORMAL"

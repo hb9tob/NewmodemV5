@@ -17,6 +17,9 @@ hound = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 toml = { workspace = true }
+v5-phy = { path = "../../crates/v5-phy" }
+v5-link = { path = "../../crates/v5-link" }
+v5-framing = { path = "../../crates/v5-framing" }
 
 [lints]
 workspace = true

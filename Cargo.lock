@@ -1986,6 +1986,9 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+ "v5-framing",
+ "v5-link",
+ "v5-phy",
 ]
 
 [[package]]

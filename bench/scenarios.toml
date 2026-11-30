@@ -1,6 +1,6 @@
 # Bench scenarios (data). Run with:
 #   cargo run --release -p v5-bench -- --python <python with GNU Radio> \
-#       --oracle-bin <path to nbfm-modem>
+#       [--oracle-bin <path to nbfm-modem>] [--v5-profiles HIGH,HIGH+,HIGH++]
 # On-air reference: HIGH+, RaptorQ repair 10 %, ~30 kB payload.
 # Each case = simulator flags (study/nbfm_channel_sim.py, without "--")
 # + seed + payload; every case is swept over [bench].snr_db.
@@ -20,6 +20,11 @@ seed = 1
 [asset.speech20]
 script = "study/gen_speech_like.py"
 args = ["--duration", "20", "--seed", "1"]
+
+[modem.v5]
+profiles = ["HIGH+"]
+repair_pct = 10
+callsign = "BENCH"
 
 [modem.oracle]
 profile = "HIGH+"

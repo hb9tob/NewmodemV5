@@ -43,7 +43,7 @@ pub struct Outcome {
     pub decodes: u32,
 }
 
-fn write_wav(path: &Path, samples: &[i16]) -> BenchResult<()> {
+pub fn write_wav(path: &Path, samples: &[i16]) -> BenchResult<()> {
     let spec = hound::WavSpec {
         channels: 1,
         sample_rate: FS,
@@ -178,7 +178,7 @@ mod tests {
     }
 
     impl Modem for Fake {
-        fn id(&self) -> &'static str {
+        fn id(&self) -> &str {
             "fake"
         }
         fn describe(&self) -> String {

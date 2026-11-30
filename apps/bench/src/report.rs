@@ -1,13 +1,13 @@
 //! CSV and Markdown output: one row per case x SNR x modem x pacing; one
-//! Markdown table per scenario group, V5 next to the oracle, with V5
-//! flagged when it does worse.
+//! Markdown table per scenario group, every modem side by side, each V5
+//! modem flagged when it does worse than the oracle.
 
 use std::fmt::Write as _;
 
 use crate::pacing::Outcome;
 
-/// Modem ids in report column order.
-pub const MODEM_COLUMNS: [&str; 2] = ["v5", "oracle"];
+/// Id of the reference modem the others are compared with.
+pub const ORACLE: &str = "oracle";
 /// Pacing ids in report order.
 pub const PACINGS: [&str; 2] = ["fast", "realtime"];
 
@@ -146,6 +146,7 @@ pub struct ReportHeader<'a> {
 /// Markdown report: header, metric definitions, one table per group.
 pub fn markdown(
     header: &ReportHeader,
+    modems: &[String],
     groups: &[(String, String)],
     case_titles: &[(String, String)],
     records: &[Record],
@@ -154,10 +155,14 @@ pub fn markdown(
     for l in &header.lines {
         let _ = writeln!(s, "- {l}");
     }
+    let _ = write!(
+        s,
+        "\nCells read `{}`; 🔴 marks a value worse than the oracle's. \
+         An empty side means that modem did not run.\n\n",
+        modems.join(" / ")
+    );
     s.push_str(
-        "\nCells read `v5 / oracle`; 🔴 marks a V5 value worse than the oracle's. \
-         An empty V5 side means the V5 RX did not run.\n\n\
-         - entry: at least one codeword decoded by the end of the capture.\n\
+        "- entry: at least one codeword decoded by the end of the capture.\n\
          - latency: signal start -> first codeword decoded. fast: shortest \
          capture prefix that decodes (audio time); realtime: wall time of the \
          first result holding a codeword.\n\
@@ -206,24 +211,27 @@ pub fn markdown(
                     r.case_id == case && r.snr_db == snr && r.pacing == pacing && r.modem == m
                 })
             };
-            let v5 = find(MODEM_COLUMNS[0]);
-            let reference = find(MODEM_COLUMNS[1]);
+            let reference = find(ORACLE);
+            let mr = reference.map(metrics);
             let label = match title_of(case) {
                 "" => case.to_string(),
                 t => format!("{case} {t}"),
             };
             let _ = write!(s, "| {label} | {snr} | {pacing} |");
-            let mv = v5.map(metrics);
-            let mr = reference.map(metrics);
             for i in 0..METRIC_HEADERS.len() {
-                let a = v5.map(|r| cell(r, i)).unwrap_or_default();
-                let b = reference.map(|r| cell(r, i)).unwrap_or_default();
-                let flag = match (&mv, &mr) {
-                    (Some(x), Some(y)) if worse(i, x[i], y[i]) => "🔴 ",
-                    _ => "",
-                };
-                let c = format!("{flag}{a} / {b}");
-                let _ = write!(s, " {} |", c.trim_start());
+                let parts: Vec<String> = modems
+                    .iter()
+                    .map(|m| {
+                        let r = find(m);
+                        let v = r.map(|r| cell(r, i)).unwrap_or_default();
+                        let flag = match (r.map(metrics), &mr) {
+                            (Some(x), Some(y)) if m != ORACLE && worse(i, x[i], y[i]) => "🔴 ",
+                            _ => "",
+                        };
+                        format!("{flag}{v}")
+                    })
+                    .collect();
+                let _ = write!(s, " {} |", parts.join(" / ").trim_start());
             }
             s.push('\n');
         }
@@ -280,11 +288,19 @@ mod tests {
         };
         let groups = [("S1".to_string(), "clean".to_string())];
         let titles = [("S1".to_string(), String::new())];
-        let only_ref = markdown(&header, &groups, &titles, &[rec("oracle", true, Some(1.0))]);
+        let modems = ["v5".to_string(), "oracle".to_string()];
+        let only_ref = markdown(
+            &header,
+            &modems,
+            &groups,
+            &titles,
+            &[rec("oracle", true, Some(1.0))],
+        );
         assert!(only_ref.contains("| S1 | 20 | fast | / ok | / 1.00 | / 50/55 |"));
         assert_eq!(only_ref.matches("🔴").count(), 1, "legend only");
         let worse_v5 = markdown(
             &header,
+            &modems,
             &groups,
             &titles,
             &[rec("v5", false, None), rec("oracle", true, Some(1.0))],
@@ -293,6 +309,7 @@ mod tests {
         assert!(worse_v5.contains("🔴  / 1.00"));
         let better_v5 = markdown(
             &header,
+            &modems,
             &groups,
             &titles,
             &[rec("v5", true, Some(0.5)), rec("oracle", true, Some(1.0))],

@@ -2,11 +2,21 @@
 //! a WAV file in one batch call; the pacing layer builds the fast and
 //! realtime RX modes on top of that call.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use crate::scenario::OracleSettings;
+use v5_framing::app_header::{decode_meta_payload, AppHeader};
+use v5_framing::payload_envelope::PayloadEnvelope;
+use v5_framing::raptorq_codec::try_decode;
+use v5_link::{prepare_burst, LinkTxOptions};
+use v5_phy::ctrl::FLAG_META;
+use v5_phy::modulate::{modulate_symbols, TxOptions};
+use v5_phy::rx::window::{decode_window, CwKind, Prior};
+use v5_phy::{build_burst, Profile, PROFILES};
+
+use crate::scenario::{OracleSettings, V5Settings};
 use crate::BenchResult;
 
 /// Result of one batch decode.
@@ -36,7 +46,7 @@ pub struct TxInfo {
 /// A modem the bench can drive.
 pub trait Modem: Sync {
     /// Short id used in file names, CSV and report columns.
-    fn id(&self) -> &'static str;
+    fn id(&self) -> &str;
     /// One line identifying the build under test (for the report).
     fn describe(&self) -> String;
     /// Encode `payload` into a 48 kHz mono WAV at `wav`; `scratch` is a
@@ -63,7 +73,7 @@ impl Oracle {
 }
 
 impl Modem for Oracle {
-    fn id(&self) -> &'static str {
+    fn id(&self) -> &str {
         "oracle"
     }
 
@@ -137,6 +147,154 @@ impl Modem for Oracle {
             d.output = std::fs::read(&out_file).ok();
         }
         Ok(d)
+    }
+}
+
+/// Analysis window and hop of the V5 batch decode (s): every superframe
+/// (<= 4.7 s with META) lies fully inside at least one window.
+pub const V5_WINDOW_S: f64 = 10.0;
+pub const V5_HOP_S: f64 = 5.0;
+
+/// The V5 modem at one profile: TX through `v5-link`, RX = stateless
+/// `decode_window` over sliding windows (all profiles searched), codewords
+/// deduplicated by ESI, META AppHeader, RaptorQ, payload envelope. The
+/// window loop and the ESI map stand in for the streaming worker, which
+/// does not exist yet.
+pub struct V5 {
+    id: String,
+    profile: &'static Profile,
+    cfg: V5Settings,
+}
+
+impl V5 {
+    pub fn new(profile_name: &str, cfg: V5Settings) -> BenchResult<Self> {
+        let profile = PROFILES
+            .iter()
+            .find(|p| p.name == profile_name)
+            .ok_or_else(|| format!("unknown V5 profile {profile_name}"))?;
+        Ok(Self {
+            id: format!("v5-{}", profile.name),
+            profile,
+            cfg,
+        })
+    }
+}
+
+/// One superframe seen in the capture (deduplicated across windows).
+struct SeenSf {
+    start: f64,
+    slots: usize,
+    ok: Vec<CwKind>,
+}
+
+impl Modem for V5 {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "V5 (this workspace: v5-phy window decoder, {} s windows / {} s hop),              profile {}, repair {} %",
+            V5_WINDOW_S, V5_HOP_S, self.profile.name, self.cfg.repair_pct
+        )
+    }
+
+    fn transmit(&self, payload: &Path, wav: &Path, _scratch: &Path) -> BenchResult<TxInfo> {
+        let bytes = std::fs::read(payload)?;
+        let opts = LinkTxOptions {
+            callsign: self.cfg.callsign.clone(),
+            filename: "bench.bin".into(),
+            repair_pct: self.cfg.repair_pct,
+            ..LinkTxOptions::default()
+        };
+        let prep = prepare_burst(self.profile, &bytes, &opts)?;
+        let burst = build_burst(self.profile, &prep.content());
+        let audio = modulate_symbols(self.profile, &burst.symbols, &TxOptions::default());
+        let samples: Vec<i16> = audio
+            .iter()
+            .map(|&x| (x * 32767.0).round().clamp(-32768.0, 32767.0) as i16)
+            .collect();
+        crate::pacing::write_wav(wav, &samples)?;
+        let metas = burst
+            .superframes
+            .iter()
+            .filter(|sf| sf.ctrl.has_flag(FLAG_META))
+            .count();
+        Ok(TxInfo {
+            cw_sent: (prep.packets.len() + metas) as u32,
+        })
+    }
+
+    fn decode(&self, wav: &Path, _scratch: &Path) -> BenchResult<Decode> {
+        let r = hound::WavReader::open(wav)?;
+        let x: Vec<f32> = r
+            .into_samples::<i16>()
+            .map(|s| s.map(|v| f32::from(v) / 32768.0))
+            .collect::<Result<_, _>>()?;
+        let t0 = Instant::now();
+        let fs = f64::from(crate::pacing::FS);
+        let (w, h) = ((V5_WINDOW_S * fs) as usize, (V5_HOP_S * fs) as usize);
+        let mut seen: Vec<SeenSf> = Vec::new();
+        let mut packets: HashMap<u32, Vec<u8>> = HashMap::new();
+        let mut header: Option<AppHeader> = None;
+        let mut sfo: Vec<f64> = Vec::new();
+        let mut prior: Option<Prior> = None;
+        let mut a = 0usize;
+        loop {
+            let b = (a + w).min(x.len());
+            let res = decode_window(&x[a..b], a as u64, prior);
+            for sf in res.sfs.iter().filter(|sf| !sf.partial) {
+                prior = Some(Prior {
+                    sfo_ppm: sf.sfo_ppm,
+                });
+                let sps = sf.profile.sps as f64;
+                let i = match seen.iter().position(|s| (s.start - sf.start).abs() < sps) {
+                    Some(i) => i,
+                    None => {
+                        sfo.push(sf.sfo_ppm);
+                        seen.push(SeenSf {
+                            start: sf.start,
+                            slots: 0,
+                            ok: Vec::new(),
+                        });
+                        seen.len() - 1
+                    }
+                };
+                let slots = sf.cws.len() + sf.failed.len();
+                seen[i].slots = seen[i].slots.max(slots);
+                for cw in &sf.cws {
+                    if !seen[i].ok.contains(&cw.kind) {
+                        seen[i].ok.push(cw.kind);
+                    }
+                    match cw.kind {
+                        CwKind::Meta => {
+                            header = header.or_else(|| decode_meta_payload(&cw.bytes));
+                        }
+                        CwKind::Data { esi: Some(e), .. } => {
+                            packets.entry(e).or_insert_with(|| cw.bytes.clone());
+                        }
+                        CwKind::Data { esi: None, .. } => {}
+                    }
+                }
+            }
+            if b == x.len() {
+                break;
+            }
+            a += h;
+        }
+        let output = header.as_ref().and_then(|hd| {
+            let env = try_decode(&packets, hd.file_size, u16::from(hd.t_bytes))?;
+            PayloadEnvelope::decode(&env).ok().map(|e| e.content)
+        });
+        sfo.sort_by(f64::total_cmp);
+        Ok(Decode {
+            cw_ok: seen.iter().map(|s| s.ok.len() as u32).sum(),
+            cw_found: seen.iter().map(|s| s.slots as u32).sum(),
+            k: header.as_ref().map(|hd| u32::from(hd.k_symbols)),
+            output,
+            ppm: (!sfo.is_empty()).then(|| sfo[sfo.len() / 2]),
+            wall_s: t0.elapsed().as_secs_f64(),
+        })
     }
 }
 

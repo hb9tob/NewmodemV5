@@ -675,3 +675,15 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   `--profile release-fast -- --part timing`.
 - Not yet run through the calibrated GNU Radio simulator (limiter, FM
   discriminator) nor plugged into the bench as the V5 `Modem`.
+
+### Bench: V5 modem
+- `apps/bench`: `Modem` impl `V5`, one bench modem per profile
+  (`[modem.v5] profiles`, `--v5-profiles HIGH,HIGH+,HIGH++`, ids
+  `v5-<PROFILE>`). TX through `v5-link`; RX = `decode_window` over 10 s
+  windows / 5 s hop, codewords deduplicated per SF and by ESI, META
+  AppHeader, RaptorQ, envelope (the window loop stands in for the
+  streaming worker). `--oracle-bin` is now optional; `Modem::id` returns
+  `&str`; the report shows every modem side by side, each V5 value
+  flagged when worse than the oracle's. docs/BENCH.md updated.
+- Smoke run S1 20 dB HIGH+: file recovered, 159/159 CW, entry latency
+  5.1 s (one SF + lead-in), applied -1.1 ppm for 0.

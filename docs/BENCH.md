@@ -9,10 +9,12 @@ measured with the same RX metrics. The reference result is committed in
 ```
 cargo run --release -p v5-bench -- \
     --python <python with GNU Radio + scipy> \
-    --oracle-bin <path to nbfm-modem>
+    [--oracle-bin <path to nbfm-modem>] [--v5-profiles HIGH,HIGH+,HIGH++]
 ```
 
-Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
+Modems: one V5 modem per profile of `[modem.v5] profiles` (or
+`--v5-profiles`), ids `v5-<PROFILE>`, plus the oracle when `--oracle-bin`
+is given. Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
 `--out DIR` (default `results/bench/<UTC date>/`, not tracked by git),
 `--work DIR` (generated audio, default `target/bench-work`). A full run
 takes about 25 minutes with 8 jobs.
@@ -86,8 +88,17 @@ Metrics per case x SNR x modem x pacing: entry ok, entry latency (signal
 start -> first codeword), CW ok / sent (codewords decoded / codewords
 emitted in the burst, not K), lost sessions (file not recovered
 bit-exact), CPU duty (decode wall / audio), max lag, applied vs true ppm.
-The report has one table per scenario, cells `v5 / oracle`, V5 flagged
-when worse.
+The report has one table per scenario, cells `<v5 modems> / oracle`,
+each V5 value flagged when worse than the oracle's.
+
+### V5
+
+`Modem` impl `V5` (`apps/bench/src/modem.rs`): TX through `v5-link`
+(envelope, AppHeader, RaptorQ at `repair_pct`), RX = `decode_window` over
+10 s windows with a 5 s hop (all profiles searched, SFO prior carried),
+codewords deduplicated per superframe and by ESI, META AppHeader, RaptorQ,
+envelope. The window loop stands in for the streaming worker. CW sent =
+DATA packets + META codewords of the burst.
 
 ### Oracle
 
@@ -142,5 +153,6 @@ Findings:
   meaningful.
 - The fast-mode latency search assumes decoding is monotonic in the
   capture length.
-- One profile and one payload; the V5 column stays empty until the V5 RX
-  implements `Modem`.
+- One payload. The oracle runs at one profile (HIGH+).
+- V5 entry latency is bounded below by one superframe (~4 s) plus the
+  lead-in: a codeword is decoded only once its whole SF is in a window.
