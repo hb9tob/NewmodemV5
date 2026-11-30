@@ -687,3 +687,16 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   flagged when worse than the oracle's. docs/BENCH.md updated.
 - Smoke run S1 20 dB HIGH+: file recovered, 159/159 CW, entry latency
   5.1 s (one SF + lead-in), applied -1.1 ppm for 0.
+
+### Bench run V5 HIGH / HIGH+ / HIGH++, 30 kB, RaptorQ 10 % (results/bench/v5-2026-11-30, local, gitignored)
+- GNU Radio simulator, 17 cases x 10..30 dB, fast pacing; oracle from
+  the committed baseline (same seeds). Files recovered out of 17 at
+  10/15/20/25/30 dB: V5 HIGH 14/16/16/16/16, V5 HIGH+ 0/16/16/16/16,
+  V5 HIGH++ 0/0/16/16/16, oracle HIGH+ 0/10/15/15/15.
+- V5 HIGH+ recovers S4, S8, S9 and +200 ppm at 15 dB where the oracle
+  does not; S5 (RX joins 6 s late) fails for every modem at 10 % repair
+  (fewer than K packets left). V5 entry latency ~5.1 s (one SF + lead-in)
+  vs 1.1 s for the oracle; applied ppm on S9 -105..-107 for -105 (oracle
+  -96); CPU duty 0.06 (batch re-decode of 10 s windows, 5 s hop).
+- `study/make_results_page.py` builds `docs/results.html` (window study
+  summary + bench tables) from the committed reports.
