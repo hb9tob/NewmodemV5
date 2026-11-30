@@ -628,6 +628,7 @@ fn part_pfa(args: &Args, acq: &Acquirer, speech: &Path, report: &mut String) {
 fn part_cpu(acq: &Acquirer, report: &mut String) {
     let p = &PROFILES[5];
     let ch = common::Channel {
+        hops: 1,
         snr_db: 15.0,
         drift_ppm: 50.0,
         seed: 1,
@@ -670,6 +671,7 @@ fn part_stream(acq: &Acquirer, report: &mut String) {
     let mut traffic = Vec::new();
     for (i, p) in PROFILES.iter().enumerate() {
         let ch = common::Channel {
+            hops: 1,
             snr_db: 15.0,
             drift_ppm: [-105.0, 50.0, 200.0, -50.0][i % 4],
             seed: 500 + i as u64,
@@ -682,6 +684,7 @@ fn part_stream(acq: &Acquirer, report: &mut String) {
     }
     // Stream B: open-squelch noise only, same length.
     let quiet = common::Channel {
+        hops: 1,
         snr_db: 20.0,
         drift_ppm: 0.0,
         seed: 700,

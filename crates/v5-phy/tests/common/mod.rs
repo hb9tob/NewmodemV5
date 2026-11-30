@@ -1,10 +1,10 @@
 //! Test support for TX -> channel -> RX tests of the PHY.
 //!
-//! The channel is a linear stand-in for one hop of the `hb9mm` preset of
+//! The channel is a linear stand-in for the `hb9mm` preset of
 //! `study/nbfm_channel_sim.py` (the calibrated GNU Radio simulator used by
 //! the bench): the measured one-hop magnitude response as a linear-phase
-//! FIR (known group delay), additive noise shaped by the same response at a
-//! given output SNR, and an end-to-end clock offset with the simulator's
+//! FIR (known group delay), applied once per hop (a repeater = 2 hops),
+//! additive noise shaped by the one-hop response at a given output SNR, and an end-to-end clock offset with the simulator's
 //! convention (a landmark at input time t appears at output time
 //! t / (1 - d)). The limiter and the FM discriminator are not modelled; the
 //! study example runs the real simulator.
@@ -17,12 +17,14 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
-use v5_dsp::farrow::interp;
+use v5_dsp::demodulator::{downmix, matched_filter};
+use v5_dsp::farrow::{interp, interp_complex};
+use v5_dsp::rrc::rrc_taps;
 use v5_phy::burst::{build_burst, Burst, BurstContent};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use v5_phy::pn::Xorshift64Star;
-use v5_phy::profile::Profile;
+use v5_phy::profile::{Profile, RRC_SPAN_SYM};
 
 pub const FS: f64 = 48_000.0;
 
@@ -158,6 +160,8 @@ pub struct Channel {
     /// End-to-end clock offset d (ppm): input time t -> output t / (1 - d).
     pub drift_ppm: f64,
     pub seed: u64,
+    /// Passes through the one-hop response (>= 1).
+    pub hops: u32,
 }
 
 /// A received capture and where each superframe landed in it.
@@ -172,32 +176,47 @@ pub struct Capture {
 impl Channel {
     /// Output position of input sample position `t` (after the response).
     pub fn landmark(&self, t: f64) -> f64 {
-        (t + RESPONSE_DELAY) / (1.0 - self.drift_ppm * 1e-6)
+        (t + self.hops as f64 * RESPONSE_DELAY) / (1.0 - self.drift_ppm * 1e-6)
     }
 
     /// Send `prefix` (input samples before the burst, e.g. speech or
     /// silence) then `tx`. The SNR is measured on `tx` (on `prefix` when
     /// `tx` is empty).
     pub fn run(&self, prefix: &[f32], tx: &[f32]) -> Vec<f32> {
+        let (clean, noise) = self.parts(prefix, tx);
+        let y: Vec<f32> = clean.iter().zip(&noise).map(|(s, n)| s + n).collect();
+        self.drift(&y)
+    }
+
+    /// Signal and scaled noise of [`run`](Self::run), before the clock
+    /// offset (apply [`drift`](Self::drift) to each).
+    pub fn parts(&self, prefix: &[f32], tx: &[f32]) -> (Vec<f32>, Vec<f32>) {
+        assert!(self.hops >= 1, "at least one hop");
+        let hops = self.hops as usize;
         let mut x = prefix.to_vec();
         x.extend_from_slice(tx);
-        x.extend(std::iter::repeat_n(0.0, RESPONSE_TAPS));
+        x.extend(std::iter::repeat_n(0.0, RESPONSE_TAPS * hops));
         let h = response_fir();
-        let clean = convolve(&x, &h);
+        let mut clean = x.clone();
+        for _ in 0..hops {
+            clean = convolve(&clean, &h);
+        }
         let noise = convolve(&Gauss::new(self.seed).vec(x.len()), &h);
+        let lag = RESPONSE_TAPS * hops;
         let (a, b) = if tx.is_empty() {
-            (RESPONSE_TAPS, prefix.len())
+            (lag, prefix.len())
         } else {
-            (prefix.len() + RESPONSE_TAPS, prefix.len() + tx.len())
+            (prefix.len() + lag, prefix.len() + tx.len())
         };
         let p_sig = power(&clean[a..b]).max(1e-30);
         let p_noise = power(&noise[a..b]).max(1e-30);
         let k = (p_sig / p_noise / 10f64.powf(self.snr_db / 10.0)).sqrt() as f32;
-        let y: Vec<f32> = clean.iter().zip(&noise).map(|(s, n)| s + k * n).collect();
-        self.drift(&y)
+        (clean, noise.iter().map(|n| k * n).collect())
     }
 
-    fn drift(&self, y: &[f32]) -> Vec<f32> {
+    /// The end-to-end clock offset (linear: applies to signal and noise
+    /// separately).
+    pub fn drift(&self, y: &[f32]) -> Vec<f32> {
         if self.drift_ppm == 0.0 {
             return y.to_vec();
         }
@@ -224,18 +243,30 @@ impl Channel {
     }
 }
 
-/// A burst of `n_sf` superframes of pseudo-random packets.
-pub fn random_burst(p: &Profile, n_sf: usize, seed: u64) -> Burst {
+/// Pseudo-random content of a burst of `n_sf` superframes: DATA packets
+/// (ESI = [`BURST_BASE_ESI`] + index) and META payload.
+pub fn random_content(p: &Profile, n_sf: usize, seed: u64) -> (Vec<Vec<u8>>, Vec<u8>) {
     let mut g = Xorshift64Star::from_state(seed ^ (p.index as u64) << 32 | 1);
     let packets: Vec<Vec<u8>> = (0..n_sf * p.n_cw())
         .map(|_| (0..p.k_bytes()).map(|_| g.next_u64() as u8).collect())
         .collect();
     let meta: Vec<u8> = (0..META_BYTES).map(|_| g.next_u64() as u8).collect();
+    (packets, meta)
+}
+
+/// ESI of the first packet of the test bursts.
+pub const BURST_BASE_ESI: u32 = 7;
+/// CTRL session_id of the test bursts.
+pub const BURST_SESSION: u16 = 0x4242;
+
+/// A burst of `n_sf` superframes of [`random_content`].
+pub fn random_burst(p: &Profile, n_sf: usize, seed: u64) -> Burst {
+    let (packets, meta) = random_content(p, n_sf, seed);
     build_burst(
         p,
         &BurstContent {
-            session_id: 0x4242,
-            base_esi: 7,
+            session_id: BURST_SESSION,
+            base_esi: BURST_BASE_ESI,
             meta_payload: &meta,
             packets: &packets,
         },
@@ -290,6 +321,124 @@ pub fn speech_like(n: usize, seed: u64) -> Vec<f32> {
     }
     let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs())).max(1e-9);
     out.iter().map(|x| x * 0.5 / peak).collect()
+}
+
+// ---- Window-decoder scenarios (tests/window.rs, examples/window_study.rs) ----
+
+/// A bench scenario on the linear channel.
+#[derive(Clone, Copy, Debug)]
+pub struct Scenario {
+    pub name: &'static str,
+    pub hops: u32,
+    pub drift_ppm: f64,
+    pub speech: bool,
+}
+
+pub const S1: Scenario = Scenario {
+    name: "S1",
+    hops: 1,
+    drift_ppm: 0.0,
+    speech: false,
+};
+pub const S4: Scenario = Scenario {
+    name: "S4",
+    hops: 2,
+    drift_ppm: 0.0,
+    speech: true,
+};
+pub const S9: Scenario = Scenario {
+    name: "S9",
+    hops: 2,
+    drift_ppm: -105.0,
+    speech: true,
+};
+pub fn s7(drift_ppm: f64) -> Scenario {
+    Scenario {
+        name: "S7",
+        hops: 1,
+        drift_ppm,
+        speech: false,
+    }
+}
+
+/// Speech (-6 dB, as the bench) then 0.3 s of silence, or 0.5 s of
+/// silence.
+pub fn prefix(sc: &Scenario, seed: u64) -> Vec<f32> {
+    let mut x: Vec<f32> = if sc.speech {
+        speech_like((2.0 * FS) as usize, seed)
+            .iter()
+            .map(|v| 0.5 * v)
+            .collect()
+    } else {
+        Vec::new()
+    };
+    x.extend(std::iter::repeat_n(0.0, (0.4 * FS) as usize));
+    x
+}
+
+pub struct Run {
+    pub burst: Burst,
+    pub packets: Vec<Vec<u8>>,
+    pub meta: Vec<u8>,
+    pub cap: Capture,
+    pub ch: Channel,
+    pub prefix: Vec<f32>,
+}
+
+pub fn transmit(p: &Profile, sc: &Scenario, snr_db: f64, n_sf: usize, seed: u64) -> Run {
+    let ch = Channel {
+        snr_db,
+        drift_ppm: sc.drift_ppm,
+        seed,
+        hops: sc.hops,
+    };
+    let burst = random_burst(p, n_sf, seed);
+    let (packets, meta) = random_content(p, n_sf, seed);
+    let prefix = prefix(sc, seed + 1);
+    let cap = ch.capture(p, &burst, &prefix);
+    Run {
+        burst,
+        packets,
+        meta,
+        cap,
+        ch,
+        prefix,
+    }
+}
+
+/// True Es/N0 (dB) of SF `s`: signal and noise of the capture taken apart,
+/// each through the RX front end at the true symbol instants; signal
+/// level = LS gain on the transmitted symbols (data Es = 1).
+pub fn true_esn0_db(p: &Profile, run: &Run, s: usize) -> f64 {
+    let tx = modulate_symbols(p, &run.burst.symbols, &TxOptions::default());
+    let (clean, noise) = run.ch.parts(&run.prefix, &tx);
+    let (clean, noise) = (run.ch.drift(&clean), run.ch.drift(&noise));
+    let e = run.cap.sfo_ppm * 1e-6;
+    let t = p.sps as f64 * (1.0 + e);
+    let sf = &run.burst.superframes[s];
+    let start = run.cap.sf_starts[s];
+    let n_sym = sf.map.len();
+    let reach = (RRC_SPAN_SYM as f64 + 2.0) * t;
+    let a = (start - reach).floor() as usize;
+    let b = ((start + n_sym as f64 * t + reach).ceil() as usize).min(clean.len());
+    let taps = rrc_taps(p.beta, RRC_SPAN_SYM, p.sps);
+    let fc = p.centre_hz / (1.0 + e);
+    let front = |x: &[f32]| -> Vec<Complex64> {
+        let mf = matched_filter(&downmix(&x[a..b], fc), &taps);
+        (0..n_sym)
+            .map(|n| interp_complex(&mf, start + n as f64 * t - a as f64))
+            .collect()
+    };
+    let (ys, ns) = (front(&clean), front(&noise));
+    let refs = &run.burst.symbols[sf.start..sf.start + n_sym];
+    let (mut num, mut den) = (Complex64::new(0.0, 0.0), 0.0);
+    for (y, d) in ys.iter().zip(refs) {
+        num += y * d.conj();
+        den += d.norm_sqr();
+    }
+    let g = num / den;
+    let sigma2 = ns.iter().map(|v| v.norm_sqr()).sum::<f64>() / n_sym as f64;
+    10.0 * (g.norm_sqr() / sigma2).log10()
 }
 
 // ---- Study tool support (examples drive the GNU Radio simulator) ----

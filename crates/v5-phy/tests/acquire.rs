@@ -117,6 +117,7 @@ fn run_case(p: &Profile, n_sf: usize, ch: Channel, prefix: &[f32]) -> (Score, us
 fn all_profiles_found_with_timing_and_sfo() {
     for (i, p) in PROFILES.iter().enumerate() {
         let ch = Channel {
+            hops: 1,
             snr_db: 15.0,
             drift_ppm: [-105.0, 50.0, 200.0, -50.0][i % 4],
             seed: 100 + i as u64,
@@ -143,6 +144,7 @@ fn sfo_range_1500_bd() {
         .enumerate()
     {
         let ch = Channel {
+            hops: 1,
             snr_db: 15.0,
             drift_ppm: d,
             seed: 300 + k as u64,
@@ -164,6 +166,7 @@ fn nothing_found_in_noise_or_speech() {
     let speech = speech_like(n, 78);
     for (name, x) in [("noise", noise), ("speech", speech)] {
         let ch = Channel {
+            hops: 1,
             snr_db: 20.0,
             drift_ppm: 0.0,
             seed: 79,

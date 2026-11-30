@@ -610,3 +610,14 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   resolution) as the starting point of the timing refinement only when it
   lies within one bank bin of that hypothesis. It narrows the starting
   point and skips no check (rule 5).
+
+### Test support: repeater hops, split signal/noise, optimised DSP in dev
+- `tests/common::Channel` gains `hops` (the one-hop `hb9mm` response
+  applied once per hop, noise shaped once) and `parts()` / `drift()` to
+  get signal and noise apart (true Es/N0 of a capture).
+  `random_content` exposes the packets and META of `random_burst`;
+  scenario helpers S1, S4, S7(ppm), S9, `transmit`, `true_esn0_db` are
+  shared by the window test and study.
+- Workspace `Cargo.toml`: `opt-level = 3` in dev/test builds for v5-dsp,
+  v5-phy, rustfft, realfft (debug assertions stay on). The window test
+  went from 7 min to 6 s in `cargo test`.

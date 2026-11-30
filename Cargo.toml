@@ -45,3 +45,16 @@ lto = false
 codegen-units = 256
 incremental = true
 strip = false
+
+# The TX -> channel -> RX tests run seconds of 48 kHz audio through FFTs,
+# equalisers and LDPC: unoptimised DSP makes `cargo test` take minutes.
+# Optimise the DSP crates (and their FFT dependencies) in dev/test builds;
+# the crates under test keep debug assertions.
+[profile.dev.package.v5-dsp]
+opt-level = 3
+[profile.dev.package.v5-phy]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
