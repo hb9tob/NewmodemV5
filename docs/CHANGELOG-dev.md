@@ -621,3 +621,37 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
 - Workspace `Cargo.toml`: `opt-level = 3` in dev/test builds for v5-dsp,
   v5-phy, rustfft, realfft (debug assertions stay on). The window test
   went from 7 min to 6 s in `cargo test`.
+
+### v5-phy: `rx::window`, the stateless window decoder
+- `decode_window(samples, t0, prior) -> WindowResult { sfs, diagnostics }`
+  (shared all-profile `WindowDecoder` in a `OnceLock`; `WindowDecoder`
+  holds immutable tables only). `SfResult { profile, start (absolute),
+  sfo_ppm, partial, ctrl, has_meta, cws, failed, snr_est_db, evm_db }`,
+  `DecodedCw { kind: Data { index, esi: Option } | Meta, bytes,
+  llr_stats { mean_abs, raw_ber } }`, `WindowDiagnostics { detections,
+  partial, refined, recovered, times per stage }`.
+- Per SF: downmix at `fc / (1 + e)`, RRC matched filter, Farrow T/2
+  sampling on the SF grid; LS FFE (17 taps at 1500 Bd, 25 for 64APSK
+  and the slower profiles, ridge 3e-4) + complex gain on CTRL sync +
+  pilots; Kalman-RTS phase and level over per-group observations (runs of
+  known symbols, <= 16 symbols each; q = 10 rad^2/s^3, initial rate from
+  the 1.5 Hz CFO deadband); CTRL hard QPSK + Golay + CRC (falls back to
+  the acquisition's CTRL); per-ring gain/variance from hard decisions,
+  `llr_maxlog_per_ring`, deinterleave, LDPC (50 it.), descramble.
+- Without CTRL the META slot is tried as a META codeword; if it decodes
+  the SF carries META. DATA CWs then have `esi = None` (the grid fix is
+  P6, above the PHY).
+- Decision-aided pass (the "refinement" of the task, named after what it
+  does): when some CWs fail and one decodes, decoded CWs are re-encoded
+  and join the known symbols with the CTRL payload; FFE, phase and ring
+  model re-estimated, failed CWs tried once more.
+- Partial: an SF whose span plus FFE/RRC margins leaves the window (or
+  whose template does) is reported `partial` with no codeword.
+- `Prior { sfo_ppm }` only seeds the acquisition refinement (see above);
+  no profile prior: restricting the profile search would skip a check.
+- Tests (tests/window.rs, linear stand-in): every profile x S1, S4, S7
+  (+-105, +-200 ppm across profiles), S9 at 20 dB: all SFs, CTRL and CWs
+  decoded, payloads and ESIs exact, SNR estimate within 2 dB of the true
+  Es/N0 (measured max 0.8 dB); 2 SFs HIGH++ at -200 ppm; window edges
+  (70 % inside at either end -> partial, SF inside decodes); CTRL lost ->
+  META found by trial, ESI None; noise -> nothing.

@@ -4,7 +4,10 @@
 //! is decoded from scratch; only an SFO/CFO hint crosses windows.
 //!
 //! - [`acquire`]: superframe detection, timing and SFO in a raw window.
+//! - [`window`]: the window decoder, from raw samples to codeword payloads.
 
 pub mod acquire;
+pub mod window;
 
 pub use acquire::{Acquirer, Detection};
+pub use window::{decode_window, Prior, SfResult, WindowDecoder, WindowResult};
