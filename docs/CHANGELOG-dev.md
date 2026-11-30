@@ -663,7 +663,8 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   20 dB for HIGH++ (15 dB: 38-45 % on 1 hop, 10-12 % on 2 hops; Es/N0
   15.4 dB, at the 64APSK 3/4 threshold). EVM within 0.3 dB of -Es/N0
   where CWs decode: FFE and phase are not the limit on this channel.
-  SNR estimate: mean error -0.2..+0.5 dB, max 0.95 dB. The
+  SNR estimate: mean error -0.2..+0.8 dB, max 1.3 dB (ULTRA/ROBUST and
+  >= 25 dB: slight over-estimate where noise is small vs. the LS fit). The
   decision-aided pass recovers 1-7 CWs per point at threshold (HIGH
   10 dB, HIGH++ 15 dB).
 - Timing, one HIGH++ SF in a 4.43 s window, all 8 profiles searched,
