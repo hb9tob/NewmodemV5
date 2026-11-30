@@ -9,12 +9,14 @@ measured with the same RX metrics. The reference result is committed in
 ```
 cargo run --release -p v5-bench -- \
     --python <python with GNU Radio + scipy> \
-    [--oracle-bin <path to nbfm-modem>] [--v5-profiles HIGH,HIGH+,HIGH++]
+    [--oracle-bin <path to nbfm-modem> | --reference-csv results/bench/baseline/results.csv] \
+    [--v5-profiles HIGH,HIGH+,HIGH++]
 ```
 
 Modems: one V5 modem per profile of `[modem.v5] profiles` (or
 `--v5-profiles`), ids `v5-<PROFILE>`, plus the oracle when `--oracle-bin`
-is given. Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
+is given. `--reference-csv` takes the oracle rows of an earlier run's CSV
+(same scenarios and seeds) instead of running the oracle. Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
 `--out DIR` (default `results/bench/<UTC date>/`, not tracked by git),
 `--work DIR` (generated audio, default `target/bench-work`). A full run
 takes about 25 minutes with 8 jobs.
@@ -77,7 +79,8 @@ every modem. Each case is swept over 10, 15, 20, 25, 30 dB.
 A modem implements `Modem` (`apps/bench/src/modem.rs`): `transmit`
 (payload -> WAV, returns the number of codewords emitted) and a batch
 `decode` (WAV -> decoded codewords, file, applied ppm). Pacing modes are
-built on top:
+built on top (a modem with its own streaming RX, V5, overrides both
+through `Modem::stream`, see below):
 
 - **fast**: one full decode; the entry latency is the shortest capture
   prefix that yields a codeword (bisection, 0.1 s, audio time).
@@ -86,7 +89,9 @@ built on top:
 
 Metrics per case x SNR x modem x pacing: entry ok, entry latency (signal
 start -> first codeword), CW ok / sent (codewords decoded / codewords
-emitted in the burst, not K), lost sessions (file not recovered
+emitted in the burst, not K), unique ESI / K (distinct RaptorQ ESIs
+collected over K; the oracle does not report ESIs, its converged blocks
+are shown as an upper bound "≤"), lost sessions (file not recovered
 bit-exact), CPU duty (decode wall / audio), max lag, applied vs true ppm.
 The report has one table per scenario, cells `<v5 modems> / oracle`,
 each V5 value flagged when worse than the oracle's.
@@ -94,11 +99,21 @@ each V5 value flagged when worse than the oracle's.
 ### V5
 
 `Modem` impl `V5` (`apps/bench/src/modem.rs`): TX through `v5-link`
-(envelope, AppHeader, RaptorQ at `repair_pct`), RX = `decode_window` over
-10 s windows with a 5 s hop (all profiles searched, SFO prior carried),
-codewords deduplicated per superframe and by ESI, META AppHeader, RaptorQ,
-envelope. The window loop stands in for the streaming worker. CW sent =
-DATA packets + META codewords of the burst.
+(envelope, AppHeader, RaptorQ at `repair_pct`), RX = the streaming
+worker `v5-worker` (all profiles searched), driven by
+`apps/bench/src/stream.rs`:
+
+- fast: the capture is pushed in 20 ms chunks and the engine stepped
+  after each, as fast as the CPU goes; latency = stream time of the
+  window that decoded the first DATA codeword - signal start; CPU duty =
+  wall time of every window / audio duration.
+- realtime: a feeder pushes 20 ms chunks on the wall clock, the worker
+  thread runs as in a station; latency and lag are wall-clock (lag = a
+  window's result out - arrival of its last sample).
+
+CW ok = codeword slots decoded (each SF slot once, META included, from
+the worker's `Stats`); unique ESI from `Progress`; file from
+`FileComplete`. CW sent = DATA packets + META codewords of the burst.
 
 ### Oracle
 
@@ -154,5 +169,7 @@ Findings:
 - The fast-mode latency search assumes decoding is monotonic in the
   capture length.
 - One payload. The oracle runs at one profile (HIGH+).
-- V5 entry latency is bounded below by one superframe (~4 s) plus the
-  lead-in: a codeword is decoded only once its whole SF is in a window.
+- V5 entry latency is bounded below by the lead-in plus the first
+  superframe (with META, 4.6-5.4 s): a codeword is decoded only once its
+  whole SF is in a window (the worker decodes an extra window 0.1 s after
+  the predicted end of a new SF, so the hop adds nothing).

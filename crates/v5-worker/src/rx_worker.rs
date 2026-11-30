@@ -289,6 +289,8 @@ impl RxEngine {
             cpu_duty: self.duty,
             snr: (!snrs.is_empty()).then(|| snrs.iter().sum::<f64>() / snrs.len() as f64),
             ppm: self.sfo_prior(),
+            wall_ms: elapsed * 1e3,
+            cw_total: self.tracker.decoded_total,
             hop_s: self.hop_s,
             window_s: self.buf.len() as f64 / FS,
             window_end: end,

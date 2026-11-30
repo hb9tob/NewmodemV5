@@ -10,6 +10,7 @@ mod modem;
 mod pacing;
 mod report;
 mod scenario;
+mod stream;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -56,6 +57,11 @@ struct Args {
     /// Only these pacing modes (fast, realtime).
     #[arg(long, value_delimiter = ',', default_values_t = PACINGS.map(String::from))]
     pacing: Vec<String>,
+    /// Oracle records taken from a previous run's CSV (same scenarios and
+    /// seeds) instead of running the oracle, e.g.
+    /// results/bench/baseline/results.csv.
+    #[arg(long)]
+    reference_csv: Option<PathBuf>,
     /// Parallel jobs (simulations and RX runs).
     #[arg(long, default_value_t = 6)]
     jobs: usize,
@@ -387,6 +393,31 @@ fn main() -> BenchResult<()> {
         })
     })?;
 
+    // Oracle records from a previous run, for the runs made here.
+    let mut records = records;
+    let mut ids: Vec<String> = modems.iter().map(|m| m.id().to_string()).collect();
+    if let Some(path) = &args.reference_csv {
+        let text = std::fs::read_to_string(path)?;
+        let keys: Vec<(String, f64, String)> = records
+            .iter()
+            .map(|r| (r.case_id.clone(), r.snr_db, r.pacing.clone()))
+            .collect();
+        let refs: Vec<Record> = report::read_csv(&text)?
+            .into_iter()
+            .filter(|r| r.modem == report::ORACLE)
+            .filter(|r| keys.contains(&(r.case_id.clone(), r.snr_db, r.pacing.clone())))
+            .collect();
+        eprintln!(
+            "[bench] {} oracle records from {}",
+            refs.len(),
+            path.display()
+        );
+        records.extend(refs);
+        if !ids.iter().any(|i| i == report::ORACLE) {
+            ids.push(report::ORACLE.to_string());
+        }
+    }
+
     // Report.
     let groups: Vec<(String, String)> = file
         .group_order()
@@ -416,22 +447,19 @@ fn main() -> BenchResult<()> {
     for m in &modems {
         lines.push(format!("{}: {}", m.id(), m.describe()));
     }
+    if let Some(path) = &args.reference_csv {
+        lines.push(format!(
+            "oracle: records of `{}` (same scenarios and seeds, not re-run)",
+            path.display()
+        ));
+    }
     let header = ReportHeader {
         title: "Modem bench report",
         lines,
     };
     std::fs::write(
         out_dir.join("report.md"),
-        report::markdown(
-            &header,
-            &modems
-                .iter()
-                .map(|m| m.id().to_string())
-                .collect::<Vec<_>>(),
-            &groups,
-            &titles,
-            &records,
-        ),
+        report::markdown(&header, &ids, &groups, &titles, &records),
     )?;
     std::fs::write(out_dir.join("results.csv"), report::csv(&records))?;
     eprintln!("[bench] report in {}", out_dir.display());

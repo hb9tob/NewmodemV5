@@ -20,6 +20,7 @@
 //!   every SF with CTRL ([`Prior`]), and the codewords already decoded of
 //!   every SF whose grid is confirmed ([`KnownSf`]).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use v5_phy::burst::meta_schedule;
@@ -103,6 +104,8 @@ pub struct Ingest {
 #[derive(Default)]
 pub struct Tracker {
     pub tracks: Vec<SfTrack>,
+    /// Codeword slots decoded so far (pruned tracks included).
+    pub decoded_total: u64,
 }
 
 impl Tracker {
@@ -154,9 +157,9 @@ impl Tracker {
                 }
                 t.ctrl = Some(c);
                 t.placement = Some(placement_of(&c));
-                set_grid(t, c.has_flag(FLAG_META));
+                self.decoded_total -= set_grid(t, c.has_flag(FLAG_META));
             } else if r.cws.iter().any(|cw| cw.kind == CwKind::Meta) {
-                set_grid(t, true);
+                self.decoded_total -= set_grid(t, true);
             }
             // Codewords read on another grid than the confirmed one, or than
             // the earlier unconfirmed reads, are not mixed.
@@ -166,15 +169,17 @@ impl Tracker {
                     if !r.has_meta && !t.cws.is_empty() {
                         continue;
                     }
+                    self.decoded_total -= t.cws.len() as u64;
                     t.cws.clear();
                     t.read_meta = r.has_meta;
                 }
                 _ => {}
             }
             for cw in &r.cws {
-                t.cws
-                    .entry(cw.kind.slot())
-                    .or_insert_with(|| cw.bytes.clone());
+                if let Entry::Vacant(v) = t.cws.entry(cw.kind.slot()) {
+                    v.insert(cw.bytes.clone());
+                    self.decoded_total += 1;
+                }
             }
         }
         ing
@@ -203,7 +208,7 @@ impl Tracker {
                 Some(g) if g != meta => continue,
                 _ => {}
             }
-            set_grid(t, meta);
+            self.decoded_total -= set_grid(t, meta);
             t.placement = Some(Placement {
                 tag: n_pl.tag,
                 counter: counter as u16,
@@ -257,12 +262,17 @@ impl Tracker {
     }
 }
 
-fn set_grid(t: &mut SfTrack, meta: bool) {
+/// Confirm the grid of `t`; returns the codewords dropped (read on the
+/// other grid).
+fn set_grid(t: &mut SfTrack, meta: bool) -> u64 {
+    let mut dropped = 0;
     if t.grid.is_none() && t.read_meta != meta {
+        dropped = t.cws.len() as u64;
         t.cws.clear();
         t.read_meta = meta;
     }
     t.grid = Some(meta);
+    dropped
 }
 
 /// Counter offset `k` (|k| <= ASSIST_MAX_SFS, k != 0) of an SF starting at

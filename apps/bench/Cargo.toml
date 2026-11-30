@@ -20,6 +20,8 @@ toml = { workspace = true }
 v5-phy = { path = "../../crates/v5-phy" }
 v5-link = { path = "../../crates/v5-link" }
 v5-framing = { path = "../../crates/v5-framing" }
+v5-worker = { path = "../../crates/v5-worker" }
+v5-worker-base = { path = "../../crates/v5-worker-base" }
 
 [lints]
 workspace = true

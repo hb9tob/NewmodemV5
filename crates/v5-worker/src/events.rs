@@ -82,6 +82,10 @@ pub enum RxEvent {
         snr: Option<f64>,
         /// SFO prior (ppm).
         ppm: Option<f64>,
+        /// Wall time spent on this window (ms).
+        wall_ms: f64,
+        /// Codewords (META included) decoded so far, each SF slot once.
+        cw_total: u64,
         hop_s: f64,
         window_s: f64,
         /// Absolute sample index of the end of the window.

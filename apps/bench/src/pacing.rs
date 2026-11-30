@@ -33,6 +33,8 @@ pub struct Outcome {
     pub latency_s: Option<f64>,
     pub cw_ok: u32,
     pub k: Option<u32>,
+    /// Unique DATA ESIs collected (modems that report it).
+    pub unique_esi: Option<u32>,
     /// Sessions not recovered at the end (0 or 1 per run).
     pub lost: u32,
     /// Decode wall time / audio duration.
@@ -71,6 +73,7 @@ fn finish(last: &Decode, payload: &[u8], audio_s: f64) -> Outcome {
         file_ok,
         cw_ok: last.cw_ok,
         k: last.k,
+        unique_esi: last.unique_esi,
         lost: u32::from(!file_ok),
         ppm: last.ppm,
         duty: last.wall_s / audio_s.max(1e-9),
@@ -86,6 +89,9 @@ pub fn run_fast(
     dir: &Path,
     resolution_s: f64,
 ) -> BenchResult<Outcome> {
+    if let Some(o) = modem.stream(input, payload, None, dir) {
+        return o;
+    }
     let n = input.samples.len();
     let audio_s = n as f64 / FS as f64;
     let full = decode_prefix(modem, input.samples, n, dir)?;
@@ -119,6 +125,9 @@ pub fn run_realtime(
     chunk_ms: u32,
     redecode_s: f64,
 ) -> BenchResult<Outcome> {
+    if let Some(o) = modem.stream(input, payload, Some(chunk_ms), dir) {
+        return o;
+    }
     let n = input.samples.len();
     let audio_s = n as f64 / FS as f64;
     let chunk = (FS as usize * chunk_ms as usize / 1000).max(1);
@@ -199,6 +208,7 @@ mod tests {
                 cw_ok: cw,
                 cw_found: cw,
                 k: Some(5),
+                unique_esi: None,
                 output: (len_s >= self.full_s).then(|| self.payload.clone()),
                 ppm: Some(1.5),
                 wall_s: 0.01,

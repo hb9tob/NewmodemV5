@@ -36,13 +36,13 @@ pub fn csv(records: &[Record]) -> String {
     let mut s = String::from(
         "case,group,snr_db,snr_measured_db,modem,pacing,entry_ok,file_ok,\
          entry_latency_s,cw_ok,cw_sent,k,lost_sessions,cpu_duty,max_lag_s,\
-         applied_ppm,true_ppm,audio_s,decodes\n",
+         applied_ppm,true_ppm,audio_s,decodes,unique_esi\n",
     );
     for r in records {
         let o = &r.outcome;
         let _ = writeln!(
             s,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{},{},{},{:.2},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{:.4},{},{},{},{:.2},{},{}",
             r.case_id,
             r.group,
             r.snr_db,
@@ -61,10 +61,83 @@ pub fn csv(records: &[Record]) -> String {
             opt(o.ppm, 2),
             r.true_ppm,
             r.audio_s,
-            o.decodes
+            o.decodes,
+            o.unique_esi.map(|u| u.to_string()).unwrap_or_default()
         );
     }
     s
+}
+
+/// Records of a CSV written by [`csv`] (older files without the
+/// `unique_esi` column included).
+pub fn read_csv(text: &str) -> Result<Vec<Record>, String> {
+    let mut lines = text.lines();
+    let head: Vec<&str> = lines.next().ok_or("empty CSV")?.split(',').collect();
+    let col = |name: &str| head.iter().position(|h| *h == name);
+    let need = |name: &str| col(name).ok_or(format!("CSV column {name} missing"));
+    let idx = [
+        "case",
+        "group",
+        "snr_db",
+        "snr_measured_db",
+        "modem",
+        "pacing",
+        "entry_ok",
+        "file_ok",
+        "entry_latency_s",
+        "cw_ok",
+        "cw_sent",
+        "k",
+        "lost_sessions",
+        "cpu_duty",
+        "max_lag_s",
+        "applied_ppm",
+        "true_ppm",
+        "audio_s",
+        "decodes",
+    ]
+    .map(need);
+    let mut idx_ok = [0usize; 19];
+    for (o, i) in idx_ok.iter_mut().zip(idx) {
+        *o = i?;
+    }
+    let ue = col("unique_esi");
+    let mut out = Vec::new();
+    for (n, line) in lines.enumerate().filter(|(_, l)| !l.is_empty()) {
+        let f: Vec<&str> = line.split(',').collect();
+        let get = |i: usize| f.get(idx_ok[i]).copied().unwrap_or("");
+        let num = |i: usize| -> Result<f64, String> {
+            get(i)
+                .parse()
+                .map_err(|_| format!("CSV line {}: bad field {}", n + 2, get(i)))
+        };
+        let opt_num = |s: &str| s.parse::<f64>().ok();
+        out.push(Record {
+            case_id: get(0).to_string(),
+            group: get(1).to_string(),
+            snr_db: num(2)?,
+            snr_measured_db: opt_num(get(3)),
+            modem: get(4).to_string(),
+            pacing: get(5).to_string(),
+            true_ppm: num(16)?,
+            cw_sent: num(10)? as u32,
+            audio_s: num(17)?,
+            outcome: Outcome {
+                entry_ok: get(6) == "1",
+                file_ok: get(7) == "1",
+                latency_s: opt_num(get(8)),
+                cw_ok: num(9)? as u32,
+                k: opt_num(get(11)).map(|k| k as u32),
+                unique_esi: ue.and_then(|i| f.get(i)).and_then(|s| s.parse().ok()),
+                lost: num(12)? as u32,
+                duty: num(13)?,
+                max_lag_s: opt_num(get(14)),
+                ppm: opt_num(get(15)),
+                decodes: num(18)? as u32,
+            },
+        });
+    }
+    Ok(out)
 }
 
 /// Direction of a metric: is a larger value better?
@@ -74,13 +147,26 @@ enum Better {
     Lower,
 }
 
+/// Unique ESIs over K. The oracle does not report unique ESIs: its
+/// converged LDPC blocks (each at most one new ESI) give an upper bound.
+fn esi_over_k(r: &Record) -> Option<(u32, u32)> {
+    let o = &r.outcome;
+    let u = if r.modem == ORACLE {
+        Some(o.cw_ok)
+    } else {
+        o.unique_esi
+    };
+    Some((u?, o.k?))
+}
+
 /// Numeric value of each compared metric, in table column order.
-fn metrics(r: &Record) -> [Option<f64>; 7] {
+fn metrics(r: &Record) -> [Option<f64>; 8] {
     let o = &r.outcome;
     [
         Some(f64::from(u8::from(o.entry_ok))),
         o.latency_s,
         Some(f64::from(o.cw_ok) / f64::from(r.cw_sent.max(1))),
+        esi_over_k(r).map(|(u, k)| f64::from(u) / f64::from(k.max(1))),
         Some(f64::from(o.lost)),
         Some(o.duty),
         o.max_lag_s,
@@ -88,18 +174,20 @@ fn metrics(r: &Record) -> [Option<f64>; 7] {
     ]
 }
 
-const METRIC_HEADERS: [&str; 7] = [
+const METRIC_HEADERS: [&str; 8] = [
     "entry",
     "latency s",
     "CW ok / sent",
+    "unique ESI / K",
     "lost",
     "CPU duty",
     "max lag s",
     "ppm applied (true)",
 ];
-const METRIC_DIR: [Better; 7] = [
+const METRIC_DIR: [Better; 8] = [
     Better::Higher,
     Better::Lower,
+    Better::Higher,
     Better::Higher,
     Better::Lower,
     Better::Lower,
@@ -113,9 +201,14 @@ fn cell(r: &Record, i: usize) -> String {
         0 => if o.entry_ok { "ok" } else { "no" }.into(),
         1 => opt(o.latency_s, 2),
         2 => format!("{}/{}", o.cw_ok, r.cw_sent),
-        3 => o.lost.to_string(),
-        4 => format!("{:.3}", o.duty),
-        5 => opt(o.max_lag_s, 2),
+        3 => match esi_over_k(r) {
+            Some((u, k)) if r.modem == ORACLE => format!("≤{u}/{k}"),
+            Some((u, k)) => format!("{u}/{k}"),
+            None => String::new(),
+        },
+        4 => o.lost.to_string(),
+        5 => format!("{:.3}", o.duty),
+        6 => opt(o.max_lag_s, 2),
         _ => match o.ppm {
             Some(p) => format!("{p:+.1} ({:+.0})", r.true_ppm),
             None => format!("— ({:+.0})", r.true_ppm),
@@ -164,17 +257,22 @@ pub fn markdown(
     s.push_str(
         "- entry: at least one codeword decoded by the end of the capture.\n\
          - latency: signal start -> first codeword decoded. fast: shortest \
-         capture prefix that decodes (audio time); realtime: wall time of the \
-         first result holding a codeword.\n\
+         capture prefix that decodes (audio time; V5: stream time of the \
+         window that decoded it); realtime: wall time of the first result \
+         holding a codeword.\n\
          - CW ok / sent: codewords decoded at the end of the capture / \
          codewords the modem emitted in the burst (not the K needed to \
          rebuild the file; K is in the CSV). The oracle counts every LDPC \
          block, DATA and header alike, on both sides; its emitted count is \
          measured by decoding the clean TX audio, which decodes them all.\n\
+         - unique ESI / K: distinct RaptorQ ESIs collected / K (a file \
+         needs about K). The oracle does not report ESIs: its converged \
+         LDPC blocks are shown as an upper bound (≤).\n\
          - lost: sessions not recovered bit-exact at the end (0/1 per run).\n\
-         - CPU duty: decode wall time / audio duration.\n\
+         - CPU duty: decode wall time / audio duration (V5: wall time of \
+         every analysis window of the streaming worker).\n\
          - max lag: realtime only, worst delay between the end of a decoded \
-         audio prefix and the moment its result is out.\n\
+         audio prefix (V5: window) and the moment its result is out.\n\
          - ppm: clock offset applied by the RX (median of its estimates), \
          true simulator value in brackets.\n",
     );
@@ -260,6 +358,7 @@ mod tests {
                 latency_s: latency,
                 cw_ok: 50,
                 k: Some(42),
+                unique_esi: (modem != ORACLE).then_some(50),
                 lost: u32::from(!entry),
                 duty: 0.0125,
                 max_lag_s: None,
@@ -276,8 +375,28 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(
             lines[1],
-            "S1,S1,20,20.01,oracle,fast,1,1,1.234,50,55,42,0,0.0125,,0.40,0,40.00,9"
+            "S1,S1,20,20.01,oracle,fast,1,1,1.234,50,55,42,0,0.0125,,0.40,0,40.00,9,"
         );
+    }
+
+    #[test]
+    fn csv_reads_back() {
+        let mut a = rec("v5", true, Some(1.5));
+        a.outcome.max_lag_s = Some(0.25);
+        let b = rec("oracle", false, None);
+        let back = read_csv(&csv(&[a.clone(), b])).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].outcome, a.outcome);
+        assert_eq!(back[0].case_id, "S1");
+        assert_eq!(back[1].outcome.latency_s, None);
+        // Older files have no unique_esi column.
+        let old = "case,group,snr_db,snr_measured_db,modem,pacing,entry_ok,file_ok,\
+            entry_latency_s,cw_ok,cw_sent,k,lost_sessions,cpu_duty,max_lag_s,\
+            applied_ppm,true_ppm,audio_s,decodes\n\
+            S1,S1,10,10.00,oracle,fast,0,0,,0,169,,1,0.1479,,1.44,0,70.44,1\n";
+        let r = read_csv(old).unwrap();
+        assert_eq!(r[0].outcome.unique_esi, None);
+        assert_eq!(r[0].cw_sent, 169);
     }
 
     #[test]
