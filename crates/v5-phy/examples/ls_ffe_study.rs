@@ -361,7 +361,11 @@ fn measure_delay(args: &Args, p: &Profile, hops: u32) -> f64 {
     let mut a = 0usize;
     loop {
         let b = (a + w).min(rx.audio.len());
-        for d in acq.acquire(&rx.audio[a..b]) {
+        for d in acq
+            .acquire(&rx.audio[a..b])
+            .into_iter()
+            .filter(|d| d.template_inside)
+        {
             let s = d.start + a as f64;
             if let Some(e) = truth.iter().map(|&t| s - t).find(|e| e.abs() < tol) {
                 offs.push(e);

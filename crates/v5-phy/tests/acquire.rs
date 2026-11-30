@@ -32,6 +32,11 @@ fn scan(audio: &[f32]) -> Vec<Detection> {
     loop {
         let b = (a + w).min(audio.len());
         for mut d in acquirer().acquire(&audio[a..b]) {
+            // Every SF lies fully inside at least one window; partial
+            // detections are the window decoder's business.
+            if !d.template_inside {
+                continue;
+            }
             d.start += a as f64;
             out.push(d);
         }
@@ -172,6 +177,8 @@ fn nothing_found_in_noise_or_speech() {
             for c in acquirer().candidates(&audio[a..a + w], 0.0) {
                 worst = worst.max(c.ratio);
             }
+            // Partial detections included.
+            assert!(acquirer().acquire(&audio[a..a + w]).is_empty(), "{name}");
             a += h;
         }
         println!(

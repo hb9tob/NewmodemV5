@@ -164,7 +164,7 @@ fn scan(acq: &Acquirer, audio: &[f32]) -> (Vec<Detection>, usize, f64) {
         let dets = acq.acquire(&audio[a..b]);
         ms += t.elapsed().as_secs_f64() * 1e3;
         n += 1;
-        for mut d in dets {
+        for mut d in dets.into_iter().filter(|d| d.template_inside) {
             d.start += a as f64;
             out.push(d);
         }

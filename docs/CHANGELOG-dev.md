@@ -595,3 +595,18 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   unwrapped (< 0.05 rad); smoothing beats raw observations (< 15 % MSE);
   smoothed variance lower inside the block; Hermite exact on a line;
   clean group observation.
+
+### v5-phy: acquisition reports SFs straddling the window edge, SFO prior
+- Candidates are no longer restricted to templates fully inside the
+  window: the trace already covers every lag with the template centre
+  inside, and the sub-block majority rule decides (blocks outside the
+  window carry no gain and are dropped). `Detection::template_inside`
+  says whether the whole template is in the window; the window decoder
+  reports the others as partial and never decodes them. The acquisition
+  test and studies keep only `template_inside` detections for their
+  timing/SFO scores; the noise/speech test checks every detection.
+- `Acquirer::acquire_with_prior(window, sfo_prior_ppm)`: the prior
+  replaces the coarse SFO of a candidate (bank hypothesis, ~65 ppm
+  resolution) as the starting point of the timing refinement only when it
+  lies within one bank bin of that hypothesis. It narrows the starting
+  point and skips no check (rule 5).

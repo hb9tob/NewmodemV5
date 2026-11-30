@@ -18,12 +18,17 @@
 //!    and the best is kept. Output: metric `|c| / sqrt(E_t E_w)` on a
 //!    decimated lag grid, `E_w` the in-band energy of the window.
 //! 3. Detection. A candidate is the largest metric within +-L_SF/2 whose
-//!    template lies fully inside the window and whose metric exceeds
+//!    template centre lies inside the window and whose metric exceeds
 //!    [`DETECTION_K`] times the sidelobe level: the median metric of the same
 //!    trace, lags within +-1 SF of the candidate excluded. At one position
-//!    the profile with the higher peak/sidelobe ratio wins.
+//!    the profile with the higher peak/sidelobe ratio wins. A template
+//!    that sticks out of the window sees zeros there: such an SF is found
+//!    only if most of its sub-blocks (step 4) are inside, and is flagged
+//!    `template_inside = false` so the caller reports it as partial.
 //! 4. Timing and SFO, over +-[`SFO_MAX_PPM`]. The segment around the
-//!    candidate is resampled by the SFO of the winning hypothesis, and the
+//!    candidate is resampled by the SFO of the winning hypothesis (or by
+//!    the caller's SFO prior when it falls within one bank bin of that
+//!    hypothesis: the prior only narrows the starting point), and the
 //!    template is split into M sub-blocks (contiguous symbol ranges,
 //!    [`sub_block_count`]). Each block is correlated at fractional lags
 //!    (exact band-limited interpolation from the segment spectrum) and its
@@ -166,6 +171,8 @@ pub struct Detection {
     pub blocks_used: usize,
     /// CTRL payload when it decodes at the found position.
     pub ctrl: Option<CtrlPayload>,
+    /// The whole detection template lies inside the window.
+    pub template_inside: bool,
 }
 
 impl Detection {
@@ -334,27 +341,39 @@ impl Acquirer {
         self.correlate(window)
             .iter()
             .zip(&self.profiles)
-            .flat_map(|(tr, pa)| Self::trace_candidates(pa, tr, window.len(), min_ratio))
+            .flat_map(|(tr, pa)| Self::trace_candidates(pa, tr, min_ratio))
             .collect()
     }
 
     /// Every superframe found in `window`, sorted by start.
     pub fn acquire(&self, window: &[f32]) -> Vec<Detection> {
-        self.acquire_with_threshold(window, DETECTION_K)
+        self.detect(window, DETECTION_K, None)
+    }
+
+    /// [`acquire`](Self::acquire) with an SFO prior (ppm, e.g. from the
+    /// previous window). The prior replaces the coarse SFO of a candidate
+    /// only when it lies within one bank bin of the candidate's frequency
+    /// hypothesis; every detection check still runs.
+    pub fn acquire_with_prior(&self, window: &[f32], sfo_prior_ppm: Option<f64>) -> Vec<Detection> {
+        self.detect(window, DETECTION_K, sfo_prior_ppm)
     }
 
     /// [`acquire`](Self::acquire) with another peak/sidelobe threshold
     /// (threshold studies).
     pub fn acquire_with_threshold(&self, window: &[f32], k: f64) -> Vec<Detection> {
+        self.detect(window, k, None)
+    }
+
+    fn detect(&self, window: &[f32], k: f64, sfo_prior_ppm: Option<f64>) -> Vec<Detection> {
         let mut dets: Vec<Detection> = self
             .correlate(window)
             .iter()
             .enumerate()
             .flat_map(|(slot, tr)| {
                 let pa = &self.profiles[slot];
-                Self::trace_candidates(pa, tr, window.len(), k)
+                Self::trace_candidates(pa, tr, k)
                     .into_iter()
-                    .filter_map(move |c| self.refine(slot, window, &c))
+                    .filter_map(move |c| self.refine(slot, window, &c, sfo_prior_ppm))
             })
             .collect();
         dets.sort_by(|a, b| b.ratio.total_cmp(&a.ratio));
@@ -372,12 +391,7 @@ impl Acquirer {
         out
     }
 
-    fn trace_candidates(
-        pa: &ProfileAcq,
-        tr: &CorrelationTrace,
-        window_len: usize,
-        min_ratio: f64,
-    ) -> Vec<Candidate> {
+    fn trace_candidates(pa: &ProfileAcq, tr: &CorrelationTrace, min_ratio: f64) -> Vec<Candidate> {
         let m = &tr.metric;
         let d = tr.decim;
         let (mu_all, _) = median_positive(m.iter().copied());
@@ -402,9 +416,6 @@ impl Acquirer {
             .into_iter()
             .filter_map(|j| {
                 let lag = tr.lag(j);
-                if lag < 0 || lag as usize + pa.len > window_len {
-                    return None;
-                }
                 let (mu, n) = median_positive(
                     m.iter()
                         .enumerate()
@@ -436,7 +447,13 @@ impl Acquirer {
     }
 
     /// Sub-block timing/SFO fit and CTRL check of one candidate.
-    fn refine(&self, slot: usize, window: &[f32], cand: &Candidate) -> Option<Detection> {
+    fn refine(
+        &self,
+        slot: usize,
+        window: &[f32],
+        cand: &Candidate,
+        sfo_prior_ppm: Option<f64>,
+    ) -> Option<Detection> {
         let pa = &self.profiles[slot];
         let sps = pa.profile.sps as f64;
         let m = pa.centres.len();
@@ -445,7 +462,11 @@ impl Acquirer {
         // Segment resampled by the coarse SFO: z[i] = window(s0 + i (1 + e0)).
         // In z the SF is stretched by the residual (1 + e) / (1 + e0) - 1
         // only, so a sub-block sees no carrier-phase drift worth the name.
-        let e0 = cand.sfo_hint_ppm * 1e-6;
+        let bin_ppm = self.bank.bin_hz() / pa.profile.centre_hz * 1e6;
+        let e0 = match sfo_prior_ppm {
+            Some(prior) if (prior - cand.sfo_hint_ppm).abs() <= bin_ppm => prior,
+            _ => cand.sfo_hint_ppm,
+        } * 1e-6;
         let s0 = cand.lag - (r + 4) as f64;
         let n_z = pa.len + 2 * r as usize + 8;
         let a0 = s0.floor() as isize - 2;
@@ -551,6 +572,8 @@ impl Acquirer {
             fit_residual: residual,
             blocks_used: pts.len(),
             ctrl,
+            template_inside: intercept >= 0.0
+                && intercept + pa.len as f64 * (1.0 + slope) <= window.len() as f64,
         })
     }
 
