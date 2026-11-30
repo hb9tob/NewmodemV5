@@ -655,3 +655,22 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   Es/N0 (measured max 0.8 dB); 2 SFs HIGH++ at -200 ppm; window edges
   (70 % inside at either end -> partial, SF inside decodes); CTRL lost ->
   META found by trial, ESI None; noise -> nothing.
+
+### v5-phy: `examples/window_study.rs` (results/window/report.md)
+- Sweep, linear stand-in, 3 SFs per point, 10-30 dB, every profile x
+  S1/S4/S7 +-105/+-200/S9: no wrong payload anywhere; 100 % CWs from
+  10 dB for ULTRA/ROBUST/NORMAL, from 15 dB for HIGH..HIGH+56, from
+  20 dB for HIGH++ (15 dB: 38-45 % on 1 hop, 10-12 % on 2 hops; Es/N0
+  15.4 dB, at the 64APSK 3/4 threshold). EVM within 0.3 dB of -Es/N0
+  where CWs decode: FFE and phase are not the limit on this channel.
+  SNR estimate: mean error -0.2..+0.5 dB, max 0.95 dB. The
+  decision-aided pass recovers 1-7 CWs per point at threshold (HIGH
+  10 dB, HIGH++ 15 dB).
+- Timing, one HIGH++ SF in a 4.43 s window, all 8 profiles searched,
+  Ryzen dev box: 38 ms (release) / 44 ms (release-fast), realtime factor
+  0.01; acquire 26-30 ms, resample 9 ms, demod 3 ms, FFE 0.6 ms, phase
+  0.1 ms, LDPC 0.3 ms at 20 dB. Not measured on a Pi 4 (none available):
+  rule 9 (<= 0.5x) still to be confirmed there with
+  `--profile release-fast -- --part timing`.
+- Not yet run through the calibrated GNU Radio simulator (limiter, FM
+  discriminator) nor plugged into the bench as the V5 `Modem`.
