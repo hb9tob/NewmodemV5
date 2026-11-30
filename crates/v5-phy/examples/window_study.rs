@@ -24,7 +24,7 @@ use std::time::Duration;
 use common::{s7, transmit, true_esn0_db, Scenario, FS, S1, S4, S9};
 use v5_phy::ctrl::FLAG_META;
 use v5_phy::profile::{Profile, PROFILES};
-use v5_phy::rx::window::{CwKind, StageTimes, WindowDecoder};
+use v5_phy::rx::window::{CwKind, Prior, StageTimes, WindowDecoder};
 
 const SNRS: [f64; 5] = [10.0, 15.0, 20.0, 25.0, 30.0];
 const N_SF: usize = 3;
@@ -77,7 +77,7 @@ struct Point {
 
 fn case(dec: &WindowDecoder, p: &Profile, sc: &Scenario, snr: f64, seed: u64) -> Point {
     let run = transmit(p, sc, snr, N_SF, seed);
-    let res = dec.decode(&run.cap.audio, 0, None);
+    let res = dec.decode(&run.cap.audio, 0, &Prior::default(), &[]);
     let mut pt = Point {
         refined: res.diagnostics.refined,
         recovered: res.diagnostics.recovered,
@@ -215,7 +215,7 @@ fn timing(out: &mut String) {
     let dec = WindowDecoder::new(&PROFILES);
     let mut acc = StageTimes::default();
     for _ in 0..TIMING_RUNS {
-        let res = dec.decode(window, a as u64, None);
+        let res = dec.decode(window, a as u64, &Prior::default(), &[]);
         assert_eq!(res.sfs.len(), 1, "one SF expected");
         assert!(res.sfs[0].failed.is_empty(), "every CW must decode");
         let t = res.diagnostics.times;

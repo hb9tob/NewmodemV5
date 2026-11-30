@@ -20,7 +20,8 @@
 //! 3. Detection. A candidate is the largest metric within +-L_SF/2 whose
 //!    template centre lies inside the window and whose metric exceeds
 //!    [`DETECTION_K`] times the sidelobe level: the median metric of the same
-//!    trace, lags within +-1 SF of the candidate excluded. At one position
+//!    trace, lags within +-1 SF of the candidate excluded ([`PRIOR_K`]
+//!    instead near a start the caller predicted). At one position
 //!    the profile with the higher peak/sidelobe ratio wins. A template
 //!    that sticks out of the window sees zeros there: such an SF is found
 //!    only if most of its sub-blocks (step 4) are inside, and is flagged
@@ -77,6 +78,15 @@ use crate::superframe::{superframe_map, SymbolKind};
 /// SFs score >= 10.2 down to 10 dB (ULTRA, the lowest).
 pub const DETECTION_K: f64 = 6.5;
 
+/// Detection threshold near a superframe start predicted by the caller
+/// (grid prior: the next SF of a burst whose CTRL decoded). The prior
+/// narrows the search to a few symbols instead of a whole window of lags,
+/// so far fewer sidelobe trials compete: the acquisition study saw no
+/// final detection at K >= 5 over 15 min of open-squelch noise and speech
+/// searched everywhere (results/acquire/). Every other check (sub-block
+/// line fit, CTRL profile) still runs.
+pub const PRIOR_K: f64 = 5.0;
+
 /// SFO search range (ppm, each side).
 pub const SFO_MAX_PPM: f64 = 200.0;
 
@@ -98,6 +108,13 @@ const MAX_RESIDUAL_SYM: f64 = 0.25;
 /// +-1 SF around a candidate is excluded (window under ~2.5 SF), the
 /// median of the whole trace is used.
 const MIN_SIDELOBE_LAGS: usize = 256;
+
+/// Largest distance (samples) between an expected SF start and a peak for
+/// the grid prior to apply: two symbols (prediction over a few SFs at the
+/// residual SFO error stays well under one symbol).
+pub fn expected_tolerance(profile: &Profile) -> f64 {
+    2.0 * profile.sps as f64
+}
 
 /// Sub-blocks of the template used for the timing/SFO line fit.
 pub fn sub_block_count(profile: &Profile) -> usize {
@@ -149,6 +166,14 @@ pub struct Candidate {
     /// SFO of the frequency hypothesis of the peak (ppm, resolution one
     /// bank bin: about 65 ppm at 1400 Hz).
     pub sfo_hint_ppm: f64,
+}
+
+/// A superframe start predicted by the caller (window position of the
+/// centre of CTRL sync symbol 0).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExpectedStart {
+    pub profile_index: u8,
+    pub start: f64,
 }
 
 /// One superframe found in a window.
@@ -341,37 +366,56 @@ impl Acquirer {
         self.correlate(window)
             .iter()
             .zip(&self.profiles)
-            .flat_map(|(tr, pa)| Self::trace_candidates(pa, tr, min_ratio))
+            .flat_map(|(tr, pa)| Self::trace_candidates(pa, tr, min_ratio, &[]))
             .collect()
     }
 
     /// Every superframe found in `window`, sorted by start.
     pub fn acquire(&self, window: &[f32]) -> Vec<Detection> {
-        self.detect(window, DETECTION_K, None)
+        self.detect(window, DETECTION_K, None, &[])
     }
 
-    /// [`acquire`](Self::acquire) with an SFO prior (ppm, e.g. from the
-    /// previous window). The prior replaces the coarse SFO of a candidate
-    /// only when it lies within one bank bin of the candidate's frequency
-    /// hypothesis; every detection check still runs.
-    pub fn acquire_with_prior(&self, window: &[f32], sfo_prior_ppm: Option<f64>) -> Vec<Detection> {
-        self.detect(window, DETECTION_K, sfo_prior_ppm)
+    /// [`acquire`](Self::acquire) with hints from earlier windows. The SFO
+    /// prior (ppm) replaces the coarse SFO of a candidate only when it lies
+    /// within one bank bin of the candidate's frequency hypothesis. Near an
+    /// expected start (same profile, within [`expected_tolerance`]) a peak
+    /// needs [`PRIOR_K`] instead of [`DETECTION_K`]. Every detection check
+    /// still runs; peaks elsewhere are untouched.
+    pub fn acquire_with_prior(
+        &self,
+        window: &[f32],
+        sfo_prior_ppm: Option<f64>,
+        expected: &[ExpectedStart],
+    ) -> Vec<Detection> {
+        self.detect(window, DETECTION_K, sfo_prior_ppm, expected)
     }
 
     /// [`acquire`](Self::acquire) with another peak/sidelobe threshold
     /// (threshold studies).
     pub fn acquire_with_threshold(&self, window: &[f32], k: f64) -> Vec<Detection> {
-        self.detect(window, k, None)
+        self.detect(window, k, None, &[])
     }
 
-    fn detect(&self, window: &[f32], k: f64, sfo_prior_ppm: Option<f64>) -> Vec<Detection> {
+    fn detect(
+        &self,
+        window: &[f32],
+        k: f64,
+        sfo_prior_ppm: Option<f64>,
+        expected: &[ExpectedStart],
+    ) -> Vec<Detection> {
         let mut dets: Vec<Detection> = self
             .correlate(window)
             .iter()
             .enumerate()
             .flat_map(|(slot, tr)| {
                 let pa = &self.profiles[slot];
-                Self::trace_candidates(pa, tr, k)
+                // Expected template lags of this profile.
+                let lags: Vec<f64> = expected
+                    .iter()
+                    .filter(|e| e.profile_index == pa.profile.index)
+                    .map(|e| e.start - pa.sym0)
+                    .collect();
+                Self::trace_candidates(pa, tr, k, &lags)
                     .into_iter()
                     .filter_map(move |c| self.refine(slot, window, &c, sfo_prior_ppm))
             })
@@ -391,15 +435,35 @@ impl Acquirer {
         out
     }
 
-    fn trace_candidates(pa: &ProfileAcq, tr: &CorrelationTrace, min_ratio: f64) -> Vec<Candidate> {
+    /// Peaks of one trace above `min_ratio`, or above [`PRIOR_K`] near one
+    /// of `expected_lags` (template sample 0, window samples).
+    fn trace_candidates(
+        pa: &ProfileAcq,
+        tr: &CorrelationTrace,
+        min_ratio: f64,
+        expected_lags: &[f64],
+    ) -> Vec<Candidate> {
         let m = &tr.metric;
         let d = tr.decim;
         let (mu_all, _) = median_positive(m.iter().copied());
         if mu_all <= 0.0 {
             return Vec::new();
         }
+        let tol = expected_tolerance(&pa.profile) + d as f64;
+        let threshold = |lag: f64| {
+            if expected_lags.iter().any(|&e| (lag - e).abs() <= tol) {
+                min_ratio.min(PRIOR_K)
+            } else {
+                min_ratio
+            }
+        };
+        let floor = if expected_lags.is_empty() {
+            min_ratio
+        } else {
+            min_ratio.min(PRIOR_K)
+        };
         // Non-maximum suppression over +-L_SF/2, strongest first.
-        let pre = (PREFILTER * min_ratio * mu_all) as f32;
+        let pre = (PREFILTER * floor * mu_all) as f32;
         let mut order: Vec<usize> = (0..m.len())
             .filter(|&j| m[j] > 0.0 && m[j] >= pre)
             .collect();
@@ -425,7 +489,7 @@ impl Acquirer {
                 let sidelobe = if n >= MIN_SIDELOBE_LAGS { mu } else { mu_all };
                 let rho = m[j] as f64;
                 let ratio = rho / sidelobe;
-                if ratio < min_ratio {
+                if ratio < threshold(lag as f64) {
                     return None;
                 }
                 let frac = if j > 0 && j + 1 < m.len() {

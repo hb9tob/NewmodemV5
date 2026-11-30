@@ -238,15 +238,13 @@ impl Modem for V5 {
         let mut packets: HashMap<u32, Vec<u8>> = HashMap::new();
         let mut header: Option<AppHeader> = None;
         let mut sfo: Vec<f64> = Vec::new();
-        let mut prior: Option<Prior> = None;
+        let mut prior = Prior::default();
         let mut a = 0usize;
         loop {
             let b = (a + w).min(x.len());
-            let res = decode_window(&x[a..b], a as u64, prior);
+            let res = decode_window(&x[a..b], a as u64, &prior, &[]);
             for sf in res.sfs.iter().filter(|sf| !sf.partial) {
-                prior = Some(Prior {
-                    sfo_ppm: sf.sfo_ppm,
-                });
+                prior.sfo_ppm = Some(sf.sfo_ppm);
                 let sps = sf.profile.sps as f64;
                 let i = match seen.iter().position(|s| (s.start - sf.start).abs() < sps) {
                     Some(i) => i,

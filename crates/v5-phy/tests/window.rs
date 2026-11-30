@@ -15,7 +15,7 @@ use common::{
     BURST_BASE_ESI, BURST_SESSION, FS, S1, S4, S9,
 };
 use v5_phy::profile::{Profile, PROFILES};
-use v5_phy::rx::window::{CwKind, SfResult, WindowDecoder, WindowResult};
+use v5_phy::rx::window::{CwKind, CwSlot, KnownSf, Prior, SfResult, WindowDecoder, WindowResult};
 
 fn decoder() -> &'static WindowDecoder {
     static D: OnceLock<WindowDecoder> = OnceLock::new();
@@ -91,7 +91,7 @@ fn score(p: &Profile, run: &Run, res: &WindowResult, snr_truth: &[f64]) -> Score
 
 fn run_case(p: &Profile, sc: &Scenario, snr_db: f64, n_sf: usize, seed: u64) -> Score {
     let run = transmit(p, sc, snr_db, n_sf, seed);
-    let res = decoder().decode(&run.cap.audio, 0, None);
+    let res = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[]);
     let truth: Vec<f64> = (0..n_sf).map(|s| true_esn0_db(p, &run, s)).collect();
     let s = score(p, &run, &res, &truth);
     println!(
@@ -170,7 +170,7 @@ fn window_edges_give_partial_superframes() {
 
     // End cut: SF 1 is 70 % inside.
     let end = (t1 + 0.7 * l_sf(1)) as usize;
-    let res = decoder().decode(&run.cap.audio[..end], 0, None);
+    let res = decoder().decode(&run.cap.audio[..end], 0, &Prior::default(), &[]);
     let sf0 = res
         .sfs
         .iter()
@@ -187,7 +187,7 @@ fn window_edges_give_partial_superframes() {
 
     // Start cut: SF 0 is 70 % inside (CTRL outside), window offset t0.
     let a = (t0 + 0.3 * l_sf(0)) as usize;
-    let res = decoder().decode(&run.cap.audio[a..], a as u64, None);
+    let res = decoder().decode(&run.cap.audio[a..], a as u64, &Prior::default(), &[]);
     for r in &res.sfs {
         if (r.start - t0).abs() < p.sps as f64 {
             assert!(r.partial && r.cws.is_empty(), "SF 0 must be partial");
@@ -207,7 +207,7 @@ fn window_edges_give_partial_superframes() {
     // A window ending a few symbols after SF 1's last symbol is too short
     // for the FFE margin: partial, not decoded from zeros.
     let tight = (t1 + l_sf(1) - 2.0 * p.sps as f64) as usize;
-    let res = decoder().decode(&run.cap.audio[..tight], 0, None);
+    let res = decoder().decode(&run.cap.audio[..tight], 0, &Prior::default(), &[]);
     if let Some(r) = res.sfs.iter().find(|r| (r.start - t1).abs() < p.sps as f64) {
         assert!(r.partial);
     }
@@ -223,7 +223,7 @@ fn noise_gives_nothing() {
         hops: 1,
     };
     let audio = ch.run(&common::Gauss::new(30).vec((8.0 * FS) as usize), &[]);
-    let res = decoder().decode(&audio, 0, None);
+    let res = decoder().decode(&audio, 0, &Prior::default(), &[]);
     assert!(res.sfs.is_empty(), "{:?}", res.sfs.len());
 }
 
@@ -248,7 +248,7 @@ fn lost_ctrl_meta_found_by_trial() {
         hops: 1,
     };
     let cap = ch.capture(p, &burst, &vec![0.0; (0.4 * FS) as usize]);
-    let res = decoder().decode(&cap.audio, 0, None);
+    let res = decoder().decode(&cap.audio, 0, &Prior::default(), &[]);
     assert_eq!(res.sfs.len(), 1);
     let r = &res.sfs[0];
     assert!(r.ctrl.is_none(), "corrupted CTRL decoded");
@@ -263,4 +263,172 @@ fn lost_ctrl_meta_found_by_trial() {
             }
         }
     }
+}
+
+/// `KnownSf` built from a decoded SF, keeping the slots `keep` selects.
+fn known_from(sf: &SfResult, keep: impl Fn(CwSlot) -> bool) -> KnownSf {
+    KnownSf {
+        profile_index: sf.profile.index,
+        start: sf.start,
+        has_meta: sf.has_meta,
+        cws: sf
+            .cws
+            .iter()
+            .filter(|cw| keep(cw.kind.slot()))
+            .map(|cw| (cw.kind.slot(), cw.bytes.clone()))
+            .collect(),
+    }
+}
+
+/// Codewords known from an earlier window are not decoded again; an SF
+/// whose codewords are all known is not demodulated; the others still
+/// decode, with their ESI.
+#[test]
+fn known_codewords_are_skipped() {
+    let p = &PROFILES[3];
+    let run = transmit(p, &S1, 20.0, 1, 91);
+    let first = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[]);
+    let sf = &first.sfs[0];
+    assert!(sf.has_meta && sf.failed.is_empty() && sf.skipped.is_empty());
+    let n = sf.cws.len();
+
+    // Everything known: skipped whole.
+    let all = known_from(sf, |_| true);
+    let res = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[all]);
+    let r = &res.sfs[0];
+    assert!(!r.partial && r.cws.is_empty() && r.failed.is_empty());
+    assert_eq!(r.skipped.len(), n);
+    assert_eq!(res.diagnostics.skipped_sfs, 1);
+    assert_eq!(res.diagnostics.times.ldpc, std::time::Duration::ZERO);
+
+    // Even data slots known: the rest decodes, nothing reported twice.
+    let half = known_from(sf, |s| matches!(s, CwSlot::Data(j) if j % 2 == 0));
+    let n_known = half.cws.len();
+    let res = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[half]);
+    let r = &res.sfs[0];
+    assert_eq!(r.skipped.len(), n_known);
+    assert_eq!(r.cws.len(), n - n_known);
+    assert!(r.failed.is_empty());
+    for cw in &r.cws {
+        assert!(!matches!(cw.kind.slot(), CwSlot::Data(j) if j % 2 == 0));
+        assert_eq!(cw, sf.cws.iter().find(|c| c.kind == cw.kind).unwrap());
+    }
+
+    // An SF elsewhere (start off by one symbol) does not match.
+    let mut off = known_from(sf, |_| true);
+    off.start += p.sps as f64;
+    let res = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[off]);
+    assert_eq!(res.sfs[0].cws.len(), n);
+}
+
+/// CTRL and META both lost: the grid of an earlier window (META, from a
+/// `KnownSf` without payload) puts the DATA codewords on the right
+/// positions. Without it they are read on the no-META grid; for HIGH
+/// (L_CW_META = 2 L_CW) they still decode, two slots late: an index without
+/// CTRL is only trustworthy once the grid is confirmed (the worker checks
+/// it against the META schedule).
+#[test]
+fn known_grid_when_ctrl_and_meta_lost() {
+    use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
+    use v5_phy::profile::{CTRL_SYMS, CTRL_SYNC_SYMS};
+    use v5_phy::superframe::SymbolKind;
+    let p = &PROFILES[3];
+    let mut burst = random_burst(p, 1, 43);
+    let (packets, _) = random_content(p, 1, 43);
+    let sf0 = &burst.superframes[0];
+    let (start, map) = (sf0.start, sf0.map.clone());
+    let mut g = Xorshift64Star::from_state(0xBAD);
+    for n in start + CTRL_SYNC_SYMS..start + CTRL_SYMS {
+        burst.symbols[n] = qpsk_symbol(g.next_quarter(), p.r_out());
+    }
+    for (n, k) in map.kinds.iter().enumerate() {
+        if matches!(k, SymbolKind::Meta(_)) {
+            burst.symbols[start + n] = qpsk_symbol(g.next_quarter(), p.r_out());
+        }
+    }
+    let ch = Channel {
+        snr_db: 20.0,
+        drift_ppm: 0.0,
+        seed: 44,
+        hops: 1,
+    };
+    let cap = ch.capture(p, &burst, &vec![0.0; (0.4 * FS) as usize]);
+    let blind = decoder().decode(&cap.audio, 0, &Prior::default(), &[]);
+    assert!(blind.sfs[0].ctrl.is_none() && !blind.sfs[0].has_meta);
+    assert_eq!(p.l_cw_meta(), 2 * p.l_cw());
+    for cw in &blind.sfs[0].cws {
+        let CwKind::Data { index, esi: None } = cw.kind else {
+            panic!("{:?}", cw.kind)
+        };
+        assert!(index >= 2);
+        assert_eq!(cw.bytes, packets[index as usize - 2], "shifted by META");
+    }
+
+    let grid = KnownSf {
+        profile_index: p.index,
+        start: cap.sf_starts[0],
+        has_meta: true,
+        cws: Vec::new(),
+    };
+    let res = decoder().decode(&cap.audio, 0, &Prior::default(), &[grid]);
+    let r = &res.sfs[0];
+    assert!(r.has_meta);
+    assert_eq!(r.failed, vec![CwKind::Meta]);
+    assert_eq!(r.cws.len(), p.n_cw());
+    for cw in &r.cws {
+        let CwKind::Data { index, esi: None } = cw.kind else {
+            panic!("{:?}", cw.kind)
+        };
+        assert_eq!(cw.bytes, packets[index as usize]);
+    }
+}
+
+/// Grid prior: near a predicted start the acquisition accepts a peak
+/// between PRIOR_K and DETECTION_K; elsewhere it does not.
+#[test]
+fn grid_prior_accepts_a_weaker_peak() {
+    use v5_phy::rx::acquire::{Acquirer, ExpectedStart, DETECTION_K, PRIOR_K};
+    let p = &PROFILES[0];
+    let acq = Acquirer::new(std::slice::from_ref(p));
+    let mut found = false;
+    for step in 0..40 {
+        let snr = -2.0 - 0.5 * step as f64;
+        let run = transmit(p, &S1, snr, 1, 300 + step);
+        let x = &run.cap.audio;
+        let t = run.cap.sf_starts[0];
+        let best = acq
+            .candidates(x, 1.0)
+            .iter()
+            .map(|c| c.ratio)
+            .fold(0.0, f64::max);
+        if !(PRIOR_K + 0.2..DETECTION_K - 0.2).contains(&best) {
+            continue;
+        }
+        let plain = acq.acquire(x);
+        assert!(plain.is_empty(), "ratio {best} detected without prior");
+        let near = [ExpectedStart {
+            profile_index: p.index,
+            start: t,
+        }];
+        let with = acq.acquire_with_prior(x, None, &near);
+        let far = [ExpectedStart {
+            profile_index: p.index,
+            start: t + 0.5 * (p.l_sf() * p.sps) as f64,
+        }];
+        let away = acq.acquire_with_prior(x, None, &far);
+        println!(
+            "{} {snr} dB: ratio {best:.2}, with prior {} (start err {:?}), far prior {}",
+            p.name,
+            with.len(),
+            with.first().map(|d| d.start - t),
+            away.len()
+        );
+        assert!(away.is_empty());
+        if let Some(d) = with.first() {
+            assert!((d.start - t).abs() < p.sps as f64);
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "no SNR gave a peak the prior rescued");
 }

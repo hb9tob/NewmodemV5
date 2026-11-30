@@ -700,3 +700,30 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   -96); CPU duty 0.06 (batch re-decode of 10 s windows, 5 s hop).
 - `study/make_results_page.py` builds `docs/results.html` (window study
   summary + bench tables) from the committed reports.
+
+## Streaming RX worker (2026-11-30)
+
+### v5-phy: window hints (grid prior, known codewords)
+- `Prior` is now `{ sfo_ppm: Option<f64>, expected: Vec<ExpectedSf> }`:
+  SF starts predicted by the caller from decoded CTRLs. Near an expected
+  start (same profile, +-2 symbols) the acquisition accepts a peak at
+  `PRIOR_K = 5.0` instead of `DETECTION_K = 6.5` (the acquisition study
+  saw no final detection at K >= 5 over 15 min of noise and speech
+  searched everywhere; the prior searches a few symbols). Sub-block fit
+  and CTRL check unchanged; peaks elsewhere untouched.
+- `decode_window(samples, t0, &prior, &known)`: `KnownSf { profile,
+  start, has_meta, cws: [(CwSlot, payload)] }` = codewords already in the
+  session store. Matched when the start differs by < 1/4 symbol. Known
+  codewords are not LDPC-decoded again, count as decided symbols for the
+  decision-aided pass and come back in `SfResult::skipped`; an SF whose
+  codewords are all known is not demodulated (`skipped_sfs`). Its
+  `has_meta` also fixes the grid when the CTRL fails.
+- The decision-aided pass now retries only the failed codewords (it
+  re-decoded every slot before).
+- Found by the new test: on HIGH (L_CW_META = 2 L_CW) an SF without CTRL
+  whose META slot fails is read on the no-META grid and its DATA
+  codewords still decode, two indices late. An index without CTRL needs
+  its grid confirmed before it yields an ESI (done in the worker).
+- Tests (tests/window.rs): known codewords skipped (all / half / start
+  off by one symbol), known grid with CTRL and META lost, grid prior
+  rescues an ULTRA SF at ratio 5.3 (-8 dB) and a prior elsewhere does not.

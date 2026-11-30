@@ -10,4 +10,4 @@ pub mod acquire;
 pub mod window;
 
 pub use acquire::{Acquirer, Detection};
-pub use window::{decode_window, Prior, SfResult, WindowDecoder, WindowResult};
+pub use window::{decode_window, KnownSf, Prior, SfResult, WindowDecoder, WindowResult};

@@ -32,9 +32,18 @@
 //! reported with `partial = true` and no codeword: it is never decoded from
 //! zeros.
 //!
-//! No state survives a call. The optional [`Prior`] (SFO of the previous
-//! window) only seeds the acquisition's timing refinement when it agrees
-//! with the detection's own coarse SFO; it never skips a check.
+//! No state survives a call. The caller may pass hints from earlier
+//! windows (CLAUDE.md rule 5), none of them a commitment:
+//! - [`Prior`]: an SFO that seeds the acquisition's timing refinement when
+//!   it agrees with the detection's own coarse SFO, and SF starts predicted
+//!   from decoded CTRLs, near which the acquisition accepts a weaker peak
+//!   ([`PRIOR_K`](crate::rx::acquire::PRIOR_K)); every check still runs.
+//! - [`KnownSf`]: codewords of an SF already decoded (the session store's
+//!   content). Their LDPC work is not redone: they count as decoded
+//!   symbols for the decision-aided pass, are reported in
+//!   [`SfResult::skipped`], and an SF whose codewords are all known is not
+//!   demodulated at all. An SF matches when the profile agrees and the
+//!   starts differ by less than a quarter symbol.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -58,7 +67,7 @@ use crate::pn::{ctrl_sync, pilot_sequence};
 use crate::profile::{
     constellation_of, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N, PROFILES, RRC_SPAN_SYM,
 };
-use crate::rx::acquire::{Acquirer, Detection};
+use crate::rx::acquire::{Acquirer, Detection, ExpectedStart};
 use crate::superframe::{superframe_map, SymbolKind, SymbolMap};
 use v5_dsp::constellation::qpsk_gray;
 
@@ -99,10 +108,56 @@ pub fn ffe_taps(profile: &Profile) -> usize {
     }
 }
 
-/// Hint carried from the previous window.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Hints carried from earlier windows (see the module docs).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Prior {
-    pub sfo_ppm: f64,
+    /// SFO of recent superframes (ppm).
+    pub sfo_ppm: Option<f64>,
+    /// Predicted SF starts (absolute sample of the centre of CTRL sync
+    /// symbol 0).
+    pub expected: Vec<ExpectedSf>,
+}
+
+/// A superframe start predicted from a decoded CTRL.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ExpectedSf {
+    pub profile_index: u8,
+    /// Absolute sample position.
+    pub start: f64,
+}
+
+/// Codeword slot of a superframe, independent of its ESI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CwSlot {
+    Meta,
+    Data(u16),
+}
+
+/// A superframe some codewords of which earlier windows decoded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnownSf {
+    pub profile_index: u8,
+    /// Absolute sample position of the centre of CTRL sync symbol 0.
+    pub start: f64,
+    /// Grid of the SF as decoded earlier.
+    pub has_meta: bool,
+    /// Decoded payloads (descrambled, as in [`DecodedCw::bytes`]).
+    pub cws: Vec<(CwSlot, Vec<u8>)>,
+}
+
+impl KnownSf {
+    fn payload(&self, slot: CwSlot) -> Option<&[u8]> {
+        self.cws
+            .iter()
+            .find(|(s, _)| *s == slot)
+            .map(|(_, b)| b.as_slice())
+    }
+
+    /// Every codeword slot of the SF is known.
+    fn complete(&self, p: &Profile) -> bool {
+        let meta_ok = !self.has_meta || self.payload(CwSlot::Meta).is_some();
+        meta_ok && (0..p.n_cw() as u16).all(|j| self.payload(CwSlot::Data(j)).is_some())
+    }
 }
 
 /// What a decoded codeword is.
@@ -117,8 +172,17 @@ pub enum CwKind {
     Meta,
 }
 
+impl CwKind {
+    pub fn slot(&self) -> CwSlot {
+        match *self {
+            CwKind::Data { index, .. } => CwSlot::Data(index),
+            CwKind::Meta => CwSlot::Meta,
+        }
+    }
+}
+
 /// Channel-LLR statistics of one codeword.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LlrStats {
     /// Mean |LLR| over the 2304 coded bits fed to the decoder.
     pub mean_abs: f32,
@@ -151,6 +215,8 @@ pub struct SfResult {
     pub cws: Vec<DecodedCw>,
     /// Codewords that did not decode.
     pub failed: Vec<CwKind>,
+    /// Codewords given as known by the caller: not decoded again.
+    pub skipped: Vec<CwKind>,
     /// Es/N0 estimate (dB): data Es over the noise variance measured on the
     /// known symbols after equalisation and phase correction. NaN if partial.
     pub snr_est_db: f64,
@@ -188,6 +254,10 @@ pub struct WindowDiagnostics {
     /// Codewords that failed the first pass and decoded in the
     /// decision-aided pass.
     pub recovered: usize,
+    /// SFs whose codewords were all known: not demodulated.
+    pub skipped_sfs: usize,
+    /// Known codewords not decoded again (skipped SFs included).
+    pub skipped_cws: usize,
     pub times: StageTimes,
 }
 
@@ -198,11 +268,16 @@ pub struct WindowResult {
 }
 
 /// Decode one window with the shared all-profile decoder.
-pub fn decode_window(samples: &[f32], t0: SampleIndex, prior: Option<Prior>) -> WindowResult {
+pub fn decode_window(
+    samples: &[f32],
+    t0: SampleIndex,
+    prior: &Prior,
+    known: &[KnownSf],
+) -> WindowResult {
     static DECODER: OnceLock<WindowDecoder> = OnceLock::new();
     DECODER
         .get_or_init(|| WindowDecoder::new(&PROFILES))
-        .decode(samples, t0, prior)
+        .decode(samples, t0, prior, known)
 }
 
 /// Decoding resources of one codeword kind.
@@ -420,18 +495,37 @@ impl WindowDecoder {
     }
 
     /// Every superframe of `samples` (window sample 0 = stream sample
-    /// `t0`), sorted by start.
-    pub fn decode(&self, samples: &[f32], t0: SampleIndex, prior: Option<Prior>) -> WindowResult {
+    /// `t0`), sorted by start; `prior` and `known` are hints (module docs).
+    pub fn decode(
+        &self,
+        samples: &[f32],
+        t0: SampleIndex,
+        prior: &Prior,
+        known: &[KnownSf],
+    ) -> WindowResult {
         let mut diag = WindowDiagnostics::default();
         let t = Instant::now();
+        let expected: Vec<ExpectedStart> = prior
+            .expected
+            .iter()
+            .map(|e| ExpectedStart {
+                profile_index: e.profile_index,
+                start: e.start - t0 as f64,
+            })
+            .collect();
         let dets = self
             .acquirer
-            .acquire_with_prior(samples, prior.map(|p| p.sfo_ppm));
+            .acquire_with_prior(samples, prior.sfo_ppm, &expected);
         diag.times.acquire = t.elapsed();
         diag.detections = dets.len();
         let mut sfs = Vec::with_capacity(dets.len());
         for det in &dets {
-            if let Some(mut sf) = self.decode_sf(samples, det, &mut diag) {
+            let tq = det.symbol_period() / 4.0;
+            let k = known.iter().find(|k| {
+                k.profile_index == det.profile_index
+                    && (k.start - (det.start + t0 as f64)).abs() < tq
+            });
+            if let Some(mut sf) = self.decode_sf(samples, det, k, &mut diag) {
                 sf.start += t0 as f64;
                 diag.partial += usize::from(sf.partial);
                 sfs.push(sf);
@@ -593,6 +687,7 @@ impl WindowDecoder {
         &self,
         samples: &[f32],
         det: &Detection,
+        prev: Option<&KnownSf>,
         diag: &mut WindowDiagnostics,
     ) -> Option<SfResult> {
         let pr = self.profile_rx(det.profile_index)?;
@@ -606,12 +701,35 @@ impl WindowDecoder {
             has_meta,
             cws: Vec::new(),
             failed: Vec::new(),
+            skipped: Vec::new(),
             snr_est_db: f64::NAN,
             evm_db: f64::NAN,
         };
-        let meta_known = det.ctrl.map(|c| c.has_flag(FLAG_META));
+        let meta_known = det
+            .ctrl
+            .map(|c| c.has_flag(FLAG_META))
+            .or(prev.map(|k| k.has_meta));
         if !det.template_inside || !Self::fits(samples, det, p.l_sf()) {
             return Some(partial(det.ctrl, meta_known.unwrap_or(false)));
+        }
+        // Every codeword already known: nothing to demodulate.
+        if let Some(k) = prev.filter(|k| k.complete(p) && meta_known == Some(k.has_meta)) {
+            let esi = |j: u16| det.ctrl.map(|c| c.base_esi + j as u32);
+            let mut skipped: Vec<CwKind> = Vec::with_capacity(p.n_cw() + 1);
+            if k.has_meta {
+                skipped.push(CwKind::Meta);
+            }
+            skipped.extend((0..p.n_cw() as u16).map(|j| CwKind::Data {
+                index: j,
+                esi: esi(j),
+            }));
+            diag.skipped_sfs += 1;
+            diag.skipped_cws += skipped.len();
+            return Some(SfResult {
+                partial: false,
+                skipped,
+                ..partial(det.ctrl, k.has_meta)
+            });
         }
         let t = Instant::now();
         let len = if Self::fits(samples, det, p.l_sf_meta()) {
@@ -637,6 +755,7 @@ impl WindowDecoder {
             has_meta: false,
             cws: Vec::new(),
             failed: Vec::new(),
+            skipped: Vec::new(),
             snr_est_db: 10.0 * (1.0 / eq_a.sigma2).log10(),
             evm_db: f64::NAN,
         };
@@ -644,12 +763,14 @@ impl WindowDecoder {
             return Some(result);
         }
 
-        // Grid: from CTRL, else try the META slot.
+        // Grid: from CTRL, else from an earlier window, else try the META
+        // slot.
         let meta_pos = pr.map_meta.meta_positions();
         let mut meta_first: Option<CwAttempt> = None;
-        let has_meta = match ctrl {
-            Some(c) => c.has_flag(FLAG_META),
-            None if len == p.l_sf_meta() => {
+        let has_meta = match (ctrl, prev) {
+            (Some(c), _) => c.has_flag(FLAG_META),
+            (None, Some(k)) => k.has_meta,
+            (None, None) if len == p.l_sf_meta() => {
                 let y = eq_a.symbols(&s, &meta_pos);
                 let model = RingModel::estimate(&self.meta.constellation, &y, eq_a.sigma2);
                 let a = Self::decode_cw(&self.meta, &model, &y, &mut diag.times);
@@ -657,7 +778,7 @@ impl WindowDecoder {
                 meta_first = ok.then_some(a);
                 ok
             }
-            None => false,
+            (None, None) => false,
         };
         result.has_meta = has_meta;
         let map = if has_meta { &pr.map_meta } else { &pr.map };
@@ -686,17 +807,26 @@ impl WindowDecoder {
             ));
         }
 
-        let mut attempts: Vec<Option<CwAttempt>> = Vec::with_capacity(slots.len());
-        let mut ys: Vec<Vec<Complex64>> = Vec::with_capacity(slots.len());
-        self.decode_slots(
-            &slots,
-            &eq,
-            &s,
-            &mut meta_first,
-            &mut attempts,
-            &mut ys,
-            diag,
-        );
+        // Known codewords and a META attempt already made on this grid are
+        // not decoded again.
+        let is_known: Vec<bool> = slots
+            .iter()
+            .map(|sl| prev.is_some_and(|k| k.payload(sl.0.slot()).is_some()))
+            .collect();
+        let mut attempts: Vec<Option<CwAttempt>> = slots
+            .iter()
+            .map(|sl| {
+                if sl.0 == CwKind::Meta && meta_first.is_some() {
+                    return meta_first.take();
+                }
+                prev.and_then(|k| k.payload(sl.0.slot()))
+                    .map(|b| CwAttempt {
+                        payload: Some(b.to_vec()),
+                        stats: LlrStats::default(),
+                    })
+            })
+            .collect();
+        let mut ys = self.decode_slots(&slots, &eq, &s, &mut attempts, diag);
 
         // Decision-aided pass.
         let n_ok = attempts
@@ -722,9 +852,19 @@ impl WindowDecoder {
             known2.sort_by_key(|k| k.0);
             if let Some(eq2) = self.equalise(pr, &s, &known2, &mut diag.times) {
                 diag.refined += 1;
-                let mut retry: Vec<Option<CwAttempt>> = Vec::with_capacity(slots.len());
-                let mut ys2 = Vec::with_capacity(slots.len());
-                self.decode_slots(&slots, &eq2, &s, &mut None, &mut retry, &mut ys2, diag);
+                // Only the failed codewords are tried again.
+                let mut retry: Vec<Option<CwAttempt>> = attempts
+                    .iter()
+                    .map(|a| {
+                        a.as_ref()
+                            .filter(|a| a.payload.is_some())
+                            .map(|_| CwAttempt {
+                                payload: None,
+                                stats: LlrStats::default(),
+                            })
+                    })
+                    .collect();
+                let mut ys2 = self.decode_slots(&slots, &eq2, &s, &mut retry, diag);
                 for (i, r) in retry.into_iter().enumerate() {
                     let first_ok = attempts[i].as_ref().is_some_and(|a| a.payload.is_some());
                     if !first_ok && r.as_ref().is_some_and(|a| a.payload.is_some()) {
@@ -741,7 +881,7 @@ impl WindowDecoder {
         let any_ok = attempts
             .iter()
             .any(|a| a.as_ref().is_some_and(|a| a.payload.is_some()));
-        for (((kind, _, cw), a), y) in slots.iter().zip(attempts).zip(&ys) {
+        for ((((kind, _, cw), a), y), &k) in slots.iter().zip(attempts).zip(&ys).zip(&is_known) {
             let a = a.expect("every slot attempted");
             match a.payload {
                 Some(bytes) => {
@@ -749,6 +889,11 @@ impl WindowDecoder {
                     for (yi, s) in y.iter().zip(&refs) {
                         se += (yi - s).norm_sqr();
                         es += s.norm_sqr();
+                    }
+                    if k {
+                        diag.skipped_cws += 1;
+                        result.skipped.push(*kind);
+                        continue;
                     }
                     result.cws.push(DecodedCw {
                         kind: *kind,
@@ -772,22 +917,18 @@ impl WindowDecoder {
         Some(result)
     }
 
-    /// Equalise and decode every slot with `eq`; a META attempt already made
-    /// on the same grid (`meta_first`) is reused.
+    /// Equalise every slot with `eq` (the symbols are returned) and decode
+    /// the slots whose attempt is still `None`.
     fn decode_slots(
         &self,
         slots: &[(CwKind, Vec<usize>, &CwRx)],
         eq: &Equalised,
         s: &SfSamples,
-        meta_first: &mut Option<CwAttempt>,
-        attempts: &mut Vec<Option<CwAttempt>>,
-        ys: &mut Vec<Vec<Complex64>>,
+        attempts: &mut [Option<CwAttempt>],
         diag: &mut WindowDiagnostics,
-    ) {
+    ) -> Vec<Vec<Complex64>> {
         let t = Instant::now();
-        for (_, pos, _) in slots {
-            ys.push(eq.symbols(s, pos));
-        }
+        let ys: Vec<Vec<Complex64>> = slots.iter().map(|(_, pos, _)| eq.symbols(s, pos)).collect();
         diag.times.ffe += t.elapsed();
         let t = Instant::now();
         // One ring model per codeword kind, over all its symbols of the SF.
@@ -802,21 +943,19 @@ impl WindowDecoder {
             .find(|sl| sl.0 != CwKind::Meta)
             .map(|sl| RingModel::estimate(&sl.2.constellation, &data_y, eq.sigma2));
         diag.times.demod += t.elapsed();
-        for ((kind, _, cw), y) in slots.iter().zip(ys.iter()) {
-            let a = if *kind == CwKind::Meta {
-                match meta_first.take() {
-                    Some(a) => a,
-                    None => {
-                        let model = RingModel::estimate(&cw.constellation, y, eq.sigma2);
-                        Self::decode_cw(cw, &model, y, &mut diag.times)
-                    }
-                }
+        for (((kind, _, cw), y), a) in slots.iter().zip(ys.iter()).zip(attempts.iter_mut()) {
+            if a.is_some() {
+                continue;
+            }
+            *a = Some(if *kind == CwKind::Meta {
+                let model = RingModel::estimate(&cw.constellation, y, eq.sigma2);
+                Self::decode_cw(cw, &model, y, &mut diag.times)
             } else {
                 let model = data_model.as_ref().expect("data model");
                 Self::decode_cw(cw, model, y, &mut diag.times)
-            };
-            attempts.push(Some(a));
+            });
         }
+        ys
     }
 }
 
