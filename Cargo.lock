@@ -2042,7 +2042,12 @@ dependencies = [
 name = "v5-worker"
 version = "0.1.0"
 dependencies = [
+ "hound",
  "io-audio",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "v5-dsp",
  "v5-framing",
  "v5-link",
  "v5-phy",

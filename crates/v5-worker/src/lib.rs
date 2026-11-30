@@ -1,12 +1,23 @@
 //! NewModem V5 streaming orchestration.
 //!
-//! Drives `v5-phy` over live audio: the TX worker turns a file into a burst
-//! (framing + PHY + playback), the RX worker slices the capture into
-//! overlapping analysis windows, decodes each one statelessly and feeds the
-//! decoded codewords to the session store, which deduplicates them by ESI
-//! and reassembles files through `v5-framing`. Events reach the GUI/CLI
+//! The RX side turns a live 48 kHz stream into session events with bounded
+//! memory and CPU: the capture writes into a non-blocking [`ring`], the
+//! [`rx_worker`] slices it into overlapping analysis windows decoded
+//! statelessly by `v5-phy`, the [`tracker`] deduplicates superframes and
+//! fixes the grid of those whose CTRL failed, and the [`session_store`]
+//! reassembles files through `v5-framing`. [`events`] reach the GUI/CLI
 //! through the `v5-worker-base` event sink.
 
+pub mod events;
+pub mod ring;
 pub mod rx_worker;
 pub mod session_store;
+pub mod tracker;
 pub mod tx_worker;
+
+pub use events::{EndReason, RxEvent};
+pub use ring::AudioRing;
+pub use rx_worker::{spawn_rx_worker, RxConfig, RxEngine};
+
+/// Audio rate of the stream (Hz).
+pub const FS: f64 = v5_dsp::types::AUDIO_RATE as f64;

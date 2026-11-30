@@ -13,6 +13,13 @@ v5-phy = { path = "../v5-phy" }
 v5-framing = { path = "../v5-framing" }
 v5-worker-base = { path = "../v5-worker-base" }
 io-audio = { path = "../io-audio" }
+v5-dsp = { path = "../v5-dsp" }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+rustfft = { workspace = true }
+hound = { workspace = true }
 
 [lints]
 workspace = true

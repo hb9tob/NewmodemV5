@@ -1,0 +1,270 @@
+//! TX (`v5-link`) -> channel -> streaming RX worker -> file, on the linear
+//! NBFM stand-in of the v5-phy tests (shared, not copied). Audio is fed in
+//! 20 ms chunks as a capture would, the engine is stepped after every
+//! chunk.
+
+#[path = "../../v5-phy/tests/common/mod.rs"]
+mod common;
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{Channel, FS};
+use v5_link::{prepare_burst, LinkTxOptions};
+use v5_phy::modulate::{modulate_symbols, TxOptions};
+use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
+use v5_phy::profile::{CTRL_SYMS, CTRL_SYNC_SYMS};
+use v5_phy::{build_burst, Profile, PROFILES};
+use v5_worker::{spawn_rx_worker, AudioRing, EndReason, RxConfig, RxEngine, RxEvent};
+use v5_worker_base::RecordingSink;
+
+const LEAD_S: f64 = 2.0;
+
+struct Sent {
+    audio: Vec<f32>,
+    content: Vec<u8>,
+    n_cw: usize,
+    k: u32,
+}
+
+/// One burst of `bytes` pseudo-random bytes after `LEAD_S` of silence;
+/// the CTRL payload of the SFs in `lose_ctrl` is overwritten.
+fn send(p: &Profile, bytes: usize, ch: &Channel, lose_ctrl: &[usize]) -> Sent {
+    let mut g = Xorshift64Star::from_state(0x5EED ^ bytes as u64);
+    let content: Vec<u8> = (0..bytes)
+        .map(|_| (0..4).fold(0u8, |b, _| (b << 2) | g.next_quarter()))
+        .collect();
+    let opts = LinkTxOptions {
+        filename: "photo.bin".into(),
+        callsign: "HB9TST".into(),
+        repair_pct: 20,
+        ..LinkTxOptions::default()
+    };
+    let prep = prepare_burst(p, &content, &opts).unwrap();
+    let mut burst = build_burst(p, &prep.content());
+    for &s in lose_ctrl {
+        let a = burst.superframes[s].start;
+        for n in a + CTRL_SYNC_SYMS..a + CTRL_SYMS {
+            burst.symbols[n] = qpsk_symbol(g.next_quarter(), p.r_out());
+        }
+    }
+    let tx = modulate_symbols(p, &burst.symbols, &TxOptions::default());
+    let mut audio = ch.run(&vec![0.0; (LEAD_S * FS) as usize], &tx);
+    audio.extend(std::iter::repeat_n(0.0, FS as usize));
+    Sent {
+        audio,
+        content,
+        n_cw: prep.packets.len(),
+        k: u32::from(prep.header.k_symbols),
+    }
+}
+
+/// Feed `audio` in 20 ms chunks, stepping the engine after each.
+fn stream(cfg: RxConfig, audio: &[f32]) -> Vec<RxEvent> {
+    let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
+    let mut e = RxEngine::new(cfg, Arc::clone(&ring));
+    let mut out = Vec::new();
+    for chunk in audio.chunks((0.02 * FS) as usize) {
+        ring.push(chunk);
+        while let Some(ev) = e.step() {
+            out.extend(ev);
+        }
+    }
+    out.extend(e.finish());
+    out
+}
+
+fn out_dir(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("v5-worker-{name}-{}", std::process::id()))
+}
+
+fn check_file(ev: &[RxEvent], content: &[u8]) {
+    let path = ev
+        .iter()
+        .find_map(|e| match e {
+            RxEvent::FileComplete {
+                path,
+                filename,
+                callsign,
+                ..
+            } => {
+                assert_eq!(
+                    (filename.as_str(), callsign.as_str()),
+                    ("photo.bin", "HB9TST")
+                );
+                Some(path.clone())
+            }
+            _ => None,
+        })
+        .expect("FileComplete");
+    assert_eq!(std::fs::read(path).unwrap(), content);
+}
+
+/// HIGH, 4 kB, 20 dB, -105 ppm: one file, every ESI once, EOT seen,
+/// entry latency within lead-in + L_SF(META) + the extra-window margin.
+#[test]
+fn file_through_the_worker() {
+    let p = &PROFILES[3];
+    let ch = Channel {
+        snr_db: 20.0,
+        drift_ppm: -105.0,
+        seed: 5,
+        hops: 1,
+    };
+    let sent = send(p, 4000, &ch, &[]);
+    let dir = out_dir("file");
+    let cfg = RxConfig {
+        out_dir: Some(dir.clone()),
+        ..RxConfig::default()
+    };
+    let ev = stream(cfg, &sent.audio);
+    check_file(&ev, &sent.content);
+
+    let esis: Vec<u32> = ev
+        .iter()
+        .filter_map(|e| match e {
+            RxEvent::CwDecoded { esi, .. } => Some(*esi),
+            _ => None,
+        })
+        .collect();
+    let unique: HashSet<u32> = esis.iter().copied().collect();
+    assert_eq!(unique.len(), esis.len(), "an ESI reported twice");
+    assert!(
+        esis.len() as u32 >= sent.k,
+        "{} ESIs for K = {}",
+        esis.len(),
+        sent.k
+    );
+    assert!(esis.len() <= sent.n_cw);
+
+    let first = |f: &dyn Fn(&RxEvent) -> Option<f64>| ev.iter().find_map(f);
+    let sig = first(&|e| match e {
+        RxEvent::SignalDetected { profile, at_s } => {
+            assert_eq!(profile, p.name);
+            Some(*at_s)
+        }
+        _ => None,
+    })
+    .expect("SignalDetected");
+    let cw = first(&|e| match e {
+        RxEvent::CwDecoded { at_s, .. } => Some(*at_s),
+        _ => None,
+    })
+    .unwrap();
+    let latency = cw - LEAD_S;
+    let bound = p.symbols_to_s(p.l_sf_meta()) + 0.4 + v5_worker::rx_worker::EARLY_MARGIN_S + 0.1;
+    println!(
+        "signal at {sig:.2} s, first CW {latency:.2} s after the burst start (bound {bound:.2})"
+    );
+    assert!(sig <= cw && latency <= bound, "latency {latency}");
+    assert!(ev
+        .iter()
+        .any(|e| matches!(e, RxEvent::MetaRecovered { .. })));
+    // LAST_SF ends the burst (EOT follows and is not reported again).
+    let ends: Vec<&RxEvent> = ev
+        .iter()
+        .filter(|e| matches!(e, RxEvent::BurstEnd { .. }))
+        .collect();
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert!(matches!(
+        ends[0],
+        RxEvent::BurstEnd {
+            reason: EndReason::LastSf | EndReason::Eot,
+            complete: true,
+            ..
+        }
+    ));
+    let n_sig = ev
+        .iter()
+        .filter(|e| matches!(e, RxEvent::SignalDetected { .. }))
+        .count();
+    assert_eq!(n_sig, 1);
+    let ppm = ev.iter().rev().find_map(|e| match e {
+        RxEvent::Stats { ppm, .. } => *ppm,
+        _ => None,
+    });
+    assert!((ppm.unwrap() + 105.0).abs() < 2.0, "{ppm:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// CTRL of SF 1 and SF 2 lost (SF 2 has no META): the grid assist gives
+/// their codewords ESIs from SF 0 / SF 3; none is reported twice.
+#[test]
+fn grid_assist_recovers_ctrl_less_superframes() {
+    let p = &PROFILES[7];
+    let ch = Channel {
+        snr_db: 25.0,
+        drift_ppm: 50.0,
+        seed: 6,
+        hops: 1,
+    };
+    let sent = send(p, 9000, &ch, &[1, 2]);
+    let ev = stream(RxConfig::default(), &sent.audio);
+    let all: Vec<u32> = ev
+        .iter()
+        .filter_map(|e| match e {
+            RxEvent::CwDecoded { esi, .. } => Some(*esi),
+            _ => None,
+        })
+        .collect();
+    let esis: HashSet<u32> = all.iter().copied().collect();
+    let n = p.n_cw() as u32;
+    for esi in n..3 * n {
+        assert!(esis.contains(&esi), "ESI {esi} of SF {} missing", esi / n);
+    }
+    assert_eq!(esis.len(), all.len(), "an ESI reported twice");
+    assert!(all.len() <= sent.n_cw);
+    check_file_bytes(&ev, sent.content.len());
+}
+
+fn check_file_bytes(ev: &[RxEvent], n: usize) {
+    assert!(ev
+        .iter()
+        .any(|e| matches!(e, RxEvent::FileComplete { bytes, .. } if *bytes == n)));
+}
+
+/// The worker thread with a capture-like producer (5x realtime): same
+/// file, events through the sink.
+#[test]
+fn worker_thread_delivers_events() {
+    let p = &PROFILES[5];
+    let ch = Channel {
+        snr_db: 20.0,
+        drift_ppm: 0.0,
+        seed: 7,
+        hops: 1,
+    };
+    let sent = send(p, 3000, &ch, &[]);
+    let dir = out_dir("thread");
+    let cfg = RxConfig {
+        out_dir: Some(dir.clone()),
+        ..RxConfig::default()
+    };
+    let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
+    let sink = Arc::new(RecordingSink::new());
+    let h = spawn_rx_worker(
+        cfg,
+        Arc::clone(&ring),
+        sink.clone(),
+        Duration::from_millis(5),
+    );
+    for chunk in sent.audio.chunks((0.1 * FS) as usize) {
+        ring.push(chunk);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    h.stop();
+    let ev: Vec<RxEvent> = sink
+        .events()
+        .iter()
+        .map(|(name, v)| {
+            let e = RxEvent::from_json(v).expect("event payload");
+            assert_eq!(e.name(), name);
+            e
+        })
+        .collect();
+    assert!(!ev.iter().any(|e| matches!(e, RxEvent::Backlog { .. })));
+    check_file(&ev, &sent.content);
+    let _ = std::fs::remove_dir_all(dir);
+}

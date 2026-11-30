@@ -727,3 +727,50 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
 - Tests (tests/window.rs): known codewords skipped (all / half / start
   off by one symbol), known grid with CTRL and META lost, grid prior
   rescues an ULTRA SF at ratio 5.3 (-8 dB) and a prior elsewhere does not.
+
+### v5-worker: audio ring
+- `ring::AudioRing`: bounded single-producer ring of `f32` in `AtomicU32`
+  cells, absolute sample indices. `push` never blocks and overwrites the
+  oldest audio; `read(from, out)` returns `Ok`, `NotYet` or
+  `Overwritten { oldest }` (seqlock: the producer announces the range it
+  is about to write, the reader checks it after copying). Tests include a
+  concurrent producer (no wrong sample ever returned as `Ok`).
+
+### v5-worker: streaming RX (engine, tracker, session store, events)
+- `RxEngine` (synchronous, steppable) and `spawn_rx_worker` (thread +
+  `WorkerHandle`, events to the `EventSink`). Window W = L_max + H +
+  0.5 s, L_max = longest SF with META of the enabled profiles (ULTRA:
+  5.44 s), H = 1 s: W = L_max + 1.5 s as specified; W follows H so every
+  SF stays inside one window when the CPU guard lengthens the hop. Ring
+  capacity = W(H = 2 s) + 10 s; when overwritten the engine resumes at
+  the oldest sample and emits `Backlog { dropped_ms }`.
+- Extra window (latency): a new SF cut by a window end schedules one
+  window ending 0.1 s after its predicted end; windows are decoded in
+  order of their end, an extra one is dropped once a later window was
+  decoded. HIGH entry latency in the test: 5.94 s -> 5.09 s (lead-in
+  0.4 + L_SF+META 4.57 + 0.1).
+- `tracker`: SF identity = profile + start within 1/4 symbol; grid from
+  CTRL or decoded META, codewords read on a grid later proved wrong are
+  dropped; grid assist up to 4 SFs from a neighbour with CTRL (fixed
+  L_SF / L_SF+META from `meta_schedule`, landing within 1/2 symbol, the
+  schedule's META flag must match the grid read); hints for the next
+  window: predicted starts of the next 2 SFs, known codewords of every SF
+  with a confirmed grid. Tracks kept 30 s of stream time.
+- `session_store`: codewords by ESI per CTRL tag, 32-bit session_id from
+  META (another session_id on the same tag = `SessionChange`); RaptorQ
+  as soon as K unique ESIs are in, retried on each new ESI and at EOT /
+  LAST_SF; envelope -> file in `out_dir` (sanitised name, never
+  overwrites); 60 s timeout; at most 16 sessions and 65536 ESIs each.
+- Events (`RxEvent`, name = variant, JSON tagged `event`): SignalDetected,
+  CwDecoded, MetaRecovered, Progress, FileComplete, BurstEnd (eot /
+  last_sf / timeout / session_change / stream_end), Backlog, Stats
+  (cpu_duty, snr, ppm, hop, window, window_end). `at_s` = stream time.
+- CPU guard: duty = window wall time / hop, smoothed (0.3); > 0.8 grows
+  the hop by 0.25 s up to 2 s, < 0.4 shrinks it back; reported in Stats.
+- Tests: ring, events, store (reassembly, duplicates, session change,
+  timeout), tracker (dedup, assist, wrong grid, predictions), engine
+  (window geometry, backlog) and tests/stream.rs (TX v5-link -> linear
+  NBFM stand-in -> 20 ms chunks -> worker): HIGH 4 kB -105 ppm file
+  exact, no ESI twice, one SignalDetected, one BurstEnd (LAST_SF), ppm
+  within 2; HIGH++ with the CTRL of SF 1 and 2 lost: all their ESIs
+  assigned by the assist; the worker thread at 5x realtime, no backlog.

@@ -1,2 +1,413 @@
-//! RX worker: capture stream -> overlapping analysis windows -> stateless
-//! PHY decode -> session store. Carries only the SFO/CFO hint across windows.
+//! RX worker: capture ring -> overlapping analysis windows -> stateless
+//! window decoder -> SF tracker -> session store -> events.
+//!
+//! - Windows. Length `W = L_max + H + 0.5 s` (`L_max` = longest SF with
+//!   META of the enabled profiles), hop `H` (1 s nominal): every SF lies
+//!   fully inside at least one window, also when the CPU guard lengthens
+//!   the hop. Window `n` covers `[a_n, a_n + W)` with `a_{n+1} = a_n + H`;
+//!   it is decoded as soon as its last sample is captured. When a window
+//!   sees a new SF cut by its end, an extra window ending
+//!   [`EARLY_MARGIN_S`] after that SF's predicted end is decoded too, so
+//!   the first codewords do not wait for the hop grid (entry latency).
+//! - Hints passed to each window: the median SFO of recent SFs, the
+//!   predicted next SF starts and the codewords already decoded
+//!   ([`Tracker`]); windows stay independent (CLAUDE.md rule 5).
+//! - Audio. The capture thread writes into an [`AudioRing`] of capacity
+//!   `W_max + 10 s` and never blocks. If the worker falls behind by more
+//!   than that, the oldest audio is overwritten; the worker resumes at the
+//!   oldest sample left and reports the gap with a `Backlog` event.
+//! - CPU guard. The wall time of each window over the hop (smoothed) is the
+//!   duty. Above [`DUTY_HIGH`] the hop grows by [`HOP_STEP_S`] up to
+//!   [`HOP_MAX_S`]; below [`DUTY_LOW`] it shrinks back to the nominal hop.
+//!   Every window reports it in `Stats`. Audio is never skipped silently.
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use v5_framing::app_header::decode_meta_payload;
+use v5_phy::rx::window::{CwSlot, Prior, WindowDecoder};
+use v5_phy::{Profile, PROFILES};
+use v5_worker_base::{EventSink, WorkerHandle};
+
+use crate::events::{EndReason, RxEvent};
+use crate::ring::{AudioRing, Read};
+use crate::session_store::SessionStore;
+use crate::tracker::Tracker;
+use crate::FS;
+
+/// Nominal hop (s).
+pub const HOP_S: f64 = 1.0;
+/// Longest hop the CPU guard goes to (s).
+pub const HOP_MAX_S: f64 = 2.0;
+/// Hop increment of the CPU guard (s).
+pub const HOP_STEP_S: f64 = 0.25;
+/// Duty above which the hop grows.
+pub const DUTY_HIGH: f64 = 0.8;
+/// Duty below which the hop shrinks back.
+pub const DUTY_LOW: f64 = 0.4;
+/// Window margin beyond the longest SF and the hop (s).
+pub const WINDOW_MARGIN_S: f64 = 0.5;
+/// Audio the ring holds beyond the longest window (s).
+pub const RING_SLACK_S: f64 = 10.0;
+/// Stream time a track is kept after the last window that saw it (s).
+pub const TRACK_KEEP_S: f64 = 30.0;
+/// Extra window end beyond the predicted end of a new SF (s): FFE and RRC
+/// margins plus the SFO and timing uncertainty.
+pub const EARLY_MARGIN_S: f64 = 0.1;
+/// SFs the SFO prior is the median of.
+const SFO_HISTORY: usize = 8;
+/// Smoothing of the duty (weight of the newest window).
+const DUTY_ALPHA: f64 = 0.3;
+
+#[derive(Clone, Debug)]
+pub struct RxConfig {
+    /// Profiles searched.
+    pub profiles: Vec<Profile>,
+    /// Where reassembled files go (`None`: not written).
+    pub out_dir: Option<PathBuf>,
+}
+
+impl Default for RxConfig {
+    fn default() -> Self {
+        Self {
+            profiles: PROFILES.to_vec(),
+            out_dir: None,
+        }
+    }
+}
+
+impl RxConfig {
+    /// Longest SF (with META) of the enabled profiles (s).
+    pub fn l_max_s(&self) -> f64 {
+        self.profiles
+            .iter()
+            .map(|p| p.symbols_to_s(p.l_sf_meta()))
+            .fold(0.0, f64::max)
+    }
+
+    /// Window length for hop `hop_s` (s).
+    pub fn window_s(&self, hop_s: f64) -> f64 {
+        self.l_max_s() + hop_s + WINDOW_MARGIN_S
+    }
+
+    /// Ring capacity (samples): longest window + [`RING_SLACK_S`].
+    pub fn ring_capacity(&self) -> usize {
+        ((self.window_s(HOP_MAX_S) + RING_SLACK_S) * FS).ceil() as usize
+    }
+}
+
+fn samples(s: f64) -> u64 {
+    (s * FS).round() as u64
+}
+
+/// The synchronous RX pipeline over a ring; [`spawn_rx_worker`] runs it on
+/// a thread.
+pub struct RxEngine {
+    cfg: RxConfig,
+    ring: Arc<AudioRing>,
+    decoder: WindowDecoder,
+    tracker: Tracker,
+    store: SessionStore,
+    /// Start of the next window (absolute sample).
+    next: u64,
+    hop_s: f64,
+    duty: f64,
+    sfo: Vec<f64>,
+    buf: Vec<f32>,
+    /// End of the last window decoded.
+    done_to: u64,
+    /// Ends of the extra windows due (absolute samples, sorted).
+    early: Vec<u64>,
+}
+
+impl RxEngine {
+    pub fn new(cfg: RxConfig, ring: Arc<AudioRing>) -> Self {
+        assert!(
+            ring.capacity() as u64 >= samples(cfg.window_s(HOP_MAX_S)),
+            "ring shorter than the longest window"
+        );
+        Self {
+            decoder: WindowDecoder::new(&cfg.profiles),
+            store: SessionStore::new(cfg.out_dir.clone()),
+            cfg,
+            ring,
+            tracker: Tracker::default(),
+            next: 0,
+            hop_s: HOP_S,
+            duty: 0.0,
+            sfo: Vec::new(),
+            buf: Vec::new(),
+            done_to: 0,
+            early: Vec::new(),
+        }
+    }
+
+    pub fn hop_s(&self) -> f64 {
+        self.hop_s
+    }
+
+    pub fn window_s(&self) -> f64 {
+        self.cfg.window_s(self.hop_s)
+    }
+
+    /// Decode the next window if its audio is captured. `None`: nothing to
+    /// do yet.
+    pub fn step(&mut self) -> Option<Vec<RxEvent>> {
+        let w = samples(self.window_s());
+        self.buf.resize(w as usize, 0.0);
+        let mut out = Vec::new();
+        // Windows go in order of their end; an extra window is useless once
+        // a window ending at or after it was decoded (that one, ending less
+        // than a hop later, holds the SF too).
+        let done = self.done_to;
+        self.early.retain(|&e| e > done && e >= w);
+        if let Some(&e) = self.early.first() {
+            if e < self.next + w {
+                match self.ring.read(e - w, &mut self.buf) {
+                    Read::Ok => {
+                        self.early.remove(0);
+                        self.decode(e - w, &mut out);
+                        return Some(out);
+                    }
+                    Read::NotYet { .. } => return None,
+                    Read::Overwritten { .. } => {
+                        self.early.remove(0);
+                    }
+                }
+            }
+        }
+        loop {
+            match self.ring.read(self.next, &mut self.buf) {
+                Read::Ok => break,
+                Read::NotYet { .. } => {
+                    return (!out.is_empty()).then_some(out);
+                }
+                Read::Overwritten { oldest } => {
+                    out.push(RxEvent::Backlog {
+                        dropped_ms: (oldest - self.next) as f64 / FS * 1e3,
+                        at_s: oldest as f64 / FS,
+                    });
+                    self.next = oldest;
+                }
+            }
+        }
+        let a = self.next;
+        self.next += samples(self.hop_s);
+        self.decode(a, &mut out);
+        Some(out)
+    }
+
+    /// End of the input: decode the tail not yet covered by a full window
+    /// and end every open session.
+    pub fn finish(&mut self) -> Vec<RxEvent> {
+        let mut out = Vec::new();
+        let written = self.ring.written();
+        if written > self.done_to {
+            let w = samples(self.window_s())
+                .min(written)
+                .min(self.ring.capacity() as u64);
+            let a = written - w;
+            self.buf.resize(w as usize, 0.0);
+            if self.ring.read(a, &mut self.buf) == Read::Ok {
+                self.decode(a, &mut out);
+            }
+        }
+        self.store.finish(written, &mut out);
+        out
+    }
+
+    fn decode(&mut self, a: u64, out: &mut Vec<RxEvent>) {
+        let t0 = Instant::now();
+        let end = a + self.buf.len() as u64;
+        let at_s = end as f64 / FS;
+        let prior = Prior {
+            sfo_ppm: self.sfo_prior(),
+            expected: self.tracker.expected(),
+        };
+        let known = self.tracker.known();
+        let res = self.decoder.decode(&self.buf, a, &prior, &known);
+
+        // New SFs cut by the window end: an extra window once they are in.
+        for sf in res.sfs.iter().filter(|s| s.partial && s.start > a as f64) {
+            let p = sf.profile;
+            let len = if sf
+                .ctrl
+                .is_some_and(|c| !c.has_flag(v5_phy::ctrl::FLAG_META))
+            {
+                p.l_sf()
+            } else {
+                p.l_sf_meta()
+            };
+            let t = p.sps as f64 * (1.0 + sf.sfo_ppm * 1e-6);
+            let due = (sf.start + len as f64 * t) as u64 + samples(EARLY_MARGIN_S);
+            let tracked = self
+                .tracker
+                .tracks
+                .iter()
+                .any(|tr| tr.profile.index == p.index && (tr.start - sf.start).abs() < t);
+            if !tracked && due > end && !self.early.iter().any(|&x| x.abs_diff(due) < samples(0.5))
+            {
+                self.early.push(due);
+                self.early.sort_unstable();
+            }
+        }
+        let ing = self.tracker.ingest(&res.sfs, end);
+        for p in ing.new_signals {
+            out.push(RxEvent::SignalDetected {
+                profile: p.name.to_string(),
+                at_s,
+            });
+        }
+        for sf in res.sfs.iter().filter(|s| !s.partial) {
+            self.sfo.push(sf.sfo_ppm);
+        }
+        let excess = self.sfo.len().saturating_sub(SFO_HISTORY);
+        self.sfo.drain(..excess);
+        self.tracker.resolve();
+        self.deliver(end, out);
+        self.store.expire(end, out);
+        self.tracker
+            .prune(end.saturating_sub(samples(TRACK_KEEP_S)));
+        self.done_to = end;
+
+        let snrs: Vec<f64> = res
+            .sfs
+            .iter()
+            .filter(|s| !s.partial && s.snr_est_db.is_finite())
+            .map(|s| s.snr_est_db)
+            .collect();
+        let elapsed = t0.elapsed().as_secs_f64();
+        let duty = elapsed / self.hop_s;
+        self.duty = if self.duty == 0.0 {
+            duty
+        } else {
+            DUTY_ALPHA * duty + (1.0 - DUTY_ALPHA) * self.duty
+        };
+        out.push(RxEvent::Stats {
+            cpu_duty: self.duty,
+            snr: (!snrs.is_empty()).then(|| snrs.iter().sum::<f64>() / snrs.len() as f64),
+            ppm: self.sfo_prior(),
+            hop_s: self.hop_s,
+            window_s: self.buf.len() as f64 / FS,
+            window_end: end,
+            at_s,
+        });
+        if self.duty > DUTY_HIGH && self.hop_s < HOP_MAX_S {
+            self.hop_s = (self.hop_s + HOP_STEP_S).min(HOP_MAX_S);
+        } else if self.duty < DUTY_LOW && self.hop_s > HOP_S {
+            self.hop_s = (self.hop_s - HOP_STEP_S).max(HOP_S);
+        }
+    }
+
+    fn sfo_prior(&self) -> Option<f64> {
+        if self.sfo.is_empty() {
+            return None;
+        }
+        let mut v = self.sfo.clone();
+        v.sort_by(f64::total_cmp);
+        Some(v[v.len() / 2])
+    }
+
+    /// Hand the new codewords to the session store; burst ends.
+    fn deliver(&mut self, now: u64, out: &mut Vec<RxEvent>) {
+        let mut ends = Vec::new();
+        for t in &mut self.tracker.tracks {
+            if let Some(bytes) = t.cws.get(&CwSlot::Meta) {
+                if t.delivered.insert(CwSlot::Meta) {
+                    if let Some(h) = decode_meta_payload(bytes) {
+                        self.store.add_meta(h, now, out);
+                    }
+                }
+            }
+            let Some(pl) = t.placement else {
+                continue;
+            };
+            for (slot, bytes) in &t.cws {
+                if let CwSlot::Data(j) = *slot {
+                    if t.delivered.insert(*slot) {
+                        self.store
+                            .add_cw(pl.tag, pl.base_esi + j as u32, bytes, now, out);
+                    }
+                }
+            }
+            if (t.eot || pl.last_sf) && !t.end_reported {
+                t.end_reported = true;
+                let reason = if t.eot {
+                    EndReason::Eot
+                } else {
+                    EndReason::LastSf
+                };
+                ends.push((pl.tag, reason));
+            }
+        }
+        for (tag, reason) in ends {
+            self.store.burst_end(tag, reason, now, out);
+        }
+    }
+}
+
+/// Run an [`RxEngine`] on its own thread until stopped; events go to
+/// `sink`. Polls the ring every `poll` when no window is ready.
+pub fn spawn_rx_worker(
+    cfg: RxConfig,
+    ring: Arc<AudioRing>,
+    sink: Arc<dyn EventSink>,
+    poll: Duration,
+) -> WorkerHandle {
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    let thread = std::thread::Builder::new()
+        .name("v5-rx".into())
+        .spawn(move || {
+            let mut engine = RxEngine::new(cfg, ring);
+            while !flag.load(Ordering::Relaxed) {
+                match engine.step() {
+                    Some(events) => events.iter().for_each(|e| e.emit(sink.as_ref())),
+                    None => std::thread::sleep(poll),
+                }
+            }
+            engine.finish().iter().for_each(|e| e.emit(sink.as_ref()));
+        })
+        .expect("spawn RX worker");
+    WorkerHandle {
+        stop,
+        thread: Some(thread),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_sf_fits_a_window() {
+        let cfg = RxConfig::default();
+        for hop in [HOP_S, 1.5, HOP_MAX_S] {
+            assert!(cfg.window_s(hop) - hop >= cfg.l_max_s() + WINDOW_MARGIN_S - 1e-9);
+        }
+        // ULTRA with META is the longest SF of the spec table.
+        assert!((cfg.l_max_s() - 5.44).abs() < 0.01, "{}", cfg.l_max_s());
+        assert!((cfg.window_s(HOP_S) - (cfg.l_max_s() + 1.5)).abs() < 1e-9);
+    }
+
+    /// The worker drops the oldest audio when behind, and says so.
+    #[test]
+    fn backlog_is_reported() {
+        let cfg = RxConfig {
+            profiles: vec![PROFILES[7]],
+            out_dir: None,
+        };
+        let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
+        let mut e = RxEngine::new(cfg.clone(), Arc::clone(&ring));
+        ring.push(&vec![0.0; cfg.ring_capacity() + samples(3.0) as usize]);
+        let ev = e.step().expect("a window");
+        let dropped = ev.iter().find_map(|x| match x {
+            RxEvent::Backlog { dropped_ms, .. } => Some(*dropped_ms),
+            _ => None,
+        });
+        assert!((dropped.expect("backlog") - 3000.0).abs() < 1.0);
+        assert!(ev.iter().any(|x| matches!(x, RxEvent::Stats { .. })));
+    }
+}

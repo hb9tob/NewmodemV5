@@ -1,2 +1,412 @@
-//! Session store: decoded codewords keyed by session and ESI (the only
-//! cross-window RX state), RaptorQ reassembly and file output.
+//! Session store: the only cross-window RX state besides the hints
+//! (CLAUDE.md rule 5). Decoded DATA codewords are kept per session by ESI
+//! (deduplicated), the AppHeader comes from META, and the file is
+//! reassembled by RaptorQ (`v5-framing`) as soon as K unique ESIs are in,
+//! retried with every new ESI, and once more at EOT / LAST_SF.
+//!
+//! Sessions are addressed by the 16-bit CTRL tag (spec section 6) until
+//! META gives the 32-bit session_id, which then keys the session: a META
+//! whose session_id differs from the one a tag already carries starts a new
+//! session (the old one ends with `SessionChange`). A session without any
+//! new codeword for [`SESSION_TIMEOUT_S`] of stream time is dropped.
+//!
+//! Memory is bounded: at most [`MAX_SESSIONS`] sessions (the least recently
+//! active is evicted) and [`MAX_ESIS`] codewords per session.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use v5_framing::app_header::AppHeader;
+use v5_framing::payload_envelope::PayloadEnvelope;
+use v5_framing::raptorq_codec::try_decode;
+use v5_worker_base::sanitize_filename;
+
+use crate::events::{EndReason, RxEvent};
+use crate::FS;
+
+/// Stream time without a new codeword after which a session is dropped.
+pub const SESSION_TIMEOUT_S: f64 = 60.0;
+/// Sessions kept at once.
+pub const MAX_SESSIONS: usize = 16;
+/// Codewords kept per session.
+pub const MAX_ESIS: usize = 1 << 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Collecting,
+    Complete,
+    /// RaptorQ output that is not a valid payload envelope.
+    Corrupt,
+}
+
+#[derive(Debug)]
+struct Session {
+    tag: u16,
+    header: Option<AppHeader>,
+    packets: HashMap<u32, Vec<u8>>,
+    last_activity: u64,
+    state: State,
+    /// Unique ESI count at the last failed RaptorQ attempt.
+    tried_at: usize,
+    burst_ended: bool,
+}
+
+impl Session {
+    fn new(tag: u16, now: u64) -> Self {
+        Self {
+            tag,
+            header: None,
+            packets: HashMap::new(),
+            last_activity: now,
+            state: State::Collecting,
+            tried_at: 0,
+            burst_ended: false,
+        }
+    }
+
+    fn k(&self) -> Option<u32> {
+        self.header.as_ref().map(|h| u32::from(h.k_symbols))
+    }
+
+    fn unique(&self) -> u32 {
+        self.packets.len() as u32
+    }
+}
+
+fn at(now: u64) -> f64 {
+    now as f64 / FS
+}
+
+/// A path in `dir` for `name` that does not exist yet.
+fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
+        _ => (name, String::new()),
+    };
+    (1..)
+        .map(|i| dir.join(format!("{stem}-{i}{ext}")))
+        .find(|p| !p.exists())
+        .expect("free file name")
+}
+
+pub struct SessionStore {
+    sessions: Vec<Session>,
+    out_dir: Option<PathBuf>,
+}
+
+impl SessionStore {
+    /// Files are written to `out_dir` (not written when `None`).
+    pub fn new(out_dir: Option<PathBuf>) -> Self {
+        Self {
+            sessions: Vec::new(),
+            out_dir,
+        }
+    }
+
+    fn find(&self, tag: u16) -> Option<usize> {
+        self.sessions.iter().position(|s| s.tag == tag)
+    }
+
+    fn get_or_create(&mut self, tag: u16, now: u64, out: &mut Vec<RxEvent>) -> usize {
+        if let Some(i) = self.find(tag) {
+            return i;
+        }
+        if self.sessions.len() >= MAX_SESSIONS {
+            let (i, _) = self
+                .sessions
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, s)| s.last_activity)
+                .expect("sessions");
+            self.end(i, EndReason::Timeout, now, out);
+            self.sessions.remove(i);
+        }
+        self.sessions.push(Session::new(tag, now));
+        self.sessions.len() - 1
+    }
+
+    /// State of the session of CTRL tag `tag`.
+    pub fn state(&self, tag: u16) -> Option<State> {
+        self.find(tag).map(|i| self.sessions[i].state)
+    }
+
+    /// The session already holds `esi`, or no longer needs codewords.
+    pub fn has(&self, tag: u16, esi: u32) -> bool {
+        self.find(tag).is_some_and(|i| {
+            let s = &self.sessions[i];
+            s.state != State::Collecting || s.packets.contains_key(&esi)
+        })
+    }
+
+    pub fn unique(&self, tag: u16) -> u32 {
+        self.find(tag).map_or(0, |i| self.sessions[i].unique())
+    }
+
+    /// A DATA codeword of session `tag`.
+    pub fn add_cw(&mut self, tag: u16, esi: u32, bytes: &[u8], now: u64, out: &mut Vec<RxEvent>) {
+        let i = self.get_or_create(tag, now, out);
+        let s = &mut self.sessions[i];
+        s.last_activity = now;
+        if s.state != State::Collecting || s.packets.contains_key(&esi) {
+            return;
+        }
+        if s.packets.len() >= MAX_ESIS {
+            return;
+        }
+        s.packets.insert(esi, bytes.to_vec());
+        out.push(RxEvent::CwDecoded {
+            session: tag,
+            session_id: s.header.as_ref().map(|h| h.session_id),
+            esi,
+            at_s: at(now),
+        });
+        out.push(RxEvent::Progress {
+            session: tag,
+            unique_esi: s.unique(),
+            k: s.k(),
+            at_s: at(now),
+        });
+        self.try_finish(i, now, out);
+    }
+
+    /// The AppHeader of a META codeword.
+    pub fn add_meta(&mut self, header: AppHeader, now: u64, out: &mut Vec<RxEvent>) {
+        let tag = (header.session_id & 0xFFFF) as u16;
+        if let Some(i) = self.find(tag) {
+            let other = self.sessions[i]
+                .header
+                .as_ref()
+                .is_some_and(|h| h.session_id != header.session_id);
+            if other {
+                self.end(i, EndReason::SessionChange, now, out);
+                self.sessions.remove(i);
+            }
+        }
+        let i = self.get_or_create(tag, now, out);
+        let s = &mut self.sessions[i];
+        s.last_activity = now;
+        if s.header.is_some() {
+            return;
+        }
+        out.push(RxEvent::MetaRecovered {
+            session_id: header.session_id,
+            file_size: header.file_size,
+            k: u32::from(header.k_symbols),
+            profile_index: header.mode_code,
+            at_s: at(now),
+        });
+        s.header = Some(header);
+        out.push(RxEvent::Progress {
+            session: tag,
+            unique_esi: s.unique(),
+            k: s.k(),
+            at_s: at(now),
+        });
+        self.try_finish(i, now, out);
+    }
+
+    /// EOT or LAST_SF of session `tag` decoded.
+    pub fn burst_end(&mut self, tag: u16, reason: EndReason, now: u64, out: &mut Vec<RxEvent>) {
+        let Some(i) = self.find(tag) else {
+            return;
+        };
+        if self.sessions[i].burst_ended {
+            return;
+        }
+        self.sessions[i].tried_at = 0;
+        self.try_finish(i, now, out);
+        self.end(i, reason, now, out);
+        self.sessions[i].burst_ended = true;
+    }
+
+    /// Drop the sessions silent for [`SESSION_TIMEOUT_S`] at `now`.
+    pub fn expire(&mut self, now: u64, out: &mut Vec<RxEvent>) {
+        let limit = (SESSION_TIMEOUT_S * FS) as u64;
+        let mut i = 0;
+        while i < self.sessions.len() {
+            if now.saturating_sub(self.sessions[i].last_activity) > limit {
+                if !self.sessions[i].burst_ended {
+                    self.end(i, EndReason::Timeout, now, out);
+                }
+                self.sessions.remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    /// End of the input: every session still open ends.
+    pub fn finish(&mut self, now: u64, out: &mut Vec<RxEvent>) {
+        for i in 0..self.sessions.len() {
+            if !self.sessions[i].burst_ended {
+                self.end(i, EndReason::StreamEnd, now, out);
+                self.sessions[i].burst_ended = true;
+            }
+        }
+    }
+
+    fn end(&self, i: usize, reason: EndReason, now: u64, out: &mut Vec<RxEvent>) {
+        let s = &self.sessions[i];
+        out.push(RxEvent::BurstEnd {
+            session: s.tag,
+            reason,
+            complete: s.state == State::Complete,
+            unique_esi: s.unique(),
+            k: s.k(),
+            at_s: at(now),
+        });
+    }
+
+    /// RaptorQ once K unique ESIs are in and the count grew since the last
+    /// failed attempt.
+    fn try_finish(&mut self, i: usize, now: u64, out: &mut Vec<RxEvent>) {
+        let s = &mut self.sessions[i];
+        let Some(h) = s.header.clone() else {
+            return;
+        };
+        let n = s.packets.len();
+        if s.state != State::Collecting || n < usize::from(h.k_symbols) || n <= s.tried_at {
+            return;
+        }
+        let Some(env) = try_decode(&s.packets, h.file_size, u16::from(h.t_bytes)) else {
+            s.tried_at = n;
+            return;
+        };
+        let Ok(env) = PayloadEnvelope::decode(&env) else {
+            s.state = State::Corrupt;
+            return;
+        };
+        s.state = State::Complete;
+        // The file is complete: the codewords are no longer needed.
+        s.packets.shrink_to_fit();
+        let path = match &self.out_dir {
+            Some(dir) => {
+                let p = free_path(dir, &sanitize_filename(&env.filename));
+                match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&p, &env.content)) {
+                    Ok(()) => p.display().to_string(),
+                    Err(_) => String::new(),
+                }
+            }
+            None => String::new(),
+        };
+        out.push(RxEvent::FileComplete {
+            session_id: h.session_id,
+            path,
+            filename: env.filename,
+            callsign: env.callsign,
+            bytes: env.content.len(),
+            at_s: at(now),
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use v5_framing::app_header::encode_meta_payload;
+    use v5_framing::raptorq_codec::encode_packets;
+
+    fn setup(n_bytes: usize) -> (AppHeader, Vec<Vec<u8>>, Vec<u8>) {
+        let content: Vec<u8> = (0..n_bytes).map(|i| (i * 7 + 3) as u8).collect();
+        let env = PayloadEnvelope::new("a/b.txt", "CALL", content.clone())
+            .unwrap()
+            .encode();
+        let t: u16 = 64;
+        let packets = encode_packets(&env, t, 30);
+        let h = AppHeader {
+            session_id: 0xDEAD_BEEF,
+            file_size: env.len() as u32,
+            k_symbols: env.len().div_ceil(t as usize) as u16,
+            t_bytes: t as u8,
+            mode_code: 3,
+            mime_type: 0,
+            hash_short: 0,
+        };
+        let _ = encode_meta_payload(&h, 144);
+        (h, packets, content)
+    }
+
+    fn names(ev: &[RxEvent]) -> Vec<&'static str> {
+        ev.iter().map(|e| e.name()).collect()
+    }
+
+    #[test]
+    fn reassembles_once_k_unique_esis_are_in() {
+        let (h, packets, content) = setup(1000);
+        let dir = std::env::temp_dir().join(format!("v5-store-{}", std::process::id()));
+        let mut st = SessionStore::new(Some(dir.clone()));
+        let mut ev = Vec::new();
+        let tag = 0xBEEF;
+        // Before META: collected, no file.
+        for (esi, p) in packets.iter().enumerate().skip(1).take(5) {
+            st.add_cw(tag, esi as u32, p, 100, &mut ev);
+            st.add_cw(tag, esi as u32, p, 100, &mut ev); // duplicate
+        }
+        assert_eq!(st.unique(tag), 5);
+        assert_eq!(names(&ev).iter().filter(|&&n| n == "CwDecoded").count(), 5);
+        st.add_meta(h.clone(), 200, &mut ev);
+        assert!(names(&ev).contains(&"MetaRecovered"));
+        for (esi, p) in packets.iter().enumerate().skip(6) {
+            st.add_cw(tag, esi as u32, p, 300, &mut ev);
+        }
+        let file = ev.iter().find_map(|e| match e {
+            RxEvent::FileComplete { path, filename, .. } => Some((path.clone(), filename.clone())),
+            _ => None,
+        });
+        let (path, filename) = file.expect("file complete");
+        assert_eq!(filename, "a/b.txt");
+        assert_eq!(std::fs::read(&path).unwrap(), content);
+        assert_eq!(st.state(tag), Some(State::Complete));
+        assert!(st.has(tag, 0), "complete session needs nothing more");
+        ev.clear();
+        st.burst_end(tag, EndReason::Eot, 400, &mut ev);
+        assert!(matches!(
+            ev[0],
+            RxEvent::BurstEnd {
+                complete: true,
+                reason: EndReason::Eot,
+                ..
+            }
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn session_change_and_timeout() {
+        let (h, packets, _) = setup(500);
+        let mut st = SessionStore::new(None);
+        let mut ev = Vec::new();
+        st.add_meta(h.clone(), 0, &mut ev);
+        st.add_cw(0xBEEF, 0, &packets[0], 0, &mut ev);
+        let mut h2 = h.clone();
+        h2.session_id = 0x1234_BEEF;
+        ev.clear();
+        st.add_meta(h2, 10, &mut ev);
+        assert!(matches!(
+            ev[0],
+            RxEvent::BurstEnd {
+                reason: EndReason::SessionChange,
+                ..
+            }
+        ));
+        assert_eq!(st.unique(0xBEEF), 0);
+        st.add_cw(0xBEEF, 3, &packets[3], 10, &mut ev);
+        ev.clear();
+        st.expire(10 + (SESSION_TIMEOUT_S * FS) as u64, &mut ev);
+        assert!(ev.is_empty(), "not yet");
+        st.expire(11 + (SESSION_TIMEOUT_S * FS) as u64, &mut ev);
+        assert!(matches!(
+            ev[0],
+            RxEvent::BurstEnd {
+                reason: EndReason::Timeout,
+                complete: false,
+                ..
+            }
+        ));
+        assert_eq!(st.state(0xBEEF), None);
+    }
+}

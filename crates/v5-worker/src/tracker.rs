@@ -1,0 +1,433 @@
+//! Superframe tracker: the superframes seen by successive analysis windows,
+//! deduplicated, with their codewords until they are handed to the session
+//! store.
+//!
+//! - Identity. A window result is the same SF as a track when the profile
+//!   agrees and the starts differ by less than a quarter symbol (with CTRL
+//!   the identity is also (session, sf_counter); the start test covers it).
+//! - Grid. The CTRL fixes the grid (META or not) and the ESIs. Without it,
+//!   a decoded META slot proves the META grid; codewords decoded on a grid
+//!   later proved wrong are dropped (on HIGH a no-META reading of a META SF
+//!   still decodes, shifted by two slots).
+//! - Grid assist. An SF whose CTRL failed takes its sf_counter from a
+//!   neighbouring SF of the same profile with CTRL, up to
+//!   [`ASSIST_MAX_SFS`] superframes away: the starts are walked with the
+//!   fixed L_SF / L_SF + L_CW_META of the META schedule (spec section 4) at
+//!   the neighbour's SFO and must land within half a symbol. The META flag
+//!   the schedule gives must agree with the grid the SF was read on.
+//!   ESI = neighbour base_esi + (counter difference) N + index.
+//! - Hints for the next windows: SF starts predicted one and two SFs after
+//!   every SF with CTRL ([`Prior`]), and the codewords already decoded of
+//!   every SF whose grid is confirmed ([`KnownSf`]).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use v5_phy::burst::meta_schedule;
+use v5_phy::ctrl::{CtrlPayload, FLAG_EOT, FLAG_LAST_SF, FLAG_META};
+use v5_phy::rx::window::{CwKind, CwSlot, ExpectedSf, KnownSf, SfResult};
+use v5_phy::Profile;
+
+/// Farthest neighbour (in superframes) the grid assist walks to.
+pub const ASSIST_MAX_SFS: i64 = 4;
+
+/// Where an SF sits in its burst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Placement {
+    pub tag: u16,
+    pub counter: u16,
+    pub base_esi: u32,
+    pub last_sf: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct SfTrack {
+    pub profile: &'static Profile,
+    /// Absolute sample of the centre of CTRL sync symbol 0.
+    pub start: f64,
+    pub sfo_ppm: f64,
+    pub ctrl: Option<CtrlPayload>,
+    /// From CTRL or the grid assist.
+    pub placement: Option<Placement>,
+    /// Confirmed grid (CTRL, decoded META, or the assist's schedule).
+    pub grid: Option<bool>,
+    /// Grid the codewords of an unconfirmed track were decoded on.
+    read_meta: bool,
+    pub cws: BTreeMap<CwSlot, Vec<u8>>,
+    /// Slots handed to the session store.
+    pub delivered: BTreeSet<CwSlot>,
+    pub eot: bool,
+    /// The burst end this SF signals (EOT, LAST_SF) was reported.
+    pub end_reported: bool,
+    /// Stream sample of the end of the last window that saw the SF.
+    pub last_seen: u64,
+    /// Es/N0 estimate of the latest decode (dB).
+    pub snr_db: f64,
+}
+
+impl SfTrack {
+    fn symbol_period(&self) -> f64 {
+        self.profile.sps as f64 * (1.0 + self.sfo_ppm * 1e-6)
+    }
+
+    /// Length (symbols) of SF `counter` of this profile's bursts.
+    fn len_of(&self, counter: i64) -> usize {
+        if meta_at(self.profile, counter) {
+            self.profile.l_sf_meta()
+        } else {
+            self.profile.l_sf()
+        }
+    }
+}
+
+/// The META schedule at `counter` (spec section 4).
+fn meta_at(p: &Profile, counter: i64) -> bool {
+    meta_schedule(p, counter as usize + 1)[counter as usize]
+}
+
+fn placement_of(c: &CtrlPayload) -> Placement {
+    Placement {
+        tag: c.session_id,
+        counter: c.sf_counter,
+        base_esi: c.base_esi,
+        last_sf: c.has_flag(FLAG_LAST_SF),
+    }
+}
+
+/// What a window brought.
+#[derive(Default, Debug)]
+pub struct Ingest {
+    /// Profiles of SFs that start a new signal.
+    pub new_signals: Vec<&'static Profile>,
+}
+
+#[derive(Default)]
+pub struct Tracker {
+    pub tracks: Vec<SfTrack>,
+}
+
+impl Tracker {
+    fn find(&self, profile: &Profile, start: f64) -> Option<usize> {
+        self.tracks.iter().position(|t| {
+            t.profile.index == profile.index && (t.start - start).abs() < t.symbol_period() / 4.0
+        })
+    }
+
+    /// Merge the complete SFs of one window (absolute starts).
+    pub fn ingest(&mut self, sfs: &[SfResult], window_end: u64) -> Ingest {
+        let mut ing = Ingest::default();
+        for r in sfs.iter().filter(|r| !r.partial) {
+            let i = match self.find(r.profile, r.start) {
+                Some(i) => i,
+                None => {
+                    let reach = 3.0 * (r.profile.l_sf_meta() * r.profile.sps) as f64;
+                    if !self.tracks.iter().any(|t| {
+                        t.profile.index == r.profile.index && (t.start - r.start).abs() < reach
+                    }) {
+                        ing.new_signals.push(r.profile);
+                    }
+                    self.tracks.push(SfTrack {
+                        profile: r.profile,
+                        start: r.start,
+                        sfo_ppm: r.sfo_ppm,
+                        ctrl: None,
+                        placement: None,
+                        grid: None,
+                        read_meta: r.has_meta,
+                        cws: BTreeMap::new(),
+                        delivered: BTreeSet::new(),
+                        eot: false,
+                        end_reported: false,
+                        last_seen: window_end,
+                        snr_db: r.snr_est_db,
+                    });
+                    self.tracks.len() - 1
+                }
+            };
+            let t = &mut self.tracks[i];
+            t.last_seen = window_end;
+            if r.snr_est_db.is_finite() {
+                t.snr_db = r.snr_est_db;
+            }
+            if let Some(c) = r.ctrl {
+                if c.has_flag(FLAG_EOT) {
+                    t.eot = true;
+                }
+                t.ctrl = Some(c);
+                t.placement = Some(placement_of(&c));
+                set_grid(t, c.has_flag(FLAG_META));
+            } else if r.cws.iter().any(|cw| cw.kind == CwKind::Meta) {
+                set_grid(t, true);
+            }
+            // Codewords read on another grid than the confirmed one, or than
+            // the earlier unconfirmed reads, are not mixed.
+            match t.grid {
+                Some(g) if g != r.has_meta => continue,
+                None if t.read_meta != r.has_meta => {
+                    if !r.has_meta && !t.cws.is_empty() {
+                        continue;
+                    }
+                    t.cws.clear();
+                    t.read_meta = r.has_meta;
+                }
+                _ => {}
+            }
+            for cw in &r.cws {
+                t.cws
+                    .entry(cw.kind.slot())
+                    .or_insert_with(|| cw.bytes.clone());
+            }
+        }
+        ing
+    }
+
+    /// Grid assist for every track without placement.
+    pub fn resolve(&mut self) {
+        for x in 0..self.tracks.len() {
+            if self.tracks[x].placement.is_some() || self.tracks[x].eot {
+                continue;
+            }
+            let found = self
+                .tracks
+                .iter()
+                .filter(|n| {
+                    n.ctrl.is_some() && !n.eot && n.profile.index == self.tracks[x].profile.index
+                })
+                .find_map(|n| walk(n, self.tracks[x].start));
+            let Some((n_pl, k)) = found else {
+                continue;
+            };
+            let t = &mut self.tracks[x];
+            let counter = n_pl.counter as i64 + k;
+            let meta = meta_at(t.profile, counter);
+            match t.grid {
+                Some(g) if g != meta => continue,
+                _ => {}
+            }
+            set_grid(t, meta);
+            t.placement = Some(Placement {
+                tag: n_pl.tag,
+                counter: counter as u16,
+                base_esi: (n_pl.base_esi as i64 + k * t.profile.n_cw() as i64) as u32,
+                last_sf: false,
+            });
+        }
+    }
+
+    /// Predicted starts of the next two SFs after every SF with CTRL that
+    /// no track holds yet.
+    pub fn expected(&self) -> Vec<ExpectedSf> {
+        let mut out = Vec::new();
+        for t in self.tracks.iter().filter(|t| t.ctrl.is_some() && !t.eot) {
+            let pl = t.placement.expect("placement with CTRL");
+            if pl.last_sf {
+                continue;
+            }
+            let mut pos = t.start;
+            for k in 0..2 {
+                pos += t.len_of(pl.counter as i64 + k) as f64 * t.symbol_period();
+                if self.find(t.profile, pos).is_none() {
+                    out.push(ExpectedSf {
+                        profile_index: t.profile.index,
+                        start: pos,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    /// Decoded codewords of the tracks with a confirmed grid.
+    pub fn known(&self) -> Vec<KnownSf> {
+        self.tracks
+            .iter()
+            .filter_map(|t| {
+                Some(KnownSf {
+                    profile_index: t.profile.index,
+                    start: t.start,
+                    has_meta: t.grid?,
+                    cws: t.cws.iter().map(|(s, b)| (*s, b.clone())).collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// Drop tracks not seen since `before` (stream sample).
+    pub fn prune(&mut self, before: u64) {
+        self.tracks.retain(|t| t.last_seen >= before);
+    }
+}
+
+fn set_grid(t: &mut SfTrack, meta: bool) {
+    if t.grid.is_none() && t.read_meta != meta {
+        t.cws.clear();
+        t.read_meta = meta;
+    }
+    t.grid = Some(meta);
+}
+
+/// Counter offset `k` (|k| <= ASSIST_MAX_SFS, k != 0) of an SF starting at
+/// `start` from neighbour `n`, walking the fixed SF lengths.
+fn walk(n: &SfTrack, start: f64) -> Option<(Placement, i64)> {
+    let pl = n.placement?;
+    let t = n.symbol_period();
+    let c = pl.counter as i64;
+    let (mut fwd, mut back) = (n.start, n.start);
+    for k in 1..=ASSIST_MAX_SFS {
+        if !pl.last_sf {
+            fwd += n.len_of(c + k - 1) as f64 * t;
+            if (fwd - start).abs() < t / 2.0 {
+                return Some((pl, k));
+            }
+        }
+        if c - k >= 0 {
+            back -= n.len_of(c - k) as f64 * t;
+            if (back - start).abs() < t / 2.0 {
+                return Some((pl, -k));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use v5_phy::rx::window::{DecodedCw, LlrStats};
+    use v5_phy::PROFILES;
+
+    fn sf(
+        p: &'static Profile,
+        start: f64,
+        ctrl: Option<CtrlPayload>,
+        meta: bool,
+        n: u16,
+    ) -> SfResult {
+        let mut cws = Vec::new();
+        if meta {
+            cws.push(DecodedCw {
+                kind: CwKind::Meta,
+                bytes: vec![0xAA],
+                llr_stats: LlrStats::default(),
+            });
+        }
+        for j in 0..n {
+            cws.push(DecodedCw {
+                kind: CwKind::Data {
+                    index: j,
+                    esi: ctrl.map(|c| c.base_esi + j as u32),
+                },
+                bytes: vec![j as u8],
+                llr_stats: LlrStats::default(),
+            });
+        }
+        SfResult {
+            profile: p,
+            start,
+            sfo_ppm: 0.0,
+            partial: false,
+            ctrl,
+            has_meta: meta,
+            cws,
+            failed: Vec::new(),
+            skipped: Vec::new(),
+            snr_est_db: 20.0,
+            evm_db: -20.0,
+        }
+    }
+
+    fn ctrl(p: &Profile, counter: u16, meta: bool) -> CtrlPayload {
+        CtrlPayload {
+            profile_index: p.index,
+            flags: if meta { FLAG_META } else { 0 },
+            session_id: 0x4242,
+            base_esi: 100 + counter as u32 * p.n_cw() as u32,
+            sf_counter: counter,
+        }
+    }
+
+    /// Starts of SFs 0..n of a burst (SF 0 at 1000).
+    fn starts(p: &Profile, n: usize) -> Vec<f64> {
+        let m = meta_schedule(p, n);
+        let mut s = vec![1000.0];
+        for i in 1..n {
+            let l = if m[i - 1] { p.l_sf_meta() } else { p.l_sf() };
+            s.push(s[i - 1] + (l * p.sps) as f64);
+        }
+        s
+    }
+
+    #[test]
+    fn duplicates_merge_and_signal_once() {
+        let p = &PROFILES[3];
+        let s = starts(p, 2);
+        let mut tr = Tracker::default();
+        let a = tr.ingest(&[sf(p, s[0], Some(ctrl(p, 0, true)), true, 3)], 10);
+        assert_eq!(a.new_signals.len(), 1);
+        let b = tr.ingest(
+            &[
+                sf(p, s[0] + 1.5, Some(ctrl(p, 0, true)), true, 5),
+                sf(p, s[1], Some(ctrl(p, 1, false)), false, 2),
+            ],
+            20,
+        );
+        assert!(b.new_signals.is_empty());
+        assert_eq!(tr.tracks.len(), 2);
+        assert_eq!(tr.tracks[0].cws.len(), 6);
+    }
+
+    #[test]
+    fn grid_assist_gives_counter_and_esi() {
+        let p = &PROFILES[3];
+        let s = starts(p, 6);
+        let mut tr = Tracker::default();
+        // SF 2 and 5 without CTRL, SF 3 with CTRL.
+        tr.ingest(
+            &[
+                sf(p, s[2] + 3.0, None, false, 4),
+                sf(p, s[3], Some(ctrl(p, 3, false)), false, 1),
+                sf(p, s[5] - 2.0, None, meta_schedule(p, 6)[5], 1),
+            ],
+            0,
+        );
+        tr.resolve();
+        let pl = tr.tracks[0].placement.expect("assisted");
+        assert_eq!((pl.counter, pl.base_esi), (2, 100 + 2 * p.n_cw() as u32));
+        assert_eq!(tr.tracks[0].grid, Some(false));
+        assert_eq!(tr.tracks[2].placement.map(|p| p.counter), Some(5));
+        assert!(tr.known().len() == 3);
+    }
+
+    /// SF 0 carries META: read without CTRL on the no-META grid, its
+    /// codewords are dropped once the assist confirms the META grid.
+    #[test]
+    fn wrong_grid_codewords_are_dropped() {
+        let p = &PROFILES[3];
+        let s = starts(p, 2);
+        let mut tr = Tracker::default();
+        tr.ingest(
+            &[
+                sf(p, s[0], None, false, 4),
+                sf(p, s[1], Some(ctrl(p, 1, false)), false, 1),
+            ],
+            0,
+        );
+        tr.resolve();
+        let t = &tr.tracks[0];
+        assert_eq!(t.placement.map(|p| p.counter), Some(0));
+        assert_eq!(t.grid, Some(true));
+        assert!(t.cws.is_empty());
+    }
+
+    #[test]
+    fn expected_starts_follow_the_schedule() {
+        let p = &PROFILES[7];
+        let s = starts(p, 3);
+        let mut tr = Tracker::default();
+        tr.ingest(&[sf(p, s[0], Some(ctrl(p, 0, true)), true, 1)], 0);
+        let e = tr.expected();
+        assert_eq!(e.len(), 2);
+        assert!((e[0].start - s[1]).abs() < 1e-6 && (e[1].start - s[2]).abs() < 1e-6);
+        tr.ingest(&[sf(p, s[1], Some(ctrl(p, 1, false)), false, 1)], 0);
+        assert!(tr.expected().iter().all(|x| (x.start - s[1]).abs() > 1.0));
+    }
+}
