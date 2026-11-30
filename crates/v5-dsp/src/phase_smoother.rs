@@ -1,232 +1,457 @@
-//! Bidirectional 2nd-order phase smoother over a block of symbols.
+//! Kalman filter + Rauch-Tung-Striebel smoother for a slowly varying phase
+//! (or level) observed at scattered instants.
 //!
-//! Estimates the residual carrier phase `theta[k]` of a block of equalised
-//! symbols from the known (or confidently estimated) references at anchor
-//! positions. Two independent [`DdPll`] passes run over the block, one forward
-//! and one time-reversed, each starting from a reset state; the smoothed
-//! trajectory is their equal-weight average. Each pass updates only on an
-//! anchor (`weights[k] > 0`) whose de-rotated symbol passes the confidence gate
-//! `|d - y_rot|^2 < |d|^2`, and coasts on its frequency state elsewhere.
+//! Model (constant velocity, continuous white acceleration of intensity
+//! `q`): state `x = [value, rate]`, between two observations `h` apart
 //!
-//! This is the phase smoother of the previous iterative RX, ported as is. It
-//! is NOT an inverse-covariance (Fraser-Potter / Rauch-Tung-Striebel)
-//! smoother: the two passes are averaged with fixed 0.5/0.5 weights, so the
-//! block edges, where one pass has not yet converged, carry half of that
-//! pass's acquisition error.
+//! ```text
+//!   F = [[1, h], [0, 1]],   Q = q [[h^3/3, h^2/2], [h^2/2, h]]
+//! ```
 //!
-//! Both passes start from `theta = 0` at their first symbol, and the gate
-//! rejects anchors more than 60 degrees off. The caller must therefore remove
-//! any coarse phase first (e.g. a least-squares phase over the pilots), so the
-//! residual stays well inside +-60 degrees at both block edges.
+//! and each observation sees `value` plus white noise of known variance.
+//! The forward filter runs over the observations in time order, the RTS
+//! pass back over them, so every estimate uses the whole block. Between two
+//! observations the smoothed value is the cubic Hermite interpolant of the
+//! smoothed values and rates at both ends, which is the exact smoothed mean
+//! of this model (cubic smoothing spline); before the first and after the
+//! last observation it extrapolates on the end rate.
 //!
-//! The reverse pass is the forward [`DdPll`] recursion run on the reversed
-//! block: the loop's frequency state then estimates the negated slope, which
-//! is exactly the time-reversed recursion `theta += alpha*phi - nu`,
-//! `nu -= beta*phi`.
+//! Phase: innovations are wrapped to (-pi, pi] against the prediction, so
+//! the track is unwrapped and follows a frequency offset through any number
+//! of turns as long as the phase moves by less than pi between two
+//! observations. Level: plain linear innovations.
+//!
+//! Units: `t` is any time axis (a symbol index for the RX), `q` is in
+//! value^2 / t^3, the initial variances in value^2 and (value / t)^2.
+//!
+//! [`group_observation`] turns a group of received symbols with known
+//! references (a pilot group) into one phase and one level observation with
+//! their noise variances.
 
-use crate::pll::{phase_error, DdPll};
 use crate::types::Complex64;
+use std::f64::consts::PI;
 
-/// Smoothed residual phase (rad) for every symbol of `y`.
-///
-/// - `y`: equalised (gain-corrected) symbols of the block.
-/// - `refs`: reference symbol per position; only read where `weights[k] > 0`.
-/// - `weights`: anchor gate, `> 0` lets position `k` update the loop (pilots,
-///   confident data), `0` makes the loop coast.
-/// - `alpha`, `beta`: proportional and integral gains (critical damping at
-///   `beta = alpha^2 / 4`).
-///
-/// `theta[k]` is the estimate *before* symbol `k` updates the loop, so the
-/// caller de-rotates with `y[k] * exp(-j*theta[k])`.
-pub fn smooth_phase(
-    y: &[Complex64],
-    refs: &[Complex64],
-    weights: &[f64],
-    alpha: f64,
-    beta: f64,
-) -> Vec<f64> {
-    assert_eq!(y.len(), refs.len(), "y and refs must have the same length");
-    assert_eq!(
-        y.len(),
-        weights.len(),
-        "y and weights must have the same length"
-    );
-    let n = y.len();
-    let forward = pll_pass(y, refs, weights, alpha, beta, 0..n);
-    let backward = pll_pass(y, refs, weights, alpha, beta, (0..n).rev());
-    forward
-        .iter()
-        .zip(&backward)
-        .map(|(f, b)| 0.5 * (f + b))
-        .collect()
+/// One scalar observation of the tracked value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Observation {
+    pub t: f64,
+    pub value: f64,
+    /// Observation noise variance (> 0).
+    pub var: f64,
 }
 
-/// One reset DD-PLL pass over `order`; returns the pre-update phase per symbol.
-fn pll_pass(
+/// Process noise and initial uncertainty of a track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackParams {
+    /// Intensity of the white acceleration (value^2 / t^3).
+    pub q: f64,
+    /// Variance of the initial value (diffuse: much larger than any
+    /// observation variance).
+    pub var_value0: f64,
+    /// Variance of the initial rate ((value / t)^2).
+    pub var_rate0: f64,
+}
+
+/// A smoothed track: value, rate and value variance at each observation
+/// instant.
+#[derive(Clone, Debug, Default)]
+pub struct Track {
+    pub t: Vec<f64>,
+    pub value: Vec<f64>,
+    pub rate: Vec<f64>,
+    pub var: Vec<f64>,
+}
+
+impl Track {
+    /// Smoothed value at `t` (Hermite between observations, linear on the
+    /// end rate outside them). 0 for an empty track.
+    pub fn at(&self, t: f64) -> f64 {
+        let n = self.t.len();
+        if n == 0 {
+            return 0.0;
+        }
+        if t <= self.t[0] {
+            return self.value[0] + self.rate[0] * (t - self.t[0]);
+        }
+        if t >= self.t[n - 1] {
+            return self.value[n - 1] + self.rate[n - 1] * (t - self.t[n - 1]);
+        }
+        // Last observation at or before t.
+        let i = self.t.partition_point(|&x| x <= t) - 1;
+        let h = self.t[i + 1] - self.t[i];
+        if h <= 0.0 {
+            return self.value[i];
+        }
+        let s = (t - self.t[i]) / h;
+        let (s2, s3) = (s * s, s * s * s);
+        let h00 = 2.0 * s3 - 3.0 * s2 + 1.0;
+        let h10 = s3 - 2.0 * s2 + s;
+        let h01 = -2.0 * s3 + 3.0 * s2;
+        let h11 = s3 - s2;
+        h00 * self.value[i]
+            + h10 * h * self.rate[i]
+            + h01 * self.value[i + 1]
+            + h11 * h * self.rate[i + 1]
+    }
+}
+
+/// Smoothed phase track (rad) from phase observations (wrapped innovations).
+pub fn smooth_phase(obs: &[Observation], params: &TrackParams) -> Track {
+    smooth(obs, params, wrap_pi)
+}
+
+/// Smoothed level track from level observations (linear innovations).
+pub fn smooth_level(obs: &[Observation], params: &TrackParams) -> Track {
+    smooth(obs, params, |e| e)
+}
+
+/// Phase and level observations of a group of received symbols `y` with
+/// known references `d`, white noise of variance `sigma2` per complex
+/// symbol: `c = sum y d*`, `E = sum |d|^2`, phase `arg c` with variance
+/// `sigma2 / (2 E g^2)`, level `g = |c| / E` with variance `sigma2 / (2 E)`.
+/// `None` for an empty group or a zero correlation.
+pub fn group_observation(
+    t: f64,
     y: &[Complex64],
-    refs: &[Complex64],
-    weights: &[f64],
-    alpha: f64,
-    beta: f64,
-    order: impl Iterator<Item = usize>,
-) -> Vec<f64> {
-    let mut pll = DdPll::new(alpha, beta);
-    let mut theta = vec![0.0f64; y.len()];
-    for k in order {
-        theta[k] = pll.theta;
-        if weights[k] <= 0.0 {
-            continue;
-        }
-        let d = refs[k];
-        let y_rot = pll.derotate(y[k]);
-        if (d - y_rot).norm_sqr() >= d.norm_sqr() {
-            continue;
-        }
-        if let Some(phi) = phase_error(y_rot, d) {
-            pll.update(phi);
+    d: &[Complex64],
+    sigma2: f64,
+) -> Option<(Observation, Observation)> {
+    assert_eq!(y.len(), d.len(), "y and d must have the same length");
+    let c: Complex64 = y.iter().zip(d).map(|(a, b)| a * b.conj()).sum();
+    let e: f64 = d.iter().map(|b| b.norm_sqr()).sum();
+    if e <= 0.0 || c.norm() == 0.0 {
+        return None;
+    }
+    let g = c.norm() / e;
+    let var_level = (sigma2 / (2.0 * e)).max(f64::MIN_POSITIVE);
+    Some((
+        Observation {
+            t,
+            value: c.arg(),
+            var: (var_level / (g * g)).max(f64::MIN_POSITIVE),
+        },
+        Observation {
+            t,
+            value: g,
+            var: var_level,
+        },
+    ))
+}
+
+fn wrap_pi(e: f64) -> f64 {
+    let w = (e + PI).rem_euclid(2.0 * PI) - PI;
+    if w == -PI {
+        PI
+    } else {
+        w
+    }
+}
+
+type M2 = [[f64; 2]; 2];
+
+fn transition(h: f64) -> M2 {
+    [[1.0, h], [0.0, 1.0]]
+}
+
+fn process_noise(q: f64, h: f64) -> M2 {
+    let h2 = h * h;
+    [[q * h2 * h / 3.0, q * h2 / 2.0], [q * h2 / 2.0, q * h]]
+}
+
+fn mul(a: &M2, b: &M2) -> M2 {
+    let mut r = [[0.0; 2]; 2];
+    for i in 0..2 {
+        for j in 0..2 {
+            r[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j];
         }
     }
-    theta
+    r
+}
+
+fn transpose(a: &M2) -> M2 {
+    [[a[0][0], a[1][0]], [a[0][1], a[1][1]]]
+}
+
+fn add(a: &M2, b: &M2) -> M2 {
+    [
+        [a[0][0] + b[0][0], a[0][1] + b[0][1]],
+        [a[1][0] + b[1][0], a[1][1] + b[1][1]],
+    ]
+}
+
+fn sub(a: &M2, b: &M2) -> M2 {
+    [
+        [a[0][0] - b[0][0], a[0][1] - b[0][1]],
+        [a[1][0] - b[1][0], a[1][1] - b[1][1]],
+    ]
+}
+
+fn inverse(a: &M2) -> M2 {
+    let det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+    [
+        [a[1][1] / det, -a[0][1] / det],
+        [-a[1][0] / det, a[0][0] / det],
+    ]
+}
+
+fn mat_vec(a: &M2, x: &[f64; 2]) -> [f64; 2] {
+    [
+        a[0][0] * x[0] + a[0][1] * x[1],
+        a[1][0] * x[0] + a[1][1] * x[1],
+    ]
+}
+
+/// Forward Kalman filter + RTS smoother; `innovation` maps the raw
+/// innovation (observation minus predicted value) to the one used.
+fn smooth(obs: &[Observation], params: &TrackParams, innovation: impl Fn(f64) -> f64) -> Track {
+    let n = obs.len();
+    if n == 0 {
+        return Track::default();
+    }
+    assert!(
+        obs.windows(2).all(|w| w[1].t >= w[0].t),
+        "observations must be in time order"
+    );
+    let mut xf = Vec::with_capacity(n);
+    let mut pf: Vec<M2> = Vec::with_capacity(n);
+    // Prediction of step i from step i - 1 (unused for i = 0).
+    let mut xp = Vec::with_capacity(n);
+    let mut pp: Vec<M2> = Vec::with_capacity(n);
+
+    let mut x = [obs[0].value, 0.0];
+    let mut p: M2 = [[params.var_value0, 0.0], [0.0, params.var_rate0]];
+    for (i, o) in obs.iter().enumerate() {
+        if i > 0 {
+            let h = o.t - obs[i - 1].t;
+            let f = transition(h);
+            x = mat_vec(&f, &x);
+            p = add(
+                &mul(&mul(&f, &p), &transpose(&f)),
+                &process_noise(params.q, h),
+            );
+        }
+        xp.push(x);
+        pp.push(p);
+        // Update with H = [1, 0].
+        let s = p[0][0] + o.var;
+        let k = [p[0][0] / s, p[1][0] / s];
+        let e = innovation(o.value - x[0]);
+        x = [x[0] + k[0] * e, x[1] + k[1] * e];
+        p = [
+            [(1.0 - k[0]) * p[0][0], (1.0 - k[0]) * p[0][1]],
+            [p[1][0] - k[1] * p[0][0], p[1][1] - k[1] * p[0][1]],
+        ];
+        xf.push(x);
+        pf.push(p);
+    }
+
+    let mut xs = xf.clone();
+    let mut ps = pf.clone();
+    for i in (0..n - 1).rev() {
+        let f = transition(obs[i + 1].t - obs[i].t);
+        let c = mul(&mul(&pf[i], &transpose(&f)), &inverse(&pp[i + 1]));
+        let dx = [xs[i + 1][0] - xp[i + 1][0], xs[i + 1][1] - xp[i + 1][1]];
+        let corr = mat_vec(&c, &dx);
+        xs[i] = [xf[i][0] + corr[0], xf[i][1] + corr[1]];
+        ps[i] = add(
+            &pf[i],
+            &mul(&mul(&c, &sub(&ps[i + 1], &pp[i + 1])), &transpose(&c)),
+        );
+    }
+    Track {
+        t: obs.iter().map(|o| o.t).collect(),
+        value: xs.iter().map(|x| x[0]).collect(),
+        rate: xs.iter().map(|x| x[1]).collect(),
+        var: ps.iter().map(|p| p[0][0]).collect(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn qpsk(n: usize, seed: u32) -> Vec<Complex64> {
-        let mut s = seed;
-        (0..n)
-            .map(|_| {
-                s = s.wrapping_mul(1103515245).wrapping_add(12345);
-                let q = ((s >> 16) & 3) as f64;
-                Complex64::from_polar(
-                    1.0,
-                    std::f64::consts::FRAC_PI_4 + q * std::f64::consts::FRAC_PI_2,
-                )
+    /// Deterministic Gaussian noise (LCG + Box-Muller).
+    struct Noise(u64);
+    impl Noise {
+        fn uniform(&mut self) -> f64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        }
+        fn gauss(&mut self) -> f64 {
+            let (u, v) = (self.uniform(), self.uniform());
+            (-2.0 * u.ln()).sqrt() * (2.0 * PI * v).cos()
+        }
+    }
+
+    fn params(q: f64) -> TrackParams {
+        TrackParams {
+            q,
+            var_value0: 100.0,
+            var_rate0: 1e-2,
+        }
+    }
+
+    fn observe(
+        ts: &[f64],
+        truth: impl Fn(f64) -> f64,
+        sd: f64,
+        seed: u64,
+        wrap: bool,
+    ) -> Vec<Observation> {
+        let mut g = Noise(seed);
+        ts.iter()
+            .map(|&t| {
+                let v = truth(t) + sd * g.gauss();
+                Observation {
+                    t,
+                    value: if wrap { wrap_pi(v) } else { v },
+                    var: sd * sd,
+                }
             })
             .collect()
     }
 
-    fn rotate(refs: &[Complex64], phase: impl Fn(usize) -> f64) -> Vec<Complex64> {
-        refs.iter()
-            .enumerate()
-            .map(|(k, &d)| d * Complex64::from_polar(1.0, phase(k)))
-            .collect()
+    #[test]
+    fn wrap_is_in_minus_pi_pi() {
+        for k in -20..=20 {
+            let e = k as f64 * 0.7;
+            let w = wrap_pi(e);
+            assert!(w > -PI && w <= PI);
+            let turns = (e - w) / (2.0 * PI);
+            assert!((turns - turns.round()).abs() < 1e-9, "{e} -> {w}");
+        }
+        assert_eq!(wrap_pi(PI), PI);
+        assert_eq!(wrap_pi(-PI), PI);
     }
 
-    /// The recursion of the previous iterative RX, written out with its
-    /// explicit direction sign. The port must reproduce it bit for bit.
-    fn reference(
-        y: &[Complex64],
-        refs: &[Complex64],
-        w: &[f64],
-        alpha: f64,
-        beta: f64,
-    ) -> Vec<f64> {
-        let span = y.len();
-        let mut fwd = vec![0.0; span];
-        let mut bwd = vec![0.0; span];
-        for &forward in &[true, false] {
-            let (mut theta, mut nu) = (0.0f64, 0.0f64);
-            let dir = if forward { 1.0 } else { -1.0 };
-            for kk in 0..span {
-                let k = if forward { kk } else { span - 1 - kk };
-                if forward {
-                    fwd[k] = theta;
-                } else {
-                    bwd[k] = theta;
-                }
-                let yrot = y[k] * Complex64::from_polar(1.0, -theta);
-                let d = refs[k];
-                let dn2 = d.norm_sqr();
-                if w[k] > 0.0 && dn2 > 1e-12 && (d - yrot).norm_sqr() < dn2 {
-                    let phi = (yrot * d.conj()).im / dn2;
-                    theta += alpha * phi + dir * nu;
-                    nu += dir * beta * phi;
-                }
+    /// With (almost) no process noise and a diffuse prior the smoother is
+    /// the weighted least-squares line through the observations.
+    #[test]
+    fn zero_process_noise_is_the_ls_line() {
+        let ts: Vec<f64> = (0..40).map(|i| i as f64 * 17.0 + (i % 3) as f64).collect();
+        let mut obs = observe(&ts, |t| 0.3 - 2e-3 * t, 0.05, 7, false);
+        for (i, o) in obs.iter_mut().enumerate() {
+            o.var *= 1.0 + (i % 4) as f64;
+        }
+        let tr = smooth_level(
+            &obs,
+            &TrackParams {
+                q: 1e-18,
+                var_value0: 1e4,
+                var_rate0: 1e4,
+            },
+        );
+        let w: Vec<f64> = obs.iter().map(|o| 1.0 / o.var).collect();
+        let sw: f64 = w.iter().sum();
+        let tm = obs.iter().zip(&w).map(|(o, w)| w * o.t).sum::<f64>() / sw;
+        let ym = obs.iter().zip(&w).map(|(o, w)| w * o.value).sum::<f64>() / sw;
+        let sxx: f64 = obs
+            .iter()
+            .zip(&w)
+            .map(|(o, w)| w * (o.t - tm).powi(2))
+            .sum();
+        let sxy: f64 = obs
+            .iter()
+            .zip(&w)
+            .map(|(o, w)| w * (o.t - tm) * (o.value - ym))
+            .sum();
+        let slope = sxy / sxx;
+        for (i, &t) in tr.t.iter().enumerate() {
+            let ls = ym + slope * (t - tm);
+            assert!(
+                (tr.value[i] - ls).abs() < 1e-5,
+                "{i}: {} vs {ls}",
+                tr.value[i]
+            );
+            assert!((tr.rate[i] - slope).abs() < 1e-8);
+        }
+    }
+
+    /// A frequency offset turns the phase through many cycles; the wrapped
+    /// observations are unwrapped by the filter.
+    #[test]
+    fn phase_ramp_is_unwrapped() {
+        let ts: Vec<f64> = (0..300).map(|i| 34.0 * i as f64).collect();
+        let slope = 2.0 * PI * 1.0 / 1500.0; // 1 Hz at 1500 Bd, per symbol
+        let truth = |t: f64| 0.8 + slope * t;
+        let obs = observe(&ts, truth, 0.1, 11, true);
+        let tr = smooth_phase(&obs, &params(1e-12));
+        let mut worst = 0.0f64;
+        for k in 0..ts.len() * 34 {
+            let t = k as f64;
+            worst = worst.max((tr.at(t) - truth(t)).abs());
+        }
+        assert!(worst < 0.05, "worst error {worst} rad");
+        // 300 x 34 symbols at 1 Hz / 1500 Bd: about 13.6 pi.
+        assert!(tr.value.last().unwrap() - tr.value[0] > 13.0 * PI);
+    }
+
+    /// The smoothed track beats every single observation and the forward
+    /// filter alone at the block start.
+    #[test]
+    fn smoothing_reduces_the_error() {
+        let ts: Vec<f64> = (0..100).map(|i| 34.0 * i as f64).collect();
+        let truth = |t: f64| -1.0 + 0.3 * (2.0 * PI * t / 6000.0).sin();
+        let sd = 0.2;
+        let (mut mse_s, mut mse_o) = (0.0, 0.0);
+        for seed in 0..20 {
+            let obs = observe(&ts, truth, sd, 100 + seed, true);
+            let tr = smooth_phase(&obs, &params(1e-9));
+            for (i, o) in obs.iter().enumerate() {
+                mse_s += (tr.value[i] - truth(o.t)).powi(2);
+                mse_o += wrap_pi(o.value - truth(o.t)).powi(2);
             }
         }
-        (0..span).map(|k| 0.5 * (fwd[k] + bwd[k])).collect()
+        assert!(mse_s < 0.15 * mse_o, "smoothed {mse_s} vs raw {mse_o}");
     }
 
     #[test]
-    fn matches_previous_recursion_bit_exact() {
-        let n = 600;
-        let refs = qpsk(n, 7);
-        let y = rotate(&refs, |k| 0.4 + 3e-3 * k as f64);
-        // Pilot-like anchors: 2 every 34 symbols, plus a few gated-out data.
-        let w: Vec<f64> = (0..n)
-            .map(|k| {
-                if k % 34 >= 32 {
-                    1.0
-                } else if k % 7 == 0 {
-                    0.3
-                } else {
-                    0.0
-                }
+    fn smoothed_variance_is_lower_inside_the_block() {
+        let ts: Vec<f64> = (0..50).map(|i| i as f64).collect();
+        let obs = observe(&ts, |_| 0.0, 0.1, 3, false);
+        let tr = smooth_level(&obs, &params(1e-6));
+        assert!(tr.var[25] < tr.var[0] && tr.var[25] < tr.var[49]);
+        assert!(tr.var.iter().all(|&v| v > 0.0 && v < 0.01));
+    }
+
+    #[test]
+    fn hermite_interpolation_is_exact_on_a_line() {
+        let ts = [0.0, 10.0, 25.0, 40.0];
+        let obs = observe(&ts, |t| 1.0 + 0.01 * t, 0.0, 1, false)
+            .into_iter()
+            .map(|mut o| {
+                o.var = 1e-12;
+                o
             })
+            .collect::<Vec<_>>();
+        let tr = smooth_level(&obs, &params(1e-12));
+        for t in [-5.0, 3.0, 17.5, 33.0, 50.0] {
+            assert!((tr.at(t) - (1.0 + 0.01 * t)).abs() < 1e-6, "t = {t}");
+        }
+    }
+
+    #[test]
+    fn group_observation_of_clean_symbols() {
+        let d: Vec<Complex64> = (0..4)
+            .map(|k| Complex64::from_polar(1.3, PI / 4.0 + k as f64 * PI / 2.0))
             .collect();
-        let (alpha, beta) = (0.1, 0.0025);
-        let got = smooth_phase(&y, &refs, &w, alpha, beta);
-        let want = reference(&y, &refs, &w, alpha, beta);
-        for (k, (g, r)) in got.iter().zip(&want).enumerate() {
-            assert_eq!(g.to_bits(), r.to_bits(), "theta[{k}]: {g} vs {r}");
-        }
+        let rot = Complex64::from_polar(0.7, 0.4);
+        let y: Vec<Complex64> = d.iter().map(|s| s * rot).collect();
+        let (ph, lv) = group_observation(5.5, &y, &d, 0.01).unwrap();
+        assert!((ph.value - 0.4).abs() < 1e-12 && (lv.value - 0.7).abs() < 1e-12);
+        assert_eq!(ph.t, 5.5);
+        let e = 4.0 * 1.3 * 1.3;
+        assert!((lv.var - 0.01 / (2.0 * e)).abs() < 1e-15);
+        assert!((ph.var - lv.var / 0.49).abs() < 1e-15);
+        assert!(group_observation(0.0, &[], &[], 0.01).is_none());
     }
 
     #[test]
-    fn recovers_constant_phase() {
-        let n = 400;
-        let refs = qpsk(n, 11);
-        let y = rotate(&refs, |_| 0.3);
-        let w = vec![1.0; n];
-        let theta = smooth_phase(&y, &refs, &w, 0.1, 0.0025);
-        for (k, &t) in theta.iter().enumerate().skip(60).take(n - 120) {
-            assert!((t - 0.3).abs() < 0.02, "theta[{k}] = {t:.4}");
-        }
-    }
-
-    /// On a residual phase ramp the two passes err at opposite edges; their
-    /// average must beat the forward pass alone at the block start. The ramp
-    /// stays inside the +-60 degree gate at both edges (0.2 -> 0.5 rad).
-    #[test]
-    fn smoothing_halves_the_start_error_on_a_ramp() {
-        let n = 600;
-        let refs = qpsk(n, 13);
-        let slope = 5e-4;
-        let truth = |k: usize| 0.2 + slope * k as f64;
-        let y = rotate(&refs, truth);
-        let w = vec![1.0; n];
-        let (alpha, beta) = (0.1, 0.0025);
-        let fwd = pll_pass(&y, &refs, &w, alpha, beta, 0..n);
-        let sm = smooth_phase(&y, &refs, &w, alpha, beta);
-        let head_err = |t: &[f64]| (0..20).map(|k| (t[k] - truth(k)).abs()).fold(0.0, f64::max);
-        let (e_fwd, e_sm) = (head_err(&fwd), head_err(&sm));
-        assert!(
-            e_sm < 0.6 * e_fwd,
-            "smoothed head error {e_sm:.4} vs forward {e_fwd:.4}"
-        );
-        // Mid-block both passes are locked: small error.
-        for k in 200..400 {
-            assert!(
-                (sm[k] - truth(k)).abs() < 0.05,
-                "theta[{k}] off by {:.4}",
-                sm[k] - truth(k)
-            );
-        }
-    }
-
-    #[test]
-    fn coasts_at_zero_without_anchors() {
-        let n = 100;
-        let refs = qpsk(n, 17);
-        let y = rotate(&refs, |_| 0.5);
-        let theta = smooth_phase(&y, &refs, &vec![0.0; n], 0.1, 0.0025);
-        assert!(theta.iter().all(|&t| t == 0.0));
-    }
-
-    #[test]
-    fn empty_block_gives_empty_trajectory() {
-        assert!(smooth_phase(&[], &[], &[], 0.1, 0.0025).is_empty());
+    fn empty_track() {
+        let tr = smooth_phase(&[], &params(1e-6));
+        assert_eq!(tr.at(3.0), 0.0);
     }
 }

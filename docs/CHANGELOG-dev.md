@@ -574,3 +574,24 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   HIGH channel, -0.5 dB on another: codeword-count noise).
 - Verdict GO: no contiguous training block needed in CTRL; spec section 8
   (LS on pilots + CTRL sync) stands as written. Spec untouched.
+
+## P1 RX — window decoder (2026-11-30)
+
+### v5-dsp: Kalman-RTS phase smoother (replaces the DD-PLL smoother)
+- User decision: the RX phase estimator is the Kalman-RTS of spec
+  section 8, not the bidirectional DD-PLL smoother kept since P0.3.
+  `phase_smoother` rewritten in place: constant-velocity model (state
+  value + rate, white acceleration of intensity `q`), forward Kalman
+  filter over scattered observations, RTS pass back; cubic Hermite
+  interpolation between observations (the exact smoothed mean of the
+  model), linear extrapolation on the end rate outside.
+  `smooth_phase` wraps the innovations (unwrapped track through any
+  number of turns), `smooth_level` is linear; `group_observation` turns a
+  pilot group into a phase and a level observation with variances
+  `sigma2 / (2 E g^2)` and `sigma2 / (2 E)`.
+- Removed `pll.rs` (`DdPll`, `phase_error`): its only user was the old
+  smoother (rule 2).
+- Tests: q -> 0 equals the weighted LS line; a 1 Hz ramp over ~14 pi is
+  unwrapped (< 0.05 rad); smoothing beats raw observations (< 15 % MSE);
+  smoothed variance lower inside the block; Hermite exact on a line;
+  clean group observation.
