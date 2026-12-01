@@ -43,6 +43,9 @@ pub const ENVELOPE_OVERSAMPLING: f64 = 3.0;
 /// padding are multiples of it so every template's lag grid stays aligned.
 const MAX_DECIM: usize = 64;
 
+/// Most threads a correlation block uses (the cores of a Raspberry Pi 4).
+const MAX_THREADS: usize = 4;
+
 /// A real passband template, the band its correlation is restricted to and
 /// the largest frequency offset searched (every whole-bin shift of the
 /// window spectrum within `+-max_offset_hz`, rounded to the nearest bin).
@@ -125,6 +128,76 @@ struct BankEntry {
     band: usize,
 }
 
+impl BankEntry {
+    /// Relative cost of one block: inverse FFT points over the hypotheses.
+    fn cost(&self) -> usize {
+        (2 * self.max_shift as usize + 1) * self.inv.len()
+    }
+}
+
+/// One overlap-save block shared by the templates' hypotheses.
+#[derive(Clone, Copy)]
+struct BlockRef<'a> {
+    spec: &'a [Complex32],
+    n_fft: usize,
+    pad: isize,
+    s: isize,
+}
+
+impl BlockRef<'_> {
+    /// Lags `lo..=hi` of each template (`j0`: first lag of its trace): the
+    /// largest `|c|^2` over the frequency hypotheses (pass 2 takes the
+    /// root). `s` and `pad` are multiples of the decimation, so the block
+    /// lags are contiguous.
+    fn run(&self, work: Vec<(&BankEntry, isize, isize, isize, &mut CorrelationTrace)>) {
+        let mut z: Vec<Complex32> = Vec::new();
+        for (e, j0, lo, hi, trace) in work {
+            let d = e.decim as isize;
+            let m = self.n_fft / e.decim;
+            let l0 = (lo + (self.pad - self.s) / d) as usize;
+            let i0 = (lo - j0) as usize;
+            let n_lags = (hi - lo + 1) as usize;
+            for shift in -e.max_shift..=e.max_shift {
+                z.clear();
+                z.resize(m, Complex32::new(0.0, 0.0));
+                let k0 = (e.k_lo as isize + shift) as usize;
+                for (zr, (x, t)) in z.iter_mut().zip(self.spec[k0..].iter().zip(&e.spec)) {
+                    *zr = x * t;
+                }
+                e.inv.process(&mut z);
+                let metric = &mut trace.metric[i0..i0 + n_lags];
+                let offset = &mut trace.offset[i0..i0 + n_lags];
+                for ((c, m), o) in z[l0..l0 + n_lags].iter().zip(metric).zip(offset) {
+                    let v = c.norm_sqr();
+                    if v > *m {
+                        *m = v;
+                        *o = shift as i8;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Splits `items` into at most `n` groups of balanced total `cost`
+/// (largest first, each to the lightest group).
+fn balance<T>(mut items: Vec<T>, n: usize, cost: impl Fn(&T) -> usize) -> Vec<Vec<T>> {
+    items.sort_by_key(|t| std::cmp::Reverse(cost(t)));
+    let n = n.clamp(1, items.len().max(1));
+    let mut groups: Vec<(usize, Vec<T>)> = (0..n).map(|_| (0, Vec::new())).collect();
+    for t in items {
+        let c = cost(&t);
+        let g = groups.iter_mut().min_by_key(|g| g.0).expect("one group");
+        g.0 += c;
+        g.1.push(t);
+    }
+    groups
+        .into_iter()
+        .map(|g| g.1)
+        .filter(|g| !g.is_empty())
+        .collect()
+}
+
 /// A distinct correlation band. The in-band energy of the window, the
 /// normaliser of every template using the band, is computed once per band.
 struct Band {
@@ -181,6 +254,8 @@ pub struct CorrelationBank {
     fwd: Arc<dyn RealToComplex<f32>>,
     entries: Vec<BankEntry>,
     bands: Vec<Band>,
+    /// Threads the templates of a block are spread over.
+    threads: usize,
 }
 
 impl CorrelationBank {
@@ -251,6 +326,7 @@ impl CorrelationBank {
             fwd,
             entries,
             bands,
+            threads: std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS)),
         }
     }
 
@@ -326,16 +402,14 @@ impl CorrelationBank {
         if window.iter().all(|&x| x == 0.0) {
             return traces;
         }
-        let Some(last_lag_p) = self
-            .entries
-            .iter()
-            .zip(&grids)
-            .filter(|(_, &(j0, j1))| j1 >= j0)
-            .map(|(e, &(_, j1))| j1 * e.decim as isize + pad)
-            .max()
-        else {
+        if grids.iter().all(|&(j0, j1)| j1 < j0) {
             return traces;
-        };
+        }
+        // Next lag index to compute per template. A block holds the lags
+        // whose template lies inside it: n_fft - len of them per template
+        // (the shorter templates get more), each computed once.
+        let mut next: Vec<isize> = grids.iter().map(|&(j0, _)| j0).collect();
+        let pending = |next: &[isize]| next.iter().zip(&grids).any(|(&j, &(_, j1))| j <= j1);
 
         // Per band: in-band power on its decimated grid of the padded window
         // (each value = the energy of `decim` samples).
@@ -352,7 +426,7 @@ impl CorrelationBank {
         let mut spec = self.fwd.make_output_vec();
         let mut z: Vec<Complex32> = Vec::new();
         let mut s = 0isize;
-        while s <= last_lag_p {
+        while pending(&next) {
             // Block input: padded-window samples [s, s + n_fft).
             for (i, d) in input.iter_mut().enumerate() {
                 let t = s + i as isize - pad;
@@ -363,7 +437,13 @@ impl CorrelationBank {
                 };
             }
             self.fwd.process(&mut input, &mut spec).expect("FFT sizes");
-            let last_block = s + self.step as isize > last_lag_p;
+            // Last lag (window coordinates) whose template fits this block.
+            let block_end = |e: &BankEntry| s - pad + n - e.len as isize;
+            let last_block = self
+                .entries
+                .iter()
+                .zip(&grids)
+                .all(|(e, &(_, j1))| j1 * e.decim as isize <= block_end(e));
 
             for (b, pow) in self.bands.iter().zip(&mut band_pow) {
                 let m = self.n_fft / b.decim;
@@ -386,33 +466,44 @@ impl CorrelationBank {
                 }
             }
 
-            for ((e, &(j0, j1)), trace) in self.entries.iter().zip(&grids).zip(&mut traces) {
+            // Per template: the lags of this block, then its hypotheses,
+            // templates spread over the worker threads (each writes only
+            // its own trace).
+            let mut work: Vec<(&BankEntry, isize, isize, isize, &mut CorrelationTrace)> =
+                Vec::new();
+            for (((e, &(j0, j1)), trace), nx) in self
+                .entries
+                .iter()
+                .zip(&grids)
+                .zip(&mut traces)
+                .zip(&mut next)
+            {
                 let d = e.decim as isize;
-                let lo = j0.max((s - pad).div_euclid(d) + ((s - pad).rem_euclid(d) != 0) as isize);
-                let hi = j1.min((s + self.step as isize - 1 - pad).div_euclid(d));
-                if hi < lo {
-                    continue;
-                }
-                let m = self.n_fft / e.decim;
-                for shift in -e.max_shift..=e.max_shift {
-                    z.clear();
-                    z.resize(m, Complex32::new(0.0, 0.0));
-                    let k0 = (e.k_lo as isize + shift) as usize;
-                    for (r, (zr, t)) in z.iter_mut().zip(&e.spec).enumerate() {
-                        *zr = spec[k0 + r] * t;
-                    }
-                    e.inv.process(&mut z);
-                    for j in lo..=hi {
-                        let l = ((j * d + pad - s) / d) as usize;
-                        let v = z[l].norm();
-                        let i = (j - j0) as usize;
-                        if v > trace.metric[i] {
-                            trace.metric[i] = v;
-                            trace.offset[i] = shift as i8;
-                        }
-                    }
+                let lo =
+                    (*nx).max((s - pad).div_euclid(d) + ((s - pad).rem_euclid(d) != 0) as isize);
+                let hi = j1.min(block_end(e).div_euclid(d));
+                if hi >= lo {
+                    *nx = hi + 1;
+                    work.push((e, j0, lo, hi, trace));
                 }
             }
+            let block = BlockRef {
+                spec: &spec,
+                n_fft: self.n_fft,
+                pad,
+                s,
+            };
+            let groups = balance(work, self.threads, |(e, ..)| e.cost());
+            std::thread::scope(|sc| {
+                let mut groups = groups.into_iter();
+                let own = groups.next();
+                for g in groups {
+                    sc.spawn(move || block.run(g));
+                }
+                if let Some(g) = own {
+                    block.run(g);
+                }
+            });
             s += self.step as isize;
         }
 
@@ -439,7 +530,7 @@ impl CorrelationBank {
                 let a = ((j0 + i as isize) * d + pad) / d;
                 let e_w = prefix[(a + span) as usize] - prefix[a as usize];
                 *v = if e_w > floor {
-                    (*v as f64 / (e.energy * e_w).sqrt()) as f32
+                    ((*v as f64 / (e.energy * e_w)).sqrt()) as f32
                 } else {
                     0.0
                 };
@@ -571,6 +662,17 @@ mod tests {
     use std::f64::consts::PI;
 
     use rustfft::FftPlanner;
+
+    #[test]
+    fn balance_spreads_cost_evenly() {
+        let groups = balance(vec![7, 7, 7, 7, 7, 7, 3, 3], 4, |&c| c);
+        assert_eq!(groups.len(), 4);
+        let mut loads: Vec<usize> = groups.iter().map(|g| g.iter().sum()).collect();
+        loads.sort();
+        assert_eq!(loads, vec![10, 10, 14, 14]);
+        assert_eq!(balance(vec![5], 4, |&c| c), vec![vec![5]]);
+        assert!(balance(Vec::<usize>::new(), 4, |&c| c).is_empty());
+    }
 
     /// Deterministic uniform noise in [-amp, amp).
     fn noise(n: usize, amp: f32, seed: u64) -> Vec<f32> {
