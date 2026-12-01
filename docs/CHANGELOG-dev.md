@@ -774,3 +774,36 @@ For a 2 ppm error over the longest SF (3.8 s, 182 k samples):
   exact, no ESI twice, one SignalDetected, one BurstEnd (LAST_SF), ppm
   within 2; HIGH++ with the CTRL of SF 1 and 2 lost: all their ESIs
   assigned by the assist; the worker thread at 5x realtime, no backlog.
+
+### Bench: simulation cache, sound-card emulation without throttling
+- Channel simulations: a capture is reused when the same command already
+  ran on the same TX audio and assets (key `<capture>.key` next to it);
+  each run is limited to 10 min and restarted up to 3 times (a GNU Radio
+  flowgraph hung at start-up when 16 were launched together and blocked
+  the first full campaign for a night); output in `<capture>.log`.
+  `--sim-only` stops after the simulations. 16 jobs ran one simulation
+  out of memory: 8 are enough.
+- V5 realtime pacing no longer sleeps: 20 ms chunk `k` arrives at virtual
+  time `(k + 1) x 20 ms`, the worker clock advances by the measured wall
+  time of each engine step and the chunks arrived by that clock are
+  pushed before it, so a slow worker finds the audio piled up in the ring
+  (backlog, CPU guard) as live. Latency and lag on that clock. A run
+  takes its CPU time instead of the capture duration (ULTRA: 13.5 min ->
+  seconds).
+
+### Acquisition speed (correlation bank)
+Profile of the worker over bench captures (`v5-worker` example
+`stream_profile`, per-stage times summed by the engine): acquisition
+86-91 % of the RX time, of which the correlation bank (8 profiles x 7
+frequency hypotheses, 64k-point inverse FFTs) about 3/4.
+- One overlap-save block per window: each template uses the lags whose
+  template fits the block (n_fft - len, the criterion the longest template
+  already had) and each lag is computed once; a 6.94 s window needed a
+  second block for the shorter ULTRA template.
+- The maximum over the hypotheses compares `|c|^2`; one square root per
+  lag in the normalisation instead of one per lag and hypothesis.
+- The templates of a block are spread over up to 4 threads (the cores of
+  a Pi 4), each writing its own trace: same result.
+- Correlation per 6.94 s window (Ryzen, release): 28.5 -> 10.9 ms;
+  acquisition 39 -> 21 ms. Worker duty over S1 HIGH++: 20 dB
+  0.048 -> 0.028, 10 dB 0.056 -> 0.041.

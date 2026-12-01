@@ -27,7 +27,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use v5_framing::app_header::decode_meta_payload;
-use v5_phy::rx::window::{CwSlot, Prior, WindowDecoder};
+use v5_phy::rx::window::{CwSlot, Prior, StageTimes, WindowDecoder};
 use v5_phy::{Profile, PROFILES};
 use v5_worker_base::{EventSink, WorkerHandle};
 
@@ -120,6 +120,8 @@ pub struct RxEngine {
     done_to: u64,
     /// Ends of the extra windows due (absolute samples, sorted).
     early: Vec<u64>,
+    /// Decoder stage times summed over every window.
+    times: StageTimes,
 }
 
 impl RxEngine {
@@ -141,7 +143,13 @@ impl RxEngine {
             buf: Vec::new(),
             done_to: 0,
             early: Vec::new(),
+            times: StageTimes::default(),
         }
+    }
+
+    /// Decoder stage times summed over every window so far.
+    pub fn stage_times(&self) -> &StageTimes {
+        &self.times
     }
 
     pub fn hop_s(&self) -> f64 {
@@ -228,6 +236,7 @@ impl RxEngine {
         };
         let known = self.tracker.known();
         let res = self.decoder.decode(&self.buf, a, &prior, &known);
+        self.times.add(&res.diagnostics.times);
 
         // New SFs cut by the window end: an extra window once they are in.
         for sf in res.sfs.iter().filter(|s| s.partial && s.start > a as f64) {

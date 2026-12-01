@@ -241,6 +241,16 @@ impl StageTimes {
     pub fn total(&self) -> Duration {
         self.acquire + self.resample + self.ffe + self.phase + self.demod + self.ldpc
     }
+
+    /// Adds `o` stage by stage.
+    pub fn add(&mut self, o: &StageTimes) {
+        self.acquire += o.acquire;
+        self.resample += o.resample;
+        self.ffe += o.ffe;
+        self.phase += o.phase;
+        self.demod += o.demod;
+        self.ldpc += o.ldpc;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
