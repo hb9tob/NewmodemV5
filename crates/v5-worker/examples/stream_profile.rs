@@ -10,7 +10,9 @@ use std::time::Instant;
 use v5_worker::{AudioRing, RxConfig, RxEngine, RxEvent};
 
 fn main() {
-    let path = std::env::args().nth(1).expect("usage: stream_profile <wav>");
+    let path = std::env::args()
+        .nth(1)
+        .expect("usage: stream_profile <wav>");
     let mut r = hound::WavReader::open(&path).expect("wav");
     let x: Vec<f32> = r
         .samples::<i16>()

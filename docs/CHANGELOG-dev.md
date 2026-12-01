@@ -831,7 +831,9 @@ rows from results/bench/baseline/results.csv (HIGH+, same seeds).
   outliers: S5 6.9-7.1 s and S6-600 8.2-8.7 s (the first SF is cut, the
   next one is the first decodable), HIGH++ S9 15 dB 29.9 s (first SFs
   lost to noise).
-- Realtime: max lag 0.144 s (< 1 s), no backlog, hop never raised.
+- Realtime: max lag 0.144 s (< 1 s). Backlog and hop are not in the CSV:
+  with a lag far below the 10 s ring slack no audio can be dropped, and a
+  duty under 0.07 keeps the guard (0.8 per hop) from raising the hop.
 - CPU duty (wall time of the windows / audio, Ryzen, up to 4 threads in
   the correlation bank): max 0.069 HIGH++, 0.057 HIGH, 0.051 ROBUST,
   0.053 ULTRA. Pi 4 not measured (none available).
