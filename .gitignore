@@ -6,3 +6,5 @@ crates/collector/secret.txt
 # Dated bench runs stay local; the baseline is committed.
 /results/bench/*
 !/results/bench/baseline/
+# Streaming worker acceptance run (committed on request).
+!/results/bench/2026-11-30/

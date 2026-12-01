@@ -807,3 +807,33 @@ frequency hypotheses, 64k-point inverse FFTs) about 3/4.
 - Correlation per 6.94 s window (Ryzen, release): 28.5 -> 10.9 ms;
   acquisition 39 -> 21 ms. Worker duty over S1 HIGH++: 20 dB
   0.048 -> 0.028, 10 dB 0.056 -> 0.041.
+
+### Acceptance run (results/bench/2026-11-30/)
+S1-S9 x 10/15/20/25/30 dB x HIGH++/HIGH/ROBUST/ULTRA (30 kB, RaptorQ
+10 %), fast and realtime (virtual clock), 4 jobs on the Ryzen; oracle
+rows from results/bench/baseline/results.csv (HIGH+, same seeds).
+- Files (fast, per SNR 10/15/20/25/30, out of 17): oracle 0/10/15/15/15;
+  HIGH 14/16/16/16/16; HIGH++ 0/0/16/16/16; ROBUST and ULTRA 17 everywhere.
+  V5 recovers the file in 172 runs where the oracle does not; entry is
+  never worse. Worse than the oracle: HIGH++ at 15 dB only (10 cases):
+  a PHY limit of HIGH++ (68 % of the codewords, 66 % with the former
+  window loop; a file needs about 91 % at 10 % repair), not a worker loss.
+- Worker vs the former window loop (results/bench/v5-2026-11-30/): same
+  files, codewords equal or better for every profile and SNR.
+- S5 (RX joins 6 s into the burst): the SF in progress is cut and the
+  codewords before the join are gone (HIGH 135, HIGH++ 130 unique ESIs
+  for K = 139): no file at HIGH/HIGH++, the oracle fails S5 too.
+- Entry latency (from the signal start, lead-in included): median HIGH
+  5.08 s, HIGH++ 5.20 s, ROBUST 5.53 s, within L_SF + 2 s. ULTRA 5.95 s >
+  L_SF + 2 = 4.85 s: its first SF carries META (L_SF+META 5.44 s) and an
+  SF is decoded whole (spec section 8), so the bound is read as
+  L_SF+META + lead-in; not changed without a spec decision. Structural
+  outliers: S5 6.9-7.1 s and S6-600 8.2-8.7 s (the first SF is cut, the
+  next one is the first decodable), HIGH++ S9 15 dB 29.9 s (first SFs
+  lost to noise).
+- Realtime: max lag 0.144 s (< 1 s), no backlog, hop never raised.
+- CPU duty (wall time of the windows / audio, Ryzen, up to 4 threads in
+  the correlation bank): max 0.069 HIGH++, 0.057 HIGH, 0.051 ROBUST,
+  0.053 ULTRA. Pi 4 not measured (none available).
+- "unique ESI / K" of the oracle is an upper bound (converged LDPC blocks,
+  repair included, can exceed 1): it is not compared run by run.
