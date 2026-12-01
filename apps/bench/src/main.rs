@@ -65,6 +65,18 @@ struct Args {
     /// Parallel jobs (simulations and RX runs).
     #[arg(long, default_value_t = 6)]
     jobs: usize,
+    /// Stop after the channel simulations (captures are cached in the work
+    /// directory and reused by the next run).
+    #[arg(long)]
+    sim_only: bool,
+}
+
+/// FNV-1a hash of a file's bytes, to key cached captures on their TX audio.
+fn file_hash(path: &Path) -> BenchResult<u64> {
+    let bytes = std::fs::read(path)?;
+    Ok(bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    }))
 }
 
 /// Civil UTC date (YYYY-MM-DD) of the current time.
@@ -101,6 +113,49 @@ fn run(cmd: &mut Command, what: &str) -> BenchResult<()> {
         .into());
     }
     Ok(())
+}
+
+/// Wall-clock limit of one channel simulation (a normal one takes about a
+/// minute with 16 jobs).
+const SIM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+/// Attempts per simulation: a GNU Radio flowgraph occasionally hangs at
+/// start-up when many are launched at once.
+const SIM_ATTEMPTS: u32 = 3;
+
+/// Runs `cmd` with a wall-clock limit, killing and restarting it when it
+/// hangs. Output goes to `log` (no pipe to drain).
+fn run_with_retry(cmd: &mut Command, what: &str, log: &Path) -> BenchResult<()> {
+    for attempt in 1..=SIM_ATTEMPTS {
+        let file = std::fs::File::create(log)?;
+        let mut child = cmd
+            .stdout(file.try_clone()?)
+            .stderr(file)
+            .stdin(std::process::Stdio::null())
+            .spawn()?;
+        let t0 = std::time::Instant::now();
+        let status = loop {
+            if let Some(s) = child.try_wait()? {
+                break Some(s);
+            }
+            if t0.elapsed() > SIM_TIMEOUT {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        };
+        match status {
+            Some(s) if s.success() => return Ok(()),
+            Some(_) => {
+                let text = std::fs::read_to_string(log).unwrap_or_default();
+                return Err(format!("{what} failed:\n{text}").into());
+            }
+            None => {
+                eprintln!("[bench] {what}: no exit after {SIM_TIMEOUT:?}, attempt {attempt} killed")
+            }
+        }
+    }
+    Err(format!("{what}: hung {SIM_ATTEMPTS} times").into())
 }
 
 fn read_wav(path: &Path) -> BenchResult<Vec<i16>> {
@@ -298,6 +353,16 @@ fn main() -> BenchResult<()> {
             }
         }
     }
+    // A capture is reused when the same command already ran on the same TX
+    // audio and assets (key stored next to it).
+    let mut audio_hash = BTreeMap::new();
+    for (wav, _) in tx.values() {
+        audio_hash.insert(wav.clone(), file_hash(wav)?);
+    }
+    for path in assets.values() {
+        audio_hash.insert(path.clone(), file_hash(path)?);
+    }
+    let assets_key: Vec<u64> = assets.values().map(|p| audio_hash[p]).collect();
     eprintln!("[bench] simulating {} captures", captures.len());
     parallel(&captures, args.jobs, |cap| {
         let input = &tx[&(cap.modem.id(), cap.case.payload.clone())].0;
@@ -310,15 +375,35 @@ fn main() -> BenchResult<()> {
             .arg("--info-json")
             .arg(&cap.info)
             .args(cap.case.sim_args(&file.bench, &assets)?);
-        run(&mut cmd, &format!("simulation {}", cap.wav.display()))?;
+        let key = format!(
+            "{cmd:?} tx={:016x} assets={assets_key:x?}",
+            audio_hash[input]
+        );
+        let key_path = cap.info.with_extension("key");
+        let cached = cap.wav.exists()
+            && cap.info.exists()
+            && std::fs::read_to_string(&key_path).is_ok_and(|k| k == key);
+        if !cached {
+            let _ = std::fs::remove_file(&key_path);
+            run_with_retry(
+                &mut cmd,
+                &format!("simulation {}", cap.wav.display()),
+                &cap.info.with_extension("log"),
+            )?;
+            std::fs::write(&key_path, &key)?;
+        }
         eprintln!(
-            "[bench] sim {} {} dB {}",
+            "[bench] sim {} {} dB {}{}",
             cap.case.id,
             cap.snr,
-            cap.modem.id()
+            cap.modem.id(),
+            if cached { " (cached)" } else { "" }
         );
         Ok(())
     })?;
+    if args.sim_only {
+        return Ok(());
+    }
 
     // RX runs.
     let runs: Vec<(&Capture, &str)> = captures
