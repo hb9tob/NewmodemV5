@@ -1990,7 +1990,6 @@ dependencies = [
  "v5-link",
  "v5-phy",
  "v5-worker",
- "v5-worker-base",
 ]
 
 [[package]]

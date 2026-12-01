@@ -6,44 +6,29 @@
 //!   Latency = stream time of the window that produced the first codeword
 //!   minus the signal start (audio time). CPU duty = window wall time
 //!   summed / audio duration.
-//! - realtime: a feeder pushes chunk `k` at wall time `(k + 1) chunk`, the
-//!   worker runs on its own thread and its events are time-stamped on the
-//!   same clock. Latency = wall time of the first codeword minus the signal
-//!   start; lag = wall time a window's result is out minus the arrival of
-//!   its last sample.
+//! - realtime: sound-card emulation, not throttled. Chunk `k` arrives at
+//!   virtual time `(k + 1) chunk`; the worker clock advances by the
+//!   measured wall time of each engine step, and before a step every chunk
+//!   arrived by the worker clock is pushed (a worker that falls behind
+//!   finds the audio piled up in the ring, as live). Events are stamped
+//!   with the worker clock. Latency = clock of the first codeword minus
+//!   the signal start; lag = clock a window's result is out minus the
+//!   arrival of its last sample.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Instant;
 
-use v5_worker::{spawn_rx_worker, AudioRing, RxConfig, RxEngine, RxEvent};
-use v5_worker_base::EventSink;
+use v5_worker::{AudioRing, RxConfig, RxEngine, RxEvent};
 
 use crate::pacing::{Outcome, RxInput, FS};
 use crate::BenchResult;
 
 /// Chunk size of the fast mode (ms).
 pub const FAST_CHUNK_MS: u32 = 20;
-/// Longest wait for the worker to catch up after the last chunk (s).
-const DRAIN_TIMEOUT_S: f64 = 120.0;
 
 fn to_f32(x: &[i16]) -> Vec<f32> {
     x.iter().map(|&v| f32::from(v) / 32768.0).collect()
-}
-
-/// Events stamped with the wall time (s) since the start of the feed.
-struct TimedSink {
-    t0: Instant,
-    events: Mutex<Vec<(f64, RxEvent)>>,
-}
-
-impl EventSink for TimedSink {
-    fn emit_json(&self, _name: &str, payload: serde_json::Value) {
-        if let Some(e) = RxEvent::from_json(&payload) {
-            let t = self.t0.elapsed().as_secs_f64();
-            self.events.lock().expect("sink").push((t, e));
-        }
-    }
 }
 
 /// Run the worker over `input`; files go to `dir`.
@@ -77,52 +62,49 @@ pub fn run(
             Ok(summarise(&timed, input, payload, audio_s, None))
         }
         Some(chunk_ms) => {
+            // Sound-card emulation without throttling: chunk `k` arrives at
+            // virtual time (k + 1) chunk; the worker clock advances by the
+            // measured wall time of each step and only the chunks arrived
+            // by then are in the ring (a slow worker sees audio pile up as
+            // it would live).
             let chunk = (FS * chunk_ms / 1000) as usize;
-            let hop_max = (v5_worker::rx_worker::HOP_MAX_S * f64::from(FS)) as u64;
-            let sink = Arc::new(TimedSink {
-                t0: Instant::now(),
-                events: Mutex::new(Vec::new()),
-            });
-            let h = spawn_rx_worker(
-                cfg,
-                Arc::clone(&ring),
-                sink.clone(),
-                Duration::from_millis(5),
-            );
-            for (k, c) in x.chunks(chunk).enumerate() {
-                let due = Duration::from_millis((k as u64 + 1) * u64::from(chunk_ms));
-                if let Some(wait) = due.checked_sub(sink.t0.elapsed()) {
-                    std::thread::sleep(wait);
+            let chunks: Vec<&[f32]> = x.chunks(chunk).collect();
+            let arrival = |k: usize| (k + 1) as f64 * f64::from(chunk_ms) / 1e3;
+            let mut engine = RxEngine::new(cfg, Arc::clone(&ring));
+            let mut events = Vec::new();
+            let mut clock = 0.0;
+            let mut next = 0;
+            loop {
+                if next < chunks.len() && arrival(next) <= clock {
+                    ring.push(chunks[next]);
+                    next += 1;
+                    continue;
                 }
-                ring.push(c);
-            }
-            // Let the worker decode the last regular windows.
-            let n = x.len() as u64;
-            let deadline = Instant::now() + Duration::from_secs_f64(DRAIN_TIMEOUT_S);
-            while Instant::now() < deadline {
-                let last = sink
-                    .events
-                    .lock()
-                    .expect("sink")
-                    .iter()
-                    .filter_map(|(_, e)| match e {
-                        RxEvent::Stats { window_end, .. } => Some(*window_end),
-                        _ => None,
-                    })
-                    .max()
-                    .unwrap_or(0);
-                if last + hop_max + u64::from(FS / 10) >= n {
-                    break;
+                let t = Instant::now();
+                match engine.step() {
+                    Some(ev) => {
+                        clock += t.elapsed().as_secs_f64();
+                        events.extend(ev.into_iter().map(|e| (clock, e)));
+                    }
+                    None if next < chunks.len() => clock = arrival(next),
+                    None => break,
                 }
-                std::thread::sleep(Duration::from_millis(20));
             }
-            h.stop();
-            let events = sink.events.lock().expect("sink").clone();
-            let arrival = |end: u64| {
-                let chunks = end.div_ceil(chunk as u64);
-                chunks as f64 * f64::from(chunk_ms) / 1e3
+            let t = Instant::now();
+            let tail = engine.finish();
+            clock += t.elapsed().as_secs_f64();
+            events.extend(tail.into_iter().map(|e| (clock, e)));
+            let arrival_of = |end: u64| {
+                let k = end.div_ceil(chunk as u64);
+                k as f64 * f64::from(chunk_ms) / 1e3
             };
-            Ok(summarise(&events, input, payload, audio_s, Some(&arrival)))
+            Ok(summarise(
+                &events,
+                input,
+                payload,
+                audio_s,
+                Some(&arrival_of),
+            ))
         }
     }
 }

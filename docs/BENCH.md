@@ -18,8 +18,12 @@ Modems: one V5 modem per profile of `[modem.v5] profiles` (or
 is given. `--reference-csv` takes the oracle rows of an earlier run's CSV
 (same scenarios and seeds) instead of running the oracle. Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
 `--out DIR` (default `results/bench/<UTC date>/`, not tracked by git),
-`--work DIR` (generated audio, default `target/bench-work`). A full run
-takes about 25 minutes with 8 jobs.
+`--work DIR` (generated audio, default `target/bench-work`),
+`--sim-only` (stop after the channel simulations). A capture is reused
+when the same simulator command already ran on the same TX audio and
+assets (key in `<capture>.key`); a simulation that does not exit within
+10 min is restarted, up to 3 times. A full run takes about 25 minutes
+with 8 jobs (16 jobs ran a simulation out of memory).
 
 ## Pieces
 
@@ -107,9 +111,14 @@ worker `v5-worker` (all profiles searched), driven by
   after each, as fast as the CPU goes; latency = stream time of the
   window that decoded the first DATA codeword - signal start; CPU duty =
   wall time of every window / audio duration.
-- realtime: a feeder pushes 20 ms chunks on the wall clock, the worker
-  thread runs as in a station; latency and lag are wall-clock (lag = a
-  window's result out - arrival of its last sample).
+- realtime: sound-card emulation at full speed (no throttling). 20 ms
+  chunk `k` arrives at virtual time `(k + 1) x 20 ms`; the worker clock
+  advances by the measured wall time of each engine step, and before
+  each step every chunk arrived by that clock is pushed, so a worker
+  that falls behind finds the audio piled up in the ring (backlog, CPU
+  guard) as it would live. Latency and lag are on that clock (lag = a
+  window's result out - arrival of its last sample). Other modems keep
+  the wall-clock realtime pacing.
 
 CW ok = codeword slots decoded (each SF slot once, META included, from
 the worker's `Stats`); unique ESI from `Progress`; file from
