@@ -846,3 +846,14 @@ lead-in + L_SF+META + 2 s (their first SF carries META and is decoded
 whole), leaving enough margin: ULTRA 7.84 s (measured median 5.95 s),
 ROBUST 7.42 s (5.53 s). HIGH and HIGH++ keep L_SF + 2 s (met with
 margin 0.6 s). No code change.
+
+### Spec section 8: backward decoding noted as a future improvement (user, 2026-12-03)
+Evaluation of the S5 losses (RX joins 6 s into the burst): SF 0 is gone
+and SF 1 is cut (HIGH 27 %, HIGH++ 24 %), which accounts exactly for the
+missing ESIs (HIGH 135, HIGH++ 130 for K = 139). Codewords are contiguous
+and interleaved within themselves (section 4), so the CWs received in
+full could be decoded with the grid of the next SF (start, base_esi - N,
+META schedule): HIGH D3-D8, HIGH++ D3-D12, enough for the file. On the
+user's request this is written in section 8 as a future improvement,
+not implemented: the next SF's equaliser and phase are rewound onto the
+cut SF (no training on its partial pilots); only full CWs decoded.

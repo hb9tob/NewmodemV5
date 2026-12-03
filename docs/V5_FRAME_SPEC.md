@@ -133,6 +133,16 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 - Windows are stateless (see CLAUDE.md rule 5). Decoded CWs are deduplicated
   by ESI in the session store.
 - CFO: FM family assumes 0 Hz (deadband 1.5 Hz). QO-100/HF out of scope.
+- Future improvement (noted 2026-12-03, NOT implemented; the rules above
+  apply): backward decoding of an SF cut at the start of the reception
+  (RX joining a burst in progress, head truncated). Its CTRL is lost, but
+  the next SF fixes its grid: start = start(next) - L_SF (or L_SF+META,
+  from the META schedule), base_esi = base_esi(next) - N. The equaliser
+  and phase of the next SF, trained there on all its known symbols, are
+  rewound onto the cut SF instead of training on its partial pilots; only
+  codewords received in full are decoded. Expected gain on bench S5 (RX
+  6 s into the burst): HIGH 6 and HIGH++ 10 more codewords, enough for
+  the file (135 -> 141 and 130 -> 140 unique ESIs for K = 139).
 
 ## 9. Targets (acceptance)
 - Net bit rates within 2 % of the values computed from this spec
