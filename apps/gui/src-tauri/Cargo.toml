@@ -1,0 +1,57 @@
+[package]
+name = "v5-gui"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+description = "NewModem V5 graphical front end (Tauri 2) over v5-worker."
+
+[[bin]]
+name = "v5-modem-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+v5-worker = { path = "../../../crates/v5-worker" }
+v5-worker-base = { path = "../../../crates/v5-worker-base" }
+v5-link = { path = "../../../crates/v5-link" }
+v5-phy = { path = "../../../crates/v5-phy" }
+v5-framing = { path = "../../../crates/v5-framing" }
+v5-dsp = { path = "../../../crates/v5-dsp" }
+io-audio = { path = "../../../crates/io-audio" }
+sdr-core = { path = "../../../crates/sdr-core" }
+sdr-pluto = { path = "../../../crates/sdr-pluto" }
+sdr-sdrplay = { path = "../../../crates/sdr-sdrplay" }
+sdr-rtlsdr = { path = "../../../crates/sdr-rtlsdr" }
+tauri = { version = "2", features = ["protocol-asset", "devtools"] }
+tauri-plugin-opener = "2"
+zstd = "0.13"
+serde = { workspace = true }
+serde_json = { workspace = true }
+dirs = "5"
+hound = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
+imageproc = { version = "0.25", default-features = false }
+ab_glyph = "0.2"
+kamadak-exif = "0.5"
+ravif = { version = "0.11", default-features = false, features = ["threading"] }
+rgb = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["multipart", "rustls-tls"] }
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+tokio = { version = "1", features = ["fs", "rt"] }
+
+# glibc only: malloc_trim(0) after an AVIF encode returns the large
+# transient buffers to the kernel.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

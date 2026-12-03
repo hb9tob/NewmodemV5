@@ -1,0 +1,3257 @@
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+/* Experimental turbo reception path selected: dark red theme as an
+   unmistakable visual cue (toggled from the rx_turbo setting in main.js).
+   Distinct from the Power Mode checkbox, which does NOT change the theme.
+   The plain body background is mostly covered by panels, so we also tint the
+   always-visible top-bar + tab-bar — otherwise the cue is imperceptible. */
+body.turbo-mode {
+  background: #2a0808;
+}
+body.turbo-mode .top-bar,
+body.turbo-mode .tab-bar {
+  background: #3a0d0d;
+  border-bottom-color: #5a1a1a;
+}
+.top-bar {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  padding: 0.75rem 1rem;
+  background: #2a2a2a;
+  border-bottom: 1px solid #3a3a3a;
+  flex-wrap: wrap;
+}
+.top-bar select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.25rem 1.5rem 0.25rem 0.5rem;
+  min-width: 260px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><polygon points='0,0 10,0 5,6' fill='%23e0e0e0'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+}
+.top-bar select option {
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+.top-bar button {
+  background: #2d5a2d;
+  color: #e0e0e0;
+  border: 1px solid #3a7a3a;
+  border-radius: 3px;
+  padding: 0.3rem 0.9rem;
+  cursor: pointer;
+}
+.top-bar button:disabled {
+  background: #333;
+  border-color: #444;
+  color: #777;
+  cursor: not-allowed;
+}
+.top-bar #btn-stop {
+  background: #5a2d2d;
+  border-color: #7a3a3a;
+}
+.top-bar #btn-stop:disabled {
+  background: #333;
+  border-color: #444;
+}
+.top-bar #btn-raw {
+  background: #2a3f5a;
+  border-color: #3a5a7a;
+  color: #b0d0f0;
+}
+.top-bar #btn-raw.recording {
+  background: #7a3a3a;
+  border-color: #ff6060;
+  color: #ffe0e0;
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+@keyframes rec-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
+}
+.save-dir {
+  font-size: 0.8rem;
+  color: #9e9e9e;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.level-meter {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  color: #c0c0c0;
+  min-width: 260px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+#level-text {
+  min-width: 130px;
+  display: inline-block;
+  text-align: left;
+  /* Preserve the leading spaces produced by padStart() so the digits
+     stay right-aligned to a fixed column. Without this, HTML collapses
+     the spaces and the "-" shifts the whole string by one character
+     when db crosses 0 dB, which reads as flicker on screen. */
+  white-space: pre;
+}
+.level-bar {
+  display: inline-block;
+  width: 120px;
+  height: 10px;
+  background: #111;
+  border: 1px solid #444;
+  border-radius: 2px;
+  overflow: hidden;
+}
+#level-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(to right, #4caf50 0%, #ffeb3b 70%, #f44336 95%);
+  transition: width 0.15s linear;
+}
+.state-chip {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 3px;
+  border: 1px solid #555;
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+}
+/* #HB9TOB: see OVD_STICKY_MS in main.js for the display duration. */
+.ovd-chip {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 3px;
+  border: 1px solid;
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+}
+.ovd-off {
+  background: #2a2a2a;
+  border-color: #444;
+  color: #555;
+}
+.ovd-on {
+  background: #5a0000;
+  border-color: #ef5350;
+  color: #ffe0e0;
+  animation: ovd-pulse 0.8s ease-in-out infinite;
+}
+@keyframes ovd-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+/* RT chip: real-time margin of the RX worker. Three states driven by
+   `rx_realtime` events (see noteRxRealtime in main.js).
+     off  : RX not running → muted grey, like .ovd-off
+     ok   : RX healthy (lag < 100 ms, no drops) → green tint
+     warn : transient lag 100–300 ms or batch > 500 ms, no drops yet
+     err  : sustained lag > 300 ms OR samples dropped recently */
+.rt-chip {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  padding: 0.15rem 0.55rem;
+  border-radius: 3px;
+  border: 1px solid;
+  letter-spacing: 0.02em;
+}
+.rt-off {
+  background: #2a2a2a;
+  border-color: #444;
+  color: #555;
+}
+.rt-ok {
+  background: #0d2a18;
+  border-color: #2e7d32;
+  color: #a5d6a7;
+}
+.rt-warn {
+  background: #3a2a00;
+  border-color: #f9a825;
+  color: #ffe082;
+}
+.rt-err {
+  background: #5a0000;
+  border-color: #ef5350;
+  color: #ffe0e0;
+  animation: ovd-pulse 0.8s ease-in-out infinite;
+}
+.state-chip.state-idle {
+  background: #2a2a2a;
+  border-color: #555;
+  color: #9e9e9e;
+}
+.state-chip.state-locked_training {
+  background: #3a3200;
+  border-color: #aa9500;
+  color: #ffd54f;
+}
+.state-chip.state-streaming {
+  background: #003a0f;
+  border-color: #3a7a3a;
+  color: #9ccc65;
+}
+.state-chip.state-lost_signal {
+  background: #3a0000;
+  border-color: #7a3a3a;
+  color: #ef5350;
+  animation: state-pulse 1.2s ease-in-out infinite;
+}
+@keyframes state-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.marker-info {
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: #81d4fa;
+  min-width: 160px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.progress-meter {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: #c0c0c0;
+  min-width: 140px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.status {
+  margin-left: auto;
+  font-size: 0.875rem;
+  color: #9ccc65;
+}
+.tab-bar {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0 1rem;
+  background: #2a2a2a;
+  border-bottom: 1px solid #3a3a3a;
+}
+.tab-bar .tab {
+  background: transparent;
+  color: #9e9e9e;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 4px 4px 0 0;
+  padding: 0.45rem 1.1rem;
+  margin-top: 0.25rem;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 0.9rem;
+  letter-spacing: 0.02em;
+}
+.tab-bar .tab:hover {
+  color: #e0e0e0;
+}
+/* Tab icons render only in the kiosk/narrow layout (see the
+   max-width:900px block); on the desktop the text labels carry the tabs.
+   Stroke follows the button colour so the active/hover states apply. */
+.tab-icon {
+  display: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.tab-bar .tab.active {
+  color: #9ccc65;
+  background: #1e1e1e;
+  border-color: #3a3a3a;
+  border-bottom-color: #1e1e1e;
+  margin-bottom: -1px;
+}
+/* Version chip pinned at the right of the tab bar. Always visible — the
+   user explicitly asked for the version to stay readable at a glance,
+   so we don't hide it in kiosk mode (just shrink it). Sits between the
+   Info tab and the kiosk-exit ✕ button when both are present. */
+.app-version {
+  align-self: center;
+  margin: 0.25rem 0.25rem 0.25rem 0.5rem;
+  padding: 2px 8px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.78rem;
+  color: #c8d4dc;
+  background: #2b3946;
+  border: 1px solid #3c4d5c;
+  border-radius: 4px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  user-select: none;
+  flex: 0 0 auto;
+}
+html, body {
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  display: flex;
+  flex-direction: column;
+}
+main {
+  flex: 1;
+  min-height: 0;
+  padding: 0;
+  /* Leave room for the fixed progress bar at the bottom. */
+  padding-bottom: 6px;
+  overflow: hidden;
+}
+.tab-panel {
+  display: none;
+  height: 100%;
+}
+.tab-panel.active {
+  display: flex;
+  flex-direction: column;
+}
+.rx-layout {
+  gap: 0;
+}
+.rx-info {
+  padding: 0.3rem 0.75rem;
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: #c0c0c0;
+  background: #262626;
+  border-bottom: 1px solid #3a3a3a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rx-info code {
+  color: #9e9e9e;
+}
+.rx-fountain-status {
+  display: flex;
+  gap: 0.9rem;
+  align-items: baseline;
+  padding: 0.4rem 0.9rem;
+  background: #1c2f1c;
+  border-bottom: 1px solid #2f4a2f;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+  color: #e0e0e0;
+}
+.rx-fountain-status .label {
+  color: #9ccc65;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.rx-fountain-status strong {
+  font-size: 1rem;
+  color: #ffffff;
+}
+.rx-fountain-pct {
+  color: #9ccc65;
+}
+.rx-fountain-session {
+  margin-left: auto;
+  color: #9e9e9e;
+  font-size: 0.75rem;
+}
+.rx-fountain-status[data-decoded="true"] {
+  background: #103318;
+  border-bottom-color: #2f7a3a;
+}
+.rx-layout {
+  position: relative;
+}
+.rx-toolbar {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.6rem 0.9rem;
+  background: #262626;
+  border-bottom: 1px solid #3a3a3a;
+  flex-wrap: wrap;
+}
+.rx-toolbar label {
+  font-size: 0.85rem;
+  color: #c0c0c0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.rx-toolbar select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.25rem 1.5rem 0.25rem 0.5rem;
+  min-width: 260px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><polygon points='0,0 10,0 5,6' fill='%23e0e0e0'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+}
+.rx-toolbar select option {
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+.rx-toolbar button {
+  background: #2d5a2d;
+  color: #e0e0e0;
+  border: 1px solid #3a7a3a;
+  border-radius: 3px;
+  padding: 0.3rem 0.9rem;
+  cursor: pointer;
+  font-family: inherit;
+}
+.rx-toolbar button:disabled {
+  background: #333;
+  border-color: #444;
+  color: #777;
+  cursor: not-allowed;
+}
+.rx-toolbar #btn-stop {
+  background: #5a2d2d;
+  border-color: #7a3a3a;
+}
+.rx-toolbar #btn-stop:disabled {
+  background: #333;
+  border-color: #444;
+}
+.rx-toolbar #btn-raw {
+  background: #2a3f5a;
+  border-color: #3a5a7a;
+  color: #b0d0f0;
+}
+.rx-toolbar #btn-raw.recording {
+  background: #7a3a3a;
+  border-color: #ff6060;
+  color: #ffe0e0;
+  animation: rec-pulse 1.2s ease-in-out infinite;
+}
+.rx-image-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111;
+  padding: 4px;
+  overflow: hidden;
+}
+.rx-placeholder {
+  color: #555;
+  font-size: 0.9rem;
+  font-family: ui-monospace, monospace;
+  user-select: none;
+}
+.rx-constellation {
+  position: absolute;
+  bottom: 16px;
+  right: 8px;
+  width: 200px;
+  height: 200px;
+  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.7);
+  z-index: 5;
+  border-radius: 3px;
+}
+.rx-pilot-phase {
+  position: absolute;
+  bottom: 16px;
+  left: 8px;
+  width: calc(100% - 232px);
+  height: 100px;
+  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.7);
+  z-index: 5;
+  border-radius: 3px;
+}
+.rx-image-wrap img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  cursor: zoom-in;
+  user-select: none;
+}
+/* Global progress bar at the bottom of the window: a few pixels tall. */
+.rx-progress-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  background: #111;
+  border-top: 1px solid #2a2a2a;
+  z-index: 10;
+}
+#progress-blocks {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/*
+ * Duplex TX progress bar: stacked just above .rx-progress-bar (also
+ * 5 px tall) so both bars are visible at the bottom of the window when
+ * RX and TX run concurrently. Hidden via [hidden] in simplex / OFF.
+ * The fill colour is set inline by main.js, interpolated from violet
+ * (#5E35B1) at 0 % to logo blue (#29B6F6) at 100 %.
+ */
+.tx-duplex-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 5px;
+  height: 5px;
+  background: #111;
+  border-top: 1px solid #2a2a2a;
+  z-index: 10;
+}
+.tx-duplex-bar[hidden] {
+  display: none;
+}
+.tx-duplex-fill {
+  height: 100%;
+  width: 0%;
+  background-color: #5E35B1;
+  transition: width 0.15s linear, background-color 0.3s linear;
+}
+#event-log {
+  list-style: none;
+  padding: 0.4rem 0.75rem;
+  margin: 0;
+  flex: 1;
+  overflow-y: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+}
+#event-log:empty::before {
+  content: "Aucun événement — démarrer une capture RX ou charger une image TX.";
+  color: #666;
+  font-style: italic;
+}
+#event-log li {
+  padding: 0.2rem 0;
+  border-bottom: 1px solid #333;
+  color: #c0c0c0;
+}
+#event-log li .ev-time {
+  color: #777;
+  margin-right: 0.5rem;
+}
+#event-log li .ev-name {
+  color: #81d4fa;
+  margin-right: 0.4rem;
+}
+/* ───────────────────────────────────────────────────────── TX tab layout */
+.tab-panel.active.tx-layout {
+  flex-direction: row;
+  gap: 0;
+}
+.tx-image-area {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111;
+  padding: 4px;
+  overflow: hidden;
+  position: relative;
+}
+.tx-drop-zone {
+  width: 70%;
+  max-width: 520px;
+  border: 2px dashed #555;
+  border-radius: 8px;
+  padding: 3rem 2rem;
+  text-align: center;
+  color: #9e9e9e;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+.tx-drop-zone:hover,
+.tx-drop-zone.drag-over {
+  border-color: #9ccc65;
+  background: rgba(156, 204, 101, 0.06);
+  color: #e0e0e0;
+}
+.tx-drop-zone p {
+  margin: 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+}
+.tx-preview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.tx-preview img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+/* 8-channel punched tape displayed in place of the image when transmitting
+   a non-image file. The holes represent the actual filename bytes (ASCII),
+   SMIL scrolling for the retro vibe. */
+.tx-file-tape {
+  position: absolute;
+  inset: 8% 4%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.5));
+}
+.tx-file-tape svg {
+  width: 100%;
+  height: 100%;
+}
+.tx-preview.compressing::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(156, 204, 101, 0.18) 0 14px,
+    rgba(30, 30, 30, 0.55) 14px 28px
+  );
+  background-size: 40px 40px;
+  animation: mire-scroll 1.4s linear infinite;
+  pointer-events: none;
+  z-index: 2;
+}
+.tx-preview.compressing::after {
+  content: "⏳ compression…";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 0.5rem 1.2rem;
+  background: rgba(0, 0, 0, 0.82);
+  border: 1px solid #9ccc65;
+  border-radius: 3px;
+  color: #9ccc65;
+  font-family: ui-monospace, monospace;
+  font-size: 0.9rem;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  z-index: 3;
+}
+@keyframes mire-scroll {
+  0%   { background-position: 0 0; }
+  100% { background-position: 40px 40px; }
+}
+/* Global click-block during AVIF compression. Any user interaction
+   while ravif/libavif is decoding the new preview in WebKit triggers
+   a WebProcess crash on this distro — we just refuse all pointer events
+   on the body until `hideTxBusyOverlay()` removes the class. The
+   `cursor: progress` makes the lock state obvious. Keyboard events
+   are unaffected, so the user can still close the window. */
+body.compressing-lock {
+  pointer-events: none;
+  cursor: progress;
+}
+/* The encoders no longer block the main thread, so closing the window
+   during a compression opens the journal dialog right away: it must stay
+   clickable under the lock. */
+body.compressing-lock .journal-modal {
+  pointer-events: auto;
+  cursor: auto;
+}
+.tx-preview-overlay {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  padding: 4px 10px;
+  background: rgba(0, 0, 0, 0.7);
+  border-radius: 3px;
+  color: #c0c0c0;
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+}
+.tx-preview-reset {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid #555;
+  background: rgba(0, 0, 0, 0.6);
+  color: #c0c0c0;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+.tx-preview-reset:hover {
+  background: rgba(90, 45, 45, 0.8);
+  border-color: #ef5350;
+  color: #ffe0e0;
+}
+.tx-controls {
+  width: 300px;
+  flex-shrink: 0;
+  background: #262626;
+  border-left: 1px solid #3a3a3a;
+  padding: 0.75rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.tx-controls fieldset {
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  padding: 0.5rem 0.75rem;
+  margin: 0;
+}
+.tx-controls legend {
+  color: #9ccc65;
+  font-size: 0.78rem;
+  padding: 0 0.3rem;
+  letter-spacing: 0.02em;
+}
+.tx-controls label {
+  display: block;
+  font-size: 0.85rem;
+  padding: 0.12rem 0;
+  color: #c0c0c0;
+  cursor: pointer;
+}
+.tx-controls label input[type="radio"] {
+  margin-right: 0.4rem;
+}
+.tx-controls select,
+.tx-controls input[type="number"] {
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.25rem 0.4rem;
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+.tx-controls select {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 1.5rem;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><polygon points='0,0 10,0 5,6' fill='%23e0e0e0'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+}
+.tx-controls select option {
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+.tx-controls input[type="number"] {
+  width: 78px;
+}
+.tx-resize-free {
+  margin-top: 0.4rem;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.8rem;
+  color: #c0c0c0;
+}
+.tx-controls input[type="range"] {
+  width: 100%;
+  accent-color: #9ccc65;
+}
+.tx-quality-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: #c0c0c0;
+}
+#tx-quality-val,
+#tx-speed-val {
+  font-family: ui-monospace, monospace;
+  color: #9ccc65;
+  font-weight: bold;
+}
+.tx-passthrough-hint {
+  margin-top: 0.4rem;
+  padding: 4px 8px;
+  background: rgba(156, 204, 101, 0.12);
+  border: 1px solid #4a7b1f;
+  border-radius: 3px;
+  color: #c5e1a5;
+  font-size: 0.78rem;
+  text-align: center;
+}
+.tx-speed-label {
+  display: block;
+  margin-top: 0.6rem;
+  font-size: 0.85rem;
+  color: #c0c0c0;
+}
+.tx-speed-label .tx-hint {
+  display: block;
+  font-size: 0.72rem;
+  margin-top: 0.15rem;
+}
+.tx-hint {
+  color: #9e9e9e;
+  font-style: italic;
+  font-size: 0.72rem;
+}
+.tx-size-info {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  color: #c0c0c0;
+  padding: 0.5rem 0.7rem;
+  background: #1e1e1e;
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  line-height: 1.6;
+}
+.tx-size-info em {
+  color: #777;
+  font-style: italic;
+}
+.tx-size-info .tx-stale {
+  color: #ffb74d;
+  font-style: italic;
+}
+.tx-actions {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding-top: 0.4rem;
+  border-top: 1px solid #3a3a3a;
+}
+.tx-actions-row {
+  display: flex;
+  gap: 0.4rem;
+}
+.tx-more-pct {
+  width: 80px;
+  flex-shrink: 0;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.25rem 0.35rem;
+  font-family: inherit;
+  font-size: 0.85rem;
+}
+.tx-more-pct:disabled {
+  background: #2a2a2a;
+  color: #777;
+  border-color: #444;
+  cursor: not-allowed;
+}
+.tx-unit {
+  color: #888;
+  font-size: 0.8rem;
+  align-self: center;
+  white-space: nowrap;
+}
+.tx-btn {
+  flex: 1;
+  padding: 0.45rem 0.6rem;
+  border-radius: 3px;
+  border: 1px solid #555;
+  background: #333;
+  color: #e0e0e0;
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+.tx-btn:disabled {
+  background: #2a2a2a;
+  color: #777;
+  border-color: #444;
+  cursor: not-allowed;
+}
+.tx-btn-primary {
+  background: #2d5a2d;
+  border-color: #3a7a3a;
+}
+.tx-btn-primary:not(:disabled):hover {
+  background: #3a7a3a;
+}
+.tx-btn-stop {
+  background: #5a2d2d;
+  border-color: #7a3a3a;
+}
+.tx-btn-stop:not(:disabled):hover {
+  background: #7a3a3a;
+}
+.tx-btn-more {
+  background: #2a3f5a;
+  border-color: #3a5a7a;
+  color: #b0d0f0;
+}
+.tx-btn-more:not(:disabled):hover {
+  background: #3a5a7a;
+  color: #e0f0ff;
+}
+.tx-btn-warn {
+  background: #5a4a1a !important;
+  border-color: #aa8a1a !important;
+  color: #ffd54f !important;
+}
+.tx-btn-warn:not(:disabled):hover {
+  background: #7a6222 !important;
+}
+.tx-btn-compress {
+  display: block;
+  width: 100%;
+  margin: 0.3rem 0 0.6rem;
+  background: #2a3f5a;
+  border-color: #3a5a7a;
+  color: #b0d0f0;
+}
+.tx-btn-compress:not(:disabled):hover {
+  background: #3a5a7a;
+  color: #e0f0ff;
+}
+.tx-progress-text {
+  font-family: ui-monospace, monospace;
+  font-size: 0.78rem;
+  color: #c0c0c0;
+  margin-top: 0.4rem;
+  text-align: center;
+  min-height: 1.2em;
+}
+.tx-progress-text.error {
+  color: #ff8a80;
+}
+
+.rx-device-label {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  color: #9e9e9e;
+  margin-left: auto;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-layout {
+  padding: 1rem 1.5rem;
+  overflow-y: auto;
+}
+.overlays-layout {
+  padding: 1rem 1.5rem;
+  overflow-y: auto;
+}
+.overlays-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  max-width: 640px;
+}
+.overlays-form fieldset {
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  padding: 0.7rem 1rem;
+  margin: 0;
+}
+.overlays-form legend {
+  color: #9ccc65;
+  font-size: 0.85rem;
+  padding: 0 0.4rem;
+  letter-spacing: 0.02em;
+}
+.overlays-form input[type="text"],
+.overlays-form input[type="number"],
+.overlays-form select {
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.3rem 0.45rem;
+  font-family: ui-monospace, monospace;
+  font-size: 0.92rem;
+}
+.overlays-form select {
+  /* Same WebKitGTK workaround as .settings-form select — without it
+     the GTK native widget ignores the dark theme on Linux. */
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 1.8rem;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><polygon points='0,0 10,0 5,6' fill='%23e0e0e0'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+}
+.overlays-form select option {
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+.overlays-form input[type="number"] {
+  width: 5.5rem;
+}
+.ov-slot-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1rem;
+  margin: 0.2rem 0 0.5rem 0;
+}
+.ov-slot-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  cursor: pointer;
+}
+.ov-slot-label {
+  color: #e0e0e0;
+}
+.ov-slot-label.ov-empty {
+  color: #777;
+  font-style: italic;
+}
+.ov-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin: 0.3rem 0;
+}
+.ov-row label {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.78rem;
+  color: #aaa;
+}
+.ov-row-full {
+  flex: 1 1 100%;
+}
+.ov-row-full input {
+  width: 100%;
+}
+.ov-checkbox {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 0.35rem !important;
+  color: #e0e0e0 !important;
+  font-size: 0.9rem !important;
+}
+.ov-block legend label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+.ov-block legend input[type="checkbox"] {
+  margin: 0;
+}
+.ov-btn {
+  background: #3a3a3a;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+}
+.ov-btn:hover {
+  background: #4a4a4a;
+}
+.ov-logo-name {
+  color: #aaa;
+  font-size: 0.85rem;
+  font-family: ui-monospace, monospace;
+}
+.ov-logo-preview {
+  max-height: 64px;
+  max-width: 220px;
+  margin: 0.4rem 0;
+  border: 1px solid #3a3a3a;
+  background: #111;
+  display: block;
+}
+.ov-hint {
+  color: #888;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  max-width: 640px;
+}
+.settings-form fieldset {
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  padding: 0.7rem 1rem;
+  margin: 0;
+}
+.settings-form legend {
+  color: #9ccc65;
+  font-size: 0.85rem;
+  padding: 0 0.4rem;
+  letter-spacing: 0.02em;
+}
+.sdr-backends-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.sdr-backends-list label {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+.sdr-backends-list .sdr-backend-status {
+  font-size: 0.8rem;
+  color: #888;
+  margin-left: auto;
+  font-style: italic;
+}
+.sdr-backends-list .sdr-backend-status.warn {
+  color: #e6a700;
+  font-style: normal;
+}
+.settings-form input[type="text"] {
+  width: 100%;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.4rem 0.6rem;
+  font-family: ui-monospace, monospace;
+  font-size: 1rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.settings-form select {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.35rem 1.8rem 0.35rem 0.5rem;
+  font-family: inherit;
+  font-size: 0.9rem;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><polygon points='0,0 10,0 5,6' fill='%23e0e0e0'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.6rem center;
+}
+.settings-form select option {
+  background: #1e1e1e;
+  color: #e0e0e0;
+}
+.settings-status {
+  font-size: 0.78rem;
+  color: #9e9e9e;
+  font-style: italic;
+  margin-top: 0.4rem;
+}
+.ptt-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  color: #e0e0e0;
+  margin: 0.25rem 0;
+}
+.ptt-row select {
+  flex: 1;
+  width: auto;
+}
+.ptt-config {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+.ptt-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.85rem;
+}
+.ptt-line label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.ptt-refresh {
+  background: #2a2a2a;
+  border: 1px solid #555;
+  color: #e0e0e0;
+  border-radius: 3px;
+  padding: 0.15rem 0.5rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+.ptt-refresh:hover {
+  background: #383838;
+}
+
+/* PlutoSDR settings fieldset — RX/TX freq pair, AGC mode, gain knobs.
+   Two flex rows so freqs sit side-by-side, gain mode + values wrap as
+   the column shrinks. Styling mirrors .ptt-config / .ptt-line spacing
+   so the panel slots naturally between the cpal-RX and cpal-TX
+   blocks. */
+.pluto-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.3rem;
+  font-size: 0.85rem;
+}
+.pluto-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+.pluto-field input[type="number"] {
+  width: 7em;
+  text-align: right;
+}
+.pluto-field-label {
+  font-size: 0.85rem;
+  color: #c0c0c0;
+}
+.pluto-field-value {
+  font-size: 0.85rem;
+  color: #9ccc65;
+  font-variant-numeric: tabular-nums;
+  min-width: 4em;
+}
+/* Sub-fieldset shown inside the RX/TX device fieldsets when the
+   currently-selected device is a Pluto. Visually nested via a
+   left-border accent + indent. Hidden by `[hidden]` when not Pluto. */
+.pluto-subgroup {
+  margin-top: 0.7rem;
+  padding: 0.5rem 0.7rem;
+  border-left: 2px solid #4a90c8;
+  background: rgba(74, 144, 200, 0.06);
+  border-radius: 0 4px 4px 0;
+}
+.pluto-subgroup .pluto-row:first-child {
+  margin-top: 0;
+}
+.ptt-status {
+  font-size: 0.8rem;
+  margin-top: 0.4rem;
+  padding: 0.25rem 0.5rem;
+  border-radius: 3px;
+  background: #1e1e1e;
+  border: 1px solid #3a3a3a;
+}
+.ptt-status.ok {
+  color: #9ccc65;
+  border-color: #4a6a30;
+}
+.ptt-status.error {
+  color: #ef5350;
+  border-color: #6a3030;
+}
+.ptt-status.off {
+  color: #9e9e9e;
+}
+
+/* ─────────── Onglet Canal (cascade ATT + futur sondeur) */
+.channel-layout {
+  padding: 1rem 1.5rem;
+  overflow-y: auto;
+}
+.channel-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+  gap: 1rem;
+  max-width: 1100px;
+}
+.channel-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  padding: 0.6rem 0.8rem;
+  border-radius: 4px;
+}
+.channel-tx {
+  background: rgba(156, 204, 101, 0.04);
+  border-left: 3px solid #9ccc65;
+}
+.channel-rx {
+  background: rgba(255, 183, 77, 0.04);
+  border-left: 3px solid #ffb74d;
+}
+.channel-col-title {
+  margin: 0;
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #c5c5c5;
+}
+.channel-tx .channel-col-title {
+  color: #9ccc65;
+}
+.channel-rx .channel-col-title {
+  color: #ffb74d;
+}
+.channel-recommend-value {
+  font-size: 2.2rem;
+  font-family: ui-monospace, monospace;
+  color: #ffb74d;
+  text-align: center;
+  padding: 0.6rem 0;
+  letter-spacing: 0.04em;
+}
+.channel-rx-recommend {
+  background: rgba(0, 0, 0, 0.15);
+}
+.channel-form fieldset {
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  padding: 0.7rem 1rem;
+  margin: 0;
+}
+.channel-form legend {
+  color: #9ccc65;
+  font-size: 0.85rem;
+  padding: 0 0.4rem;
+  letter-spacing: 0.02em;
+}
+.channel-form .tx-hint {
+  display: block;
+  margin: 0 0 0.5rem;
+  font-size: 0.82rem;
+  color: #9e9e9e;
+  line-height: 1.4;
+}
+.channel-att-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.channel-att-row input[type="range"] {
+  flex: 1;
+}
+.channel-att-row input[type="number"] {
+  width: 5rem;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.25rem 0.4rem;
+  font-family: ui-monospace, monospace;
+}
+.channel-status {
+  font-size: 0.78rem;
+  color: #9e9e9e;
+  font-style: italic;
+  margin-top: 0.4rem;
+}
+.cascade-add {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+}
+.cascade-add input[type="text"] {
+  flex: 1;
+  max-width: 8rem;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.25rem 0.4rem;
+  font-family: ui-monospace, monospace;
+  text-transform: uppercase;
+}
+.cascade-add input[type="number"] {
+  width: 5rem;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.25rem 0.4rem;
+  font-family: ui-monospace, monospace;
+}
+.cascade-add button {
+  background: #2a2a2a;
+  border: 1px solid #555;
+  color: #e0e0e0;
+  border-radius: 3px;
+  padding: 0.25rem 0.7rem;
+  cursor: pointer;
+}
+.cascade-add button:hover {
+  background: #383838;
+}
+.cascade-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+  margin-bottom: 0.5rem;
+}
+.cascade-table th,
+.cascade-table td {
+  text-align: left;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid #2a2a2a;
+}
+.cascade-table th {
+  color: #9e9e9e;
+  font-weight: normal;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.cascade-table td:nth-child(2) {
+  font-family: ui-monospace, monospace;
+  color: #ffb74d;
+}
+.cascade-empty {
+  text-align: center !important;
+  color: #6a6a6a;
+  font-style: italic;
+}
+.cascade-row-del {
+  background: transparent;
+  border: none;
+  color: #ef5350;
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 0 0.3rem;
+}
+.cascade-row-del:hover {
+  color: #ff7961;
+}
+.cascade-summary {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 0.85rem;
+  flex-wrap: wrap;
+}
+.cascade-summary strong {
+  color: #ffb74d;
+  font-family: ui-monospace, monospace;
+}
+.cascade-summary button {
+  background: #2a2a2a;
+  border: 1px solid #555;
+  color: #e0e0e0;
+  border-radius: 3px;
+  padding: 0.25rem 0.7rem;
+  cursor: pointer;
+  margin-left: auto;
+}
+.cascade-summary button:hover:not(:disabled) {
+  background: #383838;
+}
+.cascade-summary button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.cascade-clear {
+  margin-left: 0 !important;
+}
+.channel-future {
+  opacity: 0.65;
+}
+
+/* ─────────── Prompt post-capture brute (Phase D) */
+.capture-submit-prompt {
+  background: #1e2a36;
+  border: 1px solid #4a90c8;
+  border-radius: 4px;
+  padding: 0.7rem 1rem;
+  margin: 0.5rem 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.settings-warn {
+  background: rgba(255, 167, 38, 0.10);
+  border: 1px solid #ffa726;
+  border-radius: 4px;
+  padding: 0.6rem 0.9rem;
+  margin: 0 0 0.8rem 0;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.settings-warn-text {
+  flex: 1;
+  color: #ffd180;
+  font-size: 0.9rem;
+}
+.settings-warn button {
+  background: #ef5350;
+  color: #fff;
+  border: none;
+  border-radius: 3px;
+  padding: 0.35rem 0.9rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+.settings-warn button:hover:not(:disabled) {
+  background: #f56e6b;
+}
+.settings-warn button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.capture-submit-prompt.busy {
+  opacity: 0.7;
+  pointer-events: none;
+}
+.capture-submit-prompt.success {
+  border-color: #9ccc65;
+  background: rgba(156, 204, 101, 0.08);
+}
+.capture-submit-prompt.error {
+  border-color: #ef5350;
+  background: rgba(239, 83, 80, 0.08);
+}
+.csp-line {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.9rem;
+  color: #e0e0e0;
+}
+.csp-meta {
+  color: #9e9e9e;
+  font-family: ui-monospace, monospace;
+  font-size: 0.82rem;
+}
+.csp-line input[type="text"] {
+  flex: 1;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+  padding: 0.3rem 0.5rem;
+  font-family: inherit;
+}
+.csp-actions {
+  justify-content: flex-end;
+}
+.csp-status {
+  flex: 1;
+  text-align: left;
+  color: #9e9e9e;
+  font-style: italic;
+  font-size: 0.82rem;
+}
+.csp-actions button {
+  background: #2b7fbf;
+  color: #fff;
+  border: none;
+  border-radius: 3px;
+  padding: 0.35rem 0.9rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+.csp-actions button:hover:not(:disabled) {
+  background: #3a90d0;
+}
+.csp-actions button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.csp-dismiss {
+  background: #444 !important;
+}
+.csp-dismiss:hover:not(:disabled) {
+  background: #555 !important;
+}
+
+/* Lightbox fullscreen avec zoom. */
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.97);
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: grab;
+}
+.image-lightbox.dragging {
+  cursor: grabbing;
+}
+.image-lightbox img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.image-lightbox-hint {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px 12px;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid #3a3a3a;
+  border-radius: 3px;
+  font-size: 0.75rem;
+  color: #c0c0c0;
+  font-family: ui-monospace, monospace;
+  pointer-events: none;
+}
+
+/* ─── Touch-friendly <select> picker (kiosk) ─── */
+/*
+   Replaces the native WebKitGTK popup which caps at ~5-6 visible rows
+   on 480 px and hides the bottom of long lists (10 modem profiles, 39
+   CTCSS tones). Same layout pattern as `.virt-keyboard-modal` — fixed
+   overlay, centered panel, scrollable list, ≥48 px touch rows.
+*/
+.select-picker-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.92);
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  touch-action: manipulation;
+}
+.select-picker-panel {
+  background: #1e2a36;
+  border: 1px solid #4a90c8;
+  border-radius: 6px;
+  padding: 0.6rem;
+  width: 100%;
+  max-width: 600px;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.select-picker-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.85rem;
+  color: #9ccc65;
+}
+.select-picker-label {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.select-picker-close {
+  font-size: 1.4rem;
+  color: #ef5350;
+  cursor: pointer;
+  padding: 0.1rem 0.5rem;
+  user-select: none;
+}
+.select-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  /* Scrollbar visible at finger-grabbable size — same as the kiosk
+     media-query rule. */
+  scrollbar-width: thin;
+}
+.select-picker-list::-webkit-scrollbar { width: 12px; }
+.select-picker-list::-webkit-scrollbar-thumb { background: #555; border-radius: 6px; }
+.select-picker-list::-webkit-scrollbar-thumb:hover { background: #777; }
+.select-picker-row {
+  min-height: 48px;
+  padding: 0.55rem 0.8rem;
+  background: #2a3845;
+  color: #e0e0e0;
+  border: 1px solid #4a5868;
+  border-radius: 4px;
+  text-align: left;
+  font-family: ui-monospace, monospace;
+  font-size: 0.95rem;
+  cursor: pointer;
+  user-select: none;
+}
+.select-picker-row:hover { background: #34495a; }
+.select-picker-row:active { background: #4a90c8; color: #fff; }
+.select-picker-row.select-picker-current {
+  outline: 2px solid #9ccc65;
+  outline-offset: -2px;
+}
+.select-picker-row.select-picker-experimental {
+  color: #ff6b4a;
+  background: #2a1a14;
+  border-color: #6a3030;
+  font-weight: bold;
+}
+.select-picker-row.select-picker-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ─── Native virtual keyboard (kiosk text/number entry) ─── */
+/*
+   Modal overlay that auto-opens when an input is focused while body
+   has `.kiosk-mode`. Layout follows the `.image-lightbox` pattern:
+   `position: fixed; inset: 0` covers the viewport. Touch keys use
+   the same min-height as `#kiosk-exit` (44 px is the ergonomic
+   minimum on a 7" 800x480 panel — keys here go a bit larger at
+   ~52 px for a 4-row layout that still fits below 480 px).
+*/
+.virt-keyboard-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.92);
+  z-index: 250;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  /* Native iOS Safari prevents pinch-zoom inside modal — keeps the
+     keyboard scale stable when the user accidentally pinches. */
+  touch-action: manipulation;
+}
+.virt-kb-panel {
+  background: #1e2a36;
+  border: 1px solid #4a90c8;
+  border-radius: 6px;
+  padding: 0.6rem;
+  width: 100%;
+  max-width: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.virt-kb-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.85rem;
+  color: #9ccc65;
+}
+.virt-kb-label {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.virt-kb-close {
+  font-size: 1.4rem;
+  color: #ef5350;
+  cursor: pointer;
+  padding: 0.1rem 0.5rem;
+  user-select: none;
+}
+.virt-kb-display {
+  background: #000;
+  border-radius: 4px;
+  padding: 0.5rem 0.7rem;
+  font-size: 1.4rem;
+  font-family: ui-monospace, monospace;
+  color: #d0d0d0;
+  min-height: 2rem;
+  word-break: break-all;
+  letter-spacing: 0.04em;
+}
+.virt-kb-caret {
+  display: inline-block;
+  margin-left: 1px;
+  color: #9ccc65;
+  animation: virt-kb-blink 1s steps(2, end) infinite;
+}
+@keyframes virt-kb-blink { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
+.virt-kb-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+.virt-kb-row {
+  display: flex;
+  gap: 0.3rem;
+  justify-content: center;
+}
+.virt-kb-key {
+  flex: 1;
+  min-width: 0;
+  min-height: 52px;
+  padding: 0.4rem 0;
+  font-size: 1.1rem;
+  background: #2a3845;
+  color: #e0e0e0;
+  border: 1px solid #4a5868;
+  border-radius: 4px;
+  cursor: pointer;
+  user-select: none;
+  font-family: inherit;
+}
+.virt-kb-key:hover {
+  background: #34495a;
+}
+.virt-kb-key:active,
+.virt-kb-key.held {
+  background: #4a90c8;
+  color: #fff;
+  border-color: #5aa0d8;
+}
+.virt-kb-key.wide-2 { flex: 2; }
+.virt-kb-key.wide-3 { flex: 3; }
+.virt-kb-key.special {
+  background: #34465a;
+  font-size: 0.85rem;
+}
+/* Frequency keypad enrichments: distinct visual cue so the user
+   sees the favorites + step rows aren't part of the digit grid. */
+.virt-kb-favs .virt-kb-key {
+  background: #2d4256;
+  border-color: #5e8aaf;
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+}
+.virt-kb-step-row .virt-kb-key {
+  background: #2d4256;
+  border-color: #5e8aaf;
+  font-size: 1rem;
+}
+.virt-kb-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.3rem;
+}
+.virt-kb-actions button {
+  flex: 1;
+  min-height: 50px;
+  font-size: 1.05rem;
+  border-radius: 4px;
+  border: 1px solid #4a5868;
+  cursor: pointer;
+}
+#virt-kb-cancel-btn { background: #34465a; color: #ddd; }
+#virt-kb-ok { background: #4a90c8; color: #fff; border-color: #5aa0d8; }
+
+/* ─── Sessions tab ─── */
+.sessions-layout {
+  padding: 12px 16px;
+  gap: 8px;
+}
+.sessions-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.sessions-toolbar button {
+  padding: 4px 10px;
+}
+.sessions-count {
+  color: #888;
+  font-size: 0.85rem;
+}
+.sessions-table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 0.85rem;
+}
+.sessions-table th,
+.sessions-table td {
+  border: 1px solid #3a3a3a;
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: middle;
+}
+.sessions-table th {
+  background: #2a2a2a;
+  color: #ddd;
+  font-weight: normal;
+}
+.sessions-table td.session-id {
+  font-family: ui-monospace, monospace;
+  color: #9fd0ff;
+}
+.sessions-table td.progress-cell {
+  min-width: 140px;
+}
+.progress-bar-bg {
+  display: inline-block;
+  width: 120px;
+  height: 10px;
+  background: #1a1a1a;
+  border: 1px solid #3a3a3a;
+  vertical-align: middle;
+  position: relative;
+}
+.progress-bar-fill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  background: #4a9fc7;
+}
+.progress-bar-fill.done {
+  background: #5fbf3f;
+}
+.progress-bar-fill.cap-warn {
+  background: #d1a04a;
+}
+.progress-bar-fill.cap-reached {
+  background: #d15f5f;
+}
+.status-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 2px;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.status-chip.waiting { background: #3a3a3a; color: #ccc; }
+.status-chip.done { background: #2f5f2f; color: #c7ffc7; }
+.status-chip.cap-warn { background: #5f4a2a; color: #ffdca0; }
+.status-chip.cap-reached { background: #5f2a2a; color: #ffb0b0; }
+.sessions-empty {
+  color: #888;
+  text-align: center;
+  padding: 18px;
+  font-style: italic;
+}
+.sessions-hint {
+  color: #888;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+.sessions-hint code {
+  background: #1a1a1a;
+  padding: 1px 4px;
+  border-radius: 2px;
+  color: #c0c0c0;
+}
+.btn-session-delete {
+  background: transparent;
+  border: 1px solid #6a2a2a;
+  color: #d88;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+.btn-session-delete:hover {
+  background: #3a1a1a;
+}
+
+/* ─────────── Onglet Historique (TX/RX vignettes) — radio-secours */
+.history-layout {
+  padding: 0.8rem 1.2rem 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+.history-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 0.6rem;
+}
+.history-count {
+  color: #9e9e9e;
+  font-size: 0.85rem;
+}
+.history-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  flex: 1;
+  min-height: 0;
+}
+.history-col {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem 0.7rem 0.7rem;
+  border-radius: 4px;
+  min-height: 0;
+}
+.history-tx {
+  background: rgba(156, 204, 101, 0.04);
+  border-left: 3px solid #9ccc65;
+}
+.history-rx {
+  background: rgba(255, 183, 77, 0.04);
+  border-left: 3px solid #ffb74d;
+}
+.history-col-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #c5c5c5;
+}
+.history-tx .history-col-title { color: #9ccc65; }
+.history-rx .history-col-title { color: #ffb74d; }
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  overflow-y: auto;
+  padding-right: 0.3rem;
+  flex: 1;
+  min-height: 0;
+}
+.history-empty {
+  color: #6a6a6a;
+  font-style: italic;
+  padding: 1.5rem 0;
+  text-align: center;
+}
+.history-card {
+  position: relative;
+  background: #232323;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+.history-tx .history-card { border-left: 2px solid #9ccc65; }
+.history-rx .history-card { border-left: 2px solid #ffb74d; }
+.history-card-thumb {
+  position: relative;
+  width: 100%;
+  height: 160px;
+  background: #1a1a1a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.history-card-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.history-card-thumb .file-icon {
+  font-size: 2.6rem;
+  color: #6a6a6a;
+}
+.history-card-thumb .file-name {
+  position: absolute;
+  bottom: 6px;
+  left: 8px;
+  right: 8px;
+  font-size: 0.78rem;
+  color: #c0c0c0;
+  font-family: ui-monospace, monospace;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.7);
+}
+.history-card-meta {
+  padding: 0.4rem 0.5rem;
+  font-size: 0.75rem;
+  color: #c5c5c5;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  background: rgba(0,0,0,0.2);
+}
+.history-card-meta .row {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.history-card-meta .filename {
+  font-weight: 500;
+  color: #e0e0e0;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.history-card-meta .mode {
+  font-family: ui-monospace, monospace;
+  color: #9ccc65;
+}
+.history-rx .history-card-meta .mode { color: #ffb74d; }
+.history-card-meta .ts {
+  color: #9e9e9e;
+}
+.history-card-meta .size {
+  color: #9e9e9e;
+  font-family: ui-monospace, monospace;
+}
+.history-card-meta .callsign {
+  color: #ffb74d;
+  font-family: ui-monospace, monospace;
+}
+.history-card-actions {
+  display: flex;
+  gap: 0.3rem;
+  padding: 0 0.5rem 0.5rem;
+}
+.history-card-actions button {
+  flex: 1;
+  background: #2a2a2a;
+  border: 1px solid #555;
+  color: #e0e0e0;
+  border-radius: 3px;
+  padding: 0.3rem 0.4rem;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+.history-card-actions button:hover {
+  background: #383838;
+}
+.history-card-actions .btn-relay {
+  border-color: #4a7a4a;
+  color: #c5e8a5;
+}
+.history-card-actions .btn-relay:hover {
+  background: #2a3a2a;
+}
+.history-card-actions .btn-resume {
+  border-color: #4a6a8a;
+  color: #aad0ff;
+}
+.history-card-actions .btn-resume:hover {
+  background: #1f2c3a;
+}
+.history-card-actions .btn-delete {
+  flex: 0 0 auto;
+  border-color: #6a2a2a;
+  color: #d88;
+}
+.history-card-actions .btn-delete:hover {
+  background: #3a1a1a;
+}
+.history-rx .history-card-actions .btn-relay {
+  border-color: #7a5a2a;
+  color: #ffd9a0;
+}
+.history-rx .history-card-actions .btn-relay:hover {
+  background: #3a2a1a;
+}
+
+/* Experimental profiles: well-visible red badge.
+   The `select option.experimental-option` form is needed to outrank the
+   `.tx-controls select option` and `.rx-toolbar select option` rules,
+   which otherwise win on specificity (1 class + 2 elements). */
+.experimental-option,
+select option.experimental-option {
+  color: #ff6b4a;
+  font-weight: bold;
+  background: #2a1a14;
+}
+.experimental-warn {
+  margin-top: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  background: #3a1a14;
+  border: 1px solid #ff6b4a;
+  border-radius: 4px;
+  color: #ffb89e;
+  font-size: 0.85rem;
+  line-height: 1.3;
+}
+
+/* Barre "Forcer un profil" (onglet RX) — sous rx-toolbar */
+.rx-force-bar {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.4rem 0.9rem;
+  background: #1f1f1f;
+  border-bottom: 1px solid #3a3a3a;
+  font-size: 0.85rem;
+  flex-wrap: wrap;
+}
+.rx-force-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+}
+.rx-force-bar select {
+  /* appearance:none switches off the native GTK widget on WebKitGTK
+     (Linux), which otherwise ignores background/color/border. The
+     SVG arrow replaces the dropdown indicator the native widget drew. */
+  appearance: none;
+  -webkit-appearance: none;
+  background: #2a2a2a;
+  color: #e0e0e0;
+  border: 1px solid #444;
+  padding: 0.15rem 1.5rem 0.15rem 0.4rem;
+  border-radius: 3px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><polygon points='0,0 10,0 5,6' fill='%23e0e0e0'/></svg>");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+}
+.rx-force-bar select option {
+  background: #2a2a2a;
+  color: #e0e0e0;
+}
+.rx-force-bar select:disabled {
+  opacity: 0.4;
+}
+.rx-force-hint {
+  color: #888;
+  font-style: italic;
+  margin-left: auto;
+}
+
+
+/* ============================================================
+   Kiosk-mode exit button — only visible when the Rust backend
+   has emitted `kiosk_mode` (small touchscreen detected, or env
+   `NBFM_KIOSK=1` set).
+   ============================================================ */
+.kiosk-only { display: none; }
+body.kiosk-mode .kiosk-only { display: inline-flex; }
+
+/* Kiosk info toast — JS-driven (showKioskInfoToast in main.js)
+   replacement for the native title-based tooltip on the TX button.
+   The native WebKitGTK tooltip is sticky on touchscreens; this one
+   auto-fades after 5 s under our control. */
+.kiosk-info-toast {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(20, 20, 20, 0.94);
+  color: #f0f0f0;
+  border: 1px solid #555;
+  border-radius: 6px;
+  padding: 10px 16px;
+  font-family: ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+  max-width: 80vw;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+  z-index: 10000;
+}
+.kiosk-info-toast.show { opacity: 1; }
+
+/* ============================================================
+   Small-screen layout — Raspberry Pi 7" 800x480 and similar.
+   Compact-first: priority is fitting everything on 480 px tall
+   rather than enlarging touch targets. Activates purely by
+   viewport width, independent of the Rust kiosk hook.
+   ============================================================ */
+@media (max-width: 900px) {
+  /* Baseline: smaller font, no enlarged controls. */
+  body { font-size: 12px; }
+
+  /* Tab bar — stacked icon + small label so the 8 tabs (Info hidden) fit
+     on one row at 800 px without truncating the French labels. Each tab is
+     a comfortable single-tap target (icon 22 px over a ~9 px caption). */
+  .tab-bar {
+    gap: 1px;
+    padding: 1px;
+    flex-wrap: nowrap;
+  }
+  .tab-bar .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 3px 2px;
+    min-width: 0;
+    flex: 1 1 0;
+  }
+  .tab-bar .tab .tab-icon {
+    display: block;
+    width: 22px;
+    height: 22px;
+  }
+  .tab-bar .tab .tab-label {
+    max-width: 100%;
+    font-size: 8.5px;
+    line-height: 1.1;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab-bar .tab[data-tab="info"] { display: none; }
+
+  /* Version chip compact on the 800×480 panel: shaves ~12 px so the
+     7 tabs + chip + kiosk-exit fit without truncating tab labels. */
+  .app-version {
+    font-size: 9.5px;
+    padding: 1px 5px;
+    margin: 2px 2px 2px 4px;
+    letter-spacing: 0;
+  }
+
+  /* Top bar — compact, never wraps (height stays ~22 px). */
+  .top-bar {
+    padding: 2px 6px;
+    gap: 6px;
+    font-size: 10.5px;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+  .top-bar select {
+    padding: 1px 1.4rem 1px 0.3rem;
+    font-size: 10.5px;
+  }
+  /* #status holds long text like "capture en cours (mode forcé : MEGA)".
+     On 800x480 it either balloons the top-bar to 3 lines or gets
+     truncated to a useless "c…". The state is already conveyed by the
+     v2-state-chip and by the Démarrer/Arrêter buttons being toggled,
+     so we just drop it on small screens. */
+  #status { display: none; }
+
+  /* RX toolbar / force-bar — tighter. */
+  .rx-layout .rx-toolbar { padding: 3px 6px; gap: 4px; }
+  .rx-layout .rx-toolbar button { padding: 3px 8px; font-size: 11px; }
+  .rx-force-bar { padding: 3px 6px; font-size: 10.5px; gap: 6px; }
+
+  /* Constellation overlay — smaller (140x140 instead of 200x200). */
+  .rx-constellation {
+    width: 140px;
+    height: 140px;
+    bottom: 4px;
+    right: 4px;
+  }
+
+  /* TX layout — KEEP horizontal (sidebar + image). Slim the
+     sidebar to leave more room for the image preview. */
+  .tab-panel.active.tx-layout {
+    flex-direction: row;
+  }
+  .tx-controls {
+    min-width: 220px !important;
+    max-width: 220px !important;
+    padding: 4px 6px;
+    gap: 4px;
+    font-size: 11px;
+  }
+  .tx-controls h2,
+  .tx-controls h3 { font-size: 12px; margin: 4px 0 2px; }
+  .tx-controls label { font-size: 11px; }
+  .tx-controls input,
+  .tx-controls select,
+  .tx-controls button { font-size: 11px; }
+  .tx-image-area { padding: 2px; }
+  .tx-drop-zone { padding: 1.5rem 1rem; }
+  .tx-drop-zone p { font-size: 0.85rem; line-height: 1.3; }
+
+  /* TX action buttons: stack vertically so "Stop", "TX more", etc.
+     don't overflow the slim 220 px sidebar. */
+  .tx-actions-row {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .tx-actions-row > * { width: 100%; }
+
+  /* Settings/Channel/Overlays/Sessions/History — single column. */
+  .settings-layout,
+  .channel-layout,
+  .overlays-layout,
+  .sessions-layout,
+  .history-layout {
+    grid-template-columns: 1fr !important;
+    padding: 4px;
+    gap: 6px;
+  }
+
+  /* Headings everywhere a notch smaller. */
+  h1 { font-size: 14px; }
+  h2 { font-size: 13px; }
+  h3 { font-size: 12px; }
+
+  /* Generic form rows — tighter. */
+  .form-row { padding: 2px 0; gap: 4px; }
+
+  /* Thin finger-friendly scrollbars. WebKitGTK on Wayland labwc does
+     NOT deliver touch-as-scroll natively for web content, so we keep
+     the scrollbar visible (12 px = grabbable with a fingertip) and
+     hint native pan via `touch-action` for engines that honor it. */
+  * { scrollbar-width: thin; }
+  *::-webkit-scrollbar { width: 12px; height: 12px; }
+  *::-webkit-scrollbar-thumb { background: #555; border-radius: 6px; }
+  *::-webkit-scrollbar-thumb:hover { background: #777; }
+  *::-webkit-scrollbar-track { background: transparent; }
+  .tx-controls,
+  .tab-panel,
+  [class*="-layout"] { touch-action: pan-y; }
+
+  /* Kiosk exit button (✕) — sized for a fingertip (≥40 px wide).
+     Pushed to the right edge of the tab bar. */
+  #kiosk-exit {
+    margin-left: auto;
+    flex: 0 0 auto;
+    background: #4a1f1f;
+    color: #ff8080;
+    border: 1px solid #6a3030;
+    min-width: 44px;
+    padding: 6px 14px;
+    font-size: 16px;
+    font-weight: bold;
+    line-height: 1;
+    border-radius: 3px;
+    cursor: pointer;
+  }
+  #kiosk-exit:hover,
+  #kiosk-exit:active { background: #6a2828; }
+}
+
+/* ─────────── Sondeur (Canal tab) */
+.sounder-tx,
+.sounder-rx {
+  margin-top: 0.6rem;
+}
+.sounder-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  align-items: flex-end;
+  margin: 0.5rem 0;
+}
+.sounder-row label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+  color: #bcd;
+  gap: 0.2rem;
+  flex: 1 1 12ch;
+  min-width: 12ch;
+}
+.sounder-row input[type="text"],
+.sounder-row input[type="number"],
+.sounder-row select {
+  background: #1a2230;
+  color: #e8eef5;
+  border: 1px solid #3a4858;
+  border-radius: 3px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.9rem;
+  min-width: 0;
+  /* Force dark theme over the WebView default — WebKit/Chromium on
+     Linux often picks system light colours for native <select> and
+     for <input list> dropdown arrows when not explicitly overridden. */
+  appearance: none;
+  -webkit-appearance: none;
+  color-scheme: dark;
+}
+.sounder-row input[type="text"]::placeholder {
+  color: #5d728c;
+}
+/* Native dropdown indicator for <input list> — give the input a
+   subtle chevron so the user knows there's a suggestion list. */
+.sounder-row input[list] {
+  background-image: linear-gradient(45deg, transparent 50%, #8aa3bd 50%),
+                    linear-gradient(135deg, #8aa3bd 50%, transparent 50%);
+  background-position:
+    calc(100% - 14px) 50%,
+    calc(100% - 9px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 1.5rem;
+}
+.sounder-row-actions {
+  align-items: center;
+  gap: 0.9rem;
+}
+.sounder-status {
+  font-size: 0.85rem;
+  color: #88a;
+}
+.sounder-status.ok {
+  color: #6ec07a;
+}
+.sounder-status.err {
+  color: #e57373;
+}
+.sounder-paths {
+  background: #131a24;
+  border: 1px solid #2a3344;
+  border-radius: 3px;
+  padding: 0.5rem 0.7rem;
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.sounder-paths code {
+  color: #b9d6ff;
+  word-break: break-all;
+}
+.sounder-results {
+  background: #131a24;
+  border: 1px solid #2a3344;
+  border-radius: 3px;
+  padding: 0.6rem 0.9rem;
+  margin-top: 0.4rem;
+}
+.sounder-results h4 {
+  margin: 0 0 0.4rem 0;
+  font-size: 0.95rem;
+  color: #cfd8e3;
+}
+.sounder-derived {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+}
+.sounder-derived th {
+  text-align: left;
+  font-weight: 400;
+  color: #9aa6b3;
+  padding: 0.2rem 0.5rem 0.2rem 0;
+  width: 14rem;
+}
+.sounder-derived td {
+  color: #e8eef5;
+  padding: 0.2rem 0;
+  font-variant-numeric: tabular-nums;
+}
+/* Recommendation block — big numeric attenuation the RX operator
+ * dictates to the TX operator on the air. Sits right above the
+ * verdict prose. The number wants to be reading-from-across-the-shack
+ * sized; the rest stays at body weight. */
+.sd-reco {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  padding: 0.7rem 1rem;
+  margin: 0.4rem 0 0.3rem;
+  background: #1a2530;
+  border: 1px solid #354a5e;
+  border-left: 4px solid #4ea3ff;
+  border-radius: 4px;
+}
+.sd-reco-label {
+  color: #9aa6b3;
+  font-size: 0.95rem;
+}
+.sd-reco-value {
+  color: #f0f6ff;
+  font-family: ui-monospace, "JetBrains Mono", "Fira Mono", monospace;
+  font-size: 2.4rem;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.sd-reco-unit {
+  color: #cfd8e3;
+  font-size: 1.1rem;
+}
+.sd-reco-hint {
+  margin: 0 0 0.6rem;
+  padding: 0 0.1rem;
+  color: #8aa3bd;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+/* Send-to-collector block placed under the verdict prose. */
+.sd-collector {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.7rem;
+  margin: 0.4rem 0 0.6rem;
+  padding: 0.5rem 0.7rem;
+  background: #131a24;
+  border: 1px solid #2a3344;
+  border-radius: 4px;
+}
+.sd-collector button {
+  padding: 0.35rem 0.9rem;
+  font-size: 0.92rem;
+}
+.sd-collector-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: #cfd8e3;
+  font-size: 0.88rem;
+  cursor: pointer;
+}
+.sd-collector .status {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #9aa6b3;
+  font-size: 0.85rem;
+  word-break: break-all;
+}
+.sd-collector .status.ok {
+  color: #7fe095;
+}
+.sd-collector .status.err {
+  color: #ff8a80;
+}
+
+/* Sounder verdict box — over-modulation warning / OK confirmation. */
+.sounder-verdict {
+  padding: 0.6rem 0.9rem;
+  margin: 0.5rem 0 0.8rem;
+  border-radius: 4px;
+  background: #1e2a36;
+  border: 1px solid #354a5e;
+  color: #c8d4df;
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+.sounder-verdict.ok {
+  border-color: #4caf50;
+  background: #1d2d22;
+}
+.sounder-verdict.warn {
+  border-color: #ff9800;
+  background: #2d2418;
+  color: #ffd99a;
+}
+.sounder-advanced {
+  margin: 0.5rem 0;
+  padding: 0.3rem 0.7rem;
+  background: #14202b;
+  border-left: 2px solid #2a3a4c;
+  font-size: 0.9rem;
+}
+.sounder-advanced summary {
+  cursor: pointer;
+  color: #8aa3bd;
+  padding: 0.2rem 0;
+}
+.sounder-advanced summary:hover {
+  color: #c8d4df;
+}
+/* Sounder emit / capture-toggle buttons in recording state — same
+   visual cue as the legacy "⏺ capture brute" button so operators
+   recognise the active state instantly. */
+.sounder-emit-btn[disabled] {
+  background: #2a3a4c;
+  color: #6c8197;
+}
+#sounder-rx-capture-toggle.recording {
+  background: #b03030;
+  color: #fff;
+  border-color: #c84545;
+}
+/* Sounder plots — grid of SVG diagrams populated after analyse. */
+.sounder-plots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 0.6rem;
+  margin: 0.4rem 0 0.6rem;
+}
+.sounder-plot {
+  background: #0e1620;
+  border: 1px solid #2a3344;
+  border-radius: 3px;
+  padding: 0.4rem 0.5rem 0.5rem;
+}
+.sounder-plot-title {
+  font-size: 0.85rem;
+  color: #b9d6ff;
+  margin-bottom: 0.2rem;
+  font-weight: 500;
+}
+.sounder-plot-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.sounder-plot-svg .axis {
+  stroke: #4a5a70;
+  stroke-width: 0.7;
+  fill: none;
+}
+.sounder-plot-svg .grid {
+  stroke: #1f2a3a;
+  stroke-width: 0.5;
+  fill: none;
+}
+.sounder-plot-svg .label {
+  fill: #8aa3bd;
+  font-size: 9px;
+  font-family: ui-monospace, monospace;
+}
+.sounder-plot-svg .axis-title {
+  fill: #c8d4df;
+  font-size: 9.5px;
+  font-family: ui-monospace, monospace;
+}
+.sounder-plot-svg .trace {
+  stroke: #4a9eff;
+  stroke-width: 1.4;
+  fill: none;
+}
+.sounder-plot-svg .trace-secondary {
+  stroke: #9e6df0;
+  stroke-width: 1.2;
+  fill: none;
+}
+.sounder-plot-svg .ref {
+  stroke: #4a5a70;
+  stroke-width: 0.7;
+  stroke-dasharray: 3 3;
+  fill: none;
+}
+.sounder-plot-svg .sweet {
+  stroke: #66bb6a;
+  stroke-width: 0.8;
+  stroke-dasharray: 2 2;
+  fill: none;
+}
+.sounder-plot-svg .sweet-label {
+  fill: #66bb6a;
+  font-size: 9px;
+  font-family: ui-monospace, monospace;
+}
+.sounder-plot-svg .point {
+  fill: #4a9eff;
+}
+
+/* ───────────────────────────── Radio tab ─────────────────────────── */
+.radio-layout {
+  gap: 0.6rem;
+  padding: 0.6rem;
+  overflow: hidden;
+}
+.radio-top {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(210px, 1.3fr) minmax(210px, 1.3fr);
+  gap: 0.4rem;
+  flex: 0 0 auto;
+  /* Content-sized (no hard vh cap): the top strip is only as tall as its
+     cards need (~160px), so the fixed controls at the bottom of each card —
+     the ⚙ SDR-params button and the monitor sound-card select — are never
+     clipped on short/large windows alike. The strip stays compact, so the
+     RF spectrum + waterfall below still keep the bulk of the panel. The
+     narrow-panel query below shrinks these cards further for the Pi kiosk. */
+  min-height: 0;
+}
+.radio-card {
+  background: #15171c;
+  border: 1px solid #2a2d34;
+  border-radius: 6px;
+  padding: 0.25rem 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+  overflow: hidden;
+}
+.radio-card-title {
+  font-size: 0.66rem;
+  color: #7fd1ff;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.radio-smeter {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 48px;
+}
+.radio-smeter-label {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #cfd2d8;
+  font-size: 0.72rem;
+}
+.radio-sdr-params-btn {
+  align-self: center;
+  padding: 0.12rem 0.5rem;
+  font-size: 0.7rem;
+  background: #1c2129;
+  color: #9ccc65;
+  border: 1px solid #2a3845;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.radio-sdr-params-btn:hover {
+  background: #243040;
+}
+/* SDR parameters popover — same overlay pattern as .select-picker-modal. */
+.radio-sdr-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.88);
+  z-index: 260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+}
+.radio-sdr-panel {
+  background: #1e2a36;
+  border: 1px solid #4a90c8;
+  border-radius: 6px;
+  padding: 0.7rem 0.8rem;
+  width: 100%;
+  max-width: 560px;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.radio-sdr-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.radio-sdr-title {
+  font-weight: 600;
+  color: #7fd1ff;
+  letter-spacing: 0.02em;
+}
+.radio-sdr-close {
+  font-size: 1.3rem;
+  color: #ef5350;
+  cursor: pointer;
+  padding: 0 0.4rem;
+  user-select: none;
+}
+.radio-sdr-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.radio-sdr-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+#radio-sdr-restart {
+  padding: 0.3rem 0.7rem;
+}
+.radio-freq-display {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  color: #e8ffe8;
+  text-align: center;
+  font-weight: 600;
+}
+.radio-freq-entry {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.radio-freq-entry input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.radio-unit {
+  color: #9aa0aa;
+}
+.radio-step-row,
+.radio-band-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+.radio-step,
+.radio-band {
+  flex: 1 1 auto;
+  padding: 0.12rem 0.25rem;
+  font-size: 0.68rem;
+}
+.radio-tune-info {
+  font-size: 0.62rem;
+  color: #8a909a;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* LNB LO + TX shift + derived TX frequency: a compact satellite/cross-band
+   sub-panel under the frequency entry. */
+.radio-sat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.2rem;
+  padding-top: 0.2rem;
+  border-top: 1px solid #2a2d34;
+}
+.radio-sat-line {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.66rem;
+  color: #cfd2d8;
+}
+.radio-sat-line input[type="number"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.68rem;
+}
+.radio-tx-freq {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: #ffd479;
+  font-weight: 600;
+}
+.radio-qo100 {
+  background: #1b2a3a;
+  color: #9fd0ff;
+}
+.radio-num-sm {
+  width: 46px;
+}
+/* CW tune carrier (TX) button — distinct, turns solid red while transmitting. */
+.radio-tune-tx {
+  padding: 1px 6px;
+  font-size: 0.66rem;
+  border: 1px solid #b71c1c;
+  background: #2a1414;
+  color: #ff8a80;
+}
+.radio-tune-tx.tx-on {
+  background: #d32f2f;
+  color: #fff;
+  font-weight: 600;
+}
+/* Beacon-calibration button under the SSB spectrum-zoom panel. */
+.radio-beacon-cal {
+  margin-top: 2px;
+  padding: 1px 4px;
+  font-size: 0.66rem;
+  background: #1b2a3a;
+  color: #9fd0ff;
+  align-self: center;
+}
+/* LNB / TX-shift block inside the SDR popover. */
+.radio-sat-modal {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid #2a2d34;
+}
+/* Audio spectrum + FM-excursion side by side, each filling half the card. */
+.radio-audio-graphs {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 6px;
+  min-height: 0;
+}
+.radio-graph-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.radio-audio-fft,
+.radio-fm-excursion {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 48px;
+  background: #0a0a0a;
+  border-radius: 4px;
+}
+.radio-monitor-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.radio-monitor-row select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.radio-monitor-row input[type="range"] {
+  flex: 1 1 auto;
+}
+.radio-bottom {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+}
+.radio-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem 1.4rem;
+  align-items: center;
+}
+.radio-ctl {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: #cfd2d8;
+}
+.radio-ctl input[type="range"] {
+  width: 110px;
+}
+/* Backend-aware gain/AGC host: keep the dynamically-built pluto rows inline
+   and compact inside the horizontal control bar. */
+.radio-gain-host {
+  flex-wrap: wrap;
+}
+.radio-gain-host .pluto-row {
+  margin-top: 0;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+}
+.radio-gain-host .pluto-field input[type="number"] {
+  width: 4.5em;
+}
+.radio-spectrum-wrap {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid #2a2d34;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.radio-rf-fft {
+  width: 100%;
+  /* Line spectrum gets a generous slice in normal mode (read levels + the
+     dB/Hz graticule); the waterfall takes the rest. Kiosk overrides to 20%
+     (small DSI screen) further down. */
+  flex: 0 0 42%;
+  min-height: 90px;
+  background: #0a0a0a;
+  cursor: pointer;
+}
+.radio-waterfall {
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: #000;
+  cursor: pointer;
+}
+/* Frequency ruler pinned at the very bottom, under the waterfall. The RF
+   spectrum and waterfall share its horizontal Hz mapping (center_hz ±
+   span_hz/2). Small, MHz labels. Height locked hard so it can never grow
+   and steal the waterfall's space. */
+.radio-freq-scale {
+  width: 100%;
+  height: 16px;
+  min-height: 16px;
+  max-height: 16px;
+  flex: 0 0 16px;
+  background: #101216;
+  border-top: 1px solid #2a2d34;
+}
+
+/* ============================================================
+   Radio tab — Raspberry Pi 7" 800x480 kiosk compaction.
+   The desktop radio layout sizes everything in rem (root 16px),
+   so it does NOT shrink with the global `body { font-size: 12px }`
+   small-screen rule, and the top cards overflow their 18vh cap —
+   clipping the audio card's monitor (sound-card) selector out of
+   reach. Here we shrink every radio element and, crucially, drop
+   the hard 18vh cap so the monitor row stays visible while the
+   waterfall still keeps the bulk of the panel.
+   ============================================================ */
+@media (max-width: 900px) {
+  .radio-layout {
+    gap: 0.25rem;
+    padding: 0.25rem;
+  }
+  .radio-top {
+    /* Keep the top strip short (~22vh) so the spectrum + waterfall below
+       own the bulk of the panel. The compacted cards — including the
+       audio card's sound-card (monitor) select — fit within this cap
+       without clipping. */
+    max-height: 24vh;
+    grid-template-columns: minmax(96px, 0.7fr) minmax(146px, 1.2fr) minmax(146px, 1.2fr);
+    gap: 0.25rem;
+  }
+  .radio-card {
+    padding: 0.12rem 0.28rem;
+    gap: 0.1rem;
+  }
+  .radio-card-title { font-size: 8.5px; letter-spacing: 0.02em; }
+
+  /* The needle dial needs a real floor or it collapses to an unreadable
+     sliver — it (not the freq card) sets the top-strip height here. */
+  .radio-smeter { min-height: 50px; }
+  .radio-smeter-label { font-size: 9px; }
+  .radio-sdr-params-btn { padding: 1px 5px; font-size: 9px; }
+
+  .radio-freq-display { font-size: 11px; }
+  .radio-freq-entry { gap: 0.2rem; }
+  .radio-freq-entry input { font-size: 10px; padding: 1px 2px; }
+  .radio-unit { font-size: 9px; }
+  #radio-freq-set { padding: 1px 4px; font-size: 9px; }
+  .radio-step-row, .radio-band-presets { gap: 0.15rem; }
+  .radio-step, .radio-band { padding: 1px 2px; font-size: 8.5px; }
+  #radio-recenter { font-size: 8.5px; }
+  /* Minor tuning-info line — drop it on the tiny panel to save a row. */
+  .radio-tune-info { display: none; }
+  .radio-sat { margin-top: 0.1rem; padding-top: 0.1rem; gap: 0.1rem; }
+  .radio-sat-line { font-size: 8.5px; gap: 0.15rem; }
+  .radio-sat-line input[type="number"] { font-size: 8.5px; padding: 1px 2px; }
+
+  .radio-audio-graphs { gap: 3px; }
+  .radio-audio-fft, .radio-fm-excursion { min-height: 24px; }
+  .radio-monitor-row { gap: 0.2rem; font-size: 9.5px; }
+  .radio-monitor-row select { font-size: 9.5px; min-height: 22px; padding: 0 2px; }
+  .radio-monitor-row input[type="range"] { min-height: 20px; }
+  #radio-volume-label { font-size: 9.5px; }
+
+  /* Bottom control bar — compact; shrink the AGC/LNA & Largeur combos. */
+  .radio-controls { gap: 0.25rem 0.6rem; }
+  .radio-ctl { font-size: 9.5px; gap: 0.2rem; }
+  .radio-controls select { font-size: 9.5px; padding: 0 2px; }
+  .radio-controls input[type="number"] { font-size: 9.5px; }
+  .radio-ctl input[type="range"] { width: 64px; }
+  .radio-gain-host .pluto-row { font-size: 9.5px; gap: 0.2rem; }
+  .radio-gain-host .pluto-field,
+  .radio-gain-host .pluto-field-label { font-size: 9.5px; }
+  .radio-gain-host .pluto-field select,
+  .radio-gain-host .pluto-field input { font-size: 9.5px; }
+  .radio-gain-host .pluto-field input[type="number"] { width: 3.4em; }
+
+  .radio-rf-fft { min-height: 44px; flex-basis: 20%; }
+  .radio-freq-scale {
+    height: 13px;
+    min-height: 13px;
+    max-height: 13px;
+    flex-basis: 13px;
+  }
+}
+
+/* Modem journal: dialog and Paramètres buttons. Above every other modal
+   (closing can be requested from any of them), under the virtual keyboard. */
+.journal-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.88);
+  z-index: 270;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+}
+.journal-modal:not([hidden]) ~ .virt-keyboard-modal {
+  z-index: 280;
+}
+.journal-panel {
+  background: #1e2a36;
+  border: 1px solid #4a90c8;
+  border-radius: 6px;
+  padding: 0.8rem;
+  width: 100%;
+  max-width: 760px;
+  max-height: 96vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.journal-panel h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  color: #9ccc65;
+}
+.journal-panel p {
+  margin: 0;
+}
+.journal-warning {
+  color: #ffcc80;
+}
+.journal-summary {
+  color: #b0bec5;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.journal-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.journal-notes input {
+  width: 100%;
+  min-height: 40px;
+  padding: 0.3rem 0.5rem;
+  background: #1e1e1e;
+  color: #e0e0e0;
+  border: 1px solid #555;
+  border-radius: 3px;
+}
+.journal-no-ask {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 36px;
+}
+.journal-status {
+  overflow-wrap: anywhere;
+}
+.journal-status.error {
+  color: #ef5350;
+}
+.journal-preview-text {
+  max-height: 30vh;
+  margin: 0.3rem 0 0;
+  padding: 0.4rem;
+  overflow: auto;
+  background: #141414;
+  font-size: 0.7rem;
+  user-select: text;
+}
+.journal-actions,
+.journal-settings-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.journal-settings-buttons {
+  margin-top: 0.4rem;
+}
+.journal-actions {
+  position: sticky;
+  bottom: 0;
+  justify-content: flex-end;
+  background: #1e2a36;
+  padding-top: 0.3rem;
+}
+.journal-actions button,
+.journal-settings-buttons button {
+  min-height: 44px;
+  padding: 0.3rem 0.8rem;
+  background: #2a3845;
+  color: #e0e0e0;
+  border: 1px solid #4a5868;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.journal-actions #journal-send {
+  background: #2d5a2d;
+}
+.journal-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

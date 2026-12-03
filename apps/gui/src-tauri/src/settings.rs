@@ -1,0 +1,492 @@
+//! Persistent GUI settings (`settings.json`), in their own folder so the
+//! V5 GUI never reads or rewrites another modem's settings.
+
+use crate::overlay::{default_overlay_slots, Overlay};
+use sdr_core::{GainSetting, ManualGainValue, SdrConfig};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use v5_worker_base::sounder::{DEFAULT_REPEATERS, SIMPLEX};
+
+/// Application folder name under the OS config / data directories.
+pub const APP_DIR: &str = "newmodem-v5";
+
+/// Default base URL of the collector. An empty URL disables submission.
+pub const DEFAULT_COLLECTOR_URL: &str = "https://hb9tob.duckdns.org";
+
+/// TX level of one station setup, from a sounding (sweet spot - 2 dB) or
+/// set by hand. A station is a callsign with a TX rig through a relay:
+/// the sweet spot depends on all three.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StationLevel {
+    pub callsign: String,
+    pub tx_rig: String,
+    /// Repeater or "Simplex".
+    pub relay: String,
+    pub tx_level_dbfs: f32,
+    /// Sweet spot the level was derived from (`None` when set by hand).
+    #[serde(default)]
+    pub sweet_spot_dbfs: Option<f32>,
+    /// Unix time of the sounding or of the manual entry.
+    #[serde(default)]
+    pub ts_unix: i64,
+}
+
+impl StationLevel {
+    fn same_station(&self, callsign: &str, tx_rig: &str, relay: &str) -> bool {
+        self.callsign.trim().eq_ignore_ascii_case(callsign.trim())
+            && self.tx_rig.trim().eq_ignore_ascii_case(tx_rig.trim())
+            && self.relay.trim().eq_ignore_ascii_case(relay.trim())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub callsign: String,
+    /// Maidenhead grid locator of the local station; sent with collector
+    /// submissions. Empty = unset.
+    pub locator: String,
+    /// Composite SDR name (`"pluto:usb:1.6.5"`) or a plain sound-card name;
+    /// `sdr_registry::parse_composite_name` tells them apart.
+    pub rx_device: String,
+    pub tx_device: String,
+
+    pub ptt_enabled: bool,
+    pub ptt_port: String,
+    pub ptt_use_rts: bool,
+    pub ptt_use_dtr: bool,
+    /// RTS line level when transmitting (true = high).
+    pub ptt_rts_tx_high: bool,
+    pub ptt_dtr_tx_high: bool,
+
+    /// Peak TX level in dBFS when the current station has no stored level.
+    pub tx_level_dbfs: f32,
+    /// This station's transceivers and the relay in use. With `callsign`
+    /// they select the entry of `station_levels` the TX uses, and they
+    /// pre-fill the sounder form.
+    pub tx_rig: String,
+    pub rx_rig: String,
+    pub relay: String,
+    /// Repeaters offered in the relay lists (editable); "Simplex" is
+    /// always offered after them.
+    pub repeaters: Vec<String>,
+    /// Calibrated TX levels, one per station setup.
+    pub station_levels: Vec<StationLevel>,
+    /// NBFM pre-emphasis +6 dB/octave on the TX audio (FM transceiver
+    /// without the PM slope); the peak stays at the TX level.
+    pub tx_preemphasis_enabled: bool,
+
+    /// `"alsa"` (direct hw PCM, Linux default) or `"cpal"`.
+    pub audio_backend: String,
+    /// With the direct ALSA backend, let `default`/`pulse`/`pipewire` go
+    /// through the sound server (the GUI asks for confirmation).
+    pub audio_sound_server_fallback: bool,
+
+    /// Base URL of the collector; empty disables submission.
+    pub collector_url: String,
+    /// Offer to send the modem journal when leaving after some activity.
+    pub journal_prompt_on_exit: bool,
+
+    /// AVIF quality (0-100).
+    pub tx_quality: u32,
+    /// RaptorQ repair packets of a burst, percent of K.
+    pub tx_repair_pct: u32,
+    /// TX profile name.
+    pub tx_mode: String,
+    pub tx_resize: String,
+    pub tx_free_w: u32,
+    pub tx_free_h: u32,
+    /// AVIF encoder speed.
+    pub tx_speed: u32,
+    /// "Plus" button: extra packets in percent of K.
+    pub tx_more_count: u32,
+    pub tx_history_max: u32,
+    pub tx_save_wav: bool,
+    /// Profiles the receiver searches (names from the profile table);
+    /// empty = all of them.
+    pub rx_profiles: Vec<String>,
+    /// TX no longer stops RX before transmitting (RX and TX on separate
+    /// devices).
+    pub full_duplex_enabled: bool,
+    pub overlays: Vec<Overlay>,
+    pub active_overlay: u32,
+    pub overlay_default_seeded: bool,
+
+    /// Per-backend SDR config and MRU favourites, keyed by
+    /// `SdrBackend::id()`.
+    pub sdr_settings: SdrSettings,
+    /// Persistent UI state for the Radio tab's monitoring controls.
+    pub radio: RadioUiSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            callsign: String::new(),
+            locator: String::new(),
+            rx_device: String::new(),
+            tx_device: String::new(),
+            ptt_enabled: false,
+            ptt_port: String::new(),
+            ptt_use_rts: true,
+            ptt_use_dtr: false,
+            ptt_rts_tx_high: true,
+            ptt_dtr_tx_high: true,
+            tx_level_dbfs: v5_phy::modulate::TX_LEVEL_DBFS_DEFAULT,
+            tx_rig: String::new(),
+            rx_rig: String::new(),
+            relay: DEFAULT_REPEATERS[0].to_string(),
+            repeaters: DEFAULT_REPEATERS.iter().map(|r| r.to_string()).collect(),
+            station_levels: Vec::new(),
+            tx_preemphasis_enabled: false,
+            audio_backend: io_audio::AudioBackend::platform_default()
+                .as_str()
+                .to_string(),
+            audio_sound_server_fallback: false,
+            collector_url: DEFAULT_COLLECTOR_URL.to_string(),
+            journal_prompt_on_exit: true,
+            tx_quality: 10,
+            tx_repair_pct: v5_framing::raptorq_codec::REPAIR_PCT_DEFAULT,
+            tx_mode: "HIGH".to_string(),
+            tx_resize: "800x600".to_string(),
+            tx_free_w: 800,
+            tx_free_h: 600,
+            tx_speed: 6,
+            tx_more_count: 5,
+            tx_history_max: 100,
+            tx_save_wav: false,
+            rx_profiles: Vec::new(),
+            full_duplex_enabled: false,
+            overlays: default_overlay_slots(),
+            active_overlay: 0,
+            overlay_default_seeded: false,
+            sdr_settings: SdrSettings::default(),
+            radio: RadioUiSettings::default(),
+        }
+    }
+}
+
+/// Persistent UI state for the Radio tab's monitoring controls. These
+/// are GUI-side preferences the frontend pushes to the live SDR session
+/// via Tauri commands (`set_squelch` / `set_monitor_output` /
+/// `set_monitor_volume`) plus the S-meter calibration trim it reads when
+/// drawing the needle. None of them is read back from a running capture,
+/// so the GUI re-applies them on Radio-tab entry. Global (not
+/// per-backend): the monitoring chain is independent of which SDR feeds
+/// it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RadioUiSettings {
+    /// Audio squelch engaged on the monitor path.
+    pub squelch_enabled: bool,
+    /// Squelch threshold in dBFS (UI range -120..0).
+    pub squelch_dbfs: f32,
+    /// Monitor output device name; `None` = monitoring off.
+    pub monitor_device: Option<String>,
+    /// Monitor volume as a linear gain (UI shows 0..150 %).
+    pub monitor_volume: f32,
+    /// S-meter calibration trim in dB, added to the dBFS→dBm estimate.
+    pub smeter_cal_trim_db: f32,
+    /// RF FFT temporal-smoothing strength, 0..95 % (0 = off).
+    pub fft_smooth_pct: f32,
+    /// Spectrum peak-hold "hang" time in ms before the decay starts.
+    pub hang_ms: f32,
+    /// Spectrum peak-hold decay rate in dB/s (0 = disabled).
+    pub decay_db_s: f32,
+    /// Bottom of the spectrum/waterfall level window, dBFS.
+    pub level_min_dbfs: f32,
+    /// Top of the spectrum/waterfall level window, dBFS.
+    pub level_max_dbfs: f32,
+}
+
+impl Default for RadioUiSettings {
+    fn default() -> Self {
+        RadioUiSettings {
+            squelch_enabled: false,
+            squelch_dbfs: -80.0,
+            monitor_device: None,
+            monitor_volume: 0.80,
+            smeter_cal_trim_db: 0.0,
+            fft_smooth_pct: 50.0,
+            hang_ms: 225.0,
+            decay_db_s: 55.0,
+            level_min_dbfs: -120.0,
+            level_max_dbfs: -20.0,
+        }
+    }
+}
+
+/// SDR-side persistent state. One entry per registered backend.
+/// The GUI seeds
+/// each entry on demand via [`Settings::sdr_config_for`].
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SdrSettings {
+    #[serde(default)]
+    pub backends: HashMap<String, BackendSettings>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BackendSettings {
+    /// Whether the GUI should attempt to enumerate this backend. **Off
+    /// by default** so a fresh install (or an upgrade landing without
+    /// this field) doesn't try to dlopen the vendor library for every
+    /// compiled-in backend at startup. The Paramètres panel exposes a
+    /// per-backend checkbox the operator ticks to opt in. Behaviour
+    /// when this is `false`:
+    ///   * `list_sdr_devices(backend_id)` returns an empty Vec without
+    ///     touching the backend
+    ///   * the GUI device dropdown carries no entry for that backend
+    ///
+    /// Enabling the checkbox triggers the one-shot library load
+    /// (runtime-loaded backends like rtlsdr and sdrplay-on-Linux);
+    /// failure to load surfaces as an inline "Bibliothèque manquante"
+    /// status next to the checkbox.
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub config: SdrConfig,
+    /// MRU list of recently-used frequencies, in Hz (most-recent
+    /// first, capped at 6, deduplicated on insert).
+    #[serde(default)]
+    pub freq_favorites: Vec<u64>,
+}
+
+impl Settings {
+    /// Build the [`SdrConfig`] to hand to a particular backend: the stored
+    /// config for `backend_id` if any, else [`default_sdr_config_for`]; the
+    /// `device_id` is overwritten with the live composite parse.
+    pub fn sdr_config_for(&self, backend_id: &str, device_id: &str) -> SdrConfig {
+        let mut cfg = self
+            .sdr_settings
+            .backends
+            .get(backend_id)
+            .map(|bs| bs.config.clone())
+            .unwrap_or_else(|| default_sdr_config_for(backend_id));
+        cfg.backend_id = backend_id.to_string();
+        cfg.device_id = device_id.to_string();
+        cfg
+    }
+
+    /// TX level of the current station (callsign, TX rig, relay), or the
+    /// default level when it was never calibrated.
+    pub fn effective_tx_level_dbfs(&self) -> f32 {
+        self.station_level(&self.callsign, &self.tx_rig, &self.relay)
+            .map_or(self.tx_level_dbfs, |s| s.tx_level_dbfs)
+    }
+
+    pub fn station_level(
+        &self,
+        callsign: &str,
+        tx_rig: &str,
+        relay: &str,
+    ) -> Option<&StationLevel> {
+        self.station_levels
+            .iter()
+            .find(|s| s.same_station(callsign, tx_rig, relay))
+    }
+
+    /// Insert or replace the level of a station.
+    pub fn store_station_level(&mut self, level: StationLevel) {
+        self.station_levels
+            .retain(|s| !s.same_station(&level.callsign, &level.tx_rig, &level.relay));
+        self.station_levels.push(level);
+    }
+
+    /// Relays offered: the editable repeater list, then "Simplex".
+    pub fn relay_choices(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for r in &self.repeaters {
+            let r = r.trim().to_uppercase();
+            if !r.is_empty() && !r.eq_ignore_ascii_case(SIMPLEX) && !out.contains(&r) {
+                out.push(r);
+            }
+        }
+        out.push(SIMPLEX.to_string());
+        out
+    }
+}
+
+/// Historical defaults for known backends. Keys come from the
+/// `SdrBackend::id()` of each compiled-in impl. Unknown IDs get a
+/// barely-useful blank config; the GUI's first save replaces it.
+pub fn default_sdr_config_for(backend_id: &str) -> SdrConfig {
+    match backend_id {
+        "pluto" => {
+            let mut cfg = SdrConfig {
+                backend_id: "pluto".into(),
+                device_id: String::new(),
+                rx_freq_hz: 145_500_000,
+                tx_freq_hz: 145_500_000,
+                // The AD9361 driver's own default — smooth tracking
+                // for ham-band receive. The user picks "Manual"
+                // explicitly when running level-calibrated lab work.
+                gain: GainSetting::AgcMode {
+                    id: "slow_attack".into(),
+                    lna_state: None,
+                },
+                max_deviation_hz: 5_000.0,
+                tx_deviation_hz: 5_000.0,
+                rf_bandwidth_hz: Some(200_000),
+                ..SdrConfig::default()
+            };
+            cfg.backend_extras.insert(
+                "tx_attenuation_db".into(),
+                serde_json::json!(30.0),
+            );
+            cfg.backend_extras
+                .insert("prefer_low_rate".into(), serde_json::json!(true));
+            cfg
+        }
+        "sdrplay" => {
+            let mut cfg = SdrConfig {
+                backend_id: "sdrplay".into(),
+                device_id: String::new(),
+                rx_freq_hz: 145_500_000,
+                tx_freq_hz: 145_500_000,
+                // RSPduo VHF-default — LNA mid-band, IF gRdB at 40,
+                // AGC off (manual gain). Maps onto SdrplayConfig
+                // (lna_state=4, if_gain_reduction_db=40, AgcMode::Disable).
+                gain: GainSetting::Manual(ManualGainValue::LnaPlusIf {
+                    lna_state: 4,
+                    if_grdb: 40,
+                }),
+                max_deviation_hz: 5_000.0,
+                tx_deviation_hz: 5_000.0,
+                antenna: "fifty".into(),
+                ..SdrConfig::default()
+            };
+            cfg.backend_extras
+                .insert("tuner".into(), serde_json::json!("B"));
+            cfg.backend_extras
+                .insert("decimation".into(), serde_json::json!(4));
+            cfg
+        }
+        "rtlsdr" => {
+            // RTL-SDR Blog V3 / V4 default: 2 m simplex, mid-table gain
+            // (≈ 28 dB on the R820T-family ladder), bias-T off, PPM
+            // correction 0. The frontend builds ManualGainValue::Discrete
+            // with the matching index from BackendCapabilities.
+            let mut cfg = SdrConfig {
+                backend_id: "rtlsdr".into(),
+                device_id: String::new(),
+                rx_freq_hz: 145_500_000,
+                tx_freq_hz: 145_500_000,
+                // Step 22 ≈ 40.2 dB on the R820T-family ladder — much
+                // better default for typical 2 m signals than the
+                // mid-table 28 dB. The user can still drop it via the
+                // GUI dropdown.
+                gain: GainSetting::Manual(ManualGainValue::Discrete { step_idx: 22 }),
+                max_deviation_hz: 5_000.0,
+                tx_deviation_hz: 5_000.0,
+                ..SdrConfig::default()
+            };
+            cfg.backend_extras
+                .insert("ppm_correction".into(), serde_json::json!(0));
+            cfg.backend_extras
+                .insert("direct_sampling".into(), serde_json::json!(false));
+            cfg
+        }
+        _ => SdrConfig {
+            backend_id: backend_id.to_string(),
+            ..SdrConfig::default()
+        },
+    }
+}
+
+/// Portable mode: if a `portable.txt` marker file sits next to the GUI
+/// executable, all state (settings, RX captures, sessions) is confined
+/// to `<exe_dir>/data/`. Otherwise `None` and we fall back to standard
+/// OS paths (`%APPDATA%`, `~/Downloads`).
+pub fn portable_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    if dir.join("portable.txt").exists() {
+        Some(dir.join("data"))
+    } else {
+        None
+    }
+}
+
+fn settings_path() -> PathBuf {
+    if let Some(root) = portable_root() {
+        return root.join("settings.json");
+    }
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(APP_DIR)
+        .join("settings.json")
+}
+
+pub fn load() -> Settings {
+    std::fs::read_to_string(settings_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// True when the operator chose an empty collector URL ("no submission").
+pub fn collector_disabled() -> bool {
+    load().collector_url.trim().is_empty()
+}
+
+pub fn save(s: &Settings) -> Result<(), String> {
+    let path = settings_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn level(call: &str, rig: &str, relay: &str, l: f32) -> StationLevel {
+        StationLevel {
+            callsign: call.into(),
+            tx_rig: rig.into(),
+            relay: relay.into(),
+            tx_level_dbfs: l,
+            sweet_spot_dbfs: Some(l + 2.0),
+            ts_unix: 0,
+        }
+    }
+
+    #[test]
+    fn empty_collector_url_is_kept() {
+        let s: Settings = serde_json::from_str(r#"{"collector_url": ""}"#).unwrap();
+        assert_eq!(s.collector_url, "");
+        let missing: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(missing.collector_url, DEFAULT_COLLECTOR_URL);
+    }
+
+    #[test]
+    fn station_level_selects_by_callsign_rig_and_relay() {
+        let mut s = Settings {
+            callsign: "HB9TOB".into(),
+            tx_rig: "FTX-1".into(),
+            relay: "HB9MM".into(),
+            ..Settings::default()
+        };
+        assert_eq!(s.effective_tx_level_dbfs(), s.tx_level_dbfs);
+        s.store_station_level(level("hb9tob", "FTX-1", "HB9MM", -11.0));
+        s.store_station_level(level("HB9TOB", "FTX-1", "Simplex", -7.0));
+        assert_eq!(s.effective_tx_level_dbfs(), -11.0);
+        s.store_station_level(level("HB9TOB", "ftx-1", "hb9mm", -10.0));
+        assert_eq!(s.station_levels.len(), 2);
+        assert_eq!(s.effective_tx_level_dbfs(), -10.0);
+        s.relay = "Simplex".into();
+        assert_eq!(s.effective_tx_level_dbfs(), -7.0);
+    }
+
+    #[test]
+    fn relays_end_with_simplex() {
+        let s = Settings {
+            repeaters: vec!["hb9mm".into(), "HB9F".into(), "simplex".into(), " ".into()],
+            ..Settings::default()
+        };
+        assert_eq!(s.relay_choices(), vec!["HB9MM", "HB9F", "Simplex"]);
+    }
+}

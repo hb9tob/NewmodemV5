@@ -1,0 +1,9 @@
+[Desktop Entry]
+Categories={{categories}}
+Comment={{comment}}
+Exec={{exec}} --kiosk
+StartupWMClass={{exec}}
+Icon={{icon}}
+Name=NewModem V5
+Terminal=false
+Type=Application

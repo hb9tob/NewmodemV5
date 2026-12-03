@@ -1,0 +1,811 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+//! NewModem V5 GUI (Tauri 2). The frontend (`../src`) is the ported legacy
+//! HTML/JS; this backend drives `v5-worker` only:
+//!
+//! * [`rx_session`]: capture (sound card, SDR, WAV replay) -> ring -> RX worker;
+//! * [`tx_session`]: payload preparation, bursts, TX history, continuation;
+//! * [`sounder_cmd`]: channel sounder and TX level calibration;
+//! * the Radio tab commands below drive the SDR session of an RX capture.
+//!
+//! Command-line argument: `--kiosk` forces the borderless fullscreen layout
+//! (screens of at most 900x600 logical pixels get it anyway).
+
+mod collector_client;
+mod journal_exit;
+mod modem_journal;
+mod overlay;
+mod ptt;
+mod rx_session;
+mod sdr_registry;
+mod settings;
+mod sounder_cmd;
+mod tx_encode;
+mod tx_session;
+
+use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use io_audio::devices::{list_input_devices, list_output_devices, DeviceInfo};
+use sdr_core::{DemodMode, DeviceDescriptor, GainSetting, ManualGainValue};
+use tauri::{AppHandle, Emitter, Manager, State};
+use v5_worker::journal::Journal;
+use v5_worker_base::radio::RadioUiCommand;
+use v5_worker_base::{EventSink, SharedWavSink, TxHandle, WavSink};
+
+use ptt::SharedPtt;
+use rx_session::{CaptureSession, Source};
+use settings::Settings;
+use sounder_cmd::SounderCapture;
+
+/// Audio rate (Hz).
+pub const FS: f64 = v5_dsp::types::AUDIO_RATE as f64;
+/// Command-line argument forcing kiosk mode.
+const KIOSK_ARG: &str = "--kiosk";
+
+/// Command channel into the Radio session of the running SDR capture.
+pub struct RadioControl {
+    pub ui_tx: Sender<RadioUiCommand>,
+}
+
+pub struct AppState {
+    /// What the modem does over time, publishable (see `modem_journal`).
+    pub journal: Journal,
+    pub exit: journal_exit::ExitControl,
+    pub session: Mutex<Option<CaptureSession>>,
+    pub save_dir: Arc<Mutex<PathBuf>>,
+    /// Raw recording of the RX audio, teed by the capture pump.
+    pub wav_sink: SharedWavSink,
+    pub tx_source: Arc<Mutex<Option<Vec<u8>>>>,
+    /// Payload ready to send (`tx_preview.avif` / `.zst`, or an archive).
+    pub tx_payload_path: Arc<Mutex<Option<PathBuf>>>,
+    /// TX history entry of the current payload once it was sent.
+    pub tx_archive: Mutex<Option<String>>,
+    /// One encode at a time (see `tx_session::compress_image`).
+    pub tx_compressing: Mutex<()>,
+    /// Bumped whenever the TX source changes, so a late encode of an old
+    /// source does not become the payload.
+    pub tx_source_gen: AtomicU64,
+    /// File TX or sounder probe in progress.
+    pub tx_handle: Mutex<Option<TxHandle>>,
+    pub ptt: SharedPtt,
+    pub sounder_capture: Mutex<Option<SounderCapture>>,
+    pub radio: Mutex<Option<RadioControl>>,
+}
+
+/// `EventSink` onto the Tauri event bus.
+pub struct TauriEventSink(pub AppHandle);
+
+impl EventSink for TauriEventSink {
+    fn emit_json(&self, name: &str, payload: serde_json::Value) {
+        let _ = self.0.emit(name, payload);
+    }
+}
+
+fn default_save_dir() -> PathBuf {
+    if let Some(root) = settings::portable_root() {
+        return root.join("rx");
+    }
+    dirs::download_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(settings::APP_DIR)
+}
+
+fn now_unix() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+// ------------------------------------------------------------ devices
+
+#[tauri::command]
+fn list_audio_devices() -> Result<Vec<DeviceInfo>, String> {
+    list_input_devices().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn list_output_audio_devices() -> Result<Vec<DeviceInfo>, String> {
+    list_output_devices().map_err(|e| e.to_string())
+}
+
+/// Hardware playback level of an ALSA TX card (0..=100 %), `None` when the
+/// card has no mixer (the frontend then hides the slider).
+#[tauri::command]
+fn get_tx_volume(device_name: String) -> Result<Option<u8>, String> {
+    io_audio::alsa_mixer::playback_volume_pct(&device_name)
+}
+
+#[tauri::command]
+fn set_tx_volume(device_name: String, pct: u8) -> Result<bool, String> {
+    io_audio::alsa_mixer::set_playback_volume_pct(&device_name, pct)
+}
+
+#[tauri::command]
+fn tx_device_has_mixer(device_name: String) -> bool {
+    io_audio::alsa_mixer::is_alsa_card(&device_name)
+}
+
+#[derive(serde::Serialize)]
+struct SdrBackendInfo {
+    id: String,
+    display_name: String,
+    capabilities: sdr_core::BackendCapabilities,
+}
+
+#[tauri::command]
+fn list_sdr_backends() -> Vec<SdrBackendInfo> {
+    sdr_registry::registered_backends()
+        .iter()
+        .map(|b| SdrBackendInfo {
+            id: b.id().to_string(),
+            display_name: b.display_name().to_string(),
+            capabilities: b.capabilities().clone(),
+        })
+        .collect()
+}
+
+/// Devices of one SDR backend; empty when the backend is disabled in the
+/// settings (no library load as a side effect) or nothing is plugged in.
+#[tauri::command]
+fn list_sdr_devices(backend_id: String) -> Result<Vec<DeviceDescriptor>, String> {
+    let enabled = settings::load()
+        .sdr_settings
+        .backends
+        .get(&backend_id)
+        .is_some_and(|b| b.enabled);
+    if !enabled {
+        return Ok(Vec::new());
+    }
+    let backend = sdr_registry::backend_by_id(&backend_id).map_err(|e| e.to_string())?;
+    backend.list_devices().map_err(|e| e.to_string())
+}
+
+#[derive(serde::Serialize)]
+struct BackendLibraryStatus {
+    available: bool,
+    message: Option<String>,
+}
+
+/// Whether the runtime library of a backend loads on this host.
+#[tauri::command]
+fn get_backend_library_status(backend_id: String) -> BackendLibraryStatus {
+    let (available, missing) = match backend_id.as_str() {
+        "pluto" => (true, ""),
+        "sdrplay" => (
+            sdr_sdrplay::backend::SdrplayBackend.library_available(),
+            "Bibliothèque libsdrplay_api introuvable : installer le SDK depuis https://www.sdrplay.com/api/.",
+        ),
+        "rtlsdr" => (
+            sdr_rtlsdr::backend::RtlsdrBackend.library_available(),
+            "Bibliothèque librtlsdr introuvable : installer le paquet `librtlsdr0`.",
+        ),
+        _ => {
+            return BackendLibraryStatus {
+                available: false,
+                message: Some(format!("Backend inconnu : {backend_id}")),
+            }
+        }
+    };
+    BackendLibraryStatus {
+        available,
+        message: (!available).then(|| missing.to_string()),
+    }
+}
+
+/// Capabilities of the device behind a composite name (antennas, tuners,
+/// gain table), falling back to the family capabilities.
+#[tauri::command]
+fn get_sdr_device_capabilities(composite_name: String) -> Result<sdr_core::BackendCapabilities, String> {
+    let (backend, device_id) = sdr_registry::parse_composite_name(&composite_name)
+        .ok_or_else(|| format!("nom de périphérique invalide : {composite_name}"))?;
+    let descriptor = backend
+        .list_devices()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .find(|d| d.id == device_id)
+        .unwrap_or_else(|| DeviceDescriptor::new(backend.id(), device_id, format!("{}:{device_id}", backend.id())));
+    Ok(backend.capabilities_for(&descriptor).clone())
+}
+
+/// One row of the profile table (`v5-phy`).
+#[derive(serde::Serialize)]
+struct ProfileInfo {
+    index: u8,
+    name: &'static str,
+    constellation: String,
+    symbol_rate: u32,
+    net_bit_rate: f64,
+    superframe_s: f64,
+}
+
+#[tauri::command]
+fn list_modem_profiles() -> Vec<ProfileInfo> {
+    v5_phy::PROFILES
+        .iter()
+        .map(|p| ProfileInfo {
+            index: p.index,
+            name: p.name,
+            constellation: format!("{:?}", p.constellation),
+            symbol_rate: p.symbol_rate,
+            net_bit_rate: p.net_bit_rate(),
+            superframe_s: p.symbols_to_s(p.l_sf()),
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+// ------------------------------------------------------------ settings and PTT
+
+#[derive(serde::Serialize, Clone)]
+struct PttStatusEvent {
+    /// "ok", "off" (disabled) or "error" (`message` explains).
+    state: &'static str,
+    message: String,
+}
+
+fn compute_ptt_status(slot: &SharedPtt, settings: &Settings) -> PttStatusEvent {
+    match ptt::refresh(slot, settings) {
+        Ok(Some(msg)) => PttStatusEvent { state: "ok", message: msg },
+        Ok(None) => PttStatusEvent {
+            state: "off",
+            message: "PTT désactivée".into(),
+        },
+        Err(e) => PttStatusEvent {
+            state: "error",
+            message: format!("PTT indisponible : {e}"),
+        },
+    }
+}
+
+#[tauri::command]
+fn get_settings() -> Settings {
+    settings::load()
+}
+
+#[tauri::command]
+fn save_settings(settings: Settings, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let previous = settings::load();
+    settings::save(&settings)?;
+    modem_journal::record_settings_change(&state.journal, &previous, &settings);
+    // Re-opening the serial port flips RTS/DTR for a few ms and keys the
+    // radio: only when a PTT field changed, or to recover a failed open.
+    let ptt_changed = previous.ptt_enabled != settings.ptt_enabled
+        || previous.ptt_port != settings.ptt_port
+        || previous.ptt_use_rts != settings.ptt_use_rts
+        || previous.ptt_use_dtr != settings.ptt_use_dtr
+        || previous.ptt_rts_tx_high != settings.ptt_rts_tx_high
+        || previous.ptt_dtr_tx_high != settings.ptt_dtr_tx_high;
+    let needs_recovery = settings.ptt_enabled && state.ptt.lock().map(|g| g.is_none()).unwrap_or(false);
+    if (ptt_changed || needs_recovery) && !state.exit.is_quitting() {
+        let _ = app.emit("ptt_status", compute_ptt_status(&state.ptt, &settings));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn list_serial_ports() -> Vec<String> {
+    ptt::list_ports()
+}
+
+#[tauri::command]
+fn ptt_status(state: State<'_, AppState>) -> PttStatusEvent {
+    if !settings::load().ptt_enabled {
+        return PttStatusEvent {
+            state: "off",
+            message: "PTT désactivée".into(),
+        };
+    }
+    let active = state
+        .ptt
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|c| c.port_name().to_string()));
+    match active {
+        Some(name) => PttStatusEvent {
+            state: "ok",
+            message: format!("PTT prête sur {name}"),
+        },
+        None => PttStatusEvent {
+            state: "error",
+            message: "PTT configurée mais port indisponible".into(),
+        },
+    }
+}
+
+/// Switch the PTT back to RX (no-op without a controller).
+pub fn release_ptt_sounder(slot: &SharedPtt) {
+    if let Ok(mut g) = slot.lock() {
+        if let Some(ctrl) = g.as_mut() {
+            if let Err(e) = ctrl.set_rx() {
+                eprintln!("[ptt] set_rx: {e}");
+            }
+        }
+    }
+}
+
+/// TX level used by the next burst (calibrated level of the current
+/// station, else the default level of the settings).
+#[tauri::command]
+fn effective_tx_level() -> f32 {
+    settings::load().effective_tx_level_dbfs()
+}
+
+// ------------------------------------------------------------ RX
+
+#[tauri::command]
+fn start_capture(device_name: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state.session.lock().map_err(|e| e.to_string())?;
+    state.exit.ensure_running()?;
+    if guard.is_some() {
+        return Err("réception déjà en cours".into());
+    }
+    if state.sounder_capture.lock().map(|g| g.is_some()).unwrap_or(false) {
+        return Err("capture sondeur en cours".into());
+    }
+    *guard = Some(rx_session::start(Source::Device(&device_name), &app, &state)?);
+    Ok(())
+}
+
+/// Replay a 48 kHz WAV in real time as if it were live audio.
+#[tauri::command]
+fn start_capture_from_wav(bytes: Vec<u8>, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    let samples = rx_session::decode_wav(bytes)?;
+    let mut guard = state.session.lock().map_err(|e| e.to_string())?;
+    state.exit.ensure_running()?;
+    if guard.is_some() {
+        return Err("réception déjà en cours".into());
+    }
+    *guard = Some(rx_session::start(Source::Wav(samples), &app, &state)?);
+    Ok(())
+}
+
+#[tauri::command]
+fn stop_capture(state: State<'_, AppState>) -> Result<(), String> {
+    let session = state.session.lock().map_err(|e| e.to_string())?.take();
+    if let Some(s) = session {
+        s.stop();
+    }
+    *state.radio.lock().map_err(|e| e.to_string())? = None;
+    let recording = state.wav_sink.lock().map_err(|e| e.to_string())?.take();
+    if let Some(sink) = recording {
+        let _ = sink.finalize();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn start_raw_recording(state: State<'_, AppState>) -> Result<String, String> {
+    let mut slot = state.wav_sink.lock().map_err(|e| e.to_string())?;
+    if slot.is_some() {
+        return Err("enregistrement déjà en cours".into());
+    }
+    let dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("capture-{}.wav", now_unix()));
+    let sink = WavSink::create(&path).map_err(|e| format!("{} : {e}", path.display()))?;
+    *slot = Some(sink);
+    Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn stop_raw_recording(state: State<'_, AppState>) -> Result<sounder_cmd::RecordingStatus, String> {
+    let sink = state
+        .wav_sink
+        .lock()
+        .map_err(|e| e.to_string())?
+        .take()
+        .ok_or_else(|| "aucun enregistrement en cours".to_string())?;
+    let (path, samples) = sink.finalize().map_err(|e| e.to_string())?;
+    Ok(sounder_cmd::RecordingStatus {
+        path: path.to_string_lossy().into_owned(),
+        samples,
+        duration_sec: samples as f64 / FS,
+    })
+}
+
+#[tauri::command]
+fn is_raw_recording(state: State<'_, AppState>) -> bool {
+    state.wav_sink.lock().map(|g| g.is_some()).unwrap_or(false)
+}
+
+#[tauri::command]
+async fn submit_capture(
+    args: collector_client::SubmitCaptureArgs,
+) -> Result<collector_client::SubmitResult, String> {
+    collector_client::submit(args).await
+}
+
+#[tauri::command]
+async fn submit_sounding(
+    args: collector_client::SubmitSoundingArgs,
+) -> Result<collector_client::SubmitResult, String> {
+    collector_client::submit_sounding(args).await
+}
+
+// ------------------------------------------------------------ Radio tab (SDR RX)
+
+fn send_radio_cmd(state: &State<'_, AppState>, cmd: RadioUiCommand) -> Result<(), String> {
+    let guard = state.radio.lock().map_err(|e| e.to_string())?;
+    match guard.as_ref() {
+        Some(ctrl) => ctrl.ui_tx.send(cmd).map_err(|_| "session radio terminée".to_string()),
+        None => Err("Radio indisponible : la source RX active n'est pas une SDR".into()),
+    }
+}
+
+#[tauri::command]
+fn set_radio_freq(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetFreq(hz))
+}
+
+#[tauri::command]
+fn recenter_lo(state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::Recenter)
+}
+
+/// `agc_mode = "manual"` uses `gain_db`; anything else is an AGC mode id.
+#[tauri::command]
+fn set_rx_gain(agc_mode: String, gain_db: i32, state: State<'_, AppState>) -> Result<(), String> {
+    let gain = if agc_mode == "manual" {
+        GainSetting::Manual(ManualGainValue::Db { db: gain_db })
+    } else {
+        GainSetting::AgcMode {
+            id: agc_mode,
+            lna_state: None,
+        }
+    };
+    send_radio_cmd(&state, RadioUiCommand::SetGain(gain))
+}
+
+#[tauri::command]
+fn set_radio_gain(gain: GainSetting, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetGain(gain))
+}
+
+#[tauri::command]
+fn set_antenna(id: String, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetAntenna(id))
+}
+
+#[tauri::command]
+fn set_deviation(hz: f32, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetDeviation(hz))
+}
+
+#[tauri::command]
+fn set_demod_mode(mode: String, state: State<'_, AppState>) -> Result<(), String> {
+    let m = if mode == "ssb_usb" { DemodMode::SsbUsb } else { DemodMode::Nbfm };
+    send_radio_cmd(&state, RadioUiCommand::SetDemodMode(m))
+}
+
+#[tauri::command]
+fn set_ssb_bandwidth(hz: f32, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetSsbBandwidth(hz))
+}
+
+#[tauri::command]
+fn set_squelch(dbfs: f32, enabled: bool, state: State<'_, AppState>) -> Result<(), String> {
+    let threshold = if enabled { dbfs } else { f32::NEG_INFINITY };
+    send_radio_cmd(&state, RadioUiCommand::SetSquelch(threshold))
+}
+
+#[tauri::command]
+fn set_monitor_output(device: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetMonitorDevice(device.filter(|d| !d.is_empty())))
+}
+
+#[tauri::command]
+fn set_monitor_volume(gain: f32, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetVolume(gain))
+}
+
+// ------------------------------------------------------------ history
+
+#[derive(serde::Serialize)]
+struct RxHistoryItem {
+    session_id: String,
+    timestamp: i64,
+    callsign: String,
+    filename: String,
+    /// Displayable / relayable file (the reassembled payload).
+    file_path: String,
+    is_image: bool,
+    size_bytes: u64,
+    mode: Option<String>,
+}
+
+fn image_ext(path: &str) -> bool {
+    let p = path.to_ascii_lowercase();
+    [".avif", ".jpg", ".jpeg", ".png", ".webp"].iter().any(|e| p.ends_with(e))
+}
+
+#[tauri::command]
+fn list_rx_history(state: State<'_, AppState>) -> Result<Vec<RxHistoryItem>, String> {
+    let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
+    Ok(rx_session::read_history(&save_dir)
+        .into_iter()
+        .filter(|r| std::path::Path::new(&r.path).exists())
+        .map(|r| RxHistoryItem {
+            session_id: format!("{:08x}", r.session_id),
+            timestamp: r.timestamp,
+            callsign: r.callsign,
+            is_image: image_ext(&r.path),
+            size_bytes: std::fs::metadata(&r.path).map(|m| m.len()).unwrap_or(0),
+            filename: r.filename,
+            file_path: r.path,
+            mode: r.profile,
+        })
+        .collect())
+}
+
+/// Delete a history entry: `kind` "tx" (key = archived payload path) or
+/// "rx" (key = received file path, which stays on disk).
+#[tauri::command]
+fn delete_history_item(kind: String, key: String, state: State<'_, AppState>) -> Result<(), String> {
+    let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
+    match kind.as_str() {
+        "tx" => {
+            let meta = tx_session::tx_history_meta_path(&save_dir, &key)?;
+            let _ = std::fs::remove_file(&key);
+            let _ = std::fs::remove_file(meta);
+            Ok(())
+        }
+        "rx" => rx_session::forget(&save_dir, &key),
+        other => Err(format!("type inconnu : {other} (tx|rx)")),
+    }
+}
+
+// ------------------------------------------------------------ files and overlays
+
+#[tauri::command]
+fn overlays_import_logo(bytes: Vec<u8>, original_name: String) -> Result<String, String> {
+    overlay::import_logo_bytes(&bytes, &original_name)
+}
+
+#[tauri::command]
+fn overlays_logos_dir() -> Result<String, String> {
+    let dir = overlay::logos_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn get_save_dir(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(state.save_dir.lock().map_err(|e| e.to_string())?.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn set_save_dir(path: String, state: State<'_, AppState>) -> Result<(), String> {
+    let p = PathBuf::from(path);
+    std::fs::create_dir_all(&p).map_err(|e| e.to_string())?;
+    *state.save_dir.lock().map_err(|e| e.to_string())? = p;
+    Ok(())
+}
+
+// ------------------------------------------------------------ start-up
+
+/// Write panics with a backtrace to stderr and `<save_dir>/panic.log`:
+/// the release profile aborts on panic and a desktop launch has no stderr.
+fn install_panic_hook() {
+    let prior = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        prior(info);
+        modem_journal::on_panic(info);
+        let backtrace = std::backtrace::Backtrace::force_capture();
+        let dir = default_save_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let log_path = dir.join("panic.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+            use std::io::Write;
+            let _ = writeln!(f, "==== panic @ unix={} ====\n{info}\nBacktrace:\n{backtrace}\n", now_unix());
+        }
+        eprintln!("Backtrace:\n{backtrace}\n(also written to {})", log_path.display());
+    }));
+}
+
+/// Install the default logo in overlay slot 1 once per profile.
+fn seed_default_overlay() {
+    let mut s = settings::load();
+    if s.overlay_default_seeded {
+        return;
+    }
+    match overlay::ensure_default_logo() {
+        Ok(filename) => {
+            if let Some(slot) = s.overlays.get_mut(1) {
+                if slot.text.is_none() && slot.logo.is_none() {
+                    slot.name = "NewModem".to_string();
+                    slot.logo = Some(overlay::LogoElement {
+                        filename,
+                        anchor: overlay::Anchor::TopLeft,
+                        margin_x_pct: 0.0,
+                        margin_y_pct: 0.0,
+                        size_pct: 10.0,
+                    });
+                    if s.active_overlay == 0 {
+                        s.active_overlay = 1;
+                    }
+                }
+            }
+            s.overlay_default_seeded = true;
+            if let Err(e) = settings::save(&s) {
+                eprintln!("[overlay] could not save seeded settings: {e}");
+            }
+        }
+        Err(e) => eprintln!("[overlay] could not write default logo: {e}"),
+    }
+}
+
+/// Borderless fullscreen on small screens or with `--kiosk`.
+fn setup_kiosk(app: &tauri::App) {
+    let forced = std::env::args().any(|a| a == KIOSK_ARG);
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let small = match win.primary_monitor() {
+        Ok(Some(m)) => {
+            let f = m.scale_factor().max(0.01);
+            let (w, h) = (m.size().width as f64 / f, m.size().height as f64 / f);
+            w <= 900.0 || h <= 600.0
+        }
+        _ => false,
+    };
+    if !(forced || small) {
+        return;
+    }
+    let _ = win.set_decorations(false);
+    let _ = win.set_fullscreen(true);
+    // On Wayland the surface may not be mapped yet: try once more.
+    let again = win.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let _ = again.set_decorations(false);
+        let _ = again.set_fullscreen(true);
+    });
+    let _ = app.handle().emit("kiosk_mode", true);
+}
+
+fn main() {
+    install_panic_hook();
+
+    // WebKitGTK on the Pi: the DMA-BUF renderer corrupts the surface after a
+    // fullscreen switch, and native Wayland drops the compositor link; both
+    // are process settings of the web view, not modem switches.
+    #[cfg(target_os = "linux")]
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        if std::env::var_os("GDK_BACKEND").is_none() {
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+    }
+
+    let save_dir = default_save_dir();
+    let _ = std::fs::create_dir_all(&save_dir);
+    seed_default_overlay();
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    journal_exit::on_close_requested(window.app_handle(), api);
+                }
+            }
+        })
+        .setup(move |app| {
+            let ptt: SharedPtt = Arc::new(Mutex::new(None));
+            let startup = settings::load();
+            let status = compute_ptt_status(&ptt, &startup);
+            if status.state == "error" {
+                eprintln!("[ptt] {}", status.message);
+            }
+            let _ = app.handle().emit("ptt_status", status);
+            let journal = modem_journal::open(app.handle(), &startup);
+            app.manage(AppState {
+                journal,
+                exit: journal_exit::ExitControl::new(),
+                session: Mutex::new(None),
+                save_dir: Arc::new(Mutex::new(save_dir.clone())),
+                wav_sink: Arc::new(Mutex::new(None)),
+                tx_source: Arc::new(Mutex::new(None)),
+                tx_payload_path: Arc::new(Mutex::new(None)),
+                tx_archive: Mutex::new(None),
+                tx_compressing: Mutex::new(()),
+                tx_source_gen: AtomicU64::new(0),
+                tx_handle: Mutex::new(None),
+                ptt,
+                sounder_capture: Mutex::new(None),
+                radio: Mutex::new(None),
+            });
+            setup_kiosk(app);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_audio_devices,
+            list_output_audio_devices,
+            get_tx_volume,
+            set_tx_volume,
+            tx_device_has_mixer,
+            list_sdr_backends,
+            list_sdr_devices,
+            get_backend_library_status,
+            get_sdr_device_capabilities,
+            list_modem_profiles,
+            get_app_version,
+            list_serial_ports,
+            ptt_status,
+            get_settings,
+            save_settings,
+            effective_tx_level,
+            start_capture,
+            start_capture_from_wav,
+            stop_capture,
+            get_save_dir,
+            set_save_dir,
+            start_raw_recording,
+            stop_raw_recording,
+            is_raw_recording,
+            submit_capture,
+            submit_sounding,
+            journal_exit::journal_exit_ack,
+            journal_exit::journal_exit_cancel,
+            journal_exit::journal_exit_send,
+            journal_exit::journal_exit_quit,
+            journal_exit::journal_current,
+            journal_exit::journal_previous,
+            journal_exit::journal_crashed,
+            journal_exit::journal_send,
+            journal_exit::journal_decline,
+            journal_exit::journal_preview,
+            journal_exit::journal_set_prompt,
+            sounder_cmd::relay_choices,
+            sounder_cmd::sounding_tx_emit,
+            sounder_cmd::sounding_rx_start_capture,
+            sounder_cmd::sounding_rx_stop_capture,
+            sounder_cmd::sounding_analyze,
+            sounder_cmd::sounding_load_signature,
+            sounder_cmd::store_tx_level,
+            tx_session::set_tx_source,
+            tx_session::set_tx_source_from_path,
+            tx_session::clear_tx_source,
+            tx_session::compress_image,
+            tx_session::compress_file_zstd,
+            tx_session::tx_estimate,
+            tx_session::tx_start,
+            tx_session::tx_set_next_esi,
+            tx_session::tx_resume,
+            tx_session::tx_stop,
+            tx_session::tx_reset,
+            tx_session::list_tx_history,
+            list_rx_history,
+            delete_history_item,
+            overlays_import_logo,
+            overlays_logos_dir,
+            set_radio_freq,
+            recenter_lo,
+            set_rx_gain,
+            set_radio_gain,
+            set_antenna,
+            set_deviation,
+            set_demod_mode,
+            set_ssb_bandwidth,
+            set_squelch,
+            set_monitor_output,
+            set_monitor_volume,
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                journal_exit::on_exit(app);
+            }
+        });
+}

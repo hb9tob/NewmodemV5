@@ -1,0 +1,1255 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <title data-i18n="app.title">NBFM Modem RX</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="top-bar">
+    <span id="save-dir-label" class="save-dir" data-i18n-title="topbar.save_dir" title="Dossier de sauvegarde"></span>
+    <span id="level-meter" class="level-meter">
+      <span class="level-bar"><span id="level-fill"></span></span>
+      <span id="level-text">—</span>
+    </span>
+    <span id="ovd-chip" class="ovd-chip ovd-off" data-i18n="topbar.ovd" data-i18n-title="topbar.ovd_tip" title="Overdrive TX (PAPR compressé) — limiteur du modulateur NBFM actif">écrêté</span>
+    <span id="rt-chip" class="rt-chip rt-off" data-i18n="topbar.rt" data-i18n-title="topbar.rt_tip" title="Marge temps-réel RX (lag wall-clock vs audio consommé) — vert = sain, orange = chargé, rouge = surcharge CPU et samples perdus">RT</span>
+    <span id="v2-state-chip" class="state-chip state-idle" data-i18n="topbar.v2_state" data-i18n-title="topbar.v2_state_tip" title="État du récepteur v2">idle</span>
+    <span id="v2-marker-info" class="marker-info" data-i18n-title="topbar.v2_marker_tip" title="Dernier marker resync v2">—</span>
+    <span id="v2-progress-mini" class="progress-meter" data-i18n-title="topbar.v2_progress_tip" title="Décodage incrémental v2">
+      <span id="v2-progress-text">—</span>
+    </span>
+    <span id="status" class="status" data-i18n="topbar.status_ready">prêt</span>
+  </header>
+  <nav class="tab-bar">
+    <!-- Each tab carries an inline-SVG icon (shown only in the kiosk/narrow
+         layout) plus a text label. The label MUST live in its own span:
+         applyI18n() rewrites the element's textContent, which would wipe the
+         SVG if data-i18n sat on the button. data-i18n-title gives the
+         full-name tooltip, reusing the same tabs.* keys. -->
+    <button class="tab active" data-tab="rx" data-i18n-title="tabs.rx" title="RX">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v12m0 0l-4-4m4 4l4-4"/><path d="M5 20h14"/></svg>
+      <span class="tab-label" data-i18n="tabs.rx">RX</span>
+    </button>
+    <button class="tab" data-tab="tx" data-i18n-title="tabs.tx" title="TX">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V8m0 0l-4 4m4-4l4 4"/><path d="M5 4h14"/></svg>
+      <span class="tab-label" data-i18n="tabs.tx">TX</span>
+    </button>
+    <button class="tab" id="tab-btn-radio" data-tab="radio" data-i18n-title="tabs.radio" title="Radio" hidden>
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="2"/><path d="M12 16v4"/><path d="M8 8.5a5 5 0 018 0"/><path d="M5.5 6a8.5 8.5 0 0113 0"/></svg>
+      <span class="tab-label" data-i18n="tabs.radio">Radio</span>
+    </button>
+    <button class="tab" data-tab="sessions" data-i18n-title="tabs.sessions" title="Sessions">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
+      <span class="tab-label" data-i18n="tabs.sessions">Sessions</span>
+    </button>
+    <button class="tab" data-tab="history" data-i18n-title="tabs.history" title="Historique">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 108.5-8.5A8.5 8.5 0 005 6.5M3.5 3.5v3.5H7"/><path d="M12 8v4l3 2"/></svg>
+      <span class="tab-label" data-i18n="tabs.history">Historique</span>
+    </button>
+    <button class="tab" data-tab="channel" data-i18n-title="tabs.channel" title="Canal">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12q3 -8 6 0t6 0t6 0"/></svg>
+      <span class="tab-label" data-i18n="tabs.channel">Canal</span>
+    </button>
+    <button class="tab" data-tab="overlays" data-i18n-title="tabs.overlays" title="Overlays">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-7 7"/></svg>
+      <span class="tab-label" data-i18n="tabs.overlays">Overlays</span>
+    </button>
+    <button class="tab" data-tab="settings" data-i18n-title="tabs.settings" title="Paramètres">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg>
+      <span class="tab-label" data-i18n="tabs.settings">Paramètres</span>
+    </button>
+    <button class="tab" data-tab="info" data-i18n-title="tabs.info" title="Info">
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>
+      <span class="tab-label" data-i18n="tabs.info">Info</span>
+    </button>
+    <span id="app-version" class="app-version" data-i18n-title="topbar.app_version_tip" title="Version de l'application">…</span>
+    <button id="kiosk-exit" class="kiosk-only" data-i18n-title="topbar.kiosk_exit_tip" title="Quitter (mode kiosk)">✕</button>
+  </nav>
+  <main>
+    <section id="tab-rx" class="tab-panel active rx-layout">
+      <div class="rx-toolbar">
+        <button id="btn-start" disabled data-i18n="rx.start">Démarrer</button>
+        <button id="btn-stop" disabled data-i18n="rx.stop">Arrêter</button>
+        <button id="btn-raw" class="btn-raw" data-i18n="rx.raw" data-i18n-title="rx.raw_tip" title="Enregistrer l'audio brut capté en WAV 48 kHz">⏺ capture brute</button>
+        <button id="btn-play-wav" class="btn-raw" data-i18n="rx.play_wav" data-i18n-title="rx.play_wav_tip" title="Lire un fichier WAV 48 kHz mono à la place du flux audio">▶ Lire WAV</button>
+        <input type="file" id="rx-wav-input" accept=".wav,audio/wav,audio/x-wav" hidden>
+        <span id="rx-device-label" class="rx-device-label" data-i18n-title="rx.device_label_tip" title="Périphérique sélectionné dans les Paramètres">—</span>
+      </div>
+      <div class="rx-force-bar" id="rx-force-bar" hidden>
+        <label>
+          <input type="checkbox" id="rx-force-mode">
+          <span data-i18n="rx.force_profile">Forcer un profil</span>
+        </label>
+        <select id="rx-forced-profile" disabled>
+          <!-- options populated dynamically from list_modem_profiles -->
+        </select>
+        <span class="rx-force-hint" data-i18n="rx.force_hint">prend effet au prochain ▶ Démarrer</span>
+      </div>
+      <div id="capture-submit-prompt" class="capture-submit-prompt" hidden>
+        <div class="csp-line">
+          <strong data-i18n="rx.capture_done">Capture terminée</strong>
+          <span id="csp-meta" class="csp-meta">—</span>
+        </div>
+        <div class="csp-line">
+          <input type="text" id="csp-notes" data-i18n-placeholder="rx.notes_placeholder" placeholder="Notes optionnelles (ex: relais HB9F, S9, QSB léger…)">
+        </div>
+        <div class="csp-line csp-actions">
+          <span id="csp-status" class="csp-status">—</span>
+          <button type="button" id="csp-submit" data-i18n="rx.submit_collector">Soumettre au collecteur</button>
+          <button type="button" id="csp-dismiss" class="csp-dismiss" data-i18n="rx.dismiss">Ignorer</button>
+        </div>
+      </div>
+      <div id="rx-fountain-status" class="rx-fountain-status" hidden>
+        <span class="label" data-i18n="rx.fountain_label">RaptorQ</span>
+        <strong id="rx-fountain-counter">— / —</strong>
+        <span id="rx-fountain-pct" class="rx-fountain-pct">—</span>
+        <span id="rx-fountain-session" class="rx-fountain-session">—</span>
+      </div>
+      <div id="current-info" class="rx-info" data-i18n="rx.no_file">Aucun fichier reçu</div>
+      <div id="current-image-wrap" class="rx-image-wrap">
+        <div class="rx-placeholder" data-i18n="rx.placeholder">En attente d'image…</div>
+      </div>
+      <canvas id="constellation-canvas" class="rx-constellation" width="260" height="260"></canvas>
+      <canvas id="pilot-phase-canvas" class="rx-pilot-phase" width="600" height="120"></canvas>
+    </section>
+    <section id="tab-tx" class="tab-panel tx-layout">
+      <div class="tx-image-area">
+        <div id="tx-drop-zone" class="tx-drop-zone">
+          <p><span data-i18n="tx.drop_zone">Glisser une image ou un fichier ici</span><br><span data-i18n="tx.drop_zone_2">ou cliquer pour choisir…</span></p>
+          <input type="file" id="tx-file-input" hidden>
+        </div>
+        <div id="tx-preview" class="tx-preview" hidden>
+          <img id="tx-preview-img" alt="">
+          <div id="tx-file-tape" class="tx-file-tape" hidden></div>
+          <div class="tx-preview-overlay">
+            <span id="tx-preview-info">—</span>
+          </div>
+          <button id="tx-preview-reset" class="tx-preview-reset" data-i18n-title="tx.preview_reset_tip" title="Changer d'image">✕</button>
+        </div>
+      </div>
+      <aside class="tx-controls">
+        <fieldset>
+          <legend data-i18n="tx.legend_mode">Mode modem</legend>
+          <select id="tx-mode">
+            <!-- options populated dynamically from list_modem_profiles -->
+          </select>
+          <div id="tx-experimental-warn" class="experimental-warn" hidden data-i18n="tx.experimental_warn">
+            ⚠ Mode expérimental — non décodable côté RX sans activer "Forcer un profil" sur le pair, et seulement sur la même version de l'appli.
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend data-i18n="tx.legend_resize">Redimensionnement</legend>
+          <label><input type="radio" name="tx-resize" value="none"> <span data-i18n="tx.resize_none">Aucun</span></label>
+          <label><input type="radio" name="tx-resize" value="1920x1024"> 1920 × 1024</label>
+          <label><input type="radio" name="tx-resize" value="800x600" checked> 800 × 600</label>
+          <label><input type="radio" name="tx-resize" value="free"> <span data-i18n="tx.resize_free">Libre</span></label>
+          <div id="tx-resize-free" class="tx-resize-free" hidden>
+            <input type="number" id="tx-free-w" min="16" step="1"> ×
+            <input type="number" id="tx-free-h" min="16" step="1"> <span data-i18n="tx.resize_px">px</span>
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend data-i18n="tx.legend_quality">Qualité AVIF</legend>
+          <input type="range" id="tx-quality" min="0" max="100" value="10">
+          <div class="tx-quality-row">
+            <span>q = <span id="tx-quality-val">10</span></span>
+            <span class="tx-hint" data-i18n="tx.quality_hint">AVIF 4:2:0</span>
+          </div>
+          <label class="tx-speed-label" for="tx-speed">
+            <span data-i18n="tx.speed_label">Vitesse encodeur</span>
+            <span class="tx-hint" data-i18n="tx.speed_hint">1 = max compression/lent · 10 = rapide/moins bon</span>
+          </label>
+          <input type="range" id="tx-speed" min="1" max="10" value="6">
+          <div class="tx-quality-row">
+            <span>speed = <span id="tx-speed-val">6</span></span>
+            <span class="tx-hint" id="tx-speed-hint" data-i18n="tx.speed_balanced">équilibré</span>
+          </div>
+        </fieldset>
+
+        <div class="tx-size-info">
+          <div><span data-i18n="tx.source_size">Source :</span> <span id="tx-source-size">—</span></div>
+          <div><span data-i18n="tx.compressed_size">Compressé :</span> <span id="tx-compressed-size">—</span></div>
+        </div>
+
+        <div id="tx-passthrough-hint" class="tx-passthrough-hint" hidden data-i18n="tx.passthrough_hint">
+          AVIF natif → passthrough (pas de ré-encodage)
+        </div>
+
+        <button id="tx-btn-compress" class="tx-btn tx-btn-compress" disabled data-i18n="tx.btn_compress">Recalculer la compression</button>
+
+        <div class="tx-actions">
+          <div class="tx-actions-row">
+            <button id="tx-btn-tx" class="tx-btn tx-btn-primary" disabled data-i18n="tx.btn_tx">TX</button>
+            <input type="number" id="tx-repair-pct" class="tx-more-pct"
+                   list="tx-repair-pct-presets" min="0" max="200" step="5" value="5"
+                   data-i18n-title="tx.repair_tip" title="Redondance RaptorQ ajoutée au burst initial (K + repair)" disabled>
+            <span class="tx-unit" data-i18n="tx.repair_unit">% repair</span>
+            <datalist id="tx-repair-pct-presets">
+              <option value="0"></option>
+              <option value="5"></option>
+              <option value="10"></option>
+              <option value="20"></option>
+              <option value="30"></option>
+              <option value="50"></option>
+              <option value="100"></option>
+            </datalist>
+            <button id="tx-btn-stop" class="tx-btn tx-btn-stop" disabled data-i18n="tx.btn_stop">Stop</button>
+          </div>
+          <div class="tx-actions-row">
+            <button id="tx-btn-more" class="tx-btn tx-btn-more" disabled data-i18n="tx.btn_more">TX more</button>
+            <input type="number" id="tx-more-count" class="tx-more-pct"
+                   list="tx-more-count-presets" min="1" max="999" step="1" value="5"
+                   data-i18n-title="tx.more_tip" title="Nombre de blocs additionnels à émettre (exact)" disabled>
+            <span class="tx-unit" data-i18n="tx.more_unit">blocs</span>
+            <datalist id="tx-more-count-presets">
+              <option value="1"></option>
+              <option value="2"></option>
+              <option value="5"></option>
+              <option value="10"></option>
+              <option value="20"></option>
+              <option value="50"></option>
+            </datalist>
+          </div>
+          <div id="tx-progress-text" class="tx-progress-text" role="status" aria-live="polite">—</div>
+        </div>
+      </aside>
+    </section>
+    <section id="tab-overlays" class="tab-panel overlays-layout">
+      <div class="overlays-form">
+        <fieldset class="overlays-slot-bar">
+          <legend data-i18n="overlays.legend_slot">Slot actif</legend>
+          <div class="ov-slot-row" id="ov-slot-row">
+            <label><input type="radio" name="active-overlay" value="0" checked> <span class="ov-slot-label" data-i18n="overlays.slot_none">Aucun</span></label>
+            <label><input type="radio" name="active-overlay" value="1"> <span class="ov-slot-label" data-slot="1">Overlay 1</span></label>
+            <label><input type="radio" name="active-overlay" value="2"> <span class="ov-slot-label" data-slot="2">Overlay 2</span></label>
+            <label><input type="radio" name="active-overlay" value="3"> <span class="ov-slot-label" data-slot="3">Overlay 3</span></label>
+            <label><input type="radio" name="active-overlay" value="4"> <span class="ov-slot-label" data-slot="4">Overlay 4</span></label>
+          </div>
+          <div class="ov-hint" data-i18n="overlays.slot_hint">Le slot « Aucun » ne modifie pas l'image. Sélectionner 1 à 4 pour appliquer un overlay à chaque recompression.</div>
+        </fieldset>
+
+        <div id="ov-editor" class="overlays-editor" hidden>
+          <fieldset>
+            <legend data-i18n="overlays.legend_name">Nom du slot</legend>
+            <input type="text" id="ov-name" maxlength="40" data-i18n-placeholder="overlays.name_placeholder" placeholder="ex. callsign + logo club">
+          </fieldset>
+
+          <fieldset class="ov-block">
+            <legend><label><input type="checkbox" id="ov-text-enable"> <span data-i18n="overlays.text">Texte</span></label></legend>
+            <div class="ov-row">
+              <label class="ov-row-full"><span data-i18n="overlays.text_content">Contenu</span>
+                <input type="text" id="ov-text-content" maxlength="60" data-i18n-placeholder="overlays.text_content_placeholder" placeholder="HB9TOB">
+              </label>
+            </div>
+            <div class="ov-row">
+              <label><span data-i18n="overlays.corner">Coin</span>
+                <select id="ov-text-anchor">
+                  <option value="top_left" data-i18n="overlays.corner_tl">Haut gauche</option>
+                  <option value="top_right" data-i18n="overlays.corner_tr">Haut droit</option>
+                  <option value="bottom_left" data-i18n="overlays.corner_bl">Bas gauche</option>
+                  <option value="bottom_right" selected data-i18n="overlays.corner_br">Bas droit</option>
+                </select>
+              </label>
+              <label><span data-i18n="overlays.height_pct">Hauteur (%)</span>
+                <input type="number" id="ov-text-h" min="1" max="50" step="0.5" value="6">
+              </label>
+            </div>
+            <div class="ov-row">
+              <label><span data-i18n="overlays.margin_x">Marge X (%)</span>
+                <input type="number" id="ov-text-mx" min="0" max="50" step="0.1" value="2">
+              </label>
+              <label><span data-i18n="overlays.margin_y">Marge Y (%)</span>
+                <input type="number" id="ov-text-my" min="0" max="50" step="0.1" value="2">
+              </label>
+            </div>
+            <div class="ov-row">
+              <label><span data-i18n="overlays.color">Couleur</span>
+                <input type="color" id="ov-text-color" value="#ffffff">
+              </label>
+              <label class="ov-checkbox">
+                <input type="checkbox" id="ov-text-halo" checked> <span data-i18n="overlays.halo">Halo noir</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset class="ov-block">
+            <legend><label><input type="checkbox" id="ov-logo-enable"> <span data-i18n="overlays.logo">Logo</span></label></legend>
+            <div class="ov-row">
+              <button type="button" id="ov-logo-pick" class="ov-btn" data-i18n="overlays.logo_pick">Choisir un fichier…</button>
+              <span id="ov-logo-name" class="ov-logo-name">—</span>
+              <input type="file" id="ov-logo-input" accept="image/png,image/jpeg,image/webp,image/bmp,image/gif" hidden>
+            </div>
+            <img id="ov-logo-preview" class="ov-logo-preview" alt="" hidden>
+            <div class="ov-row">
+              <label><span data-i18n="overlays.corner">Coin</span>
+                <select id="ov-logo-anchor">
+                  <option value="top_left" selected data-i18n="overlays.corner_tl">Haut gauche</option>
+                  <option value="top_right" data-i18n="overlays.corner_tr">Haut droit</option>
+                  <option value="bottom_left" data-i18n="overlays.corner_bl">Bas gauche</option>
+                  <option value="bottom_right" data-i18n="overlays.corner_br">Bas droit</option>
+                </select>
+              </label>
+              <label><span data-i18n="overlays.size_pct">Taille (%)</span>
+                <input type="number" id="ov-logo-size" min="1" max="50" step="0.5" value="12">
+              </label>
+            </div>
+            <div class="ov-row">
+              <label><span data-i18n="overlays.margin_x">Marge X (%)</span>
+                <input type="number" id="ov-logo-mx" min="0" max="50" step="0.1" value="2">
+              </label>
+              <label><span data-i18n="overlays.margin_y">Marge Y (%)</span>
+                <input type="number" id="ov-logo-my" min="0" max="50" step="0.1" value="2">
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="ov-hint" data-i18n="overlays.hint">Marges et tailles sont relatives à l'image redimensionnée pour la transmission. L'overlay est intégré aux pixels — visible côté RX comme côté preview.</div>
+        </div>
+      </div>
+    </section>
+    <section id="tab-settings" class="tab-panel settings-layout">
+      <div class="settings-form">
+        <div id="settings-rx-warn" class="settings-warn" hidden>
+          <span class="settings-warn-text" data-i18n="settings.rx_warn_html">
+            ⚠ Le RX est en cours. Pour modifier le périphérique RX ou
+            la désemphase, il faut d'abord arrêter la réception.
+          </span>
+          <button type="button" id="settings-stop-rx-btn" data-i18n="settings.stop_rx_btn">Arrêter le RX</button>
+        </div>
+        <fieldset>
+          <legend data-i18n="settings.legend_language">Langue de l'interface</legend>
+          <select id="lang-select">
+            <option value="fr" data-i18n="lang.fr">Français</option>
+            <option value="en" data-i18n="lang.en">English</option>
+          </select>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_callsign">Indicatif</legend>
+          <input type="text" id="callsign-input" data-i18n-placeholder="settings.callsign_placeholder" placeholder="HB9TOB" maxlength="12">
+          <div class="tx-hint" data-i18n="settings.callsign_hint">Affiché dans les en-têtes transmis.</div>
+        </fieldset>
+        <!-- Per-backend enable checkboxes. Populated at runtime from
+             `list_sdr_backends` (one row per registered backend). All
+             unchecked by default — the operator opts in to whichever
+             SDR family they actually have hardware for, so we don't
+             dlopen vendor libraries on hosts that don't need them.
+             The inline status text reports "Library missing"
+             when the runtime library isn't loadable. -->
+        <fieldset id="sdr-backends-fieldset">
+          <legend data-i18n="settings.legend_sdr_backends">Backends SDR</legend>
+          <p class="tx-hint" style="margin: 0 0 0.5rem;" data-i18n="settings.sdr_backends_hint">
+            Activer la recherche des récepteurs SDR. Chaque backend
+            n'interroge son driver que s'il est coché.
+          </p>
+          <div id="sdr-backends-list" class="sdr-backends-list">
+            <span class="tx-hint" data-i18n="settings.loading">Chargement…</span>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_rx_device">Périphérique réception (RX)</legend>
+          <select id="rx-device-select">
+            <option data-i18n="settings.loading">Chargement…</option>
+          </select>
+          <label class="ptt-row" style="margin-top: 0.5rem;">
+            <input type="checkbox" id="rx-deemphasis-enabled">
+            <span data-i18n="settings.rx_deemphasis">Désemphase PM −6 dB/oct (radio FM legacy)</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.rx_deemphasis_hint">
+            Pente descendante −6 dB/oct au-dessus de 300 Hz (~−10 dB à 1 kHz,
+            ~−19 dB à 2.7 kHz). Symétrique exacte de la pré-emphase TX
+            ci-dessous : ensemble, ils émulent le ±6 dB/oct intrinsèque
+            d'une radio PM. Capture WAV brute et level-meter inchangés —
+            seul le démod modem voit le signal filtré. À activer
+            uniquement si la radio fait du vrai FM (sans le ±6 dB/oct PM
+            natif).
+          </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="rx-allow-legacy-grid">
+            <span data-i18n="settings.rx_power_mode">Power Mode</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.rx_power_mode_hint_html">
+            Algorithme RX 0.9.x — balayage de drift complet ±80 ppm par
+            fenêtre (coarse 20 ppm + fine ±10 ppm). Décode robuste éprouvé.
+            Timeout preamble-absence flat 6 s pour tous profils (strict
+            0.9.2rc5). Recommandé sur PC moderne, à décocher sur Pi ou
+            vieux PC où le worker peut prendre du retard temps-réel.
+            <em>Désactivé par défaut sur Raspberry Pi.</em>
+          </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="rx-turbo-enabled">
+            <span data-i18n="settings.rx_turbo">Réception turbo (expérimental)</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.rx_turbo_hint_html">
+            Décodeur RX entièrement streaming (une seule session V3
+            continue, égaliseur turbo soft FFE + lisseur de phase) à la
+            place de l'algorithme à fenêtre glissante. Auto-détecte le
+            profil émis : laissez « Forcer un profil » décoché. Indépendant
+            du <em>Power Mode</em> ci-dessus. Le fond passe en rouge très
+            foncé quand la réception turbo est active.
+          </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="scrambler-enabled">
+            <span>Scrambler (dispersion d'énergie)</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;">
+            Blanchit les bits avant le codage pour supprimer la porteuse
+            résiduelle qui plafonne la puissance. Activé par défaut. Décochez
+            uniquement pour communiquer avec une station <strong>non
+            scramblée</strong> : c'est un changement de format on-air, les deux
+            extrémités doivent être réglées pareil.
+          </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="audio-backend-alsa">
+            <span data-i18n="settings.audio_backend_alsa">ALSA direct (hw:)</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.audio_backend_alsa_hint_html">
+            Accès direct à la carte son en <code>hw:</code> — contourne la
+            couche cpal/<code>plug</code> qui peut rééchantillonner en
+            douce (bug libspeexdsp, fatal pour le modem). Recommandé sur
+            Raspberry Pi. Décocher pour revenir au backend cpal si la carte
+            refuse l'ouverture directe. Sans effet hors Linux.
+          </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="audio-sound-server-fallback">
+            <span data-i18n="settings.audio_sound_server_fallback">Autoriser le serveur son avec ALSA direct</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.audio_sound_server_fallback_hint_html">
+            <strong>Déconseillé.</strong> Avec ALSA direct, les entrées
+            « via serveur son » (<code>default</code>, <code>pulse</code>,
+            <code>pipewire</code>) sont normalement refusées. Cocher pour
+            les faire passer par cpal : le serveur son peut alors
+            rééchantillonner ou traiter l'audio et dégrader fortement le
+            modem. Sans effet hors Linux.
+          </p>
+          <!-- Generic SDR RX panel. The frontend's `renderSdrPanel("rx")`
+               in main.js fills this from `BackendCapabilities` of the
+               currently-selected SDR backend. Adding a new backend is
+               an `impl SdrBackend` + a cfg-feature line in
+               `sdr_registry.rs` — no HTML changes here. -->
+          <fieldset id="sdr-rx-panel" class="pluto-subgroup" hidden>
+            <div class="sdr-panel-rows" id="sdr-rx-rows"></div>
+            <p class="tx-hint" id="sdr-rx-hint" style="margin: 0.4rem 0 0;"></p>
+          </fieldset>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_tx_device">Périphérique émission (TX)</legend>
+          <select id="tx-device-select">
+            <option data-i18n="settings.loading">Chargement…</option>
+          </select>
+          <!-- Pi-only hardware playback level (drives the USB codec's
+               linear "Speaker" attenuator via ALSA). Hidden unless the
+               selected TX device exposes a controllable ALSA mixer. This
+               is the on-air level knob; distinct from the software TX
+               attenuation on the Channel tab. -->
+          <div id="tx-hwvol-row" style="margin-top: 0.6rem;" hidden>
+            <label for="tx-hwvol" data-i18n="settings.tx_hwvol">Niveau sortie carte son (matériel)</label>
+            <div style="display:flex; align-items:center; gap:0.6rem;">
+              <input type="range" id="tx-hwvol" min="0" max="100" step="1" value="50" style="flex:1;">
+              <span id="tx-hwvol-val" style="min-width:3ch; text-align:right;">50%</span>
+            </div>
+            <p class="tx-hint" style="margin: 0.3rem 0 0;" data-i18n="settings.tx_hwvol_hint">
+              Règle le gain matériel de la carte son USB (contrôle « Speaker »).
+              C'est le niveau injecté dans l'émetteur — à baisser pour ne pas
+              surmoduler. Distinct de l'atténuation logicielle de l'onglet Canal.
+            </p>
+          </div>
+          <label class="ptt-row" style="margin-top: 0.5rem;">
+            <input type="checkbox" id="tx-preemphasis-enabled">
+            <span data-i18n="settings.tx_preemphasis">Pré-emphase PM +6 dB/oct (radio FM legacy)</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.tx_preemphasis_hint">
+            Pente montante +6 dB/oct au-dessus de 300 Hz (~+10 dB à 1 kHz,
+            ~+19 dB à 2.7 kHz). Émule la pré-emphase ±6 dB/oct intrinsèque
+            d'une radio PM. Le signal est re-normalisé après filtrage pour
+            ne pas écrêter la sortie TX. À activer uniquement si la radio
+            fait du vrai FM (sans le ±6 dB/oct PM natif) — toujours en
+            duo avec la désemphase RX côté récepteur.
+          </p>
+          <label class="ptt-row" style="margin-top: 0.5rem;">
+            <input type="checkbox" id="tx-save-wav-enabled">
+            <span data-i18n="settings.tx_save_wav">Sauver le WAV émis dans tx_history/</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.tx_save_wav_hint">
+            Écrit l'audio synthétisé (mono 48 kHz int16, post pré-emphase
+            et atténuation) à côté du fichier source archivé. Désactivé
+            par défaut.
+          </p>
+          <!-- Generic SDR TX panel — filled by `renderSdrPanel("tx")`.
+               Hidden when the selected TX device is RX-only or a cpal
+               soundcard; populated with freq / attenuation / deviation /
+               CTCSS rows when the backend's capabilities advertise them. -->
+          <fieldset id="sdr-tx-panel" class="pluto-subgroup" hidden>
+            <div class="sdr-panel-rows" id="sdr-tx-rows"></div>
+            <p class="tx-hint" id="sdr-tx-hint" style="margin: 0.4rem 0 0;"></p>
+          </fieldset>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_ptt">PTT (RTS/DTR sur port série)</legend>
+          <label class="ptt-row">
+            <input type="checkbox" id="ptt-enabled">
+            <span data-i18n="settings.ptt_enable">Activer la commande PTT</span>
+          </label>
+          <div id="ptt-config" class="ptt-config" hidden>
+            <label class="ptt-row">
+              <span data-i18n="settings.ptt_port">Port :</span>
+              <select id="ptt-port-select">
+                <option value="" data-i18n="settings.ptt_no_port">— aucun port —</option>
+              </select>
+              <button type="button" id="ptt-port-refresh" class="ptt-refresh" data-i18n-title="settings.ptt_refresh_tip" title="Rafraîchir la liste des ports série">↻</button>
+            </label>
+            <div class="ptt-line">
+              <label class="ptt-row">
+                <input type="checkbox" id="ptt-use-rts" checked>
+                <span data-i18n="settings.ptt_rts">Utiliser RTS — niveau en émission :</span>
+              </label>
+              <label><input type="radio" name="ptt-rts-pol" value="high" checked> <span data-i18n="settings.ptt_high">Haut (+)</span></label>
+              <label><input type="radio" name="ptt-rts-pol" value="low"> <span data-i18n="settings.ptt_low">Bas (−)</span></label>
+            </div>
+            <div class="ptt-line">
+              <label class="ptt-row">
+                <input type="checkbox" id="ptt-use-dtr">
+                <span data-i18n="settings.ptt_dtr">Utiliser DTR — niveau en émission :</span>
+              </label>
+              <label><input type="radio" name="ptt-dtr-pol" value="high" checked> <span data-i18n="settings.ptt_high">Haut (+)</span></label>
+              <label><input type="radio" name="ptt-dtr-pol" value="low"> <span data-i18n="settings.ptt_low">Bas (−)</span></label>
+            </div>
+            <div class="tx-hint" data-i18n="settings.ptt_hint">
+              En réception les lignes prennent la polarité inverse. Délai
+              PTT⇄audio : 200 ms.
+            </div>
+          </div>
+          <div id="ptt-status" class="ptt-status">—</div>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_collector">Collecteur de sondages (Phase D)</legend>
+          <label class="ptt-row">
+            <span data-i18n="settings.collector_url">URL :</span>
+            <input type="url" id="collector-url" placeholder="https://hb9tob-modem.duckdns.org">
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.collector_hint">
+            Si renseigné, à la fin de chaque capture brute le GUI propose
+            de soumettre le WAV + l'event log au serveur. Vide = pas de
+            soumission, prompt désactivé.
+          </p>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="journal.legend">Journal du modem</legend>
+          <label class="ptt-row">
+            <input type="checkbox" id="journal-prompt-enabled" checked>
+            <span data-i18n="journal.prompt_enable">Proposer l'envoi du journal en quittant</span>
+          </label>
+          <div class="journal-settings-buttons">
+            <button type="button" id="journal-send-current" data-i18n="journal.send_current">Envoyer le journal de cette session…</button>
+            <button type="button" id="journal-send-previous" data-i18n="journal.send_previous">Envoyer celui de la session précédente…</button>
+          </div>
+          <p class="tx-hint" id="journal-settings-status"></p>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="journal.hint">
+            Journal technique : activité du modem, audio en attente, encodage, indicatifs reçus. Ni audio, ni image, ni nom de fichier. Rien n'est envoyé sans ton accord. Après un arrêt anormal, l'envoi est proposé au lancement suivant.
+          </p>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_tx_history">Historique TX</legend>
+          <label class="ptt-row">
+            <span data-i18n="settings.tx_history_max">Nombre maximum de fichiers conservés :</span>
+            <input type="number" id="tx-history-max-input" min="10" step="10" value="100">
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.tx_history_hint_html">
+            Au-delà, les plus anciens sont purgés à chaque nouvelle émission.
+            Stocké sous <code>&lt;save_dir&gt;/tx_history/</code>.
+          </p>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_experimental">Modes expérimentaux</legend>
+          <label class="ptt-row">
+            <input type="checkbox" id="experimental-modes-enabled">
+            <span data-i18n="settings.experimental_enable">Activer les modes expérimentaux</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.experimental_hint">
+            Affiche les profils marqués ⚠ dans les combos TX et RX
+            (FAST, HIGH++, HIGH+56), et l'option « Forcer un profil » au
+            démarrage RX. Ces modes ne sont décodables que par un pair
+            sur la même version de l'appli en mode forcé.
+          </p>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_fdx">Full-duplex</legend>
+          <label class="ptt-row">
+            <input type="checkbox" id="full-duplex-enabled">
+            <span data-i18n="settings.fdx_enable">Autoriser émission et réception simultanées</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.fdx_hint">
+            Par défaut, l'émission interrompt la réception (puis la
+            relance après TX). Si activé : les deux tournent en parallèle
+            (utile avec un device RX distinct du device TX, ex. SDRplay
+            en RX + carte son en TX). Une seconde barre de progression
+            (violet → bleu) apparaît au-dessus de la barre RX pendant
+            l'émission. À éviter si RX et TX partagent la même chaîne
+            audio half-duplex.
+          </p>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_about">À propos</legend>
+          <p class="tx-hint" style="margin: 0;" data-i18n="settings.about_license">
+            NewModem — © 2026 Olivier Maillard (HB9TOB). Logiciel libre sous
+            licence GNU GPL v3 ou ultérieure.
+            Le collecteur de sondages est sous AGPL v3. Code source et licence
+            complète : github.com/hb9tob/NewModem
+          </p>
+        </fieldset>
+        <div class="settings-status" id="settings-status">—</div>
+      </div>
+    </section>
+    <section id="tab-sessions" class="tab-panel sessions-layout">
+      <div class="sessions-toolbar">
+        <button id="btn-sessions-refresh" data-i18n="sessions.refresh">Actualiser</button>
+        <span id="sessions-count" class="sessions-count" data-i18n="sessions.count_zero">0 session</span>
+      </div>
+      <table class="sessions-table">
+        <thead>
+          <tr>
+            <th data-i18n="sessions.col_session">Session</th>
+            <th data-i18n="sessions.col_from">De</th>
+            <th data-i18n="sessions.col_file">Fichier</th>
+            <th data-i18n="sessions.col_profile">Profil</th>
+            <th data-i18n="sessions.col_received">Reçus / K</th>
+            <th data-i18n="sessions.col_progress">Progression</th>
+            <th data-i18n="sessions.col_status">Statut</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="sessions-tbody">
+          <tr><td colspan="8" class="sessions-empty" data-i18n="sessions.empty">Aucune session.</td></tr>
+        </tbody>
+      </table>
+      <div class="sessions-hint" data-i18n-html="sessions.hint_html">
+        Les sessions sont conservées 24 h. Chaque dossier <code>&lt;save_dir&gt;/sessions/&lt;id&gt;.session/</code>
+        contient <code>meta.json</code>, <code>packets.blob</code> et <code>decoded.&lt;ext&gt;</code> si
+        le décodage a abouti.
+      </div>
+    </section>
+    <section id="tab-history" class="tab-panel history-layout">
+      <div class="history-toolbar">
+        <button id="btn-history-refresh" data-i18n="history.refresh">Actualiser</button>
+        <span id="history-count" class="history-count">—</span>
+      </div>
+      <div class="history-grid">
+        <div class="history-col history-tx">
+          <h3 class="history-col-title" data-i18n="history.tx_title">Émis (TX)</h3>
+          <div id="history-tx-list" class="history-list">
+            <div class="history-empty" data-i18n="history.tx_empty">Aucun fichier émis.</div>
+          </div>
+        </div>
+        <div class="history-col history-rx">
+          <h3 class="history-col-title" data-i18n="history.rx_title">Reçus (RX)</h3>
+          <div id="history-rx-list" class="history-list">
+            <div class="history-empty" data-i18n="history.rx_empty">Aucun fichier reçu.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="tab-channel" class="tab-panel channel-layout">
+      <div class="channel-form">
+        <div class="channel-col channel-tx">
+          <h3 class="channel-col-title" data-i18n="channel.tx_title">Émission (TX)</h3>
+          <fieldset>
+            <legend data-i18n="channel.legend_att">Atténuation appliquée à ma TX</legend>
+            <p class="tx-hint">
+              <span data-i18n="channel.att_hint">Réduit le niveau du WAV transmis avant la sortie TX. Gain appliqué :</span>
+              <span id="att-gain-info">×1.000 (0 dB)</span>.
+            </p>
+            <div class="channel-att-row">
+              <input type="range" id="att-slider" min="-30" max="0" step="0.5" value="0">
+              <input type="number" id="att-input" min="-30" max="0" step="0.5" value="0">
+              <span class="tx-hint">dB</span>
+              <button type="button" id="att-reset" class="ptt-refresh" data-i18n-title="channel.att_reset_tip" title="Remettre à 0 dB">0 dB</button>
+            </div>
+            <div class="channel-status" id="att-status">—</div>
+          </fieldset>
+
+          <fieldset>
+            <legend data-i18n="channel.legend_cascade">Rapports reçus (oral)</legend>
+            <p class="tx-hint" data-i18n="channel.cascade_hint">
+              Atténuation annoncée par les correspondants lors du QSO
+              (négatif = "trop fort, baisse de N dB"). La médiane peut être
+              appliquée à ma TX d'un clic.
+            </p>
+            <div class="cascade-add">
+              <input type="text" id="cascade-call" data-i18n-placeholder="channel.cascade_call_placeholder" placeholder="HB9XYZ" maxlength="12">
+              <input type="number" id="cascade-db" data-i18n-placeholder="channel.cascade_db_placeholder" placeholder="-5" step="0.5">
+              <span class="tx-hint">dB</span>
+              <button type="button" id="cascade-add" data-i18n="channel.cascade_add">Ajouter</button>
+            </div>
+            <table class="cascade-table">
+              <thead>
+                <tr><th data-i18n="channel.cascade_col_call">Indicatif</th><th data-i18n="channel.cascade_col_db">dB</th><th></th></tr>
+              </thead>
+              <tbody id="cascade-tbody">
+                <tr><td colspan="3" class="cascade-empty" data-i18n="channel.cascade_empty">Aucun rapport.</td></tr>
+              </tbody>
+            </table>
+            <div class="cascade-summary">
+              <span><span data-i18n="channel.cascade_median">Médiane :</span> <strong id="cascade-median">—</strong></span>
+              <span><span data-i18n="channel.cascade_mean">Moyenne :</span> <strong id="cascade-mean">—</strong></span>
+              <button type="button" id="cascade-apply" disabled data-i18n="channel.cascade_apply">Appliquer la médiane</button>
+              <button type="button" id="cascade-clear" class="cascade-clear" data-i18n="channel.cascade_clear">Vider</button>
+            </div>
+          </fieldset>
+
+          <fieldset class="sounder-tx">
+            <legend data-i18n="channel.sounder_tx_legend">Sondeur — émission TX</legend>
+            <p class="tx-hint" id="sounder-tx-hint-p">
+              Émet la séquence de sondage standard
+              (préambule 1750 Hz pour ouvrir un relais, sync chirp,
+              rampe d'amplitude, two-tone, chirp, multitone, AWGN, Golay).
+              Device de sortie : celui des Paramètres. Durée ≈
+              <span id="sounder-tx-duration-est">45</span> s.
+              Activez VOX ou maintenez PTT — le préambule 1750 Hz de
+              5 s laisse aux relais et au VOX le temps de s'engager.
+            </p>
+            <div class="sounder-row sounder-row-actions">
+              <button type="button" id="sounder-tx-emit" class="sounder-emit-btn" data-i18n="channel.sounder_tx_emit">▶ Émettre la séquence de sondage</button>
+              <span class="sounder-status" id="sounder-tx-status">—</span>
+            </div>
+          </fieldset>
+        </div>
+
+        <div class="channel-col channel-rx">
+          <h3 class="channel-col-title" data-i18n="channel.rx_title">Réception (RX)</h3>
+          <fieldset class="sounder-rx">
+            <legend data-i18n="channel.sounder_rx_legend">Sondeur — capture + analyse RX</legend>
+            <p class="tx-hint" data-i18n-html="channel.sounder_rx_hint_html">
+              Renseignez la chaîne (équipement TX, équipement RX,
+              relais éventuel, mode), cliquez
+              <strong>Démarrer la capture</strong> (la capture
+              utilise directement le device RX des Paramètres,
+              indépendamment du worker), demandez au TX d'émettre la
+              séquence, puis cliquez
+              <strong>Arrêter &amp; analyser</strong>. La référence
+              <code>schedule.json</code> est régénérée localement
+              (déterministe) — pas de fichier à transférer.
+            </p>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.sounder_tx_model">Équipement TX</span>
+                <input type="text" id="sounder-rx-tx-model" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_tx_model_placeholder" placeholder="ex: FT-991A, IC-705, perso…">
+              </label>
+              <label><span data-i18n="channel.sounder_rx_model">Équipement RX</span>
+                <input type="text" id="sounder-rx-rx-model" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_rx_model_placeholder" placeholder="ex: FTX-1, SDRplay, perso…">
+              </label>
+            </div>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.sounder_tx_locator">Locator TX (dicté par l'OM émetteur)</span>
+                <input type="text" id="sounder-rx-tx-locator" data-i18n-placeholder="channel.sounder_tx_locator_placeholder" placeholder="ex: JN36ld" maxlength="8">
+              </label>
+            </div>
+            <datalist id="sounder-rig-models">
+              <option value="Yaesu FTX-1"></option>
+              <option value="Yaesu FT-991A"></option>
+              <option value="Yaesu FT-857D"></option>
+              <option value="Yaesu FT-817ND"></option>
+              <option value="Yaesu FT-818ND"></option>
+              <option value="Yaesu FTM-300D"></option>
+              <option value="Yaesu FTM-400DR"></option>
+              <option value="Yaesu FT-450D"></option>
+              <option value="Yaesu FT-710"></option>
+              <option value="Yaesu FT-891"></option>
+              <option value="Yaesu FT-DX10"></option>
+              <option value="Yaesu FT-DX101"></option>
+              <option value="Yaesu FT-2DR"></option>
+              <option value="Yaesu FT-5DR"></option>
+              <option value="Icom IC-705"></option>
+              <option value="Icom IC-7300"></option>
+              <option value="Icom IC-7610"></option>
+              <option value="Icom IC-7100"></option>
+              <option value="Icom IC-9700"></option>
+              <option value="Icom IC-R8600"></option>
+              <option value="Icom IC-V86"></option>
+              <option value="Icom ID-52"></option>
+              <option value="Icom IC-2730"></option>
+              <option value="Icom IC-5100"></option>
+              <option value="Kenwood TS-590S"></option>
+              <option value="Kenwood TS-590SG"></option>
+              <option value="Kenwood TS-890S"></option>
+              <option value="Kenwood TS-2000"></option>
+              <option value="Kenwood TM-V71E"></option>
+              <option value="Kenwood TM-D710"></option>
+              <option value="Kenwood TH-D74"></option>
+              <option value="Kenwood TH-D75"></option>
+              <option value="Elecraft K3S"></option>
+              <option value="Elecraft K4"></option>
+              <option value="Elecraft KX2"></option>
+              <option value="Elecraft KX3"></option>
+              <option value="Xiegu G90"></option>
+              <option value="Xiegu X6100"></option>
+              <option value="Xiegu G106"></option>
+              <option value="Anytone AT-D878UV"></option>
+              <option value="ADALM-Pluto SDR"></option>
+              <option value="HackRF One"></option>
+              <option value="SDRplay RSP1A"></option>
+              <option value="SDRplay RSP1B"></option>
+              <option value="SDRplay RSPdx"></option>
+              <option value="SDRplay RSPduo"></option>
+              <option value="Airspy HF+ Discovery"></option>
+              <option value="Airspy R2"></option>
+              <option value="Airspy Mini"></option>
+              <option value="RTL-SDR v3"></option>
+              <option value="RTL-SDR Blog v4"></option>
+              <option value="LimeSDR USB"></option>
+              <option value="LimeSDR Mini"></option>
+              <option value="QO-100 LNB direct"></option>
+              <option value="Carte son uniquement"></option>
+            </datalist>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.sounder_relay">Relais</span>
+                <input type="text" id="sounder-rx-relay" list="sounder-relay-list" value="Aucun (simplex)" data-i18n-placeholder="channel.sounder_relay_placeholder" placeholder="ex: 1750 Hz, CTCSS, DCS, DMR…">
+              </label>
+              <label><span data-i18n="channel.sounder_mode">Mode</span>
+                <input type="text" id="sounder-rx-mode" list="sounder-mode-list" value="NBFM 5 kHz" data-i18n-placeholder="channel.sounder_mode_placeholder" placeholder="NBFM / SSB / AM / digital…">
+              </label>
+            </div>
+            <datalist id="sounder-relay-list">
+              <option value="Aucun (simplex)"></option>
+              <option value="1750 Hz (IARU R1)"></option>
+              <option value="CTCSS / PL"></option>
+              <option value="DCS"></option>
+              <option value="DTMF"></option>
+              <option value="DMR"></option>
+              <option value="D-STAR"></option>
+              <option value="C4FM / Fusion"></option>
+              <option value="Echolink / IRLP"></option>
+              <option value="QO-100 (NB transponder)"></option>
+            </datalist>
+            <datalist id="sounder-mode-list">
+              <option value="NBFM 5 kHz (standard amateur)"></option>
+              <option value="NBFM 2.5 kHz (étroit)"></option>
+              <option value="FM large (broadcast)"></option>
+              <option value="SSB USB"></option>
+              <option value="SSB LSB"></option>
+              <option value="AM"></option>
+              <option value="CW"></option>
+              <option value="Numérique (DV/DMR/C4FM)"></option>
+            </datalist>
+            <div class="sounder-row sounder-row-actions">
+              <button type="button" id="sounder-rx-capture-toggle" data-i18n="channel.sounder_capture_start">⏺ Démarrer la capture</button>
+              <button type="button" id="sounder-an-run" disabled data-i18n="channel.sounder_analyse">Analyser la capture</button>
+              <span class="sounder-status" id="sounder-an-status">—</span>
+            </div>
+            <details class="sounder-advanced">
+              <summary data-i18n="channel.sounder_advanced">Options avancées</summary>
+              <div class="sounder-row">
+                <label><span data-i18n="channel.sounder_capture_wav">Capture WAV</span>
+                  <input type="text" id="sounder-an-capture" data-i18n-placeholder="channel.sounder_capture_wav_placeholder" placeholder="rempli automatiquement après capture">
+                </label>
+              </div>
+              <div class="sounder-row">
+                <label><span data-i18n="channel.sounder_schedule">Schedule JSON</span>
+                  <input type="text" id="sounder-an-schedule" data-i18n-placeholder="channel.sounder_schedule_placeholder" placeholder="rempli automatiquement par 'Générer la référence ici'">
+                </label>
+                <button type="button" id="sounder-an-regen-ref" data-i18n-title="channel.sounder_regen_ref_tip" title="Régénère la référence localement (probe.wav + schedule.json) avec les paramètres standard" data-i18n="channel.sounder_regen_ref">Générer la référence ici</button>
+              </div>
+              <div class="sounder-row">
+                <label><span data-i18n="channel.sounder_threshold">Seuil sync</span>
+                  <input type="number" id="sounder-an-threshold" min="2" max="20" step="0.5" value="6">
+                </label>
+              </div>
+            </details>
+            <div class="sounder-results" id="sounder-an-results" hidden>
+              <h4 data-i18n="channel.sounder_results_title">Recommandation à dicter à l'OM TX</h4>
+              <div class="sd-reco">
+                <span class="sd-reco-label" data-i18n="channel.sounder_reco_label">Atténuation TX :</span>
+                <span id="sd-reco-att" class="sd-reco-value">—</span>
+                <span class="sd-reco-unit">dB</span>
+              </div>
+              <p class="sd-reco-hint" data-i18n="channel.sounder_reco_hint">
+                Valeur entière à transmettre par phonie à la station émettrice.
+                Côté TX, l'opérateur la saisit dans Canal → Cascade de rapports.
+              </p>
+              <h4 data-i18n="channel.sounder_verdict_title">Verdict</h4>
+              <div class="sounder-verdict" id="sd-verdict">—</div>
+              <div class="sd-collector">
+                <button type="button" id="sd-collector-send" disabled data-i18n="channel.sounder_collector_send">
+                  Envoyer au collector
+                </button>
+                <label class="sd-collector-opt">
+                  <input type="checkbox" id="sd-collector-with-wav">
+                  <span data-i18n="channel.sounder_collector_with_wav">joindre capture.wav</span>
+                </label>
+                <span id="sd-collector-status" class="status"></span>
+              </div>
+              <h4 data-i18n="channel.sounder_derived_title">Paramètres dérivés (au sweet-spot)</h4>
+              <table class="sounder-derived">
+                <tbody>
+                  <tr><th data-i18n="channel.sd_snr">SNR moyen</th><td><span id="sd-snr">—</span> dB</td></tr>
+                  <tr><th data-i18n="channel.sd_ip3">IP3 (sortie)</th><td><span id="sd-ip3">—</span> dBFS</td></tr>
+                  <tr><th data-i18n="channel.sd_p1db">P1dB (entrée)</th><td><span id="sd-p1db">—</span> dBFS</td></tr>
+                  <tr><th data-i18n="channel.sd_sweet">Sweet spot</th><td><span id="sd-sweet">—</span> dBFS</td></tr>
+                  <tr><th data-i18n="channel.sd_bw">BW −3 dB</th><td><span id="sd-bw">—</span> Hz</td></tr>
+                  <tr><th data-i18n="channel.sd_gd">Group delay (pic)</th><td><span id="sd-gd">—</span> µs</td></tr>
+                  <tr><th data-i18n="channel.sd_noise">Plancher de bruit</th><td><span id="sd-noise">—</span> dBFS</td></tr>
+                  <tr><th data-i18n="channel.sd_d50">Delay spread 50 % (brut)</th><td><span id="sd-d50">—</span> µs</td></tr>
+                  <tr><th data-i18n="channel.sd_d90">Delay spread 90 % (brut)</th><td><span id="sd-d90">—</span> µs</td></tr>
+                  <tr><th data-i18n="channel.sd_mp50">Multipath 50 % (sans group delay)</th><td><span id="sd-mp50">—</span> µs</td></tr>
+                  <tr><th data-i18n="channel.sd_mp90">Multipath 90 % (sans group delay)</th><td><span id="sd-mp90">—</span> µs</td></tr>
+                  <tr><th data-i18n="channel.sd_smear">Smear chaîne OTA</th><td><span id="sd-smear">—</span> µs</td></tr>
+                  <tr><th data-i18n="channel.sd_echo">Plus fort écho</th><td><span id="sd-echo">—</span> dBc</td></tr>
+                  <tr><th data-i18n="channel.sd_anchor">Sync trouvée à l'échantillon</th><td><span id="sd-anchor">—</span></td></tr>
+                </tbody>
+              </table>
+              <h4 data-i18n="channel.diagrams_title">Diagrammes</h4>
+              <div class="sounder-plots">
+                <div class="sounder-plot">
+                  <div class="sounder-plot-title" data-i18n="channel.plot_amam">AM-AM (compression d'amplitude)</div>
+                  <svg id="sd-plot-amam" class="sounder-plot-svg" viewBox="0 0 360 220"></svg>
+                </div>
+                <div class="sounder-plot">
+                  <div class="sounder-plot-title" data-i18n="channel.plot_ampm">AM-PM (déphasage vs niveau)</div>
+                  <svg id="sd-plot-ampm" class="sounder-plot-svg" viewBox="0 0 360 220"></svg>
+                </div>
+                <div class="sounder-plot">
+                  <div class="sounder-plot-title" data-i18n="channel.plot_imd3">IMD3 vs niveau (sortie two-tone)</div>
+                  <svg id="sd-plot-imd3" class="sounder-plot-svg" viewBox="0 0 360 220"></svg>
+                </div>
+                <div class="sounder-plot">
+                  <div class="sounder-plot-title" data-i18n="channel.plot_freq">Réponse en fréquence (multitone)</div>
+                  <svg id="sd-plot-freq" class="sounder-plot-svg" viewBox="0 0 360 220"></svg>
+                </div>
+                <div class="sounder-plot">
+                  <div class="sounder-plot-title" data-i18n="channel.plot_gd">Group delay (chirp)</div>
+                  <svg id="sd-plot-gd" class="sounder-plot-svg" viewBox="0 0 360 220"></svg>
+                </div>
+                <div class="sounder-plot">
+                  <div class="sounder-plot-title" data-i18n="channel.plot_ir">Réponse impulsionnelle (Golay)</div>
+                  <svg id="sd-plot-ir" class="sounder-plot-svg" viewBox="0 0 360 220"></svg>
+                </div>
+              </div>
+              <div class="tx-hint" id="sounder-an-signature-path"></div>
+            </div>
+          </fieldset>
+        </div>
+      </div>
+    </section>
+    <section id="tab-radio" class="tab-panel radio-layout">
+      <div class="radio-top">
+        <!-- Top-left: analogue needle S-meter -->
+        <div class="radio-card radio-smeter-card">
+          <div class="radio-card-title" data-i18n="radio.smeter">S-mètre</div>
+          <canvas id="radio-smeter" class="radio-smeter"></canvas>
+          <div id="radio-smeter-label" class="radio-smeter-label">—</div>
+          <button id="radio-sdr-params-btn" class="radio-sdr-params-btn"
+                  data-i18n-title="radio.sdr_params_tip"
+                  title="Paramètres du récepteur SDR">
+            <span data-i18n="radio.sdr_params_btn">⚙ Réglages SDR</span>
+          </button>
+        </div>
+        <!-- Top-middle: frequency display + entry + band presets -->
+        <div class="radio-card radio-freq-card">
+          <div class="radio-card-title" data-i18n="radio.freq">Fréquence</div>
+          <div id="radio-freq-display" class="radio-freq-display">—.------ MHz</div>
+          <div class="radio-freq-entry">
+            <input type="number" id="radio-freq-input" step="0.001" min="0"
+                   data-i18n-title="radio.freq_input_tip"
+                   title="Fréquence d'écoute en MHz" />
+            <span class="radio-unit">MHz</span>
+            <button id="radio-freq-set" data-i18n="radio.tune">Accorder</button>
+          </div>
+          <div class="radio-step-row">
+            <button class="radio-step" data-step="-25000">−25k</button>
+            <button class="radio-step" data-step="-12500">−12.5k</button>
+            <button class="radio-step" data-step="-1000">−1k</button>
+            <button class="radio-step" data-step="1000">+1k</button>
+            <button class="radio-step" data-step="12500">+12.5k</button>
+            <button class="radio-step" data-step="25000">+25k</button>
+          </div>
+          <div id="radio-band-presets" class="radio-band-presets">
+            <button class="radio-band" data-freq="145500000">2 m</button>
+            <button class="radio-band" data-freq="433500000">70 cm</button>
+            <button class="radio-band" data-freq="1296000000">23 cm</button>
+            <button id="radio-qo100" class="radio-band radio-qo100"
+                    data-i18n="radio.qo100" data-i18n-title="radio.qo100_tip"
+                    title="Centrer sur le transpondeur bande étroite QO-100 (SSB, OL LNB + décalage)">QO-100</button>
+            <button id="radio-recenter" data-i18n="radio.recenter"
+                    data-i18n-title="radio.recenter_tip"
+                    title="Recentrer l'oscillateur local">Recentrer OL</button>
+          </div>
+          <div id="radio-tune-info" class="radio-tune-info">—</div>
+          <!-- Derived TX (uplink) frequency readout = dialed sky + TX shift.
+               The LNB LO, TX shift and RF bandwidth inputs live in the SDR popover. -->
+          <div id="radio-sat" class="radio-sat">
+            <div class="radio-sat-line">
+              <span data-i18n="radio.tx_freq">Fréquence TX</span>
+              <span id="radio-tx-freq-display" class="radio-tx-freq">—</span>
+            </div>
+          </div>
+        </div>
+        <!-- Top-right: audio spectrum + monitoring -->
+        <div class="radio-card radio-audio-card">
+          <div class="radio-audio-graphs">
+            <div class="radio-graph-col">
+              <div class="radio-card-title" data-i18n="radio.audio_spectrum">Spectre audio</div>
+              <canvas id="radio-audio-fft" class="radio-audio-fft"></canvas>
+            </div>
+            <div class="radio-graph-col">
+              <div class="radio-card-title" id="radio-meter-title" data-i18n="radio.fm_excursion"
+                   data-i18n-title="radio.fm_excursion_tip"
+                   title="Déviation FM crête (avant dé-emphase) — rouge = surmodulation">Excursion FM</div>
+              <canvas id="radio-fm-excursion" class="radio-fm-excursion"></canvas>
+              <!-- Calibrate the LNB LO on the QO-100 BPSK beacon: shown only in
+                   SSB within ±10 kHz of 10489.750 — see updateBeaconCalButton. -->
+              <button id="radio-beacon-cal" class="radio-beacon-cal" hidden
+                      data-i18n="radio.beacon_cal" data-i18n-title="radio.beacon_cal_tip"
+                      title="Caler l'OL LNB sur la balise BPSK (10489.750) et recentrer dessus">⌖ Caler sur balise</button>
+            </div>
+          </div>
+          <div class="radio-monitor-row">
+            <select id="radio-monitor-out" data-i18n-title="radio.monitor_out"
+                    title="Sortie audio de monitoring">
+              <option value="" data-i18n="radio.monitor_off">— Écoute désactivée —</option>
+            </select>
+          </div>
+          <div class="radio-monitor-row">
+            <span data-i18n="radio.volume">Volume</span>
+            <input type="range" id="radio-volume" min="0" max="150" value="80" />
+            <span id="radio-volume-label">80 %</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom: RF spectrum + waterfall, with controls -->
+      <div class="radio-bottom">
+        <div class="radio-controls">
+          <!-- Backend-aware gain / AGC: filled by renderRadioGain() from the
+               active SDR's capabilities (continuous dB / LNA+IF / discrete
+               ladder + real AGC modes). Changes go live (set_radio_gain) and
+               persist to the backend config. -->
+          <div class="radio-ctl radio-gain-host" id="radio-gain-host">
+            <span data-i18n="radio.gain">Gain RX</span>
+          </div>
+          <label class="radio-ctl">
+            <span data-i18n="radio.mode">Mode</span>
+            <select id="radio-demod-mode" title="Démodulation : NBFM (FM bande étroite) ou SSB USB data (xAPSK linéaire, sans FM)">
+              <option value="nbfm" selected>NBFM</option>
+              <option value="ssb_usb">SSB USB</option>
+            </select>
+          </label>
+          <label class="radio-ctl" id="radio-deviation-wrap">
+            <span data-i18n="radio.width">Largeur</span>
+            <select id="radio-deviation">
+              <option value="2500" data-i18n="radio.width_25">±2,5 kHz</option>
+              <option value="5000" selected data-i18n="radio.width_5">±5 kHz</option>
+            </select>
+          </label>
+          <label class="radio-ctl" id="radio-ssb-bw-wrap" hidden>
+            <span data-i18n="radio.ssb_bw">Bande</span>
+            <select id="radio-ssb-bw" title="Bande passante du canal SSB (filtre une-bande)">
+              <option value="2200">2,2 kHz</option>
+              <option value="2400">2,4 kHz</option>
+              <option value="2700" selected>2,7 kHz</option>
+            </select>
+          </label>
+          <label class="radio-ctl">
+            <input type="checkbox" id="radio-squelch-on" />
+            <span data-i18n="radio.squelch">Squelch</span>
+            <input type="range" id="radio-squelch-db" min="-120" max="0" value="-80" />
+            <span id="radio-squelch-label">−80 dB</span>
+          </label>
+          <label class="radio-ctl">
+            <span data-i18n="radio.fft_smooth"
+                  title="Lissage temporel de la FFT (moyennage) — révèle les signaux faibles">Lissage</span>
+            <input type="range" id="radio-fft-smooth" min="0" max="95" value="50" />
+            <span id="radio-fft-smooth-label">50 %</span>
+          </label>
+          <label class="radio-ctl"
+                 title="Maintien (hang) puis décroissance du pic spectral — révèle les signaux fugaces/faibles (0 dB/s = désactivé)">
+            <span data-i18n="radio.hang">Hang</span>
+            <input type="number" id="radio-hang-ms" class="radio-num-sm" min="0" max="2000" step="25" value="225" />
+            <span class="radio-unit">ms</span>
+            <input type="number" id="radio-decay-dbs" class="radio-num-sm" min="0" max="200" step="5" value="55" />
+            <span class="radio-unit">dB/s</span>
+          </label>
+          <label class="radio-ctl">
+            <span data-i18n="radio.level_zoom">Niveaux</span>
+            <input type="range" id="radio-level-min" min="-140" max="-20" value="-120" />
+            <input type="range" id="radio-level-max" min="-120" max="20" value="-20" />
+            <button id="radio-level-auto" type="button" class="radio-step"
+                    data-i18n="radio.level_auto"
+                    title="Ajuster l'échelle de niveaux au spectre courant (~40 dB)">Auto</button>
+          </label>
+          <label class="radio-ctl">
+            <span data-i18n="radio.cal_trim" data-i18n-title="radio.cal_trim_tip"
+                  title="Réglage fin du S-mètre">Cal S</span>
+            <input type="range" id="radio-cal-trim" min="-40" max="40" value="0" />
+            <span id="radio-cal-trim-label">0 dB</span>
+          </label>
+          <!-- TX RF power = Pluto TX attenuation (0 dB att = full output). The
+               value stays attenuation in dB; dir="rtl" flips the slider so the
+               LEFT end is low power (max attenuation) and the RIGHT end is full
+               power (0 dB) — intuitive for a "power" control. Rides live during
+               a Tune (set_tune_power) and an image TX (set_tx_power), and is
+               persisted to the active backend config for the next TX. -->
+          <label class="radio-ctl">
+            <span data-i18n="radio.tx_power" data-i18n-title="radio.tx_power_tip"
+                  title="Puissance d'émission Pluto (gauche = mini, droite = pleine puissance ; valeur = atténuation dB)">Puiss. TX</span>
+            <input type="range" id="radio-tx-att" min="0" max="89.75" step="0.25" value="30" dir="rtl" />
+            <span id="radio-tx-att-label">30 dB</span>
+            <!-- CW tune carrier: TX a steady carrier (max 30 s) at the live TX
+                 power, for setting uplink level / SWR. Pluto only. -->
+            <button id="radio-tune-tx" class="radio-tune-tx" type="button"
+                    data-i18n="radio.tune_tx" data-i18n-title="radio.tune_tx_tip"
+                    title="Émettre une porteuse CW (max 30 s) au niveau Puiss. TX">Tune</button>
+          </label>
+        </div>
+        <div class="radio-spectrum-wrap">
+          <canvas id="radio-rf-fft" class="radio-rf-fft"></canvas>
+          <canvas id="radio-waterfall" class="radio-waterfall"></canvas>
+          <canvas id="radio-freq-scale" class="radio-freq-scale"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-info" class="tab-panel">
+      <ul id="event-log"></ul>
+    </section>
+  </main>
+  <!-- SDR parameters popover, opened from the Radio tab "⚙ Réglages SDR"
+       button. Reuses the same per-backend row builders as the Settings
+       tab; changes persist to the active RX backend's config. Most apply
+       only on the next RX start, hence the note + restart button. -->
+  <div id="radio-sdr-modal" class="radio-sdr-modal" hidden>
+    <div class="radio-sdr-panel">
+      <div class="radio-sdr-header">
+        <span class="radio-sdr-title" data-i18n="radio.sdr_params">Paramètres SDR</span>
+        <span class="radio-sdr-close" id="radio-sdr-close"
+              data-i18n-title="radio.sdr_close" title="Fermer">✕</span>
+      </div>
+      <!-- LNB local oscillator + TX/RX shift (station/QO-100 config, set once).
+           The operator dials the real sky frequency; the SDR tunes IF = sky −
+           LNB LO. The TX (uplink) freq is derived as sky + shift. -->
+      <div class="radio-sat-modal" id="radio-sat-modal">
+        <label class="radio-sat-line">
+          <input type="checkbox" id="radio-lnb-enable" />
+          <span data-i18n="radio.lnb_lo">OL LNB</span>
+          <input type="number" id="radio-lnb-lo" step="0.001" min="0"
+                 data-i18n-title="radio.lnb_lo_tip"
+                 title="Oscillateur local du LNB en MHz (9750 = LNB universel standard)" />
+          <span class="radio-unit">MHz</span>
+        </label>
+        <label class="radio-sat-line">
+          <span data-i18n="radio.tx_shift">Décalage TX</span>
+          <input type="number" id="radio-tx-shift" step="0.001"
+                 data-i18n-title="radio.tx_shift_tip"
+                 title="Décalage émission/réception en MHz : TX = RX + décalage (QO-100 ≈ −8089,5)" />
+          <span class="radio-unit">MHz</span>
+        </label>
+        <label class="radio-sat-line" id="radio-rfbw-wrap" hidden>
+          <span data-i18n="radio.rf_bandwidth">Bande RF</span>
+          <input type="number" id="radio-rfbw" step="10" min="100" max="560"
+                 data-i18n-title="radio.rf_bandwidth_tip"
+                 title="Largeur du filtre RF analogique (kHz). QO-100 ≈ 540 pour voir tout le transpondeur. Redémarre le RX." />
+          <span class="radio-unit">kHz</span>
+        </label>
+      </div>
+      <div class="radio-sdr-rows" id="radio-sdr-rows"></div>
+      <p class="tx-hint" id="radio-sdr-note" data-i18n="radio.sdr_params_note">
+        Certains réglages ne s'appliquent qu'au redémarrage du RX.
+      </p>
+      <div class="radio-sdr-footer">
+        <button id="radio-sdr-restart" data-i18n="radio.sdr_restart">Redémarrer le RX</button>
+      </div>
+    </div>
+  </div>
+  <!-- Global progress bar at the bottom of the window, a few pixels tall. -->
+  <div id="rx-progress-bar" class="rx-progress-bar">
+    <canvas id="progress-blocks"></canvas>
+  </div>
+  <!--
+    Full-duplex TX progress bar — visible only when both RX and TX run
+    concurrently. Stacked 5 px above .rx-progress-bar so the two bars
+    share the bottom of the window: RX below, TX above. The fill colour
+    interpolates from violet (#5E35B1) at 0 % to logo blue (#29B6F6)
+    at 100 %, leaving the bottom canvas free to keep showing RX blocks.
+  -->
+  <div id="tx-duplex-bar" class="tx-duplex-bar" hidden>
+    <div id="tx-duplex-fill" class="tx-duplex-fill"></div>
+  </div>
+  <!-- Image lightbox: fullscreen + zoom up to 1:1. -->
+  <div id="image-lightbox" class="image-lightbox" tabindex="-1" hidden>
+    <div class="image-lightbox-hint" data-i18n="lightbox.hint">a/q ou +/− ou molette : zoom (jusqu'à 8×) · 0 : ajuster · flèches ou drag : pan · Échap : fermer</div>
+    <img id="image-lightbox-img" alt="" />
+  </div>
+  <!--
+    Native virtual keyboard for kiosk-mode text/number entry. Auto-opens
+    on focus when body has `.kiosk-mode`. The keypad rows are emitted
+    dynamically by `setupVirtKeyboard()` so the same DOM serves the
+    QWERTY alpha layout, the symbols layout (?123), and the numeric pad
+    that frequency / gain inputs use. Trigger logic + key handlers live
+    in main.js (search "virtKeyboard").
+  -->
+  <!--
+    Touch-friendly select picker for kiosk mode. The native WebKitGTK
+    `<select>` popup tops out at ~5-6 visible rows on the 480 px Pi
+    DSI screen, hiding the experimental profiles at the bottom of
+    `tx-mode` / `rx-forced-profile` (cf. setupSelectPicker in main.js).
+    On kiosk we intercept the open and present this fullscreen list
+    instead — same options, big tap targets, scrollable.
+  -->
+  <div id="select-picker-modal" class="select-picker-modal" hidden>
+    <div class="select-picker-panel">
+      <div class="select-picker-header">
+        <span class="select-picker-label" id="select-picker-label">—</span>
+        <span class="select-picker-close" id="select-picker-cancel" data-i18n-title="picker.cancel" title="Annuler">✕</span>
+      </div>
+      <div class="select-picker-list" id="select-picker-list">
+        <!-- Rows injected by openSelectPicker(). -->
+      </div>
+    </div>
+  </div>
+  <!-- Before the virtual keyboard, which must open above it. -->
+  <div id="journal-modal" class="journal-modal" role="dialog" aria-modal="true" aria-labelledby="journal-title" hidden>
+    <div class="journal-panel">
+      <h2 id="journal-title"></h2>
+      <p class="journal-warning" data-i18n="journal.warning">Le journal sera publié publiquement sur le collecteur, avec ton indicatif et ceux des stations reçues. Il ne contient ni audio, ni image, ni nom de fichier.</p>
+      <p id="journal-summary" class="journal-summary"></p>
+      <label class="journal-notes">
+        <span data-i18n="journal.notes">Remarque publique (facultatif) :</span>
+        <input type="text" id="journal-notes" maxlength="500" autocomplete="off">
+      </label>
+      <label id="journal-no-ask-row" class="journal-no-ask">
+        <input type="checkbox" id="journal-no-ask">
+        <span data-i18n="journal.no_ask">Ne plus demander en quittant</span>
+      </label>
+      <p id="journal-status" class="journal-status" role="status"></p>
+      <div id="journal-preview" hidden>
+        <p id="journal-preview-dir" class="journal-summary"></p>
+        <pre id="journal-preview-text" class="journal-preview-text"></pre>
+      </div>
+      <div class="journal-actions">
+        <button type="button" id="journal-view" data-i18n="journal.view">Voir le journal</button>
+        <button type="button" id="journal-cancel"></button>
+        <button type="button" id="journal-decline"></button>
+        <button type="button" id="journal-send"></button>
+      </div>
+    </div>
+  </div>
+  <div id="virt-keyboard-modal" class="virt-keyboard-modal" hidden>
+    <div class="virt-kb-panel">
+      <div class="virt-kb-header">
+        <span class="virt-kb-label" id="virt-kb-label">—</span>
+        <span class="virt-kb-close" id="virt-kb-cancel" data-i18n-title="vkb.cancel" title="Annuler">✕</span>
+      </div>
+      <div class="virt-kb-display">
+        <span id="virt-kb-value">&nbsp;</span><span class="virt-kb-caret">|</span>
+      </div>
+      <div class="virt-kb-rows" id="virt-kb-rows">
+        <!-- Rows injected by setupVirtKeyboard(). -->
+      </div>
+      <div class="virt-kb-actions">
+        <button type="button" id="virt-kb-cancel-btn" data-i18n="vkb.cancel">Annuler</button>
+        <button type="button" id="virt-kb-ok" data-i18n="vkb.ok">Valider</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
