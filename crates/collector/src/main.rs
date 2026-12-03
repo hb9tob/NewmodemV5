@@ -200,10 +200,14 @@ struct ReportMeta {
     tx_locator: Option<String>,
     #[serde(default)]
     profile: Option<String>,
+    /// Repeater of the link or "Simplex"; mandatory on submission.
     #[serde(default)]
     relay: Option<String>,
+    /// Transceivers of the TX and RX stations; mandatory on submission.
     #[serde(default)]
-    tx_model: Option<String>,
+    tx_rig: Option<String>,
+    #[serde(default)]
+    rx_rig: Option<String>,
     #[serde(default)]
     notes: Option<String>,
     #[serde(default)]
@@ -299,6 +303,7 @@ async fn submit_sondage(
     if meta.callsign.trim().to_uppercase() != callsign {
         return Err(ApiError::bad("callsign field mismatches metadata.json"));
     }
+    check_link_fields(&meta)?;
 
     // 5. Allocate the folder `<date>/<callsign>_<HHMMSS>_<shorthash>/`.
     //    Date = server-side day (UTC). HHMMSS = server UTC time.
@@ -335,6 +340,24 @@ async fn submit_sondage(
         folder: folder_rel.clone(),
         url: format!("/sondage/{date}/{folder_name}"),
     }))
+}
+
+/// A sounding is only comparable with others when its link is known:
+/// repeater (or "Simplex"), TX rig and RX rig are mandatory.
+fn check_link_fields(meta: &ReportMeta) -> Result<(), ApiError> {
+    let filled = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+    if !filled(&meta.relay) {
+        return Err(ApiError::bad(
+            "metadata.json: 'relay' missing (repeater or Simplex)",
+        ));
+    }
+    if !filled(&meta.tx_rig) {
+        return Err(ApiError::bad("metadata.json: 'tx_rig' missing"));
+    }
+    if !filled(&meta.rx_rig) {
+        return Err(ApiError::bad("metadata.json: 'rx_rig' missing"));
+    }
+    Ok(())
 }
 
 async fn write_file(dir: &Path, name: &str, body: &[u8]) -> Result<(), ApiError> {
@@ -397,7 +420,7 @@ fn render_index(rows: &[IndexRow]) -> String {
         html.push_str(
             "<table><thead><tr>\
             <th>Date</th><th>Callsign</th><th>Profile</th><th>Locator</th>\
-            <th>TX</th><th>Relay</th><th>Folder</th></tr></thead><tbody>",
+            <th>TX rig</th><th>RX rig</th><th>Relay</th><th>Folder</th></tr></thead><tbody>",
         );
         for row in rows {
             let meta_default = ReportMeta {
@@ -406,7 +429,8 @@ fn render_index(rows: &[IndexRow]) -> String {
                 tx_locator: None,
                 profile: None,
                 relay: None,
-                tx_model: None,
+                tx_rig: None,
+                rx_rig: None,
                 notes: None,
                 gui_version: None,
                 timestamp: None,
@@ -421,13 +445,15 @@ fn render_index(rows: &[IndexRow]) -> String {
                     <td>{}</td>\
                     <td>{}</td>\
                     <td>{}</td>\
+                    <td>{}</td>\
                     <td><a href=\"{}\">{}</a></td>\
                 </tr>",
                 h(&row.date),
                 h(&m.callsign),
                 h(m.profile.as_deref().unwrap_or("-")),
                 h(m.locator.as_deref().unwrap_or("-")),
-                h(m.tx_model.as_deref().unwrap_or("-")),
+                h(m.tx_rig.as_deref().unwrap_or("-")),
+                h(m.rx_rig.as_deref().unwrap_or("-")),
                 h(m.relay.as_deref().unwrap_or("-")),
                 html_escape::encode_double_quoted_attribute(&url),
                 h(&row.folder),
@@ -505,7 +531,8 @@ async fn sondage_detail(
          <tr><td>Callsign</td><td><strong>{}</strong></td></tr>\
          <tr><td>Profile</td><td>{}</td></tr>\
          <tr><td>Locator</td><td>{}</td></tr>\
-         <tr><td>TX</td><td>{}</td></tr>\
+         <tr><td>TX rig</td><td>{}</td></tr>\
+         <tr><td>RX rig</td><td>{}</td></tr>\
          <tr><td>Relay</td><td>{}</td></tr>\
          <tr><td>Notes</td><td>{}</td></tr>\
          <tr><td>GUI version</td><td>{}</td></tr>\
@@ -515,7 +542,8 @@ async fn sondage_detail(
         h(&meta.callsign),
         h(meta.profile.as_deref().unwrap_or("-")),
         h(meta.locator.as_deref().unwrap_or("-")),
-        h(meta.tx_model.as_deref().unwrap_or("-")),
+        h(meta.tx_rig.as_deref().unwrap_or("-")),
+        h(meta.rx_rig.as_deref().unwrap_or("-")),
         h(meta.relay.as_deref().unwrap_or("-")),
         h(meta.notes.as_deref().unwrap_or("-")),
         h(meta.gui_version.as_deref().unwrap_or("-")),
@@ -688,5 +716,39 @@ mod tests {
                 "{folder}"
             );
         }
+    }
+
+    fn meta(relay: Option<&str>, tx: Option<&str>, rx: Option<&str>) -> ReportMeta {
+        ReportMeta {
+            callsign: "HB9TOB".into(),
+            locator: None,
+            tx_locator: None,
+            profile: None,
+            relay: relay.map(Into::into),
+            tx_rig: tx.map(Into::into),
+            rx_rig: rx.map(Into::into),
+            notes: None,
+            gui_version: None,
+            timestamp: None,
+        }
+    }
+
+    #[test]
+    fn submissions_without_relay_or_rigs_are_rejected() {
+        let ok = |r, t, x| check_link_fields(&meta(r, t, x)).is_ok();
+        assert!(ok(Some("HB9MM"), Some("FTX-1"), Some("IC-705")));
+        assert!(ok(Some("Simplex"), Some("FTX-1"), Some("IC-705")));
+        assert!(!ok(None, Some("FTX-1"), Some("IC-705")));
+        assert!(!ok(Some(" "), Some("FTX-1"), Some("IC-705")));
+        assert!(!ok(Some("HB9MM"), None, Some("IC-705")));
+        assert!(!ok(Some("HB9MM"), Some("FTX-1"), Some("")));
+    }
+
+    #[test]
+    fn a_submission_without_relay_is_a_400() {
+        let json = br#"{"callsign":"HB9TOB","tx_rig":"FTX-1","rx_rig":"IC-705"}"#;
+        let m: ReportMeta = serde_json::from_slice(json).unwrap();
+        let err = check_link_fields(&m).unwrap_err();
+        assert_eq!(err.into_response().status(), StatusCode::BAD_REQUEST);
     }
 }
