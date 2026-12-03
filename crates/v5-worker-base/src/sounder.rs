@@ -1157,6 +1157,85 @@ fn build_verdict(
     }
 }
 
+// --- Reading a signature back ---------------------------------------------
+
+impl ChannelSignature {
+    /// Parse a signature written by `serde_json`. JSON has no NaN:
+    /// `serde_json` writes the NaN of a missing measurement as `null`,
+    /// which is read back here as NaN (and as `None` for an `Option`).
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        let v: serde_json::Value = serde_json::from_str(text)?;
+        Self::deserialize(NullAsNan(v))
+    }
+}
+
+/// `serde_json::Value` deserializer reading `null` as NaN where a number
+/// is expected. Internally tagged enums (`ProbeMeasurement`) buffer their
+/// fields through `deserialize_any` before the target type is known, so
+/// `null` is offered as NaN there too; none of those fields is an
+/// `Option`.
+struct NullAsNan(serde_json::Value);
+
+impl<'de> serde::Deserializer<'de> for NullAsNan {
+    type Error = serde_json::Error;
+
+    fn deserialize_any<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        use serde::de::value::{MapDeserializer, SeqDeserializer};
+        use serde_json::Value;
+        match self.0 {
+            Value::Null => visitor.visit_f64(f64::NAN),
+            Value::Array(a) => {
+                let mut seq = SeqDeserializer::new(a.into_iter().map(NullAsNan));
+                let out = visitor.visit_seq(&mut seq)?;
+                seq.end()?;
+                Ok(out)
+            }
+            Value::Object(o) => {
+                let mut map = MapDeserializer::new(o.into_iter().map(|(k, v)| (k, NullAsNan(v))));
+                let out = visitor.visit_map(&mut map)?;
+                map.end()?;
+                Ok(out)
+            }
+            other => other.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_option<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        match self.0 {
+            serde_json::Value::Null => visitor.visit_none(),
+            v => visitor.visit_some(NullAsNan(v)),
+        }
+    }
+
+    fn deserialize_unit<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+        self.0.deserialize_unit(visitor)
+    }
+
+    fn deserialize_enum<V: serde::de::Visitor<'de>>(
+        self,
+        name: &'static str,
+        variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        // Unit variants only (`ChannelFamily`): strings.
+        self.0.deserialize_enum(name, variants, visitor)
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf unit_struct newtype_struct seq tuple
+        tuple_struct map struct identifier ignored_any
+    }
+}
+
+impl<'de> serde::de::IntoDeserializer<'de, serde_json::Error> for NullAsNan {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
 // --- File-IO helpers (loaded/saved by the GUI Tauri commands) -----------
 
 /// Output paths for a single sounding session inside
@@ -1606,5 +1685,26 @@ mod tests {
         assert_eq!(proposed_tx_level_dbfs(&sig), Some(0.0));
         sig.derived.sweet_spot_dbfs = f32::NAN;
         assert_eq!(proposed_tx_level_dbfs(&sig), None);
+    }
+
+    /// A signature with missing (NaN) measurements survives a JSON round
+    /// trip: NaN is written as null and read back as NaN.
+    #[test]
+    fn signature_json_round_trip_keeps_nan() {
+        let req = standard_request(synthetic_metadata());
+        let (audio, sched) = build_probe_schedule(&req);
+        let mut capture = vec![0.0f32; 4800];
+        capture.extend(&audio);
+        let mut sig = analyze_capture(&capture, &sched, req.channel_family, synthetic_metadata(), 6.0).unwrap();
+        sig.derived.ip3_dbfs = f32::NAN;
+        let text = serde_json::to_string(&sig).unwrap();
+        assert!(text.contains("null"));
+        assert!(serde_json::from_str::<ChannelSignature>(&text).is_err(), "plain serde refuses null");
+        let back = ChannelSignature::from_json(&text).unwrap();
+        assert!(back.derived.ip3_dbfs.is_nan());
+        assert_eq!(back.derived.lorentzian_corner_hz, None);
+        assert_eq!(back.measurements.len(), sig.measurements.len());
+        assert_eq!(back.metadata, sig.metadata);
+        assert_eq!(serde_json::to_string(&back).unwrap(), text);
     }
 }
