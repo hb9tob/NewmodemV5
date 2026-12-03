@@ -12,11 +12,9 @@
       <span class="level-bar"><span id="level-fill"></span></span>
       <span id="level-text">—</span>
     </span>
-    <span id="ovd-chip" class="ovd-chip ovd-off" data-i18n="topbar.ovd" data-i18n-title="topbar.ovd_tip" title="Overdrive TX (PAPR compressé) — limiteur du modulateur NBFM actif">écrêté</span>
-    <span id="rt-chip" class="rt-chip rt-off" data-i18n="topbar.rt" data-i18n-title="topbar.rt_tip" title="Marge temps-réel RX (lag wall-clock vs audio consommé) — vert = sain, orange = chargé, rouge = surcharge CPU et samples perdus">RT</span>
-    <span id="v2-state-chip" class="state-chip state-idle" data-i18n="topbar.v2_state" data-i18n-title="topbar.v2_state_tip" title="État du récepteur v2">idle</span>
-    <span id="v2-marker-info" class="marker-info" data-i18n-title="topbar.v2_marker_tip" title="Dernier marker resync v2">—</span>
-    <span id="v2-progress-mini" class="progress-meter" data-i18n-title="topbar.v2_progress_tip" title="Décodage incrémental v2">
+    <span id="rt-chip" class="rt-chip rt-off" data-i18n="topbar.rt" data-i18n-title="topbar.rt_tip" title="Charge temps-réel RX (part du temps de calcul par fenêtre) — vert = sain, orange = chargé, rouge = surcharge et audio perdu">RT</span>
+    <span id="v2-state-chip" class="state-chip state-idle" data-i18n="topbar.v2_state" data-i18n-title="topbar.v2_state_tip" title="État du récepteur">idle</span>
+    <span id="v2-progress-mini" class="progress-meter" data-i18n-title="topbar.v2_progress_tip" title="Paquets RaptorQ reçus / K">
       <span id="v2-progress-text">—</span>
     </span>
     <span id="status" class="status" data-i18n="topbar.status_ready">prêt</span>
@@ -76,16 +74,6 @@
         <input type="file" id="rx-wav-input" accept=".wav,audio/wav,audio/x-wav" hidden>
         <span id="rx-device-label" class="rx-device-label" data-i18n-title="rx.device_label_tip" title="Périphérique sélectionné dans les Paramètres">—</span>
       </div>
-      <div class="rx-force-bar" id="rx-force-bar" hidden>
-        <label>
-          <input type="checkbox" id="rx-force-mode">
-          <span data-i18n="rx.force_profile">Forcer un profil</span>
-        </label>
-        <select id="rx-forced-profile" disabled>
-          <!-- options populated dynamically from list_modem_profiles -->
-        </select>
-        <span class="rx-force-hint" data-i18n="rx.force_hint">prend effet au prochain ▶ Démarrer</span>
-      </div>
       <div id="capture-submit-prompt" class="capture-submit-prompt" hidden>
         <div class="csp-line">
           <strong data-i18n="rx.capture_done">Capture terminée</strong>
@@ -110,8 +98,6 @@
       <div id="current-image-wrap" class="rx-image-wrap">
         <div class="rx-placeholder" data-i18n="rx.placeholder">En attente d'image…</div>
       </div>
-      <canvas id="constellation-canvas" class="rx-constellation" width="260" height="260"></canvas>
-      <canvas id="pilot-phase-canvas" class="rx-pilot-phase" width="600" height="120"></canvas>
     </section>
     <section id="tab-tx" class="tab-panel tx-layout">
       <div class="tx-image-area">
@@ -134,9 +120,7 @@
           <select id="tx-mode">
             <!-- options populated dynamically from list_modem_profiles -->
           </select>
-          <div id="tx-experimental-warn" class="experimental-warn" hidden data-i18n="tx.experimental_warn">
-            ⚠ Mode expérimental — non décodable côté RX sans activer "Forcer un profil" sur le pair, et seulement sur la même version de l'appli.
-          </div>
+          <div id="tx-level-info" class="tx-hint">—</div>
         </fieldset>
 
         <fieldset>
@@ -184,8 +168,8 @@
           <div class="tx-actions-row">
             <button id="tx-btn-tx" class="tx-btn tx-btn-primary" disabled data-i18n="tx.btn_tx">TX</button>
             <input type="number" id="tx-repair-pct" class="tx-more-pct"
-                   list="tx-repair-pct-presets" min="0" max="200" step="5" value="5"
-                   data-i18n-title="tx.repair_tip" title="Redondance RaptorQ ajoutée au burst initial (K + repair)" disabled>
+                   list="tx-repair-pct-presets" min="0" max="200" step="5" value="30"
+                   data-i18n-title="tx.repair_tip" title="Redondance RaptorQ ajoutée à chaque rafale (K + repair)" disabled>
             <span class="tx-unit" data-i18n="tx.repair_unit">% repair</span>
             <datalist id="tx-repair-pct-presets">
               <option value="0"></option>
@@ -199,19 +183,8 @@
             <button id="tx-btn-stop" class="tx-btn tx-btn-stop" disabled data-i18n="tx.btn_stop">Stop</button>
           </div>
           <div class="tx-actions-row">
-            <button id="tx-btn-more" class="tx-btn tx-btn-more" disabled data-i18n="tx.btn_more">TX more</button>
-            <input type="number" id="tx-more-count" class="tx-more-pct"
-                   list="tx-more-count-presets" min="1" max="999" step="1" value="5"
-                   data-i18n-title="tx.more_tip" title="Nombre de blocs additionnels à émettre (exact)" disabled>
-            <span class="tx-unit" data-i18n="tx.more_unit">blocs</span>
-            <datalist id="tx-more-count-presets">
-              <option value="1"></option>
-              <option value="2"></option>
-              <option value="5"></option>
-              <option value="10"></option>
-              <option value="20"></option>
-              <option value="50"></option>
-            </datalist>
+            <button id="tx-btn-more" class="tx-btn tx-btn-more" disabled data-i18n="tx.btn_more">TX +</button>
+            <span class="tx-unit" data-i18n="tx.more_unit">rafale suivante (nouveaux paquets)</span>
           </div>
           <div id="tx-progress-text" class="tx-progress-text" role="status" aria-live="polite">—</div>
         </div>
@@ -331,6 +304,28 @@
           <input type="text" id="callsign-input" data-i18n-placeholder="settings.callsign_placeholder" placeholder="HB9TOB" maxlength="12">
           <div class="tx-hint" data-i18n="settings.callsign_hint">Affiché dans les en-têtes transmis.</div>
         </fieldset>
+        <fieldset>
+          <legend data-i18n="settings.legend_station">Station</legend>
+          <div class="sounder-row sounder-meta-grid">
+            <label><span data-i18n="settings.station_tx_rig">Rig TX</span>
+              <input type="text" id="station-tx-rig" list="sounder-rig-models" placeholder="FT-991A">
+            </label>
+            <label><span data-i18n="settings.station_rx_rig">Rig RX</span>
+              <input type="text" id="station-rx-rig" list="sounder-rig-models" placeholder="FTX-1">
+            </label>
+            <label><span data-i18n="settings.station_relay">Relais utilisé</span>
+              <select id="station-relay"></select>
+            </label>
+          </div>
+          <label style="display:block; margin-top: 0.6rem;"><span data-i18n="settings.station_repeaters">Relais connus (un par ligne)</span>
+            <textarea id="station-repeaters" rows="3" style="width:100%;"></textarea>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.station_hint">
+            Rig TX et relais choisissent le niveau TX calibré (onglet Canal).
+            « Simplex » est toujours proposé. Les rigs et le relais sont
+            repris dans le formulaire du sondeur.
+          </p>
+        </fieldset>
         <!-- Per-backend enable checkboxes. Populated at runtime from
              `list_sdr_backends` (one row per registered backend). All
              unchecked by default — the operator opts in to whichever
@@ -353,54 +348,15 @@
           <select id="rx-device-select">
             <option data-i18n="settings.loading">Chargement…</option>
           </select>
-          <label class="ptt-row" style="margin-top: 0.5rem;">
-            <input type="checkbox" id="rx-deemphasis-enabled">
-            <span data-i18n="settings.rx_deemphasis">Désemphase PM −6 dB/oct (radio FM legacy)</span>
-          </label>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.rx_deemphasis_hint">
-            Pente descendante −6 dB/oct au-dessus de 300 Hz (~−10 dB à 1 kHz,
-            ~−19 dB à 2.7 kHz). Symétrique exacte de la pré-emphase TX
-            ci-dessous : ensemble, ils émulent le ±6 dB/oct intrinsèque
-            d'une radio PM. Capture WAV brute et level-meter inchangés —
-            seul le démod modem voit le signal filtré. À activer
-            uniquement si la radio fait du vrai FM (sans le ±6 dB/oct PM
-            natif).
-          </p>
-          <label class="ptt-row" style="margin-top: 0.7rem;">
-            <input type="checkbox" id="rx-allow-legacy-grid">
-            <span data-i18n="settings.rx_power_mode">Power Mode</span>
-          </label>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.rx_power_mode_hint_html">
-            Algorithme RX 0.9.x — balayage de drift complet ±80 ppm par
-            fenêtre (coarse 20 ppm + fine ±10 ppm). Décode robuste éprouvé.
-            Timeout preamble-absence flat 6 s pour tous profils (strict
-            0.9.2rc5). Recommandé sur PC moderne, à décocher sur Pi ou
-            vieux PC où le worker peut prendre du retard temps-réel.
-            <em>Désactivé par défaut sur Raspberry Pi.</em>
-          </p>
-          <label class="ptt-row" style="margin-top: 0.7rem;">
-            <input type="checkbox" id="rx-turbo-enabled">
-            <span data-i18n="settings.rx_turbo">Réception turbo (expérimental)</span>
-          </label>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.rx_turbo_hint_html">
-            Décodeur RX entièrement streaming (une seule session V3
-            continue, égaliseur turbo soft FFE + lisseur de phase) à la
-            place de l'algorithme à fenêtre glissante. Auto-détecte le
-            profil émis : laissez « Forcer un profil » décoché. Indépendant
-            du <em>Power Mode</em> ci-dessus. Le fond passe en rouge très
-            foncé quand la réception turbo est active.
-          </p>
-          <label class="ptt-row" style="margin-top: 0.7rem;">
-            <input type="checkbox" id="scrambler-enabled">
-            <span>Scrambler (dispersion d'énergie)</span>
-          </label>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;">
-            Blanchit les bits avant le codage pour supprimer la porteuse
-            résiduelle qui plafonne la puissance. Activé par défaut. Décochez
-            uniquement pour communiquer avec une station <strong>non
-            scramblée</strong> : c'est un changement de format on-air, les deux
-            extrémités doivent être réglées pareil.
-          </p>
+          <div class="rx-profiles" style="margin-top: 0.6rem;">
+            <span data-i18n="settings.rx_profiles">Profils recherchés en réception</span>
+            <div id="rx-profiles-list" class="rx-profiles-list"></div>
+            <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.rx_profiles_hint">
+              Tous cochés : chaque profil est cherché. Moins de profils =
+              moins de calcul (utile sur Raspberry Pi). Pris en compte au
+              prochain démarrage RX.
+            </p>
+          </div>
           <label class="ptt-row" style="margin-top: 0.7rem;">
             <input type="checkbox" id="audio-backend-alsa">
             <span data-i18n="settings.audio_backend_alsa">ALSA direct (hw:)</span>
@@ -473,18 +429,10 @@
             <span data-i18n="settings.tx_save_wav">Sauver le WAV émis dans tx_history/</span>
           </label>
           <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.tx_save_wav_hint">
-            Écrit l'audio synthétisé (mono 48 kHz int16, post pré-emphase
-            et atténuation) à côté du fichier source archivé. Désactivé
+            Écrit l'audio synthétisé (mono 48 kHz int16, après pré-emphase
+            et niveau TX) à côté du fichier source archivé. Désactivé
             par défaut.
           </p>
-          <!-- Generic SDR TX panel — filled by `renderSdrPanel("tx")`.
-               Hidden when the selected TX device is RX-only or a cpal
-               soundcard; populated with freq / attenuation / deviation /
-               CTCSS rows when the backend's capabilities advertise them. -->
-          <fieldset id="sdr-tx-panel" class="pluto-subgroup" hidden>
-            <div class="sdr-panel-rows" id="sdr-tx-rows"></div>
-            <p class="tx-hint" id="sdr-tx-hint" style="margin: 0.4rem 0 0;"></p>
-          </fieldset>
         </fieldset>
         <fieldset>
           <legend data-i18n="settings.legend_ptt">PTT (RTS/DTR sur port série)</legend>
@@ -559,19 +507,6 @@
           <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n-html="settings.tx_history_hint_html">
             Au-delà, les plus anciens sont purgés à chaque nouvelle émission.
             Stocké sous <code>&lt;save_dir&gt;/tx_history/</code>.
-          </p>
-        </fieldset>
-        <fieldset>
-          <legend data-i18n="settings.legend_experimental">Modes expérimentaux</legend>
-          <label class="ptt-row">
-            <input type="checkbox" id="experimental-modes-enabled">
-            <span data-i18n="settings.experimental_enable">Activer les modes expérimentaux</span>
-          </label>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.experimental_hint">
-            Affiche les profils marqués ⚠ dans les combos TX et RX
-            (FAST, HIGH++, HIGH+56), et l'option « Forcer un profil » au
-            démarrage RX. Ces modes ne sont décodables que par un pair
-            sur la même version de l'appli en mode forcé.
           </p>
         </fieldset>
         <fieldset>
@@ -651,63 +586,85 @@
       </div>
     </section>
     <section id="tab-channel" class="tab-panel channel-layout">
+      <fieldset class="sounder-link">
+        <legend data-i18n="channel.link_legend">Liaison sondée</legend>
+        <p class="tx-hint" data-i18n="channel.link_hint">
+          Relais, rig TX et rig RX sont obligatoires : un sondage sans eux ne
+          peut pas être comparé aux autres et le collecteur le refuse.
+        </p>
+        <div class="sounder-row sounder-meta-grid">
+          <label><span data-i18n="channel.link_tx_call">Indicatif TX</span>
+            <input type="text" id="sounder-tx-call" maxlength="12" placeholder="HB9XYZ">
+          </label>
+          <label><span data-i18n="channel.link_rx_call">Indicatif RX</span>
+            <input type="text" id="sounder-rx-call" maxlength="12" placeholder="HB9XYZ">
+          </label>
+          <label><span data-i18n="channel.link_relay">Relais *</span>
+            <select id="sounder-relay"></select>
+          </label>
+          <label><span data-i18n="channel.link_tx_rig">Rig TX *</span>
+            <input type="text" id="sounder-tx-rig" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_tx_model_placeholder" placeholder="ex: FT-991A, IC-705, perso…">
+          </label>
+          <label><span data-i18n="channel.link_rx_rig">Rig RX *</span>
+            <input type="text" id="sounder-rx-rig" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_rx_model_placeholder" placeholder="ex: FTX-1, SDRplay, perso…">
+          </label>
+          <label class="sounder-notes"><span data-i18n="channel.link_notes">Notes</span>
+            <input type="text" id="sounder-notes" maxlength="200">
+          </label>
+        </div>
+        <datalist id="sounder-rig-models">
+          <option value="FT-991A"></option>
+          <option value="FT-817"></option>
+          <option value="FT-818"></option>
+          <option value="FTX-1"></option>
+          <option value="FT-710"></option>
+          <option value="IC-705"></option>
+          <option value="IC-7300"></option>
+          <option value="IC-9700"></option>
+          <option value="TS-2000"></option>
+          <option value="Pluto SDR"></option>
+          <option value="SDRplay"></option>
+          <option value="RTL-SDR"></option>
+        </datalist>
+      </fieldset>
       <div class="channel-form">
         <div class="channel-col channel-tx">
           <h3 class="channel-col-title" data-i18n="channel.tx_title">Émission (TX)</h3>
           <fieldset>
-            <legend data-i18n="channel.legend_att">Atténuation appliquée à ma TX</legend>
-            <p class="tx-hint">
-              <span data-i18n="channel.att_hint">Réduit le niveau du WAV transmis avant la sortie TX. Gain appliqué :</span>
-              <span id="att-gain-info">×1.000 (0 dB)</span>.
+            <legend data-i18n="channel.level_legend">Niveau d'émission</legend>
+            <p class="tx-hint" data-i18n="channel.level_hint">
+              Niveau crête du signal modem envoyé à la carte son. Le niveau
+              calibré de la station (indicatif, rig TX, relais des Paramètres)
+              prime sur le niveau par défaut.
             </p>
             <div class="channel-att-row">
-              <input type="range" id="att-slider" min="-30" max="0" step="0.5" value="0">
-              <input type="number" id="att-input" min="-30" max="0" step="0.5" value="0">
-              <span class="tx-hint">dB</span>
-              <button type="button" id="att-reset" class="ptt-refresh" data-i18n-title="channel.att_reset_tip" title="Remettre à 0 dB">0 dB</button>
+              <label><span data-i18n="channel.level_default">Niveau par défaut</span>
+                <input type="number" id="tx-level-default" min="-40" max="0" step="0.5" value="-8">
+              </label>
+              <span class="tx-hint">dBFS</span>
             </div>
-            <div class="channel-status" id="att-status">—</div>
-          </fieldset>
-
-          <fieldset>
-            <legend data-i18n="channel.legend_cascade">Rapports reçus (oral)</legend>
-            <p class="tx-hint" data-i18n="channel.cascade_hint">
-              Atténuation annoncée par les correspondants lors du QSO
-              (négatif = "trop fort, baisse de N dB"). La médiane peut être
-              appliquée à ma TX d'un clic.
-            </p>
-            <div class="cascade-add">
-              <input type="text" id="cascade-call" data-i18n-placeholder="channel.cascade_call_placeholder" placeholder="HB9XYZ" maxlength="12">
-              <input type="number" id="cascade-db" data-i18n-placeholder="channel.cascade_db_placeholder" placeholder="-5" step="0.5">
-              <span class="tx-hint">dB</span>
-              <button type="button" id="cascade-add" data-i18n="channel.cascade_add">Ajouter</button>
-            </div>
+            <div class="channel-status" id="tx-level-effective">—</div>
             <table class="cascade-table">
               <thead>
-                <tr><th data-i18n="channel.cascade_col_call">Indicatif</th><th data-i18n="channel.cascade_col_db">dB</th><th></th></tr>
+                <tr><th data-i18n="channel.level_col_call">Indicatif</th><th data-i18n="channel.level_col_rig">Rig TX</th><th data-i18n="channel.level_col_relay">Relais</th><th data-i18n="channel.level_col_db">dBFS (sweet spot)</th><th></th></tr>
               </thead>
-              <tbody id="cascade-tbody">
-                <tr><td colspan="3" class="cascade-empty" data-i18n="channel.cascade_empty">Aucun rapport.</td></tr>
-              </tbody>
+              <tbody id="station-levels-tbody"></tbody>
             </table>
-            <div class="cascade-summary">
-              <span><span data-i18n="channel.cascade_median">Médiane :</span> <strong id="cascade-median">—</strong></span>
-              <span><span data-i18n="channel.cascade_mean">Moyenne :</span> <strong id="cascade-mean">—</strong></span>
-              <button type="button" id="cascade-apply" disabled data-i18n="channel.cascade_apply">Appliquer la médiane</button>
-              <button type="button" id="cascade-clear" class="cascade-clear" data-i18n="channel.cascade_clear">Vider</button>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.level_load_sig">Signature reçue</span>
+                <input type="text" id="sounder-sig-path" data-i18n-placeholder="channel.level_load_sig_placeholder" placeholder="chemin de signature.json renvoyé par la station RX">
+              </label>
+              <button type="button" id="sounder-sig-load" data-i18n="channel.level_load">Charger</button>
             </div>
           </fieldset>
 
           <fieldset class="sounder-tx">
             <legend data-i18n="channel.sounder_tx_legend">Sondeur — émission TX</legend>
-            <p class="tx-hint" id="sounder-tx-hint-p">
-              Émet la séquence de sondage standard
-              (préambule 1750 Hz pour ouvrir un relais, sync chirp,
-              rampe d'amplitude, two-tone, chirp, multitone, AWGN, Golay).
-              Device de sortie : celui des Paramètres. Durée ≈
-              <span id="sounder-tx-duration-est">45</span> s.
-              Activez VOX ou maintenez PTT — le préambule 1750 Hz de
-              5 s laisse aux relais et au VOX le temps de s'engager.
+            <p class="tx-hint" data-i18n="channel.sounder_tx_hint">
+              Émet la séquence de sondage standard (préambule pour ouvrir le
+              relais, sync chirp, rampe de niveau, two-tone, chirp, multitone,
+              bruit). Carte de sortie : celle des Paramètres. Activez VOX ou
+              PTT.
             </p>
             <div class="sounder-row sounder-row-actions">
               <button type="button" id="sounder-tx-emit" class="sounder-emit-btn" data-i18n="channel.sounder_tx_emit">▶ Émettre la séquence de sondage</button>
@@ -721,116 +678,10 @@
           <fieldset class="sounder-rx">
             <legend data-i18n="channel.sounder_rx_legend">Sondeur — capture + analyse RX</legend>
             <p class="tx-hint" data-i18n-html="channel.sounder_rx_hint_html">
-              Renseignez la chaîne (équipement TX, équipement RX,
-              relais éventuel, mode), cliquez
-              <strong>Démarrer la capture</strong> (la capture
-              utilise directement le device RX des Paramètres,
-              indépendamment du worker), demandez au TX d'émettre la
-              séquence, puis cliquez
-              <strong>Arrêter &amp; analyser</strong>. La référence
-              <code>schedule.json</code> est régénérée localement
-              (déterministe) — pas de fichier à transférer.
+              Renseignez la liaison, cliquez <strong>Démarrer la capture</strong>,
+              demandez au TX d'émettre la séquence, puis cliquez
+              <strong>Arrêter</strong> : l'analyse part seule.
             </p>
-            <div class="sounder-row">
-              <label><span data-i18n="channel.sounder_tx_model">Équipement TX</span>
-                <input type="text" id="sounder-rx-tx-model" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_tx_model_placeholder" placeholder="ex: FT-991A, IC-705, perso…">
-              </label>
-              <label><span data-i18n="channel.sounder_rx_model">Équipement RX</span>
-                <input type="text" id="sounder-rx-rx-model" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_rx_model_placeholder" placeholder="ex: FTX-1, SDRplay, perso…">
-              </label>
-            </div>
-            <div class="sounder-row">
-              <label><span data-i18n="channel.sounder_tx_locator">Locator TX (dicté par l'OM émetteur)</span>
-                <input type="text" id="sounder-rx-tx-locator" data-i18n-placeholder="channel.sounder_tx_locator_placeholder" placeholder="ex: JN36ld" maxlength="8">
-              </label>
-            </div>
-            <datalist id="sounder-rig-models">
-              <option value="Yaesu FTX-1"></option>
-              <option value="Yaesu FT-991A"></option>
-              <option value="Yaesu FT-857D"></option>
-              <option value="Yaesu FT-817ND"></option>
-              <option value="Yaesu FT-818ND"></option>
-              <option value="Yaesu FTM-300D"></option>
-              <option value="Yaesu FTM-400DR"></option>
-              <option value="Yaesu FT-450D"></option>
-              <option value="Yaesu FT-710"></option>
-              <option value="Yaesu FT-891"></option>
-              <option value="Yaesu FT-DX10"></option>
-              <option value="Yaesu FT-DX101"></option>
-              <option value="Yaesu FT-2DR"></option>
-              <option value="Yaesu FT-5DR"></option>
-              <option value="Icom IC-705"></option>
-              <option value="Icom IC-7300"></option>
-              <option value="Icom IC-7610"></option>
-              <option value="Icom IC-7100"></option>
-              <option value="Icom IC-9700"></option>
-              <option value="Icom IC-R8600"></option>
-              <option value="Icom IC-V86"></option>
-              <option value="Icom ID-52"></option>
-              <option value="Icom IC-2730"></option>
-              <option value="Icom IC-5100"></option>
-              <option value="Kenwood TS-590S"></option>
-              <option value="Kenwood TS-590SG"></option>
-              <option value="Kenwood TS-890S"></option>
-              <option value="Kenwood TS-2000"></option>
-              <option value="Kenwood TM-V71E"></option>
-              <option value="Kenwood TM-D710"></option>
-              <option value="Kenwood TH-D74"></option>
-              <option value="Kenwood TH-D75"></option>
-              <option value="Elecraft K3S"></option>
-              <option value="Elecraft K4"></option>
-              <option value="Elecraft KX2"></option>
-              <option value="Elecraft KX3"></option>
-              <option value="Xiegu G90"></option>
-              <option value="Xiegu X6100"></option>
-              <option value="Xiegu G106"></option>
-              <option value="Anytone AT-D878UV"></option>
-              <option value="ADALM-Pluto SDR"></option>
-              <option value="HackRF One"></option>
-              <option value="SDRplay RSP1A"></option>
-              <option value="SDRplay RSP1B"></option>
-              <option value="SDRplay RSPdx"></option>
-              <option value="SDRplay RSPduo"></option>
-              <option value="Airspy HF+ Discovery"></option>
-              <option value="Airspy R2"></option>
-              <option value="Airspy Mini"></option>
-              <option value="RTL-SDR v3"></option>
-              <option value="RTL-SDR Blog v4"></option>
-              <option value="LimeSDR USB"></option>
-              <option value="LimeSDR Mini"></option>
-              <option value="QO-100 LNB direct"></option>
-              <option value="Carte son uniquement"></option>
-            </datalist>
-            <div class="sounder-row">
-              <label><span data-i18n="channel.sounder_relay">Relais</span>
-                <input type="text" id="sounder-rx-relay" list="sounder-relay-list" value="Aucun (simplex)" data-i18n-placeholder="channel.sounder_relay_placeholder" placeholder="ex: 1750 Hz, CTCSS, DCS, DMR…">
-              </label>
-              <label><span data-i18n="channel.sounder_mode">Mode</span>
-                <input type="text" id="sounder-rx-mode" list="sounder-mode-list" value="NBFM 5 kHz" data-i18n-placeholder="channel.sounder_mode_placeholder" placeholder="NBFM / SSB / AM / digital…">
-              </label>
-            </div>
-            <datalist id="sounder-relay-list">
-              <option value="Aucun (simplex)"></option>
-              <option value="1750 Hz (IARU R1)"></option>
-              <option value="CTCSS / PL"></option>
-              <option value="DCS"></option>
-              <option value="DTMF"></option>
-              <option value="DMR"></option>
-              <option value="D-STAR"></option>
-              <option value="C4FM / Fusion"></option>
-              <option value="Echolink / IRLP"></option>
-              <option value="QO-100 (NB transponder)"></option>
-            </datalist>
-            <datalist id="sounder-mode-list">
-              <option value="NBFM 5 kHz (standard amateur)"></option>
-              <option value="NBFM 2.5 kHz (étroit)"></option>
-              <option value="FM large (broadcast)"></option>
-              <option value="SSB USB"></option>
-              <option value="SSB LSB"></option>
-              <option value="AM"></option>
-              <option value="CW"></option>
-              <option value="Numérique (DV/DMR/C4FM)"></option>
-            </datalist>
             <div class="sounder-row sounder-row-actions">
               <button type="button" id="sounder-rx-capture-toggle" data-i18n="channel.sounder_capture_start">⏺ Démarrer la capture</button>
               <button type="button" id="sounder-an-run" disabled data-i18n="channel.sounder_analyse">Analyser la capture</button>
@@ -843,30 +694,20 @@
                   <input type="text" id="sounder-an-capture" data-i18n-placeholder="channel.sounder_capture_wav_placeholder" placeholder="rempli automatiquement après capture">
                 </label>
               </div>
-              <div class="sounder-row">
-                <label><span data-i18n="channel.sounder_schedule">Schedule JSON</span>
-                  <input type="text" id="sounder-an-schedule" data-i18n-placeholder="channel.sounder_schedule_placeholder" placeholder="rempli automatiquement par 'Générer la référence ici'">
-                </label>
-                <button type="button" id="sounder-an-regen-ref" data-i18n-title="channel.sounder_regen_ref_tip" title="Régénère la référence localement (probe.wav + schedule.json) avec les paramètres standard" data-i18n="channel.sounder_regen_ref">Générer la référence ici</button>
-              </div>
-              <div class="sounder-row">
-                <label><span data-i18n="channel.sounder_threshold">Seuil sync</span>
-                  <input type="number" id="sounder-an-threshold" min="2" max="20" step="0.5" value="6">
-                </label>
-              </div>
             </details>
-            <div class="sounder-results" id="sounder-an-results" hidden>
-              <h4 data-i18n="channel.sounder_results_title">Recommandation à dicter à l'OM TX</h4>
-              <div class="sd-reco">
-                <span class="sd-reco-label" data-i18n="channel.sounder_reco_label">Atténuation TX :</span>
-                <span id="sd-reco-att" class="sd-reco-value">—</span>
-                <span class="sd-reco-unit">dB</span>
-              </div>
-              <p class="sd-reco-hint" data-i18n="channel.sounder_reco_hint">
-                Valeur entière à transmettre par phonie à la station émettrice.
-                Côté TX, l'opérateur la saisit dans Canal → Cascade de rapports.
-              </p>
-              <h4 data-i18n="channel.sounder_verdict_title">Verdict</h4>
+          </fieldset>
+        </div>
+      </div>
+      <div class="sounder-results" id="sounder-an-results" hidden>
+        <h4 data-i18n="channel.sounder_results_title">Niveau TX proposé</h4>
+        <div class="sd-reco">
+          <span class="sd-reco-label" id="sd-reco-station">—</span>
+          <span id="sd-reco-level" class="sd-reco-value">—</span>
+          <span class="sd-reco-unit">dBFS</span>
+          <button type="button" id="sd-reco-store" disabled data-i18n="channel.sounder_reco_store">Enregistrer pour la station</button>
+        </div>
+        <p class="sd-reco-hint" id="sd-reco-hint">—</p>
+        <h4 data-i18n="channel.sounder_verdict_title">Verdict</h4>
               <div class="sounder-verdict" id="sd-verdict">—</div>
               <div class="sd-collector">
                 <button type="button" id="sd-collector-send" disabled data-i18n="channel.sounder_collector_send">
@@ -925,9 +766,6 @@
                 </div>
               </div>
               <div class="tx-hint" id="sounder-an-signature-path"></div>
-            </div>
-          </fieldset>
-        </div>
       </div>
     </section>
     <section id="tab-radio" class="tab-panel radio-layout">
@@ -974,14 +812,6 @@
                     title="Recentrer l'oscillateur local">Recentrer OL</button>
           </div>
           <div id="radio-tune-info" class="radio-tune-info">—</div>
-          <!-- Derived TX (uplink) frequency readout = dialed sky + TX shift.
-               The LNB LO, TX shift and RF bandwidth inputs live in the SDR popover. -->
-          <div id="radio-sat" class="radio-sat">
-            <div class="radio-sat-line">
-              <span data-i18n="radio.tx_freq">Fréquence TX</span>
-              <span id="radio-tx-freq-display" class="radio-tx-freq">—</span>
-            </div>
-          </div>
         </div>
         <!-- Top-right: audio spectrum + monitoring -->
         <div class="radio-card radio-audio-card">
@@ -1082,23 +912,6 @@
             <input type="range" id="radio-cal-trim" min="-40" max="40" value="0" />
             <span id="radio-cal-trim-label">0 dB</span>
           </label>
-          <!-- TX RF power = Pluto TX attenuation (0 dB att = full output). The
-               value stays attenuation in dB; dir="rtl" flips the slider so the
-               LEFT end is low power (max attenuation) and the RIGHT end is full
-               power (0 dB) — intuitive for a "power" control. Rides live during
-               a Tune (set_tune_power) and an image TX (set_tx_power), and is
-               persisted to the active backend config for the next TX. -->
-          <label class="radio-ctl">
-            <span data-i18n="radio.tx_power" data-i18n-title="radio.tx_power_tip"
-                  title="Puissance d'émission Pluto (gauche = mini, droite = pleine puissance ; valeur = atténuation dB)">Puiss. TX</span>
-            <input type="range" id="radio-tx-att" min="0" max="89.75" step="0.25" value="30" dir="rtl" />
-            <span id="radio-tx-att-label">30 dB</span>
-            <!-- CW tune carrier: TX a steady carrier (max 30 s) at the live TX
-                 power, for setting uplink level / SWR. Pluto only. -->
-            <button id="radio-tune-tx" class="radio-tune-tx" type="button"
-                    data-i18n="radio.tune_tx" data-i18n-title="radio.tune_tx_tip"
-                    title="Émettre une porteuse CW (max 30 s) au niveau Puiss. TX">Tune</button>
-          </label>
         </div>
         <div class="radio-spectrum-wrap">
           <canvas id="radio-rf-fft" class="radio-rf-fft"></canvas>
@@ -1133,13 +946,6 @@
           <input type="number" id="radio-lnb-lo" step="0.001" min="0"
                  data-i18n-title="radio.lnb_lo_tip"
                  title="Oscillateur local du LNB en MHz (9750 = LNB universel standard)" />
-          <span class="radio-unit">MHz</span>
-        </label>
-        <label class="radio-sat-line">
-          <span data-i18n="radio.tx_shift">Décalage TX</span>
-          <input type="number" id="radio-tx-shift" step="0.001"
-                 data-i18n-title="radio.tx_shift_tip"
-                 title="Décalage émission/réception en MHz : TX = RX + décalage (QO-100 ≈ −8089,5)" />
           <span class="radio-unit">MHz</span>
         </label>
         <label class="radio-sat-line" id="radio-rfbw-wrap" hidden>
@@ -1189,8 +995,8 @@
   <!--
     Touch-friendly select picker for kiosk mode. The native WebKitGTK
     `<select>` popup tops out at ~5-6 visible rows on the 480 px Pi
-    DSI screen, hiding the experimental profiles at the bottom of
-    `tx-mode` / `rx-forced-profile` (cf. setupSelectPicker in main.js).
+    DSI screen, hiding the last entries of long lists such as `tx-mode`
+    (cf. setupSelectPicker in main.js).
     On kiosk we intercept the open and present this fullscreen list
     instead — same options, big tap targets, scrollable.
   -->

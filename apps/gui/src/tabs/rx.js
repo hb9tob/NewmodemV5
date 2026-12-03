@@ -1,42 +1,28 @@
-// RX tab — received-file panel, audio-level meter, modem-state chip, the
-// RaptorQ progress bitmap / constellation / pilot-phase renderers, fountain
-// status, raw-WAV recording, the realtime-margin chip, and the Phase-D
-// capture-submit prompt. Owns lastProgress (the #progress-blocks bitmap); TX
-// half-duplex repaints it through the exported setProgressBitmap setter.
-import { invoke, listen, convertFileSrc } from "../lib/ipc.js";
+// RX tab — received-file panel, audio-level meter, receiver state chip,
+// RaptorQ progress bitmap and fountain status, realtime chip, raw-WAV
+// recording and the collector capture-submit prompt. Everything is driven
+// by the V5 worker events (SignalDetected, CwDecoded, MetaRecovered,
+// Progress, FileComplete, BurstEnd, Backlog, Stats) and `audio_level`.
+// TX half-duplex repaints the bitmap through setProgressBitmap.
+import { invoke, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
 import { currentSettings } from "../lib/state.js";
 import { logEvent, eventLogBuffer } from "../lib/log.js";
-import { now, numOr, fmtSeconds, formatBytes, formatTimestamp, fmtNumOrDash, isImageMime, mimeToExt, MIME_TYPES, escapeHtml } from "../lib/format.js";
+import { formatBytes, isImageFilename, escapeHtml } from "../lib/format.js";
 import { openLightbox } from "../lib/lightbox.js";
-import { rxIsRunning, getSelectedBackendId } from "../lib/dom.js";
 
+// FileComplete payload: { session_id, path, filename, callsign, bytes, at_s }.
 export function showCurrentFile(payload) {
   const info = document.getElementById("current-info");
   const wrap = document.getElementById("current-image-wrap");
-  const mime = MIME_TYPES[payload.mime_type] || "application/octet-stream";
-  // σ² shown in the file panel is the running mean over every decode
-  // tick that contributed to the session (data-symbol residuals only,
-  // pilots/preamble excluded). We label it as such and surface the
-  // implied SNR in dB. Falls back to the legacy single-window σ² if
-  // the worker isn't emitting the new field yet.
-  const sigAvg = Number.isFinite(payload.sigma2_data_avg)
-    ? payload.sigma2_data_avg
-    : payload.sigma2;
-  const sigStr = Number.isFinite(sigAvg) ? sigAvg.toFixed(4) : "—";
-  const snrStr = Number.isFinite(sigAvg) && sigAvg > 0
-    ? `${(-10 * Math.log10(sigAvg)).toFixed(1)} dB`
-    : "— dB";
   info.innerHTML =
-    `<strong>De :</strong> ${payload.callsign || "?"} · ` +
-    `<strong>Nom :</strong> ${payload.filename} · ` +
-    `<strong>Taille :</strong> ${payload.size} o · ` +
-    `<strong>MIME :</strong> ${mime} · ` +
-    `<strong>σ² moyen :</strong> ${sigStr} (${snrStr}) · ` +
-    `<code>${payload.saved_path}</code>`;
+    `<strong>De :</strong> ${escapeHtml(payload.callsign || "?")} · ` +
+    `<strong>Nom :</strong> ${escapeHtml(payload.filename)} · ` +
+    `<strong>Taille :</strong> ${formatBytes(payload.bytes)} · ` +
+    `<code>${escapeHtml(payload.path)}</code>`;
   wrap.innerHTML = "";
-  if (isImageMime(payload.mime_type)) {
-    const src = convertFileSrc(payload.saved_path);
+  if (isImageFilename(payload.path)) {
+    const src = convertFileSrc(payload.path);
     const img = document.createElement("img");
     img.src = src;
     img.alt = payload.filename;
@@ -155,6 +141,11 @@ export function maybeOfferCaptureSubmit(captureInfo) {
 export async function submitPendingCapture() {
   if (!pendingCapture) return;
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
+  if (!(currentSettings.relay || "").trim()) {
+    const st = document.getElementById("csp-status");
+    if (st) st.textContent = t("rx.relay_required");
+    return;
+  }
   const panel = document.getElementById("capture-submit-prompt");
   const status = document.getElementById("csp-status");
   const submit = document.getElementById("csp-submit");
@@ -172,6 +163,8 @@ export async function submitPendingCapture() {
         callsign: currentSettings.callsign || "",
         collector_url: (currentSettings.collector_url || "").trim(),
         profile: currentProfile || null,
+        relay: (currentSettings.relay || "").trim(),
+        rx_rig: (currentSettings.rx_rig || "").trim() || null,
         notes,
         event_log_json: JSON.stringify(eventLogBuffer),
       },
@@ -211,7 +204,7 @@ export function dismissCapturePrompt() {
   pendingCapture = null;
 }
 
-export function updateLevel(rms, peak, _totalSamples) {
+export function updateLevel(rms, peak) {
   const fill = document.getElementById("level-fill");
   const text = document.getElementById("level-text");
   const db = rms > 1e-6 ? 20 * Math.log10(rms) : -120;
@@ -222,162 +215,151 @@ export function updateLevel(rms, peak, _totalSamples) {
   text.textContent = `${dbStr} dB · peak ${peakStr}`;
 }
 
-export const OVD_STICKY_MS = 5000;
-
-export let lastOverdriveMs = 0;
-
-export let lastCrestDb = NaN;
-
-export function refreshOverdriveChip() {
-  const chip = document.getElementById("ovd-chip");
-  if (!chip) return;
-  const active = lastOverdriveMs > 0 && (Date.now() - lastOverdriveMs) < OVD_STICKY_MS;
-  chip.classList.toggle("ovd-on", active);
-  chip.classList.toggle("ovd-off", !active);
-  if (Number.isFinite(lastCrestDb)) {
-    chip.title = `Overdrive TX — crest ${lastCrestDb.toFixed(1)} dB (seuil 8.5 dB)`;
-  }
-}
-
-export function noteAudioOverdrive(overdrive, crestDb) {
-  if (Number.isFinite(crestDb)) lastCrestDb = crestDb;
-  if (overdrive) lastOverdriveMs = Date.now();
-  refreshOverdriveChip();
-}
-
+// ── Realtime chip, from the worker's Stats (cpu_duty = wall time of a
+// window over its hop) and Backlog (audio lost, never silent).
 export const RX_RT_DROP_HOLD_MS = 6000;
-
-export let lastRxRealtime = null;       // last RxRealtimePayload received
-
-export let lastDropTimestamp = 0;       // wall-clock ms of last fresh drop
-
-export let lastSeenDroppedSamples = 0;  // monotonic counter from previous tick
-
-export let rxRealtimeActive = false;    // false until first event after a fresh start
+let lastStats = null;
+let lastBacklogMs = 0;
+let backlogTotalMs = 0;
 
 export function refreshRxRealtimeChip() {
   const chip = document.getElementById("rt-chip");
   if (!chip) return;
-  if (!rxRealtimeActive || !lastRxRealtime) {
-    chip.classList.remove("rt-ok", "rt-warn", "rt-err");
+  chip.classList.remove("rt-off", "rt-ok", "rt-warn", "rt-err");
+  if (!lastStats) {
     chip.classList.add("rt-off");
     chip.title = t("rt.inactive");
     return;
   }
-  const p = lastRxRealtime;
-  const recentDrop = (Date.now() - lastDropTimestamp) < RX_RT_DROP_HOLD_MS;
-  let state;
-  if (recentDrop || p.lag_ms > 300) {
-    state = "err";
-  } else if (p.lag_ms > 100 || p.last_batch_ms > 500) {
-    state = "warn";
-  } else {
-    state = "ok";
-  }
-  chip.classList.remove("rt-off", "rt-ok", "rt-warn", "rt-err");
+  const recentDrop = (Date.now() - lastBacklogMs) < RX_RT_DROP_HOLD_MS;
+  const duty = lastStats.cpu_duty;
+  const state = recentDrop || duty > 1.0 ? "err" : duty > 0.7 ? "warn" : "ok";
   chip.classList.add(`rt-${state}`);
-  const lines = [
+  chip.title = [
     t("rt.active", { state: state.toUpperCase() }),
-    t("rt.lag", { ms: p.lag_ms.toFixed(0) }),
-    t("rt.last_batch", { ms: p.last_batch_ms.toFixed(0) }),
-    t("rt.peak_2s", { ms: p.max_batch_ms.toFixed(0) }),
-    t("rt.session_buf", { ms: p.session_buf_ms.toFixed(0) }),
-    t("rt.dropped", { n: p.dropped_samples })
-      + (recentDrop ? t("rt.brickwall_suffix") : ""),
-  ];
-  chip.title = lines.join("\n");
+    t("rt.duty", { pct: (duty * 100).toFixed(0) }),
+    t("rt.window", { win: lastStats.window_s.toFixed(1), hop: lastStats.hop_s.toFixed(1) }),
+    t("rt.dropped_ms", { ms: backlogTotalMs.toFixed(0) }),
+  ].join("\n");
 }
 
-export function noteRxRealtime(payload) {
-  if (!payload) return;
-  if (payload.dropped_samples > lastSeenDroppedSamples) {
-    lastDropTimestamp = Date.now();
+export function noteRxStats(p) {
+  lastStats = p;
+  refreshRxRealtimeChip();
+  const mini = document.getElementById("v2-progress-text");
+  if (mini) {
+    const snr = Number.isFinite(p.snr) ? `${p.snr.toFixed(1)} dB` : "—";
+    const ppm = Number.isFinite(p.ppm) ? `${p.ppm.toFixed(1)} ppm` : "—";
+    mini.textContent = `Es/N0 ${snr} · ${ppm} · CW ${p.cw_total}`;
   }
-  lastSeenDroppedSamples = payload.dropped_samples | 0;
-  lastRxRealtime = payload;
-  rxRealtimeActive = true;
+}
+
+export function noteRxBacklog(p) {
+  lastBacklogMs = Date.now();
+  backlogTotalMs += p.dropped_ms || 0;
   refreshRxRealtimeChip();
 }
 
 export function noteRxRealtimeReset() {
-  rxRealtimeActive = false;
-  lastRxRealtime = null;
-  lastSeenDroppedSamples = 0;
-  lastDropTimestamp = 0;
+  lastStats = null;
+  lastBacklogMs = 0;
+  backlogTotalMs = 0;
   refreshRxRealtimeChip();
+  setRxState("idle");
 }
 
-export function noteProfileFromHeader(_profileStr) {}
+// ── State chip: "veille" until a superframe is seen, then the profile
+// until the burst ends.
+// Last profile seen on the air (sent with a capture submission).
+let currentProfile = null;
 
-export function updateV2State(state) {
+export function setRxState(state, profile) {
+  if (profile) currentProfile = profile;
   const chip = document.getElementById("v2-state-chip");
-  chip.className = `state-chip state-${state}`;
-  chip.textContent = state.replace(/_/g, " ");
-  if (state === "idle") {
-    document.getElementById("v2-marker-info").textContent = "—";
-    // Do NOT clear lastProgress / fountain / constellation / pilot phases
-    // here: the worker goes idle every time it loses the preamble, even
-    // mid-burst while waiting for a late re-entry. Wiping the stats then
-    // would make the operator believe everything is lost. The visuals are
-    // cleared instead when a *new* session_id arrives (genuinely new
-    // transmission, see the session_armed handler).
-    noteProfileFromHeader(null);
-  }
+  if (!chip) return;
+  chip.className = `state-chip state-${state === "idle" ? "idle" : "streaming"}`;
+  chip.textContent = state === "idle" ? t("rx.state_idle") : t("rx.state_signal", { profile: profile || "?" });
 }
 
-export function updateV2Marker(payload) {
-  const info = document.getElementById("v2-marker-info");
-  const kind = payload.is_meta ? "meta" : "data";
-  const seg = String(payload.seg_id).padStart(2, " ");
-  const esi = String(payload.base_esi).padStart(4, " ");
-  info.textContent = `seg=${seg} esi=${esi} ${kind}`;
-}
+// ── Progress bitmap: one slot per source ESI (0..K-1). ESIs above K
+// (repair, continuation bursts) fill the remaining holes: RaptorQ needs K
+// symbols, not these exact ones.
+export let lastProgress = { bitmap: null, expected: 0, converged: 0 };
 
-export let lastProgress = {
-  bitmap: null,
-  expected: 0,
-  converged: 0,
-  sigma2: null,
-  evm: null,
-};
-
-// TX half-duplex repaints the RX progress bitmap; ESM bindings are read-only
-// in tx.js, so it reassigns lastProgress through this setter.
+// TX half-duplex repaints the bitmap; ESM bindings are read-only in tx.js.
 export function setProgressBitmap(p) {
   lastProgress = p;
 }
 
-export let lastConstellation = [];
-
-export let lastPilotPhases = [];
-
-export let lastPilotPhaseIsMeta = [];
+// Session shown on the RX tab (16-bit CTRL tag) and its ESIs.
+let shownTag = null;
+let shownEsis = new Set();
+let shownK = 0;
 
 export function resetRxVisuals() {
-  lastProgress = { bitmap: null, expected: 0, converged: 0, sigma2: null, evm: null };
-  lastConstellation = [];
-  lastPilotPhases = [];
-  lastPilotPhaseIsMeta = [];
+  shownTag = null;
+  shownEsis = new Set();
+  shownK = 0;
+  lastProgress = { bitmap: null, expected: 0, converged: 0 };
   const text = document.getElementById("v2-progress-text");
   if (text) text.textContent = "—";
   hideFountainStatus();
   drawProgressBlocks();
-  drawConstellation();
-  drawPilotPhase();
+}
+
+function rebuildBitmap() {
+  const k = shownK;
+  const bitmap = new Uint8Array(Math.ceil(k / 8));
+  for (const esi of shownEsis) {
+    if (esi < k) bitmap[esi >> 3] |= 1 << (esi & 7);
+  }
+  lastProgress = { bitmap, expected: k, converged: shownEsis.size };
+  drawProgressBlocks();
+}
+
+// A new session takes over the RX tab when its tag differs.
+function followSession(tag) {
+  if (shownTag === tag) return;
+  resetRxVisuals();
+  shownTag = tag;
+}
+
+export function noteCwDecoded(p) {
+  followSession(p.session);
+  shownEsis.add(p.esi);
+  if (shownK > 0) rebuildBitmap();
+}
+
+export function noteMetaRecovered(p) {
+  const tag = p.session_id & 0xffff;
+  followSession(tag);
+  shownK = p.k;
+  rebuildBitmap();
+  updateFountainStatus({ sessionId: p.session_id, needed: p.k });
+}
+
+export function noteProgress(p) {
+  if (p.session !== shownTag) return;
+  if (p.k != null) shownK = p.k;
+  updateFountainStatus({ received: p.unique_esi, needed: p.k });
+}
+
+export function noteFileComplete(p) {
+  if ((p.session_id & 0xffff) === shownTag) {
+    updateFountainStatus({ sessionId: p.session_id, decoded: true });
+  }
 }
 
 export function hideFountainStatus() {
-  fountainState = { sessionId: null, received: 0, needed: 0, decoded: false, capReached: false };
+  fountainState = { sessionId: null, received: 0, needed: 0, decoded: false };
   const el = document.getElementById("rx-fountain-status");
   if (el) el.hidden = true;
 }
 
-export let fountainState = { sessionId: null, received: 0, needed: 0, decoded: false, capReached: false };
+export let fountainState = { sessionId: null, received: 0, needed: 0, decoded: false };
 
 export function updateFountainStatus(partial) {
-  // Merge : null/undefined fields in `partial` leave the previous value in
-  // place. This matters for session_decoded (which may not re-send
-  // received / needed) and peek-re-announce paths.
+  // null/undefined fields keep the previous value.
   const next = { ...fountainState };
   for (const [k, v] of Object.entries(partial)) {
     if (v !== null && v !== undefined) next[k] = v;
@@ -391,85 +373,25 @@ export function updateFountainStatus(partial) {
   el.hidden = false;
   const k = next.needed || 0;
   const r = next.received || 0;
-  // Don't cap "received" at K - the user is allowed to see they have
-  // already swallowed more blocks than the strict minimum (repair
-  // included). "Missing" cannot go negative: it's max(0, K - R).
   const missing = Math.max(0, k - r);
   const missingTail = next.decoded
+    ? ""
+    : k === 0
     ? ""
     : missing > 0
     ? t("fountain.missing_n", { n: missing })
     : t("fountain.missing_zero");
-  counter.textContent = t("fountain.received_blocks", { r, k, tail: missingTail });
+  counter.textContent = t("fountain.received_blocks", { r, k: k || "?", tail: missingTail });
   const pctVal = k > 0 ? Math.min(100, Math.round((r * 100) / k)) : 0;
-  pct.textContent = next.decoded
-    ? t("fountain.decoded_ok")
-    : next.capReached
-    ? t("fountain.saturated", { pct: pctVal })
-    : `${pctVal} %`;
+  pct.textContent = next.decoded ? t("fountain.decoded_ok") : `${pctVal} %`;
   if (next.sessionId != null) {
-    sess.textContent = t("fountain.session", { id: next.sessionId.toString(16).padStart(8, "0") });
+    sess.textContent = t("fountain.session", { id: (next.sessionId >>> 0).toString(16).padStart(8, "0") });
   }
   el.dataset.decoded = next.decoded ? "true" : "false";
 }
 
-export function updateV2Progress(payload) {
-  // Bitmap may arrive as an Array (JSON) — each byte = 8 consecutive ESIs,
-  // LSB-first. We store it as Uint8Array for fast bit tests in the render.
-  const bm = payload.converged_bitmap;
-  const bitmap = bm
-    ? new Uint8Array(bm)
-    : new Uint8Array(Math.ceil((payload.blocks_expected || 0) / 8));
-  // Prefer `sigma2_data` (frame-only, hard-decision residuals) when the
-  // worker provides it. Fall back to `sigma2` (pilot-residual) for
-  // older payloads so a partial rebuild doesn't blank the indicator.
-  // Two distinct quality metrics, shown side by side (labeled):
-  //  - σ² pilote: pilot-residual variance = channel MER (the LLR scaling input).
-  //  - EVM data: spread of the displayed DATA scatter vs hard decision — what
-  //    the eye sees on the constellation. They differ because the soft FFE/phase
-  //    pulls symbols toward soft refs; showing both removes the ambiguity.
-  const pilotSigma2 = Number.isFinite(payload.sigma2) ? payload.sigma2 : null;
-  const dataEvm = Number.isFinite(payload.data_evm)
-    ? payload.data_evm
-    : (Number.isFinite(payload.sigma2_data) ? payload.sigma2_data : null);
-  lastProgress = {
-    bitmap,
-    expected: payload.blocks_expected || 0,
-    converged: payload.blocks_converged || 0,
-    sigma2: pilotSigma2,
-    evm: dataEvm,
-  };
-  lastConstellation = Array.isArray(payload.constellation_sample)
-    ? payload.constellation_sample
-    : [];
-  lastPilotPhases = Array.isArray(payload.pilot_phase_segments)
-    ? payload.pilot_phase_segments
-    : [];
-  lastPilotPhaseIsMeta = Array.isArray(payload.pilot_phase_is_meta)
-    ? payload.pilot_phase_is_meta
-    : [];
-
-  const sigmaStr = lastProgress.sigma2 != null
-    ? lastProgress.sigma2.toFixed(3).padStart(6, " ")
-    : "     ?";
-  const evmStr = lastProgress.evm != null
-    ? lastProgress.evm.toFixed(3).padStart(6, " ")
-    : "     ?";
-  const mini = document.getElementById("v2-progress-text");
-  if (mini) {
-    const c = String(lastProgress.converged).padStart(3, " ");
-    const e = String(lastProgress.expected).padStart(3, " ");
-    mini.textContent = `${c}/${e} σ²=${sigmaStr} EVM=${evmStr}`;
-  }
-  drawProgressBlocks();
-  drawConstellation();
-  drawPilotPhase();
-}
-
 export function redrawAll() {
   drawProgressBlocks();
-  drawConstellation();
-  drawPilotPhase();
 }
 
 export function drawProgressBlocks() {
@@ -529,233 +451,4 @@ export function drawProgressBlocks() {
     ctx.fillStyle = slotConverged[i] ? "#9ccc65" : "#c62828";
     ctx.fillRect(Math.floor(i * bw), 0, Math.max(1, Math.ceil(bw) - 1), h);
   }
-}
-
-export function drawConstellation() {
-  const canvas = document.getElementById("constellation-canvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-  // Subtle grid + axes.
-  ctx.strokeStyle = "#2a2a2a";
-  ctx.lineWidth = 1;
-  for (let i = 1; i < 4; i++) {
-    const x = (i * w) / 4;
-    const y = (i * h) / 4;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-  ctx.strokeStyle = "#4a4a4a";
-  ctx.beginPath();
-  ctx.moveTo(w / 2, 0);
-  ctx.lineTo(w / 2, h);
-  ctx.moveTo(0, h / 2);
-  ctx.lineTo(w, h / 2);
-  ctx.stroke();
-
-  const pts = lastConstellation;
-  if (!pts.length) return;
-  // Scale: constellation points are unit-magnitude-ish post-correction
-  // (±1 for QPSK, up to ~1.5 for 16-APSK outer ring). Map ±1.7 to canvas.
-  const scale = (Math.min(w, h) / 2) / 1.7;
-  ctx.fillStyle = "rgba(129, 212, 250, 0.85)";
-  for (const p of pts) {
-    const x = w / 2 + p[0] * scale;
-    const y = h / 2 - p[1] * scale;
-    ctx.beginPath();
-    ctx.arc(x, y, 2.2, 0, 2 * Math.PI);
-    ctx.fill();
-  }
-}
-
-export function drawPilotPhase() {
-  const canvas = document.getElementById("pilot-phase-canvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  // Match canvas pixel size to CSS for crisp lines.
-  const rect = canvas.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  if (
-    canvas.width !== Math.round(rect.width * dpr) ||
-    canvas.height !== Math.round(rect.height * dpr)
-  ) {
-    canvas.width = Math.round(rect.width * dpr);
-    canvas.height = Math.round(rect.height * dpr);
-  }
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-
-  // Reserve a 56-px gutter on the left for the Y-axis labels so the
-  // mrad scale stays readable even on a narrow window.
-  const gutter = 56 * dpr;
-  const plotX0 = gutter;
-  const plotW = w - gutter;
-
-  const segments = lastPilotPhases;
-  const total = segments.reduce((acc, s) => acc + s.length, 0);
-  if (!segments.length || total < 2) {
-    ctx.fillStyle = "#1a1a1a";
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = "#888";
-    ctx.font = `bold ${13 * dpr}px monospace`;
-    ctx.fillText("phase pilote — en attente", 8 * dpr, 18 * dpr);
-    return;
-  }
-
-  // Re-anchor each segment to its first sample so the plot shows
-  // INTRA-SEGMENT drift only (between-segment jumps come from pilot
-  // interp restart, which would dominate the y-range).
-  const anchored = segments.map((seg) => {
-    const a0 = seg[0] || 0;
-    return seg.map((p) => p - a0);
-  });
-
-  let ymin = Infinity;
-  let ymax = -Infinity;
-  for (const seg of anchored) {
-    for (const v of seg) {
-      if (v < ymin) ymin = v;
-      if (v > ymax) ymax = v;
-    }
-  }
-  if (!isFinite(ymin) || !isFinite(ymax)) return;
-  const span = ymax - ymin;
-  // Floor the range so a near-flat trace doesn't get blown up to ±1 mrad
-  // and look noisy for nothing. 50 mrad minimum spread.
-  const minHalf = 0.05;
-  if (span < 2 * minHalf) {
-    const center = (ymax + ymin) / 2;
-    ymin = center - minHalf;
-    ymax = center + minHalf;
-  } else {
-    const pad = span * 0.15;
-    ymin -= pad;
-    ymax += pad;
-  }
-  const yRange = ymax - ymin;
-
-  // Background panel for the plot area.
-  ctx.fillStyle = "rgba(0,0,0,0.0)"; // canvas already dark
-  ctx.fillRect(plotX0, 0, plotW, h);
-
-  // Y-axis ticks : 5 levels from ymin to ymax with mrad labels.
-  ctx.strokeStyle = "#2a2a2a";
-  ctx.fillStyle = "#aaa";
-  ctx.font = `${11 * dpr}px monospace`;
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  ctx.lineWidth = 1 * dpr;
-  const nTicks = 5;
-  for (let i = 0; i <= nTicks; i++) {
-    const t = i / nTicks;
-    const y = h - t * h;
-    const valRad = ymin + t * yRange;
-    const valMrad = valRad * 1000;
-    ctx.beginPath();
-    ctx.moveTo(plotX0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-    const lbl = Math.abs(valMrad) < 10
-      ? valMrad.toFixed(1)
-      : valMrad.toFixed(0);
-    ctx.fillText(`${lbl}`, plotX0 - 4 * dpr, y);
-  }
-  // Y-axis label
-  ctx.save();
-  ctx.translate(14 * dpr, h / 2);
-  ctx.rotate(-Math.PI / 2);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#888";
-  ctx.font = `${11 * dpr}px monospace`;
-  ctx.fillText("phase (mrad)", 0, 0);
-  ctx.restore();
-
-  // Zero baseline highlighted
-  const yZero = h - ((0 - ymin) / yRange) * h;
-  if (yZero >= 0 && yZero <= h) {
-    ctx.strokeStyle = "#5a5a5a";
-    ctx.lineWidth = 1.5 * dpr;
-    ctx.beginPath();
-    ctx.moveTo(plotX0, yZero);
-    ctx.lineTo(w, yZero);
-    ctx.stroke();
-  }
-
-  // Walk each segment as a polyline. DATA segments alternate blue/orange
-  // so the operator can count them and spot where pilot interp restarts;
-  // META segments (header replicated, marked by the worker via
-  // pilot_phase_is_meta) get a distinct magenta stroke so they're
-  // immediately identifiable in the trace — they have a different pilot
-  // density / payload structure than DATA segments and would otherwise
-  // be invisible after the rework that removed the meta-filter.
-  const dataColours = ["rgba(129, 212, 250, 0.95)", "rgba(255, 183, 77, 0.95)"];
-  const metaColour = "rgba(236, 64, 122, 0.95)"; // magenta-pink
-  let xCursor = 0;
-  let dataIdx = 0;
-  const pxPerSample = total > 1 ? plotW / (total - 1) : 0;
-  for (let s = 0; s < anchored.length; s++) {
-    const seg = anchored[s];
-    if (seg.length === 0) continue;
-    const isMeta = !!(lastPilotPhaseIsMeta && lastPilotPhaseIsMeta[s]);
-    if (isMeta) {
-      ctx.strokeStyle = metaColour;
-    } else {
-      ctx.strokeStyle = dataColours[dataIdx % dataColours.length];
-      dataIdx += 1;
-    }
-    ctx.lineWidth = 2 * dpr;
-    ctx.beginPath();
-    for (let i = 0; i < seg.length; i++) {
-      const x = plotX0 + (xCursor + i) * pxPerSample;
-      const y = h - ((seg[i] - ymin) / yRange) * h;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-    xCursor += seg.length;
-    if (s < anchored.length - 1) {
-      const xb = plotX0 + xCursor * pxPerSample;
-      ctx.strokeStyle = "#444";
-      ctx.lineWidth = 1 * dpr;
-      ctx.setLineDash([4 * dpr, 3 * dpr]);
-      ctx.beginPath();
-      ctx.moveTo(xb, 0);
-      ctx.lineTo(xb, h);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-  }
-
-  // Header overlay : range, segments, EVM data (matches THIS scatter) + σ²
-  // pilote (channel MER). Both labeled so the displayed number always tracks
-  // what the eye sees on the points.
-  const rangeMrad = (yRange * 1000).toFixed(0);
-  const sigma2 = lastProgress.sigma2;
-  const evm = lastProgress.evm;
-  let header = `±${(rangeMrad / 2).toFixed(0)} mrad · ${segments.length} seg`;
-  if (evm != null && evm > 0) {
-    const evmDb = (-10 * Math.log10(evm)).toFixed(1);
-    header += ` · EVM=${evm.toFixed(3)} (${evmDb} dB)`;
-  }
-  if (sigma2 != null && sigma2 > 0) {
-    const snrDb = (-10 * Math.log10(sigma2)).toFixed(1);
-    header += ` · σ²pil=${sigma2.toFixed(3)} (${snrDb} dB)`;
-  }
-  ctx.fillStyle = "rgba(0,0,0,0.55)";
-  ctx.fillRect(plotX0, 0, plotW, 22 * dpr);
-  ctx.fillStyle = "#e0e0e0";
-  ctx.font = `bold ${12 * dpr}px monospace`;
-  ctx.textAlign = "left";
-  ctx.textBaseline = "top";
-  ctx.fillText(header, plotX0 + 6 * dpr, 4 * dpr);
 }

@@ -249,7 +249,7 @@ export function makeDefaultSdrConfig(backendId) {
     bias_t: false, fm_notch: false, dab_notch: false,
     ctcss_freq_hz: 0.0, ctcss_level: 0.1,
     rf_bandwidth_hz: null,
-    backend_extras: { lnb_lo_hz: 9_750_000_000, lnb_enabled: false, tx_rx_shift_hz: 0 },
+    backend_extras: { lnb_lo_hz: 9_750_000_000, lnb_enabled: false },
   };
 }
 
@@ -277,50 +277,16 @@ export function renderSdrPanel(direction) {
     if (hintEl) hintEl.textContent = "";
     return;
   }
-  // RX SDR parameters now live entirely on the Radio tab: tuning + the
-  // gain/AGC bar (renderRadioGain) + the "⚙ Réglages SDR" popover
-  // (renderRadioSdrParams). Keep the Settings RX device fieldset free of
-  // duplicate (and potentially conflicting) controls — show only a pointer.
-  if (direction === "rx") {
-    panel.hidden = false;
-    panel.dataset.backend = backendId;
-    rowsEl.innerHTML = "";
-    if (hintEl) hintEl.textContent = t("settings.rx_sdr_in_radio_tab");
-    return;
-  }
+  // SDR parameters live entirely on the Radio tab (tuning, gain/AGC bar,
+  // "⚙ Réglages SDR" popover): the Settings fieldset only shows a pointer.
   panel.hidden = false;
   panel.dataset.backend = backendId;
-  const cfg = ensureBackendConfig(backendId);
   rowsEl.innerHTML = "";
-  // TX frequency is derived from the Radio tab (TX = RX + shift), so the TX
-  // panel has no standalone frequency field — only RX shows one here.
-  if (direction === "rx") {
-    rowsEl.appendChild(buildFreqRow(direction, backendId, caps, cfg));
-  }
-  if (caps.agc_modes && caps.agc_modes.length > 0) {
-    rowsEl.appendChild(buildAgcRow(direction, backendId, caps, cfg));
-  }
-  rowsEl.appendChild(buildGainRow(direction, backendId, caps, cfg));
-  if (direction === "rx" && caps.antennas && caps.antennas.length > 0) {
-    rowsEl.appendChild(buildAntennaRow(backendId, caps, cfg));
-  }
-  if (hasFeatureToggles(caps)) {
-    rowsEl.appendChild(buildFeatureRow(direction, backendId, caps, cfg));
-  }
-  rowsEl.appendChild(buildDeviationRow(direction, backendId, cfg));
-  if (direction === "tx" && caps.features.ctcss_tx) {
-    rowsEl.appendChild(buildCtcssRow(backendId, cfg));
-  }
-  if (direction === "tx") {
-    rowsEl.appendChild(buildTxAttenuationRow(backendId, cfg));
-  }
-  rowsEl.appendChild(buildBackendExtrasRow(direction, backendId, caps, cfg));
-  if (hintEl) hintEl.textContent = "";
+  if (hintEl) hintEl.textContent = t("settings.rx_sdr_in_radio_tab");
 }
 
 export function refreshSdrPanels() {
   renderSdrPanel("rx");
-  renderSdrPanel("tx");
   // Keep the Radio-tab gain/AGC controls and the SDR popover in sync (e.g.
   // an AGC change re-renders to enable/disable the gain inputs).
   emit("sdr:refresh-radio-gain");
@@ -331,33 +297,6 @@ export function refreshSdrPanels() {
 export function hasFeatureToggles(caps) {
   const f = caps.features;
   return !!(f && (f.bias_t || f.fm_notch || f.dab_notch));
-}
-
-export function buildFreqRow(direction, backendId, caps, cfg) {
-  const row = makeRow();
-  const range = direction === "rx" ? caps.rx_freq_range_hz : caps.tx_freq_range_hz;
-  const minMhz = range ? (range[0] / 1e6) : 0.001;
-  const maxMhz = range ? (range[1] / 1e6) : 6000;
-  const label = document.createElement("label");
-  label.className = "pluto-field";
-  label.textContent = t(direction === "rx" ? "rx.dev_freq_rx" : "rx.dev_freq_tx");
-  const input = document.createElement("input");
-  input.type = "number";
-  input.id = `sdr-${direction}-freq-${backendId}`;
-  input.step = "0.001";
-  input.min = String(minMhz);
-  input.max = String(maxMhz);
-  const fieldHz = direction === "rx" ? "rx_freq_hz" : "tx_freq_hz";
-  if (Number.isFinite(cfg[fieldHz]) && cfg[fieldHz] > 0) {
-    input.value = (cfg[fieldHz] / 1e6).toFixed(3);
-  }
-  input.dataset.sdrField = fieldHz;
-  input.dataset.sdrTransform = "mhz_to_hz";
-  input.dataset.backend = backendId;
-  input.addEventListener("change", onSdrFieldChange);
-  label.appendChild(input);
-  row.appendChild(label);
-  return row;
 }
 
 export function buildAgcRow(direction, backendId, caps, cfg) {
@@ -601,93 +540,6 @@ export function makeCheckbox(backendId, fieldName, labelText, checked) {
   label.appendChild(cb);
   label.appendChild(document.createTextNode(" " + labelText));
   return label;
-}
-
-export function buildDeviationRow(direction, backendId, cfg) {
-  const row = makeRow();
-  row.appendChild(makeFieldLabel(t(direction === "rx" ? "rx.dev_dev_rx" : "rx.dev_dev_tx")));
-  const fieldHz = direction === "rx" ? "max_deviation_hz" : "tx_deviation_hz";
-  const cur = cfg[fieldHz] != null ? cfg[fieldHz] : 5000;
-  for (const v of [5000, 2500]) {
-    const label = document.createElement("label");
-    label.className = "pluto-field";
-    const radio = document.createElement("input");
-    radio.type = "radio";
-    radio.name = `sdr-${direction}-dev-${backendId}`;
-    radio.value = String(v);
-    radio.checked = (Math.round(cur) === v);
-    radio.dataset.sdrField = fieldHz;
-    radio.dataset.sdrTransform = "float";
-    radio.dataset.backend = backendId;
-    radio.addEventListener("change", onSdrFieldChange);
-    label.appendChild(radio);
-    label.appendChild(document.createTextNode(v === 5000 ? " 5 kHz" : " 2.5 kHz"));
-    row.appendChild(label);
-  }
-  return row;
-}
-
-export function buildCtcssRow(backendId, cfg) {
-  const row = makeRow();
-  const cbLabel = document.createElement("label");
-  cbLabel.className = "pluto-field";
-  const cb = document.createElement("input");
-  cb.type = "checkbox";
-  cb.checked = (cfg.ctcss_freq_hz > 0);
-  cb.dataset.backend = backendId;
-  cbLabel.appendChild(cb);
-  cbLabel.appendChild(document.createTextNode(" CTCSS (squelch relais)"));
-  row.appendChild(cbLabel);
-  const toneLabel = document.createElement("label");
-  toneLabel.className = "pluto-field";
-  toneLabel.textContent = t("rx.dev_tone");
-  const sel = document.createElement("select");
-  sel.id = `sdr-tx-ctcss-tone-${backendId}`;
-  for (const f of EIA_CTCSS_TONES_HZ) {
-    const opt = document.createElement("option");
-    opt.value = String(f);
-    opt.textContent = `${f.toFixed(1)} Hz`;
-    sel.appendChild(opt);
-  }
-  const cur = cfg.ctcss_freq_hz > 0 ? cfg.ctcss_freq_hz : 88.5;
-  const closest = EIA_CTCSS_TONES_HZ.reduce(
-    (best, t) => (Math.abs(t - cur) < Math.abs(best - cur) ? t : best),
-    EIA_CTCSS_TONES_HZ[0]);
-  sel.value = String(closest);
-  sel.addEventListener("change", () => {
-    if (cb.checked) {
-      cfg.ctcss_freq_hz = parseFloat(sel.value);
-      emit("settings:persist");
-    }
-  });
-  cb.addEventListener("change", () => {
-    cfg.ctcss_freq_hz = cb.checked ? parseFloat(sel.value) : 0.0;
-    emit("settings:persist");
-  });
-  toneLabel.appendChild(sel);
-  row.appendChild(toneLabel);
-  return row;
-}
-
-export function buildTxAttenuationRow(backendId, cfg) {
-  const row = makeRow();
-  const label = document.createElement("label");
-  label.className = "pluto-field";
-  label.textContent = t("rx.dev_atten_tx");
-  const input = document.createElement("input");
-  input.type = "number";
-  input.id = `sdr-tx-att-${backendId}`;
-  input.min = "0"; input.max = "89.75"; input.step = "0.25";
-  const cur = (cfg.backend_extras && cfg.backend_extras.tx_attenuation_db != null)
-    ? cfg.backend_extras.tx_attenuation_db : 30.0;
-  input.value = String(cur);
-  input.dataset.sdrField = "backend_extras.tx_attenuation_db";
-  input.dataset.sdrTransform = "extras_float";
-  input.dataset.backend = backendId;
-  input.addEventListener("change", onSdrFieldChange);
-  label.appendChild(input);
-  row.appendChild(label);
-  return row;
 }
 
 export function buildBackendExtrasRow(direction, backendId, caps, cfg) {

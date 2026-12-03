@@ -6,19 +6,6 @@ body {
   background: #1e1e1e;
   color: #e0e0e0;
 }
-/* Experimental turbo reception path selected: dark red theme as an
-   unmistakable visual cue (toggled from the rx_turbo setting in main.js).
-   Distinct from the Power Mode checkbox, which does NOT change the theme.
-   The plain body background is mostly covered by panels, so we also tint the
-   always-visible top-bar + tab-bar — otherwise the cue is imperceptible. */
-body.turbo-mode {
-  background: #2a0808;
-}
-body.turbo-mode .top-bar,
-body.turbo-mode .tab-bar {
-  background: #3a0d0d;
-  border-bottom-color: #5a1a1a;
-}
 .top-bar {
   display: flex;
   gap: 1rem;
@@ -136,34 +123,13 @@ body.turbo-mode .tab-bar {
   text-transform: lowercase;
   letter-spacing: 0.02em;
 }
-/* #HB9TOB: see OVD_STICKY_MS in main.js for the display duration. */
-.ovd-chip {
-  font-family: ui-monospace, monospace;
-  font-size: 0.75rem;
-  padding: 0.15rem 0.55rem;
-  border-radius: 3px;
-  border: 1px solid;
-  text-transform: lowercase;
-  letter-spacing: 0.02em;
-}
-.ovd-off {
-  background: #2a2a2a;
-  border-color: #444;
-  color: #555;
-}
-.ovd-on {
-  background: #5a0000;
-  border-color: #ef5350;
-  color: #ffe0e0;
-  animation: ovd-pulse 0.8s ease-in-out infinite;
-}
 @keyframes ovd-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
 }
 /* RT chip: real-time margin of the RX worker. Three states driven by
    `rx_realtime` events (see noteRxRealtime in main.js).
-     off  : RX not running → muted grey, like .ovd-off
+     off  : RX not running → muted grey
      ok   : RX healthy (lag < 100 ms, no drops) → green tint
      warn : transient lag 100–300 ms or batch > 500 ms, no drops yet
      err  : sustained lag > 300 ms OR samples dropped recently */
@@ -220,14 +186,6 @@ body.turbo-mode .tab-bar {
 @keyframes state-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
-}
-.marker-info {
-  font-family: ui-monospace, monospace;
-  font-size: 0.75rem;
-  color: #81d4fa;
-  min-width: 160px;
-  flex-shrink: 0;
-  white-space: nowrap;
 }
 .progress-meter {
   display: flex;
@@ -463,28 +421,6 @@ main {
   font-size: 0.9rem;
   font-family: ui-monospace, monospace;
   user-select: none;
-}
-.rx-constellation {
-  position: absolute;
-  bottom: 16px;
-  right: 8px;
-  width: 200px;
-  height: 200px;
-  border: 1px solid #3a3a3a;
-  background: rgba(0, 0, 0, 0.7);
-  z-index: 5;
-  border-radius: 3px;
-}
-.rx-pilot-phase {
-  position: absolute;
-  bottom: 16px;
-  left: 8px;
-  width: calc(100% - 232px);
-  height: 100px;
-  border: 1px solid #3a3a3a;
-  background: rgba(0, 0, 0, 0.7);
-  z-index: 5;
-  border-radius: 3px;
 }
 .rx-image-wrap img {
   max-width: 100%;
@@ -1374,43 +1310,6 @@ body.compressing-lock .journal-modal {
   font-style: italic;
   margin-top: 0.4rem;
 }
-.cascade-add {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  margin-bottom: 0.6rem;
-}
-.cascade-add input[type="text"] {
-  flex: 1;
-  max-width: 8rem;
-  background: #1e1e1e;
-  color: #e0e0e0;
-  border: 1px solid #555;
-  border-radius: 3px;
-  padding: 0.25rem 0.4rem;
-  font-family: ui-monospace, monospace;
-  text-transform: uppercase;
-}
-.cascade-add input[type="number"] {
-  width: 5rem;
-  background: #1e1e1e;
-  color: #e0e0e0;
-  border: 1px solid #555;
-  border-radius: 3px;
-  padding: 0.25rem 0.4rem;
-  font-family: ui-monospace, monospace;
-}
-.cascade-add button {
-  background: #2a2a2a;
-  border: 1px solid #555;
-  color: #e0e0e0;
-  border-radius: 3px;
-  padding: 0.25rem 0.7rem;
-  cursor: pointer;
-}
-.cascade-add button:hover {
-  background: #383838;
-}
 .cascade-table {
   width: 100%;
   border-collapse: collapse;
@@ -1449,36 +1348,6 @@ body.compressing-lock .journal-modal {
 }
 .cascade-row-del:hover {
   color: #ff7961;
-}
-.cascade-summary {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  font-size: 0.85rem;
-  flex-wrap: wrap;
-}
-.cascade-summary strong {
-  color: #ffb74d;
-  font-family: ui-monospace, monospace;
-}
-.cascade-summary button {
-  background: #2a2a2a;
-  border: 1px solid #555;
-  color: #e0e0e0;
-  border-radius: 3px;
-  padding: 0.25rem 0.7rem;
-  cursor: pointer;
-  margin-left: auto;
-}
-.cascade-summary button:hover:not(:disabled) {
-  background: #383838;
-}
-.cascade-summary button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-.cascade-clear {
-  margin-left: 0 !important;
 }
 .channel-future {
   opacity: 0.65;
@@ -1709,12 +1578,6 @@ body.compressing-lock .journal-modal {
 .select-picker-row.select-picker-current {
   outline: 2px solid #9ccc65;
   outline-offset: -2px;
-}
-.select-picker-row.select-picker-experimental {
-  color: #ff6b4a;
-  background: #2a1a14;
-  border-color: #6a3030;
-  font-weight: bold;
 }
 .select-picker-row.select-picker-disabled {
   opacity: 0.45;
@@ -2158,73 +2021,6 @@ body.compressing-lock .journal-modal {
   background: #3a2a1a;
 }
 
-/* Experimental profiles: well-visible red badge.
-   The `select option.experimental-option` form is needed to outrank the
-   `.tx-controls select option` and `.rx-toolbar select option` rules,
-   which otherwise win on specificity (1 class + 2 elements). */
-.experimental-option,
-select option.experimental-option {
-  color: #ff6b4a;
-  font-weight: bold;
-  background: #2a1a14;
-}
-.experimental-warn {
-  margin-top: 0.5rem;
-  padding: 0.5rem 0.75rem;
-  background: #3a1a14;
-  border: 1px solid #ff6b4a;
-  border-radius: 4px;
-  color: #ffb89e;
-  font-size: 0.85rem;
-  line-height: 1.3;
-}
-
-/* Barre "Forcer un profil" (onglet RX) — sous rx-toolbar */
-.rx-force-bar {
-  display: flex;
-  gap: 0.5rem;
-  align-items: center;
-  padding: 0.4rem 0.9rem;
-  background: #1f1f1f;
-  border-bottom: 1px solid #3a3a3a;
-  font-size: 0.85rem;
-  flex-wrap: wrap;
-}
-.rx-force-bar label {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  cursor: pointer;
-}
-.rx-force-bar select {
-  /* appearance:none switches off the native GTK widget on WebKitGTK
-     (Linux), which otherwise ignores background/color/border. The
-     SVG arrow replaces the dropdown indicator the native widget drew. */
-  appearance: none;
-  -webkit-appearance: none;
-  background: #2a2a2a;
-  color: #e0e0e0;
-  border: 1px solid #444;
-  padding: 0.15rem 1.5rem 0.15rem 0.4rem;
-  border-radius: 3px;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='6'><polygon points='0,0 10,0 5,6' fill='%23e0e0e0'/></svg>");
-  background-repeat: no-repeat;
-  background-position: right 0.5rem center;
-}
-.rx-force-bar select option {
-  background: #2a2a2a;
-  color: #e0e0e0;
-}
-.rx-force-bar select:disabled {
-  opacity: 0.4;
-}
-.rx-force-hint {
-  color: #888;
-  font-style: italic;
-  margin-left: auto;
-}
-
-
 /* ============================================================
    Kiosk-mode exit button — only visible when the Rust backend
    has emitted `kiosk_mode` (small touchscreen detected, or env
@@ -2333,15 +2129,6 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   /* RX toolbar / force-bar — tighter. */
   .rx-layout .rx-toolbar { padding: 3px 6px; gap: 4px; }
   .rx-layout .rx-toolbar button { padding: 3px 8px; font-size: 11px; }
-  .rx-force-bar { padding: 3px 6px; font-size: 10.5px; gap: 6px; }
-
-  /* Constellation overlay — smaller (140x140 instead of 200x200). */
-  .rx-constellation {
-    width: 140px;
-    height: 140px;
-    bottom: 4px;
-    right: 4px;
-  }
 
   /* TX layout — KEEP horizontal (sidebar + image). Slim the
      sidebar to leave more room for the image preview. */
@@ -2910,31 +2697,12 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   min-width: 0;
   font-size: 0.68rem;
 }
-.radio-tx-freq {
-  margin-left: auto;
-  font-variant-numeric: tabular-nums;
-  color: #ffd479;
-  font-weight: 600;
-}
 .radio-qo100 {
   background: #1b2a3a;
   color: #9fd0ff;
 }
 .radio-num-sm {
   width: 46px;
-}
-/* CW tune carrier (TX) button — distinct, turns solid red while transmitting. */
-.radio-tune-tx {
-  padding: 1px 6px;
-  font-size: 0.66rem;
-  border: 1px solid #b71c1c;
-  background: #2a1414;
-  color: #ff8a80;
-}
-.radio-tune-tx.tx-on {
-  background: #d32f2f;
-  color: #fff;
-  font-weight: 600;
 }
 /* Beacon-calibration button under the SSB spectrum-zoom panel. */
 .radio-beacon-cal {
@@ -3254,4 +3022,39 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
 .journal-actions button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+/* RX profile set (Settings) */
+.rx-profiles-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem 1rem;
+  margin-top: 0.3rem;
+}
+
+.rx-profile-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+/* Sounded-link form and station fields */
+.sounder-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+  gap: 0.5rem 0.8rem;
+}
+
+.sounder-meta-grid label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.sounder-link {
+  margin-bottom: 0.8rem;
+}
+
+#tx-level-info {
+  margin-top: 0.4rem;
 }

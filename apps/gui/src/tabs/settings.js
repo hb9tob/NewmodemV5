@@ -1,5 +1,6 @@
-// Settings tab — device selects, PTT form, serial ports, save dir, modem-profile
-// combos, experimental/force/turbo toggles, the settings-form save. loadSettings
+// Settings tab — device selects, PTT form, serial ports, save dir, profile
+// combo and RX profile set, station (rigs, relay, repeaters, TX level), the
+// settings-form save. loadSettings
 // and setupLangSelect stay in main.js (cross-tab orchestration). Subscribes to
 // settings:persist / sdr:reload-devices / capture:* on the bus; emits
 // rx-device:changed for the Radio tab.
@@ -12,24 +13,18 @@ import { sdrBackends, isBackendEnabled, refreshSdrPanels, prefetchCapsForSelecte
 import { now } from "../lib/format.js";
 import { stopCapture } from "../lib/capture.js";
 
-export function experimentalProfileNames() {
-  return modemProfiles.filter((p) => p.experimental).map((p) => p.name);
-}
-
 export function refreshSettingsRxWarn() {
   const stopBtn = document.getElementById("btn-stop");
   const warn = document.getElementById("settings-rx-warn");
   const stopRxBtn = document.getElementById("settings-stop-rx-btn");
   const rxSel = document.getElementById("rx-device-select");
-  const deemph = document.getElementById("rx-deemphasis-enabled");
   if (!warn) return;
   const rxRunning = !!(stopBtn && !stopBtn.disabled);
   warn.hidden = !rxRunning;
   if (stopRxBtn) stopRxBtn.disabled = !rxRunning;
   if (rxSel) rxSel.disabled = rxRunning;
-  // De-emphasis is read at start_capture time; mid-RX changes have no
-  // effect, so we disable the checkbox while RX is running for clarity.
-  if (deemph) deemph.disabled = rxRunning;
+  // The RX profile set is read when the reception starts.
+  for (const cb of document.querySelectorAll("#rx-profiles-list input")) cb.disabled = rxRunning;
 }
 
 export function populateDeviceSelect(selectId, devices, savedName, backendDevices, direction) {
@@ -66,11 +61,10 @@ export function populateDeviceSelect(selectId, devices, savedName, backendDevice
     if (preferred === null && dev.supports_48k) preferred = dev;
     if (dev.is_default && dev.supports_48k) preferred = dev;
   }
-  for (const [backendId, devs] of backendDevices || []) {
+  // SDR sources are receivers only: the V5 TX plays on a sound card.
+  for (const [backendId, devs] of direction === "rx" ? backendDevices || [] : []) {
     const info = sdrBackends.get(backendId);
-    if (!info) continue;
-    const supported = direction === "rx" ? info.capabilities.rx_supported : info.capabilities.tx_supported;
-    if (!supported) continue;
+    if (!info || !info.capabilities.rx_supported) continue;
     for (const dev of devs) {
       const opt = document.createElement("option");
       opt.value = dev.composite_name;
@@ -159,20 +153,6 @@ export async function loadDevices() {
   }
 }
 
-export function applyTurboModeStyling() {
-  document.body.classList.toggle("turbo-mode", !!currentSettings.rx_turbo);
-}
-
-export function applyRxForceSettingsToUI() {
-  const cb = document.getElementById("rx-force-mode");
-  const sel = document.getElementById("rx-forced-profile");
-  if (cb) cb.checked = !!currentSettings.rx_force_mode;
-  if (sel) {
-    sel.value = currentSettings.rx_forced_profile || "HIGH56";
-    sel.disabled = !currentSettings.rx_force_mode;
-  }
-}
-
 export async function loadModemProfiles() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   try {
@@ -184,31 +164,16 @@ export async function loadModemProfiles() {
   populateProfileSelects();
 }
 
+// TX profile combo: "NAME — net bit/s".
 export function populateProfileSelects() {
-  const allowExp = !!currentSettings.experimental_modes_enabled;
-  populateOneProfileSelect("tx-mode", allowExp, /*rich=*/true);
-  populateOneProfileSelect("rx-forced-profile", allowExp, /*rich=*/false);
-}
-
-export function populateOneProfileSelect(selId, allowExperimental, rich) {
-  const sel = document.getElementById(selId);
+  const sel = document.getElementById("tx-mode");
   if (!sel) return;
-  const prev = sel.value;
+  const prev = sel.value || currentSettings.tx_mode;
   sel.innerHTML = "";
   for (const p of modemProfiles) {
-    if (!allowExperimental && p.experimental) continue;
     const opt = document.createElement("option");
     opt.value = p.name;
-    if (rich) {
-      opt.textContent = p.experimental
-        ? t("tx.experimental_label", { label: p.label })
-        : p.label;
-    } else {
-      opt.textContent = p.experimental
-        ? t("tx.experimental_name", { name: p.name })
-        : p.name;
-    }
-    if (p.experimental) opt.classList.add("experimental-option");
+    opt.textContent = t("tx.profile_label", { name: p.name, rate: Math.round(p.net_bit_rate) });
     sel.appendChild(opt);
   }
   if (prev && sel.querySelector(`option[value="${CSS.escape(prev)}"]`)) {
@@ -218,37 +183,131 @@ export function populateOneProfileSelect(selId, allowExperimental, rich) {
   }
 }
 
-export function applyExperimentalModesToUI() {
-  const enabled = !!currentSettings.experimental_modes_enabled;
-  const cb = document.getElementById("experimental-modes-enabled");
-  if (cb) cb.checked = enabled;
-
-  populateProfileSelects();
-
-  const forceBar = document.getElementById("rx-force-bar");
-  if (forceBar) forceBar.hidden = !enabled;
-
-  const expNames = experimentalProfileNames();
-  let needPersist = false;
-  if (!enabled) {
-    if (expNames.includes(currentSettings.tx_mode)) {
-      currentSettings.tx_mode = "HIGH56";
-      needPersist = true;
-    }
-    if (expNames.includes(currentSettings.rx_forced_profile)) {
-      currentSettings.rx_forced_profile = "HIGH56";
-      needPersist = true;
-    }
-    if (currentSettings.rx_force_mode) {
-      currentSettings.rx_force_mode = false;
-      const forceCb = document.getElementById("rx-force-mode");
-      const forceSel = document.getElementById("rx-forced-profile");
-      if (forceCb) forceCb.checked = false;
-      if (forceSel) forceSel.disabled = true;
-      needPersist = true;
-    }
+// RX profile set: one checkbox per profile. All checked is stored as an
+// empty list (= every profile, including any added later).
+export function applyRxProfilesToUI() {
+  const list = document.getElementById("rx-profiles-list");
+  if (!list) return;
+  const chosen = currentSettings.rx_profiles || [];
+  list.innerHTML = "";
+  for (const p of modemProfiles) {
+    const label = document.createElement("label");
+    label.className = "rx-profile-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = p.name;
+    cb.checked = chosen.length === 0 || chosen.some((n) => n.toUpperCase() === p.name.toUpperCase());
+    cb.addEventListener("change", onRxProfilesChange);
+    label.appendChild(cb);
+    label.appendChild(document.createTextNode(` ${p.name}`));
+    list.appendChild(label);
   }
-  if (needPersist) persistSettings();
+}
+
+function onRxProfilesChange(ev) {
+  const boxes = Array.from(document.querySelectorAll("#rx-profiles-list input"));
+  const checked = boxes.filter((b) => b.checked).map((b) => b.value);
+  if (checked.length === 0) {
+    // At least one profile must be searched.
+    ev.target.checked = true;
+    return;
+  }
+  currentSettings.rx_profiles = checked.length === boxes.length ? [] : checked;
+  persistSettings();
+}
+
+// Repeaters typed one per line or comma-separated, upper-cased, no
+// duplicates; "Simplex" is always offered separately.
+export function parseRepeaters(text) {
+  const out = [];
+  for (const raw of (text || "").split(/[\n,;]+/)) {
+    const r = raw.trim().toUpperCase();
+    if (r && r !== "SIMPLEX" && !out.includes(r)) out.push(r);
+  }
+  return out;
+}
+
+export function relayChoices() {
+  return [...(currentSettings.repeaters || []), "Simplex"];
+}
+
+// Fill a relay <select> (Settings, sounder form) with the repeaters then
+// Simplex, an empty "choose" entry first so the choice is never implicit.
+export function fillRelaySelect(sel, value) {
+  if (!sel) return;
+  sel.innerHTML = "";
+  const none = document.createElement("option");
+  none.value = "";
+  none.textContent = t("settings.relay_choose");
+  sel.appendChild(none);
+  for (const r of relayChoices()) {
+    const opt = document.createElement("option");
+    opt.value = r;
+    opt.textContent = r;
+    sel.appendChild(opt);
+  }
+  sel.value = relayChoices().includes(value) ? value : "";
+}
+
+// Calibrated level of this station (callsign, TX rig, relay), if any.
+export function stationLevel() {
+  const call = (currentSettings.callsign || "").toUpperCase();
+  const rig = (currentSettings.tx_rig || "").toUpperCase();
+  const relay = (currentSettings.relay || "").toUpperCase();
+  return (currentSettings.station_levels || []).find((s) =>
+    s.callsign.toUpperCase() === call && s.tx_rig.toUpperCase() === rig && s.relay.toUpperCase() === relay);
+}
+
+// TX level the next burst uses (same rule as the backend).
+export function effectiveTxLevel() {
+  const s = stationLevel();
+  return s ? s.tx_level_dbfs : Number(currentSettings.tx_level_dbfs);
+}
+
+export function applyStationSettingsToUI() {
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setVal("station-tx-rig", currentSettings.tx_rig || "");
+  setVal("station-rx-rig", currentSettings.rx_rig || "");
+  setVal("station-repeaters", (currentSettings.repeaters || []).join("\n"));
+  setVal("tx-level-default", String(currentSettings.tx_level_dbfs ?? -8));
+  fillRelaySelect(document.getElementById("station-relay"), currentSettings.relay || "");
+  renderStationLevels();
+}
+
+function escAttr(v) {
+  return String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+export function renderStationLevels() {
+  const tbody = document.getElementById("station-levels-tbody");
+  const eff = document.getElementById("tx-level-effective");
+  if (eff) {
+    const s = stationLevel();
+    eff.textContent = s
+      ? t("settings.tx_level_calibrated", { db: s.tx_level_dbfs.toFixed(1) })
+      : t("settings.tx_level_default_used", { db: Number(currentSettings.tx_level_dbfs).toFixed(1) });
+  }
+  if (!tbody) return;
+  const rows = currentSettings.station_levels || [];
+  if (rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="cascade-empty">${escAttr(t("settings.station_levels_empty"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows.map((s, i) => {
+    const sweet = s.sweet_spot_dbfs != null ? s.sweet_spot_dbfs.toFixed(1) : "—";
+    return `<tr><td>${escAttr(s.callsign)}</td><td>${escAttr(s.tx_rig)}</td><td>${escAttr(s.relay)}</td>` +
+      `<td>${s.tx_level_dbfs.toFixed(1)} <span class="tx-hint">(${sweet})</span></td>` +
+      `<td><button class="cascade-row-del" data-idx="${i}" title="${escAttr(t("settings.station_level_delete"))}">✕</button></td></tr>`;
+  }).join("");
+  for (const btn of tbody.querySelectorAll(".cascade-row-del")) {
+    btn.addEventListener("click", (ev) => {
+      const idx = Number(ev.currentTarget.dataset.idx);
+      if (!Number.isFinite(idx)) return;
+      currentSettings.station_levels.splice(idx, 1);
+      renderStationLevels();
+      persistSettings();
+    });
+  }
 }
 
 export function applyPttSettingsToUI() {
@@ -350,17 +409,19 @@ export async function persistSettings() {
   if (preemph) currentSettings.tx_preemphasis_enabled = !!preemph.checked;
   const saveWav = document.getElementById("tx-save-wav-enabled");
   if (saveWav) currentSettings.tx_save_wav = !!saveWav.checked;
-  const deemph = document.getElementById("rx-deemphasis-enabled");
-  if (deemph) currentSettings.rx_deemphasis_enabled = !!deemph.checked;
-  const grid = document.getElementById("rx-allow-legacy-grid");
-  if (grid) currentSettings.rx_allow_legacy_grid = !!grid.checked;
-  const turbo = document.getElementById("rx-turbo-enabled");
-  if (turbo) {
-    currentSettings.rx_turbo = !!turbo.checked;
-    applyTurboModeStyling();
+  const txRig = document.getElementById("station-tx-rig");
+  if (txRig) currentSettings.tx_rig = (txRig.value || "").trim();
+  const rxRig = document.getElementById("station-rx-rig");
+  if (rxRig) currentSettings.rx_rig = (rxRig.value || "").trim();
+  const reps = document.getElementById("station-repeaters");
+  if (reps) currentSettings.repeaters = parseRepeaters(reps.value);
+  const relay = document.getElementById("station-relay");
+  if (relay) currentSettings.relay = relay.value || "";
+  const lvl = document.getElementById("tx-level-default");
+  if (lvl) {
+    const v = Number(lvl.value);
+    if (Number.isFinite(v) && v <= 0 && v >= -40) currentSettings.tx_level_dbfs = v;
   }
-  const scrambler = document.getElementById("scrambler-enabled");
-  if (scrambler) currentSettings.scrambler_enabled = !!scrambler.checked;
   const alsaBackend = document.getElementById("audio-backend-alsa");
   if (alsaBackend) currentSettings.audio_backend = alsaBackend.checked ? "alsa" : "cpal";
   const soundServerFallback = document.getElementById("audio-sound-server-fallback");
@@ -377,6 +438,8 @@ export async function persistSettings() {
   try {
     await invoke("save_settings", { settings: currentSettings });
     if (statusEl) statusEl.textContent = t("status.saved_at", { time: now() });
+    renderStationLevels();
+    emit("tx:refresh-estimate");
   } catch (err) {
     if (statusEl) statusEl.textContent = t("status.error_prefix", { err });
   }
@@ -475,29 +538,6 @@ export function setupSettingsTab() {
   if (preemph) preemph.addEventListener("change", persistSettings);
   const saveWav = document.getElementById("tx-save-wav-enabled");
   if (saveWav) saveWav.addEventListener("change", persistSettings);
-  const deemph = document.getElementById("rx-deemphasis-enabled");
-  if (deemph) deemph.addEventListener("change", persistSettings);
-  // RX power-mode (legacy grid), turbo reception and audio backend had no
-  // change listener, so toggling them did nothing until some OTHER control
-  // happened to trigger persistSettings. Wire each so it saves immediately;
-  // turbo also re-applies the dark-red theme on the spot.
-  const gridCb = document.getElementById("rx-allow-legacy-grid");
-  if (gridCb) gridCb.addEventListener("change", persistSettings);
-  const turboCb = document.getElementById("rx-turbo-enabled");
-  if (turboCb) {
-    turboCb.addEventListener("change", () => {
-      currentSettings.rx_turbo = turboCb.checked;
-      applyTurboModeStyling();
-      persistSettings();
-    });
-  }
-  const scramblerCb = document.getElementById("scrambler-enabled");
-  if (scramblerCb) {
-    scramblerCb.addEventListener("change", () => {
-      currentSettings.scrambler_enabled = scramblerCb.checked;
-      persistSettings();
-    });
-  }
   const alsaCb = document.getElementById("audio-backend-alsa");
   if (alsaCb) alsaCb.addEventListener("change", persistSettings);
   const soundServerCb = document.getElementById("audio-sound-server-fallback");
@@ -545,20 +585,20 @@ export function setupSettingsTab() {
   document.querySelectorAll('input[name="ptt-rts-pol"], input[name="ptt-dtr-pol"]')
     .forEach(r => r.addEventListener("change", persistSettings));
 
-  // RX force-mode : enable/disable du select et persistance.
-  const rxForce = document.getElementById("rx-force-mode");
-  const rxForcedSel = document.getElementById("rx-forced-profile");
-  if (rxForce) {
-    rxForce.addEventListener("change", () => {
-      currentSettings.rx_force_mode = rxForce.checked;
-      if (rxForcedSel) rxForcedSel.disabled = !rxForce.checked;
-      persistSettings();
-    });
+  // Station: rigs and relay key the calibrated TX level; the repeater list
+  // feeds the relay dropdowns.
+  for (const id of ["station-tx-rig", "station-rx-rig", "tx-level-default"]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", persistSettings);
   }
-  if (rxForcedSel) {
-    rxForcedSel.addEventListener("change", () => {
-      currentSettings.rx_forced_profile = rxForcedSel.value;
-      persistSettings();
+  const relaySel = document.getElementById("station-relay");
+  if (relaySel) relaySel.addEventListener("change", persistSettings);
+  const reps = document.getElementById("station-repeaters");
+  if (reps) {
+    reps.addEventListener("change", async () => {
+      await persistSettings();
+      fillRelaySelect(document.getElementById("station-relay"), currentSettings.relay || "");
+      emit("relays:changed");
     });
   }
   const colUrl = document.getElementById("collector-url");
@@ -570,14 +610,6 @@ export function setupSettingsTab() {
   if (histMax) {
     histMax.addEventListener("change", persistSettings);
     histMax.addEventListener("blur", persistSettings);
-  }
-  const expEnabled = document.getElementById("experimental-modes-enabled");
-  if (expEnabled) {
-    expEnabled.addEventListener("change", () => {
-      currentSettings.experimental_modes_enabled = expEnabled.checked;
-      applyExperimentalModesToUI();
-      persistSettings();
-    });
   }
   const fdxEnabled = document.getElementById("full-duplex-enabled");
   if (fdxEnabled) {

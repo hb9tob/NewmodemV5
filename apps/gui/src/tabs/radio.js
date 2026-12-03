@@ -45,8 +45,6 @@ export const radioState = {
   rfSmoothSeq: -1, // last RF seq folded into rfSmoothed
   rfHeld: null, // peak hang/decay envelope of the RF line spectrum (display only)
   rfDisplayLastMs: 0, // performance.now() of the last hang/decay tick
-  tuning: false, // CW tune carrier active (TX)
-  tuneTimer: null, // client-side 30 s auto-stop timer id
   waterfallInit: false,
   wfW: 0, // waterfall canvas dims last init'd at — re-init only when these change
   wfH: 0,
@@ -59,7 +57,6 @@ export const QO100_DOWNLINK_CENTER_HZ = 10_489_750_000; // middle BPSK beacon = 
 export const QO100_BEACON_LOWER_HZ = 10_489_500_000; // lower CW beacon (lower edge)
 export const QO100_BEACON_UPPER_HZ = 10_490_000_000; // upper CW beacon (upper edge)
 export const QO100_LNB_LO_HZ = 9_750_000_000; // standard universal LNB local oscillator
-export const QO100_SHIFT_HZ = -8_089_500_000; // uplink = downlink − 8089.5 MHz
 export const QO100_RF_BANDWIDTH_HZ = 540_000; // analog RF filter to pass the full ~500 kHz transponder
 
 /// The active RX backend's persisted config, or null when no SDR is selected.
@@ -86,35 +83,6 @@ export function skyOffsetHz(cfg) {
 
 export function currentSkyOffsetHz() {
   return skyOffsetHz(activeRadioCfg());
-}
-
-/// Signed uplink↔downlink shift in Hz: TX (uplink) = sky_RX + shift. 0 = simplex.
-export function txShiftHz(cfg) {
-  const ex = cfg && cfg.backend_extras;
-  const s = ex ? Number(ex.tx_rx_shift_hz) : 0;
-  return Number.isFinite(s) ? s : 0;
-}
-
-/// Recompute the derived uplink into the active config. The Radio tab is the
-/// SINGLE source of the TX frequency: TX = sky_RX + shift. Terrestrial simplex
-/// is just shift = 0 (TX = RX); a repeater/cross-band split is a non-zero shift.
-/// (The standalone Settings TX-frequency field is removed — see renderSdrPanel.)
-export function deriveUplink(cfg, skyHz) {
-  if (!cfg) return;
-  const tx = skyHz + txShiftHz(cfg);
-  if (Number.isFinite(tx) && tx >= 0) cfg.tx_freq_hz = Math.round(tx);
-}
-
-/// Update the read-only "TX frequency" display from a sky RX frequency.
-export function updateTxFreqDisplay(skyHz, cfg) {
-  const el = document.getElementById("radio-tx-freq-display");
-  if (!el) return;
-  if (!Number.isFinite(skyHz)) {
-    el.textContent = "—";
-    return;
-  }
-  const tx = skyHz + txShiftHz(cfg);
-  el.textContent = tx >= 0 ? `${(tx / 1e6).toFixed(6)} MHz` : "—";
 }
 
 export const RADIO_WF_PALETTE = (() => {
@@ -251,7 +219,6 @@ export function updateRadioTuneDisplay() {
       : `OL ${(t.lo_hz / 1e6).toFixed(4)} MHz`;
     info.textContent = `${loStr} · décalage num. ${offStr} · span ${(t.input_rate_hz / 1000).toFixed(0)} kHz`;
   }
-  if (t) updateTxFreqDisplay(t.displayed_rf_hz + offset, activeRadioCfg());
 }
 
 export function currentRadioHz() {
@@ -262,8 +229,7 @@ export function currentRadioHz() {
 }
 
 // `skyHz` is the real (sky) frequency the operator dials. The SDR tunes the IF
-// = sky − LNB LO; both the dialed sky value and the derived uplink are kept in
-// the active backend config.
+// = sky − LNB LO; the dialed value is kept in the active backend config.
 export function tuneRadioTo(skyHz) {
   const sky = Math.max(0, Math.round(skyHz));
   const cfg = activeRadioCfg();
@@ -277,14 +243,12 @@ export function tuneRadioTo(skyHz) {
   // frequency tuned here — the Settings RX panel no longer carries this field.
   if (cfg) {
     cfg.rx_freq_hz = ifHz;
-    deriveUplink(cfg, sky); // TX = sky + shift (satellite / cross-band only)
     emit("settings:persist");
   }
-  updateTxFreqDisplay(sky, cfg);
 }
 
 // One-click QO-100 narrowband transponder setup: enable the LNB display offset,
-// set the standard uplink shift, switch to SSB-USB, show the band-plan overlay,
+// switch to SSB-USB, show the band-plan overlay,
 // and tune the sky centre (10489.750 MHz, the middle BPSK beacon).
 export async function goToQo100() {
   const cfg = activeRadioCfg();
@@ -294,7 +258,6 @@ export async function goToQo100() {
   // Keep a previously-entered LO; otherwise seed the standard universal LNB.
   const lo = Number(cfg.backend_extras.lnb_lo_hz);
   if (!Number.isFinite(lo) || lo <= 0) cfg.backend_extras.lnb_lo_hz = QO100_LNB_LO_HZ;
-  cfg.backend_extras.tx_rx_shift_hz = QO100_SHIFT_HZ;
   // Widen the analog RF filter so the whole ~500 kHz transponder (both edge
   // beacons) is passed — the 200 kHz NBFM default hides everything past ±100 kHz.
   // rf_bandwidth is an open-time parameter, hence the restart below.
@@ -382,80 +345,15 @@ export async function setupRadioTab() {
     if (!cfg.backend_extras.lnb_enabled) radioState.bandPlanQo100 = false;
     reseedRadioSkyInput(cfg);
     updateRadioTuneDisplay();
-    // The sky frequency for the fixed IF changed → recompute the derived uplink.
-    deriveUplink(cfg, currentRadioHz());
-    updateTxFreqDisplay(currentRadioHz(), cfg);
     emit("settings:persist");
   };
   document.getElementById("radio-lnb-enable")?.addEventListener("change", onLnbChange);
   document.getElementById("radio-lnb-lo")?.addEventListener("change", onLnbChange);
 
-  // TX/RX shift (MHz, signed): TX uplink = sky_RX + shift. Recompute + persist
-  // the derived uplink for the next TX.
-  document.getElementById("radio-tx-shift")?.addEventListener("change", (e) => {
-    const cfg = activeRadioCfg();
-    if (!cfg) return;
-    cfg.backend_extras = cfg.backend_extras || {};
-    const mhz = parseFloat(e.target.value);
-    cfg.backend_extras.tx_rx_shift_hz = Number.isFinite(mhz) ? Math.round(mhz * 1e6) : 0;
-    const sky = currentRadioHz();
-    deriveUplink(cfg, sky);
-    updateTxFreqDisplay(sky, cfg);
-    emit("settings:persist");
-  });
-
-  // TX RF power = Pluto TX attenuation (0 dB = full output). Persisted to the
-  // backend config; applies on the next TX. While a tune carrier is on, rides
-  // the power live (set_tune_power) so the operator can level on the downlink.
-  const txAtt = document.getElementById("radio-tx-att");
-  const txAttLabel = document.getElementById("radio-tx-att-label");
-  txAtt?.addEventListener("input", () => {
-    if (txAttLabel) txAttLabel.textContent = `${txAtt.value} dB`;
-    const v = Number(txAtt.value); // value is attenuation dB (slider is rtl-flipped)
-    if (!Number.isFinite(v)) return;
-    if (radioState.tuning) {
-      invoke("set_tune_power", { attenDb: v }).catch(() => {});
-    } else {
-      // Live-ride the AD9361 TX gain so an in-progress image/voice TX changes
-      // immediately. Throttled — each call opens a brief control connection.
-      const now = performance.now();
-      if (now - (radioState.lastTxPowerSend || 0) >= 120) {
-        radioState.lastTxPowerSend = now;
-        const deviceName = document.getElementById("rx-device-select")?.value;
-        if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
-      }
-    }
-  });
-  txAtt?.addEventListener("change", () => {
-    const cfg = activeRadioCfg();
-    if (!cfg) return;
-    cfg.backend_extras = cfg.backend_extras || {};
-    let v = Number(txAtt.value);
-    if (!Number.isFinite(v)) v = 30;
-    v = Math.max(0, Math.min(89.75, v));
-    cfg.backend_extras.tx_attenuation_db = v;
-    if (txAttLabel) txAttLabel.textContent = `${v} dB`;
-    // Apply the final value live too (the throttle may have dropped it), unless
-    // a Tune is on (that path rides set_tune_power already).
-    if (!radioState.tuning) {
-      const deviceName = document.getElementById("rx-device-select")?.value;
-      if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
-    }
-    emit("settings:persist");
-  });
-
   // One-click QO-100 NB transponder: LNB on, SSB-USB, shift, center + band plan.
   document.getElementById("radio-qo100")?.addEventListener("click", goToQo100);
   // Calibrate the LNB LO on the BPSK beacon (shown only near it, in SSB).
   document.getElementById("radio-beacon-cal")?.addEventListener("click", calibrateToBeacon);
-  // CW tune carrier (TX) — toggle. Safety: stop it if the RX capture stops.
-  document.getElementById("radio-tune-tx")?.addEventListener("click", () => {
-    if (radioState.tuning) stopTuneTx();
-    else startTuneTx();
-  });
-  on("capture:stopped", () => {
-    if (radioState.tuning) stopTuneTx();
-  });
 
   // Analog RF bandwidth (Pluto) — open-time parameter, so a change restarts the
   // capture when one is running. QO-100 needs ~540 kHz to pass the whole 500 kHz
@@ -896,18 +794,6 @@ export function seedSatControls(cfg) {
     const v = Number.isFinite(Number(ex.lnb_lo_hz)) ? Number(ex.lnb_lo_hz) : QO100_LNB_LO_HZ;
     lo.value = (v / 1e6).toFixed(3);
   }
-  const sh = document.getElementById("radio-tx-shift");
-  if (sh) {
-    const v = Number.isFinite(Number(ex.tx_rx_shift_hz)) ? Number(ex.tx_rx_shift_hz) : 0;
-    sh.value = (v / 1e6).toFixed(3);
-  }
-  const att = document.getElementById("radio-tx-att");
-  const attLabel = document.getElementById("radio-tx-att-label");
-  if (att) {
-    const v = Number.isFinite(Number(ex.tx_attenuation_db)) ? Number(ex.tx_attenuation_db) : 30;
-    att.value = String(v);
-    if (attLabel) attLabel.textContent = `${v} dB`;
-  }
   // RF bandwidth is a Pluto knob (SDRplay/RTL lock it) — show the row only there.
   const rfbwWrap = document.getElementById("radio-rfbw-wrap");
   const rfbw = document.getElementById("radio-rfbw");
@@ -917,7 +803,6 @@ export function seedSatControls(cfg) {
   if (rfbw && Number.isFinite(Number(cfg.rf_bandwidth_hz))) {
     rfbw.value = String(Math.round(Number(cfg.rf_bandwidth_hz) / 1000));
   }
-  updateTxFreqDisplay(currentRadioHz(), cfg);
 }
 
 /// Re-show the dialed sky frequency after the LNB offset changes (the hardware
@@ -1238,44 +1123,6 @@ export function calibrateToBeacon() {
   invokeRadio("recenter_lo"); // centre the LO on the beacon
   seedSatControls(cfg);
   updateRadioTuneDisplay();
-}
-
-/// Reflect the TX-tune button state (idle vs transmitting).
-export function setTuneBtnState(on) {
-  const btn = document.getElementById("radio-tune-tx");
-  if (!btn) return;
-  btn.classList.toggle("tx-on", on);
-  btn.textContent = on ? "■ TX" : "Tune";
-}
-
-/// Start the CW tune carrier (TX). Pluto only, full-duplex; auto-stops after
-/// 30 s on both sides. Power follows the live "Puiss. TX" slider.
-export function startTuneTx() {
-  const deviceName = document.getElementById("rx-device-select")?.value;
-  if (!deviceName) return;
-  const attenDb = Number(document.getElementById("radio-tx-att")?.value);
-  invoke("start_tune", { deviceName, attenDb: Number.isFinite(attenDb) ? attenDb : 30 })
-    .then(() => {
-      radioState.tuning = true;
-      setTuneBtnState(true);
-      if (radioState.tuneTimer) clearTimeout(radioState.tuneTimer);
-      radioState.tuneTimer = setTimeout(() => stopTuneTx(), 30_000);
-    })
-    .catch((err) => {
-      console.error("[tune] start", err);
-      const st = document.getElementById("status");
-      if (st) st.textContent = String(err);
-    });
-}
-
-export function stopTuneTx() {
-  invoke("stop_tune").catch(() => {});
-  radioState.tuning = false;
-  setTuneBtnState(false);
-  if (radioState.tuneTimer) {
-    clearTimeout(radioState.tuneTimer);
-    radioState.tuneTimer = null;
-  }
 }
 
 /// Zoom on the RF spectrum around the tuned point (±ZOOM_HALF_HZ) for fine SSB

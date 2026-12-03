@@ -19,15 +19,10 @@ export async function startCapture() {
     status.style.color = "#ef5350";
     return;
   }
-  const forced = !!currentSettings.rx_force_mode;
-  // If forced, pass the chosen profile; otherwise HIGH (default anchor,
-  // auto-detection will refine it).
-  const profile = forced ? (currentSettings.rx_forced_profile || "HIGH") : "HIGH";
   try {
-    await invoke("start_capture", { deviceName, profile, forced });
-    status.textContent = forced
-      ? t("status.capture_forced", { profile })
-      : t("status.capture_running");
+    // The RX profile set comes from the settings (rx_profiles).
+    await invoke("start_capture", { deviceName });
+    status.textContent = t("status.capture_running");
     status.style.color = "#ffb74d";
     document.getElementById("btn-start").disabled = true;
     document.getElementById("btn-stop").disabled = false;
@@ -35,7 +30,7 @@ export async function startCapture() {
     // RX came up: tabs refresh their warn-bar / duplex bar / live radio
     // controls (the latter soft-ignored for non-SDR sources).
     emit("capture:started");
-    logEvent("start", { device: deviceName, profile, forced });
+    logEvent("start", { device: deviceName, profiles: currentSettings.rx_profiles || [] });
   } catch (err) {
     status.textContent = t("status.error_start", { err });
     status.style.color = "#ef5350";
@@ -74,9 +69,7 @@ export async function startCaptureFromWav(file) {
     // captures (tens of MB) the transfer is the bottleneck; the user
     // sees a "chargement" status while it happens.
     const bytes = Array.from(new Uint8Array(buf));
-    const forced = !!currentSettings.rx_force_mode;
-    const profile = forced ? (currentSettings.rx_forced_profile || "HIGH") : "HIGH";
-    await invoke("start_capture_from_wav", { args: { bytes, profile, forced } });
+    await invoke("start_capture_from_wav", { bytes });
     status.textContent = t("status.wav_playback", { name: file.name });
     status.style.color = "#ffb74d";
     document.getElementById("btn-start").disabled = true;
@@ -84,7 +77,7 @@ export async function startCaptureFromWav(file) {
     const rxSel = document.getElementById("rx-device-select");
     if (rxSel) rxSel.disabled = true;
     emit("capture:started");
-    logEvent("wav_playback_start", { file: file.name, profile, forced });
+    logEvent("wav_playback_start", { file: file.name });
   } catch (err) {
     status.textContent = t("status.wav_playback_error", { err });
     status.style.color = "#ef5350";

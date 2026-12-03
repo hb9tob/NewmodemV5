@@ -48,7 +48,7 @@ export function renderHistoryColumn(items, kind) {
     // Thumbnail (image or file icon).
     const thumb = document.createElement("div");
     thumb.className = "history-card-thumb";
-    const previewPath = kind === "tx" ? item.file_path : item.preview_path;
+    const previewPath = item.file_path;
     if (item.is_image) {
       const img = document.createElement("img");
       img.alt = item.filename;
@@ -85,7 +85,7 @@ export function renderHistoryColumn(items, kind) {
     row1.appendChild(fname);
     const mode = document.createElement("span");
     mode.className = "mode";
-    mode.textContent = item.mode;
+    mode.textContent = item.mode || "—";
     row1.appendChild(mode);
     meta.appendChild(row1);
     const row2 = document.createElement("div");
@@ -114,7 +114,7 @@ export function renderHistoryColumn(items, kind) {
     relayBtn.className = "btn-relay";
     relayBtn.textContent = t(kind === "tx" ? "history.btn_relay_tx" : "history.btn_relay_rx");
     relayBtn.title = t(kind === "tx" ? "history.relay_tx_tip" : "history.relay_rx_tip");
-    const relayPath = kind === "tx" ? item.file_path : item.relay_path;
+    const relayPath = item.file_path;
     relayBtn.addEventListener("click", () => emit("tx:relay", relayPath));
     actions.appendChild(relayBtn);
 
@@ -137,7 +137,7 @@ export function renderHistoryColumn(items, kind) {
     delBtn.addEventListener("click", () => {
       const label = item.filename || t("history.delete_default");
       if (!confirm(t("history.delete_confirm", { what: label }))) return;
-      const key = kind === "tx" ? item.file_path : item.session_id;
+      const key = item.file_path;
       deleteHistoryItem(kind, key);
     });
     actions.appendChild(delBtn);

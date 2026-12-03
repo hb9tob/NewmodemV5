@@ -99,8 +99,6 @@ pub struct Settings {
     pub tx_free_h: u32,
     /// AVIF encoder speed.
     pub tx_speed: u32,
-    /// "Plus" button: extra packets in percent of K.
-    pub tx_more_count: u32,
     pub tx_history_max: u32,
     pub tx_save_wav: bool,
     /// Profiles the receiver searches (names from the profile table);
@@ -153,7 +151,6 @@ impl Default for Settings {
             tx_free_w: 800,
             tx_free_h: 600,
             tx_speed: 6,
-            tx_more_count: 5,
             tx_history_max: 100,
             tx_save_wav: false,
             rx_profiles: Vec::new(),

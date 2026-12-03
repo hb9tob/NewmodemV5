@@ -104,9 +104,6 @@ export function openSelectPicker(sel) {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "select-picker-row";
-    if (opt.classList.contains("experimental-option")) {
-      row.classList.add("select-picker-experimental");
-    }
     if (opt.value === sel.value) {
       row.classList.add("select-picker-current");
     }

@@ -8,13 +8,13 @@
 // setupSdrBusHandlers, mirroring the rx.js extraction.
 import { invoke, listen, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings, modemProfiles } from "../lib/state.js";
+import { currentSettings } from "../lib/state.js";
 import { logEvent } from "../lib/log.js";
 import { fmtSeconds, txFormatBytes, isImageFilename } from "../lib/format.js";
 import { rxIsRunning } from "../lib/dom.js";
 import { startCapture } from "../lib/capture.js";
 import { getActiveOverlayPayload } from "./overlays.js";
-import { persistSettings } from "./settings.js";
+import { persistSettings, effectiveTxLevel, stationLevel } from "./settings.js";
 import { setProgressBitmap, drawProgressBlocks, hideFountainStatus } from "./rx.js";
 
 export const txState = {
@@ -32,10 +32,9 @@ export const txState = {
   // AVIF encoder speed, 1..=10. 6 = balanced (a few seconds on an SP7),
   // 1 = max compression/very slow, 10 = fast but larger file.
   speed: 6,
-  // % of RaptorQ repair blocks added to the initial burst (0, 5, 10, 20,
-  // 30, 50, 100). 5 = modest default (user bumps it as needed via
-  // "TX more"). Persisted across sessions.
-  repairPct: 5,
+  // % of RaptorQ repair packets added to every burst (K + repair).
+  // Persisted across sessions.
+  repairPct: 30,
   // True when the source is already an AVIF: we emit the bytes as-is,
   // with no decoding or re-encoding (no loss, no CPU cycles).
   avifPassthrough: false,
@@ -43,29 +42,15 @@ export const txState = {
   // (lossless) instead of compress_image. No image preview, no resizing,
   // 10 min limit instead of 5.
   fileMode: false,
-  // Number of blocks to emit as a "More" burst (exact value, not a %).
-  // User picks from a discrete select or enters a free value.
-  // Typical use case: "I'm missing 5 blocks" -> count = 5.
-  moreCount: 5,
   aspectLinked: true,
   txActive: false,
-  // Additional fountain blocks to generate on TX more (% of code size).
-  morePct: 20,
-  // State of the in-progress TX session: kept between the initial TX and
-  // successive "More" bursts so we can continue ESI without overlapping
-  // packets already emitted. Reset when image or mode change.
-  lastTx: null,  // { esiMax, mode }
-  // Path of the tx_history archive backing the CURRENT session, learnt from
-  // tx_start's return value (fresh TX) or tx_resume (resumed session). Used
-  // to persist the ESI high-water (tx_set_next_esi) after every burst so the
-  // fountain can be continued later. Null = not archived yet.
+  // Fountain continuation: first ESI of the next burst and the mode it
+  // belongs to. A burst never re-emits an ESI already sent. Reset when the
+  // payload or the mode changes. Null = next burst is a first burst.
+  lastTx: null,  // { nextEsi, mode }
+  // tx_history entry of the current session (tx_start / tx_resume), used to
+  // persist the ESI high-water (tx_set_next_esi) after every burst.
   archivePath: null,
-  // When a session is resumed from history, the callsign that was used at
-  // the original TX. It MUST be reused for the continuation bursts, else the
-  // session_id (which depends on the callsign) wouldn't match and the RX
-  // would treat the extra blocks as a brand-new session. Null = use the
-  // current settings callsign (fresh sessions).
-  resumeCallsign: null,
   compressedBytes: null,
   compressedUrl: null,
   compressing: false,
@@ -91,7 +76,6 @@ export const txState = {
 export function clearTxSessionRef() {
   txState.lastTx = null;
   txState.archivePath = null;
-  txState.resumeCallsign = null;
 }
 
 export let _compressChain = Promise.resolve();
@@ -106,14 +90,14 @@ export const TX_FILE_HARD_SECONDS = 10 * 60;
 
 export const TX_FILE_WARN_SECONDS = 5 * 60;
 
-export function refreshTxExperimentalWarn() {
-  const warn = document.getElementById("tx-experimental-warn");
-  if (!warn) return;
-  // Source of truth: ProfileDescriptor.experimental from modem-core (cf.
-  // V3Modem in modem-core/src/v3_modem.rs). Adding/removing an experimental
-  // profile in core automatically re-flags the warning here.
-  const desc = modemProfiles.find((p) => p.name === txState.mode);
-  warn.hidden = !(desc && desc.experimental);
+// TX level line: level of the next burst and where it comes from.
+export function refreshTxLevel() {
+  const el = document.getElementById("tx-level-info");
+  if (!el) return;
+  const db = effectiveTxLevel();
+  el.textContent = stationLevel()
+    ? t("tx.level_calibrated", { db: db.toFixed(1) })
+    : t("tx.level_default", { db: db.toFixed(1) });
 }
 
 export function refreshTxButtons() {
@@ -122,7 +106,6 @@ export function refreshTxButtons() {
   const btnMore = document.getElementById("tx-btn-more");
   const btnCompress = document.getElementById("tx-btn-compress");
   const repairPct = document.getElementById("tx-repair-pct");
-  const moreCount = document.getElementById("tx-more-count");
   if (!btnTx) return;
   const hasSource = !!txState.sourceFile;
   const isFile = !!txState.fileMode;
@@ -166,7 +149,6 @@ export function refreshTxButtons() {
   btnMore.title = moreButtonTitle();
   btnStop.disabled = !txState.txActive;
   if (repairPct) repairPct.disabled = !hasSource || txState.txActive;
-  if (moreCount) moreCount.disabled = !hasSource || txState.txActive;
 
   // TX button label + color depending on state.
   if (txState.txActive) {
@@ -204,7 +186,7 @@ export function txButtonTitle(est, dur, longTx) {
   if (!est) return "";
   const base = longTx ? t("tx.dur_long") : t("tx.dur");
   const k = est.k_source;
-  const n = est.n_initial ?? est.total_blocks;
+  const n = est.total_blocks;
   const parts = [t("tx.dur_blocks", { base, dur: fmtSeconds(dur), n })];
   if (k != null && k !== n) {
     parts.push(t("tx.parts_with_k", { k }));
@@ -217,12 +199,8 @@ export function txButtonTitle(est, dur, longTx) {
 
 export function moreButtonTitle() {
   const est = txState.estimate;
-  const count = computeMoreCount();
-  if (!est || !est.seconds_per_cw) {
-    return t("tx.emit_n_more", { count });
-  }
-  const dur = est.seconds_per_cw * count;
-  return t("tx.emit_n_more_dur", { count, dur: fmtSeconds(dur) });
+  if (!est) return t("tx.emit_more");
+  return t("tx.emit_more_dur", { n: est.total_blocks, dur: fmtSeconds(est.duration_s) });
 }
 
 export function txFitInto(w, h, maxW, maxH) {
@@ -330,7 +308,7 @@ export async function refreshTxEstimate() {
     const est = await invoke("tx_estimate", {
       payloadBytes: txState.compressedBytes,
       mode: txState.mode,
-      callsign: txState.resumeCallsign || currentSettings.callsign || "HB9XXX",
+      callsign: currentSettings.callsign || "HB9XXX",
       filename: getTxFilename(),
       repairPct: txState.repairPct,
     });
@@ -380,7 +358,7 @@ export async function _runTxCompressImpl() {
   drawProgressBlocks();
   // Fresh compressed bytes ⇒ a different RaptorQ session_id (it hashes the
   // payload), so the previous session's ESI high-water + archive ref must NOT
-  // carry over — otherwise the next TX continues the OLD fountain (esiMax+1)
+  // carry over — otherwise the next TX continues the OLD fountain (nextEsi)
   // instead of starting a brand-new session at ESI 0. Resume bypasses this
   // function entirely (it transmits the bit-exact archive without
   // recompressing), so every call here IS a new session.
@@ -883,7 +861,6 @@ export function setupTxTab() {
     refreshTxPreview();
     refreshTxEstimate();
     refreshTxButtons();
-    refreshTxExperimentalWarn();
   });
 
   const markCompressDirty = () => {
@@ -990,7 +967,7 @@ export function setupTxTab() {
     repairPctEl.addEventListener("change", (ev) => {
       txState.repairPct = parseInt(ev.target.value, 10);
       if (!Number.isFinite(txState.repairPct) || txState.repairPct < 0) {
-        txState.repairPct = 5;
+        txState.repairPct = 30;
       }
       currentSettings.tx_repair_pct = txState.repairPct;
       persistSettings();
@@ -1000,21 +977,6 @@ export function setupTxTab() {
     });
   }
 
-  const moreCountEl = document.getElementById("tx-more-count");
-  if (moreCountEl) {
-    moreCountEl.value = String(txState.moreCount || 5);
-    const onMoreChange = () => {
-      const v = parseInt(moreCountEl.value, 10);
-      if (Number.isFinite(v) && v > 0) txState.moreCount = v;
-      refreshTxButtons();
-    };
-    moreCountEl.addEventListener("input", onMoreChange);
-    moreCountEl.addEventListener("change", () => {
-      currentSettings.tx_more_count = txState.moreCount;
-      persistSettings();
-    });
-    moreCountEl.addEventListener("change", onMoreChange);
-  }
   refreshTxButtons();
 }
 
@@ -1049,7 +1011,7 @@ export async function txStart() {
     logEvent("tx_start_skipped", { reason: "pas d'estimation (compresse d'abord)" });
     return;
   }
-  const callsign = (txState.resumeCallsign || currentSettings.callsign || "").trim();
+  const callsign = (currentSettings.callsign || "").trim();
   const txDevice = (currentSettings.tx_device || "").trim();
   if (!callsign) {
     txState.error = t("tx.error_callsign_required");
@@ -1098,50 +1060,29 @@ export async function txStart() {
     tx_device: currentSettings.tx_device,
     estimate: txState.estimate,
   });
-  // The ESI never rewinds. A plain "TX" emits a full initial burst worth of
-  // FRESH blocks (n_initial = K + repair) starting at the session's ESI
-  // high-water: 0 for a brand-new image (identical to the historical initial
-  // burst), or the continuation point for a re-sent / resumed session. This
-  // guarantees every TX (and every TX more) adds NEW fountain symbols rather
-  // than re-emitting packets recipients already hold.
-  const filename = getTxFilename();
-  const nInitial = computeNInitial() || 1;
-  const prior =
-    txState.lastTx && txState.lastTx.mode === txState.mode
-      ? txState.lastTx.esiMax + 1
-      : 0;
+  // The ESI never rewinds: a TX on a payload already (partly) sent in this
+  // mode continues the fountain from its next ESI, so every burst adds
+  // packets recipients don't hold yet.
+  await emitBurst(callsign, txDevice);
+}
+
+// One burst of K + repair packets: a first burst (ESI 0, archived) or a
+// continuation from the session's next ESI.
+async function emitBurst(callsign, txDevice) {
+  const cont = txState.lastTx && txState.lastTx.mode === txState.mode ? txState.lastTx.nextEsi : null;
+  const args = {
+    mode: txState.mode,
+    callsign,
+    filename: getTxFilename(),
+    tx_device: txDevice,
+    repair_pct: txState.repairPct,
+  };
+  if (cont != null && cont > 0) args.first_esi = cont;
   try {
-    if (prior > 0) {
-      // Continue the fountain through the existing (OTA-validated) tx_more
-      // path — same session_id, fresh ESIs starting at `prior`. `nInitial`
-      // is a whole PACKET_QUANTUM, so no extra rounding shifts the high-water.
-      logEvent("tx_start_continue", { esi_start: prior, count: nInitial });
-      await invoke("tx_more", {
-        args: {
-          mode: txState.mode,
-          callsign,
-          filename,
-          tx_device: txDevice,
-          esi_start: prior,
-          count: nInitial,
-        },
-      });
-      txState.lastTx = { mode: txState.mode, esiMax: prior + nInitial - 1 };
-    } else {
-      // Fresh session: tx_start archives the payload and returns the archive
-      // path, against which we persist the ESI high-water for later resume.
-      const archivePath = await invoke("tx_start", {
-        args: {
-          mode: txState.mode,
-          callsign,
-          filename,
-          tx_device: txDevice,
-          repair_pct: txState.repairPct,
-        },
-      });
-      if (archivePath) txState.archivePath = archivePath;
-      txState.lastTx = { mode: txState.mode, esiMax: nInitial - 1 };
-    }
+    const started = await invoke("tx_start", { args });
+    if (started.archive_path) txState.archivePath = started.archive_path;
+    txState.lastTx = { mode: txState.mode, nextEsi: started.next_esi };
+    logEvent("tx_burst", { first_esi: started.first_esi, next_esi: started.next_esi, level_dbfs: started.level_dbfs });
     await persistNextEsi();
   } catch (err) {
     logEvent("tx_start_error", { message: String(err) });
@@ -1153,98 +1094,25 @@ export async function txStart() {
   }
 }
 
-export function computeK() {
-  const est = txState.estimate;
-  if (!est) return null;
-  if (est.k_source != null) return Math.max(4, est.k_source);
-  if (est.total_blocks != null) return Math.max(4, est.total_blocks);
-  return null;
-}
-
-export function computeNInitial() {
-  const est = txState.estimate;
-  if (est && est.n_initial != null) return est.n_initial;
-  const k = computeK();
-  if (!k) return null;
-  const pct = txState.repairPct || 0;
-  return k + Math.floor((k * pct) / 100);
-}
-
 export async function persistNextEsi() {
   if (!txState.archivePath || !txState.lastTx) return;
   try {
     await invoke("tx_set_next_esi", {
       archivePath: txState.archivePath,
-      nextEsi: txState.lastTx.esiMax + 1,
+      nextEsi: txState.lastTx.nextEsi,
     });
   } catch (err) {
     logEvent("tx_next_esi_error", { message: String(err) });
   }
 }
 
-export function computeMoreCount() {
-  const el = document.getElementById("tx-more-count");
-  if (!el) return txState.moreCount || 5;
-  const v = parseInt(el.value, 10);
-  return Number.isFinite(v) && v > 0 ? v : (txState.moreCount || 5);
-}
-
+// "TX +": one more burst continuing the current session.
 export async function txMore() {
-  if (!window.__TAURI__ || !window.__TAURI__.core) return;
-  if (txState.txActive) return;
   if (!txState.lastTx || txState.lastTx.mode !== txState.mode) {
     logEvent("tx_more_skipped", { reason: "pas de TX initial pour ce mode" });
     return;
   }
-  const count = computeMoreCount();
-  if (!count || count < 1) {
-    logEvent("tx_more_skipped", { reason: "count invalide" });
-    return;
-  }
-  const esiStart = txState.lastTx.esiMax + 1;
-  const rxStopBtn = document.getElementById("btn-stop");
-  const rxWasActive = rxStopBtn && !rxStopBtn.disabled;
-  // Same FDX gate as in txStart: keep RX running when full_duplex_enabled
-  // is on, otherwise preserve the historical stop-then-restart dance.
-  const fdx = !!currentSettings.full_duplex_enabled;
-  if (rxWasActive && !fdx) {
-    try {
-      await invoke("stop_capture");
-    } catch (err) {
-      logEvent("tx_pre_stop_error", { message: String(err) });
-    }
-  }
-  txState.restartRxAfter = rxWasActive && !fdx;
-  txState.txActive = true;
-  txState.progress = null;
-  // Remember where we'll land after this burst (count packets starting at esiStart).
-  txState.lastTx = {
-    mode: txState.mode,
-    esiMax: esiStart + count - 1,
-  };
-  updateTxProgressText();
-  refreshTxButtons();
-  logEvent("tx_more_start", { count, esi_start: esiStart });
-  try {
-    await invoke("tx_more", {
-      args: {
-        mode: txState.mode,
-        // Reuse the original callsign on a resumed session, else the
-        // session_id wouldn't match (see resumeCallsign).
-        callsign: txState.resumeCallsign || currentSettings.callsign || "",
-        filename: getTxFilename(),
-        tx_device: currentSettings.tx_device || "",
-        esi_start: esiStart,
-        count: count,
-      },
-    });
-    await persistNextEsi();
-  } catch (err) {
-    logEvent("tx_more_error", { message: String(err) });
-    txState.txActive = false;
-    refreshTxButtons();
-    await maybeRestartRx();
-  }
+  await txStart();
 }
 
 export async function txStop() {
@@ -1281,7 +1149,7 @@ export function updateTxProgressText() {
       // Showing both helps the user understand why the duration goes beyond
       // the strict minimum and how much margin the repair provides.
       const k = est.k_source != null ? est.k_source : est.total_blocks;
-      const n = est.n_initial != null ? est.n_initial : est.total_blocks;
+      const n = est.total_blocks;
       const dur = fmtSeconds(est.duration_s);
       const durK = est.duration_s_k != null ? t("tx.k_threshold_suffix", { dur: fmtSeconds(est.duration_s_k) }) : "";
       txt.textContent = t("tx.fountain_summary", { n, k, dur, durK });
@@ -1370,10 +1238,8 @@ export async function onTxComplete(payload) {
   try {
     await invoke("tx_reset");
   } catch (_) {}
-  // Keep the final RX raptor grid + constellation on screen after the
-  // transmission ends (loopback / full-duplex): the operator wants to see
-  // the last decoded state. The visuals are cleared only when a genuinely
-  // new session arrives (session_armed with a different session_id).
+  // Keep the final RX progress grid on screen after the transmission ends
+  // (loopback / full-duplex): it is cleared when a new session arrives.
   await maybeRestartRx();
 }
 
@@ -1388,7 +1254,7 @@ export async function onTxError(payload) {
   try {
     await invoke("tx_reset");
   } catch (_) {}
-  // Preserve the final RX raptor grid + constellation (see onTxComplete).
+  // Preserve the final RX progress grid (see onTxComplete).
   await maybeRestartRx();
 }
 
@@ -1433,16 +1299,13 @@ export async function resumeTxFromHistory(archivePath) {
   txState.compressedUrl = null;
   txState.compressDirty = false;
   txState.repairPct = Number.isFinite(info.repair_pct) ? info.repair_pct : txState.repairPct;
-  // Continuation state: reuse the archived callsign + ESI high-water.
+  // Continuation state: the ESI high-water of the archived session (the
+  // session_id depends only on the payload and the profile).
   txState.archivePath = info.archive_path || archivePath;
-  txState.resumeCallsign = info.callsign || null;
-  txState.lastTx = info.next_esi > 0
-    ? { mode: info.mode, esiMax: info.next_esi - 1 }
-    : null;
+  txState.lastTx = info.next_esi > 0 ? { mode: info.mode, nextEsi: info.next_esi } : null;
   // UI restore.
   applyPassthroughUI();
   applyFileModeUI();
-  refreshTxExperimentalWarn();
   const dropZone = document.getElementById("tx-drop-zone");
   if (dropZone) dropZone.hidden = true;
   const preview = document.getElementById("tx-preview");
@@ -1455,7 +1318,7 @@ export async function resumeTxFromHistory(archivePath) {
   const repairEl = document.getElementById("tx-repair-pct");
   if (repairEl) repairEl.value = String(txState.repairPct);
   refreshTxPreview();
-  // The estimate (re)enables the TX button and gives n_initial for the
+  // The estimate (re)enables the TX button and gives the burst size for the
   // continuation burst; it reads txState.compressedBytes set above.
   await refreshTxEstimate();
   refreshTxButtons();

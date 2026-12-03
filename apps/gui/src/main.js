@@ -1,5 +1,5 @@
-// NBFM Modem GUI — 3-tab layout (RX / TX / Info) with per-block progress and
-// live constellation display.
+// NewModem V5 GUI — tabs RX / TX / Radio / Sessions / History / Channel /
+// Overlays / Settings / Info over the v5-worker backend.
 
 import { initI18n, setLang, getLang, supportedLangs, t, applyI18n } from "./i18n.js";
 import { MIME_TYPES, MIME_BINARY, MIME_TEXT, MIME_IMAGE_AVIF, MIME_IMAGE_JPEG, MIME_IMAGE_PNG, MIME_ZSTD, mimeToExt, isImageMime, now, escapeHtml, numOr, fmtSeconds, txFormatBytes, IMAGE_EXTS, isImageFilename, formatTimestamp, formatBytes, fmtNumOrDash } from "./lib/format.js";
@@ -12,16 +12,16 @@ import { sdrBackends, EIA_CTCSS_TONES_HZ, loadSdrBackends, isBackendEnabled, ren
 import { on as onBus } from "./lib/bus.js";
 import { setupSelectPicker, setupVirtKeyboard } from "./lib/kiosk.js";
 import { startCapture, tryAutoStartCapture, startCaptureFromWav, stopCapture } from "./lib/capture.js";
-import { refreshSessions, upsertSession, renderSessionsTable } from "./tabs/sessions.js";
+import { upsertSession, renderSessionsTable, tagOf } from "./tabs/sessions.js";
 import { setupChannelTab } from "./tabs/channel.js";
-import { setupSounderTab } from "./tabs/sounder.js";
+import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
 import { ensureRadioSettings, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
-import { refreshSettingsRxWarn, loadDevices, applyTurboModeStyling, applyRxForceSettingsToUI, loadModemProfiles, applyExperimentalModesToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
+import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
-import { OVD_STICKY_MS, lastProgress, lastPilotPhases, fountainState, showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, refreshOverdriveChip, noteAudioOverdrive, noteRxRealtime, noteRxRealtimeReset, noteProfileFromHeader, updateV2State, resetRxVisuals, hideFountainStatus, updateFountainStatus, updateV2Progress, redrawAll, drawProgressBlocks, drawPilotPhase, setProgressBitmap } from "./tabs/rx.js";
+import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, setRxState, resetRxVisuals, noteCwDecoded, noteMetaRecovered, noteProgress, noteFileComplete, redrawAll } from "./tabs/rx.js";
 import { setupJournal, applyJournalSettingsToUI, offerCrashedJournal } from "./tabs/journal.js";
-import { txState, refreshTxExperimentalWarn, scheduleTxCompress, refreshTxEstimate, setupTxTab, txStop, refreshDuplexTxBar, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
+import { txState, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
 
 // ────────────────────────────────────────────────────────── Language
 // The <select id="lang-select"> in the Settings panel persists across
@@ -71,7 +71,7 @@ function setupTabs() {
         redrawAll();
         tryAutoStartCapture().catch((err) => console.error("auto-start RX", err));
       }
-      if (target === "sessions") refreshSessions();
+      if (target === "sessions") renderSessionsTable();
       if (target === "history") refreshHistory();
       if (target === "channel") stopRxAndTxForChannelTab();
       if (target === "settings") refreshSettingsRxWarn();
@@ -81,13 +81,11 @@ function setupTabs() {
   }
 }
 
-// Channel tab: we stop TX in progress on entry (the attenuation setting
-// applies to the next TX, and a running TX would interfere with sounding).
-// RX is stopped too for sound-card sources — the standalone sounder capture
-// needs the audio device free. But an SDR receiver is KEPT running: the
+// Channel tab: a running TX would interfere with sounding, it is stopped on
+// entry. RX is stopped too for sound-card sources — the standalone sounder
+// capture needs the audio device free. An SDR receiver is KEPT running: the
 // sounder taps its live audio (raw-capture tee, see runSounderRxCaptureToggle)
-// instead of opening the device a second time, so the operator can sound the
-// channel with the SDR without losing reception.
+// instead of opening the device a second time.
 async function stopRxAndTxForChannelTab() {
   const stopBtn = document.getElementById("btn-stop");
   const txStopBtn = document.getElementById("tx-btn-stop");
@@ -113,16 +111,17 @@ async function loadSettings() {
   } catch (err) {
     console.error("get_settings", err);
     setSettings({
-      callsign: "", rx_device: "", tx_device: "",
+      callsign: "", locator: "", rx_device: "", tx_device: "",
       ptt_enabled: false, ptt_port: "",
       ptt_use_rts: true, ptt_use_dtr: false,
       ptt_rts_tx_high: true, ptt_dtr_tx_high: true,
-      tx_attenuation_db: 0, tx_preemphasis_enabled: false, tx_save_wav: false, rx_deemphasis_enabled: false, rx_allow_legacy_grid: true, audio_backend: "alsa", audio_sound_server_fallback: false, collector_url: "", journal_prompt_on_exit: true,
-      tx_quality: 10, tx_repair_pct: 5,
+      tx_level_dbfs: -8, tx_rig: "", rx_rig: "", relay: "", repeaters: ["HB9MM"], station_levels: [],
+      tx_preemphasis_enabled: false, tx_save_wav: false, audio_backend: "alsa", audio_sound_server_fallback: false,
+      collector_url: "", journal_prompt_on_exit: true,
+      tx_quality: 10, tx_repair_pct: 30,
       tx_mode: "HIGH", tx_resize: "800x600",
       tx_free_w: 800, tx_free_h: 600,
-      tx_speed: 6, tx_more_count: 5,
-      tx_history_max: 100,
+      tx_speed: 6, tx_history_max: 100, rx_profiles: [],
       overlays: makeDefaultOverlays(), active_overlay: 0,
     });
   }
@@ -130,12 +129,12 @@ async function loadSettings() {
   ensureRadioSettings();
   const call = document.getElementById("callsign-input");
   if (call) call.value = currentSettings.callsign || "";
-  // Fetch profile list from modem-core BEFORE any code that touches the
-  // tx-mode / rx-forced-profile selects (they're empty in index.html).
+  // Fetch the profile table BEFORE any code that touches the tx-mode select
+  // or the RX profile checkboxes (they're empty in index.html).
   await loadModemProfiles();
   applyPttSettingsToUI();
-  applyRxForceSettingsToUI();
-  applyExperimentalModesToUI();
+  applyRxProfilesToUI();
+  applyStationSettingsToUI();
   const colUrl = document.getElementById("collector-url");
   if (colUrl) colUrl.value = currentSettings.collector_url || "";
   applyJournalSettingsToUI();
@@ -145,15 +144,6 @@ async function loadSettings() {
   if (preemph) preemph.checked = !!currentSettings.tx_preemphasis_enabled;
   const saveWav = document.getElementById("tx-save-wav-enabled");
   if (saveWav) saveWav.checked = !!currentSettings.tx_save_wav;
-  const deemph = document.getElementById("rx-deemphasis-enabled");
-  if (deemph) deemph.checked = !!currentSettings.rx_deemphasis_enabled;
-  const grid = document.getElementById("rx-allow-legacy-grid");
-  if (grid) grid.checked = !!currentSettings.rx_allow_legacy_grid;
-  const turbo = document.getElementById("rx-turbo-enabled");
-  if (turbo) turbo.checked = !!currentSettings.rx_turbo;
-  applyTurboModeStyling();
-  const scrambler = document.getElementById("scrambler-enabled");
-  if (scrambler) scrambler.checked = currentSettings.scrambler_enabled !== false;
   const alsaBackend = document.getElementById("audio-backend-alsa");
   if (alsaBackend) alsaBackend.checked = (currentSettings.audio_backend || "alsa") !== "cpal";
   const soundServerFallback = document.getElementById("audio-sound-server-fallback");
@@ -179,18 +169,16 @@ async function loadSettings() {
 function applyTxSettingsToUI() {
   const intOr = (v, def) => Number.isFinite(v) ? v : def;
   const q = intOr(currentSettings.tx_quality, 10);
-  const r = intOr(currentSettings.tx_repair_pct, 5);
+  const r = intOr(currentSettings.tx_repair_pct, 30);
   const sp = intOr(currentSettings.tx_speed, 6);
-  const mc = intOr(currentSettings.tx_more_count, 5);
   const fw = intOr(currentSettings.tx_free_w, 800);
   const fh = intOr(currentSettings.tx_free_h, 600);
-  const mode = currentSettings.tx_mode || "HIGH56";
+  const mode = currentSettings.tx_mode || "HIGH";
   const resize = currentSettings.tx_resize || "800x600";
 
   txState.quality = q;
   txState.repairPct = r;
   txState.speed = sp;
-  txState.moreCount = mc;
   txState.freeW = fw;
   txState.freeH = fh;
   txState.mode = mode;
@@ -210,7 +198,6 @@ function applyTxSettingsToUI() {
   setVal("tx-speed", sp);
   setText("tx-speed-val", sp);
   setVal("tx-repair-pct", r);
-  setVal("tx-more-count", mc);
   setVal("tx-free-w", fw);
   setVal("tx-free-h", fh);
 
@@ -223,16 +210,13 @@ function applyTxSettingsToUI() {
   const freeWrap = document.getElementById("tx-resize-free");
   if (freeWrap) freeWrap.hidden = resize !== "free";
 
-  refreshTxExperimentalWarn();
+  refreshTxLevel();
 }
 
 // ─── WAV-file replay (offline RX from a recorded capture) ─────────
 //
-// The Rust side exposes `start_capture_from_wav` which spins up a
-// paced sender thread (500 ms batches at 48 kHz) feeding the same
-// `Receiver<Vec<f32>>` the rx_worker reads from cpal/Pluto. The UI
-// flow mirrors `startCapture` so the user gets the same
-// state-chip / progress / level-meter behaviour with a WAV source.
+// `start_capture_from_wav` feeds the WAV in real time (100 ms chunks)
+// through the same capture pump and RX worker as a live sound card.
 function setupWavPlayback() {
   const btn = document.getElementById("btn-play-wav");
   const input = document.getElementById("rx-wav-input");
@@ -247,10 +231,8 @@ function setupWavPlayback() {
     input.value = "";
     if (file) startCaptureFromWav(file);
   });
-  // Frontend echo of the pacer-finished event — flip the buttons back
-  // so the user knows the file finished playing without having to
-  // manually press Stop. The backend leaves the worker running for a
-  // few seconds so any in-flight decode finalises naturally.
+  // The replay ended: the worker keeps running until Stop, so the
+  // sessions still in flight are flushed then.
   if (window.__TAURI__ && window.__TAURI__.event) {
     listen("wav_playback_done", () => {
       logEvent("wav_playback_done", null);
@@ -266,124 +248,70 @@ function setupCaptureSubmitPanel() {
 }
 
 function wireEvents() {
-  const names = [
-    "preamble",
-    "header",
-    "app_header",
-    "envelope",
-    "progress",
-    "file_complete",
-    "session_end",
-    "error",
-    // Per-scan DSP breakdown: profile + ppm + per-segment sigma². One
-    // entry per tick with decoded segments. Logged in the Info tab via
-    // the generic logEvent path (JSON dump under the event name).
-    "sf_detail",
-  ];
-  for (const name of names) {
-    listen(name, (event) => {
-      logEvent(name, event.payload);
-      if (name === "file_complete") {
-        showCurrentFile(event.payload);
-        // Reveal-in-folder only for non-image files. For images we
-        // already have the preview in the RX tab + the history, opening
-        // the folder would be intrusive (focus stealing).
-        if (!isImageMime(event.payload.mime_type)) {
-          revealReceivedFile(event.payload.saved_path);
-        }
-      }
-      if (name === "header" && event.payload && event.payload.profile) {
-        noteProfileFromHeader(event.payload.profile);
-      }
+  // ── RX worker (v5-worker RxEvent, event name = variant name).
+  listen("SignalDetected", (event) => {
+    const p = event.payload;
+    setRxState("signal", p.profile);
+    logEvent("SignalDetected", p);
+  });
+  listen("CwDecoded", (event) => {
+    noteCwDecoded(event.payload);
+  });
+  listen("MetaRecovered", (event) => {
+    const p = event.payload;
+    const profile = (modemProfiles.find((m) => m.index === p.profile_index) || {}).name;
+    noteMetaRecovered(p);
+    upsertSession(tagOf(p.session_id), {
+      session_id: p.session_id,
+      k: p.k,
+      file_size: p.file_size,
+      profile,
     });
-  }
+    logEvent("MetaRecovered", p);
+  });
+  listen("Progress", (event) => {
+    const p = event.payload;
+    noteProgress(p);
+    upsertSession(p.session, { unique_esi: p.unique_esi, ...(p.k != null ? { k: p.k } : {}) });
+  });
+  listen("FileComplete", (event) => {
+    const p = event.payload;
+    noteFileComplete(p);
+    upsertSession(tagOf(p.session_id), {
+      session_id: p.session_id,
+      decoded: true,
+      filename: p.filename,
+      callsign: p.callsign,
+    });
+    logEvent("FileComplete", p);
+    showCurrentFile(p);
+    // Reveal-in-folder only for non-image files: images are previewed.
+    if (!isImageFilename(p.path)) revealReceivedFile(p.path);
+    refreshHistory().catch(() => {});
+  });
+  listen("BurstEnd", (event) => {
+    const p = event.payload;
+    upsertSession(p.session, {
+      unique_esi: p.unique_esi,
+      ...(p.k != null ? { k: p.k } : {}),
+      ...(p.complete ? {} : { ended: p.reason }),
+    });
+    setRxState("idle");
+    logEvent("BurstEnd", p);
+  });
+  listen("Backlog", (event) => {
+    noteRxBacklog(event.payload);
+    logEvent("Backlog", event.payload);
+  });
+  listen("Stats", (event) => {
+    noteRxStats(event.payload);
+  });
+  // Probe playback of the sounder (same TX runtime, "sounder_" prefix).
+  listen("sounder_tx_complete", (event) => onSounderTxDone(true, event.payload));
+  listen("sounder_tx_error", (event) => onSounderTxDone(false, event.payload));
   listen("audio_level", (event) => {
     const p = event.payload;
-    updateLevel(p.rms, p.peak, p.total_samples);
-    noteAudioOverdrive(!!p.overdrive, p.crest_db);
-  });
-  listen("rx_realtime", (event) => {
-    noteRxRealtime(event.payload);
-  });
-
-  // 0.10.43 : worker-requested capture restart. The worker emits this
-  // whenever it transitions back to Idle (preamble-absence, EOT,
-  // brickwall) -- in-process resets proved insufficient to re-arm RX
-  // on a fresh signal. We mirror what a manual stop/start does : the
-  // backend `restart_capture` command drops the cpal/SDR stream +
-  // worker thread, and re-spawns with the same device + profile +
-  // forced the operator originally picked.
-  //
-  // 0.10.45 : added auto_stop / auto_start `logEvent` markers around
-  // the invoke so the operator can SEE in the GUI event log whether
-  // the restart cycle actually ran (or where it got stuck). Manual
-  // stop/start already logs "stop" + "start" entries from the
-  // button handlers ; this gives the auto path the same visibility.
-  listen("worker_requests_restart", async (event) => {
-    const reason = (event.payload && event.payload.reason) || "?";
-    logEvent("worker_requests_restart", { reason });
-    logEvent("auto_stop", { reason });
-    try {
-      // 0.10.46 fix : `invoke` is not in scope inside wireEvents()
-      // listener closures by default — must be destructured from
-      // `window.__TAURI__.core` like every other usage in this file
-      // (see e.g. main.js:133, 183, 711). Without this destructure
-      // the listener threw `ReferenceError: Can't find variable:
-      // invoke` and `worker_requests_restart_error` fired every
-      // single Idle transition since 0.10.43, meaning the auto
-      // stop/start NEVER actually ran.
-      await invoke("restart_capture");
-      logEvent("auto_start", { reason });
-    } catch (err) {
-      logEvent("worker_requests_restart_error", { reason, error: String(err) });
-    }
-  });
-
-  // 0.10.38 : worker capture-state changes. Drives the status-bar chip
-  // (`#v2-state-chip`) so the chip reflects the actual modem state
-  // instead of staying permanently "idle". Also surfaced in the Info
-  // event log so the operator sees the timestamped Idle ↔ Streaming
-  // transitions alongside the rest of the per-tick telemetry.
-  listen("modem_state", (event) => {
-    const p = event.payload || {};
-    updateV2State(p.active ? "streaming" : "idle");
-    logEvent("modem_state", {
-      active: p.active,
-      profile: p.profile,
-      t_ms: p.t_ms,
-    });
-  });
-
-  // 0.10.38 : ±15 ppm safety-grid invocation. Emitted by the worker
-  // every tick where Gardner + fast-path both failed and the grid
-  // fired (lowpower fallback OR user-toggled high-power). Logs entry /
-  // exit timestamps + duration + ppm estimate + quota counter so the
-  // operator can audit grid usage from the GUI without tail-ing
-  // /tmp/nbfm-worker.log.
-  listen("grid_used", (event) => {
-    const p = event.payload || {};
-    const fmtTime = (ms) => {
-      if (!ms) return "?";
-      const d = new Date(ms);
-      const hh = String(d.getHours()).padStart(2, "0");
-      const mm = String(d.getMinutes()).padStart(2, "0");
-      const ss = String(d.getSeconds()).padStart(2, "0");
-      const fff = String(d.getMilliseconds()).padStart(3, "0");
-      return `${hh}:${mm}:${ss}.${fff}`;
-    };
-    const ppm =
-      p.drift_ppm === null || p.drift_ppm === undefined
-        ? "?"
-        : `${p.drift_ppm.toFixed(2)} ppm`;
-    logEvent("grid_used", {
-      in: fmtTime(p.t_start_ms),
-      out: fmtTime(p.t_end_ms),
-      duration_ms: p.duration_ms,
-      n_passes: p.n_passes,
-      ppm,
-      fallback: p.fallback,
-      quota: `${p.recent}/${p.quota}`,
-    });
+    updateLevel(p.rms, p.peak);
   });
 
   listen("tx_plan", (ev) => {
@@ -402,92 +330,8 @@ function wireEvents() {
     renderPttStatus(ev.payload);
     logEvent("ptt_status", ev.payload);
   });
-  listen("v2_progress", (event) => {
-    updateV2Progress(event.payload);
-    // Log the progress event WITHOUT the bitmap/constellation arrays,
-    // which would clutter the Info tab with tens of KB per event.
-    const p = event.payload || {};
-    logEvent("v2_progress", {
-      blocks_converged: p.blocks_converged,
-      blocks_total: p.blocks_total,
-      blocks_expected: p.blocks_expected,
-      sigma2: p.sigma2,
-    });
-  });
-  listen("session_armed", (event) => {
-    const p = event.payload || {};
-    // A different session_id means a genuinely new transmission is
-    // starting — clear the previous burst's visuals so stale progress
-    // bars / constellation / pilots don't linger over the new data.
-    // A re-armed identical session_id (e.g. a worker restart on the same
-    // burst) keeps the existing display so the operator doesn't lose
-    // already-converged blocks visually.
-    if (
-      fountainState.sessionId != null &&
-      fountainState.sessionId !== p.session_id
-    ) {
-      resetRxVisuals();
-    }
-    upsertSession({
-      session_id: p.session_id,
-      k_symbols: p.k,
-      t_bytes: p.t,
-      file_size: p.file_size,
-      mime_type: p.mime_type,
-      profile: p.profile,
-      received: 0,
-      decoded: false,
-      cap_reached: false,
-      created_at: Math.floor(Date.now() / 1000),
-    });
-    updateFountainStatus({
-      sessionId: p.session_id,
-      received: 0,
-      needed: p.k,
-      decoded: false,
-      capReached: false,
-    });
-    logEvent("session_armed", p);
-  });
-  listen("session_progress", (event) => {
-    const p = event.payload || {};
-    upsertSession({
-      session_id: p.session_id,
-      received: p.received,
-      k_symbols: p.needed,
-      decoded: !!p.decoded,
-      cap_reached: !!p.cap_reached,
-    });
-    updateFountainStatus({
-      sessionId: p.session_id,
-      received: p.received,
-      needed: p.needed,
-      decoded: !!p.decoded,
-      capReached: !!p.cap_reached,
-    });
-  });
-  listen("session_decoded", (event) => {
-    const p = event.payload || {};
-    upsertSession({
-      session_id: p.session_id,
-      decoded: true,
-      filename: p.filename,
-      callsign: p.callsign,
-    });
-    updateFountainStatus({
-      sessionId: p.session_id,
-      received: null,
-      needed: null,
-      decoded: true,
-      capReached: false,
-    });
-    logEvent("session_decoded", p);
-    // Refresh the RX column of the History tab. Lightweight: one
-    // read_dir + parsing each session's meta.json.
-    refreshHistory().catch(() => {});
-  });
   listen("tx_archived", () => {
-    // Emitted by tx_worker::archive_payload at the start of every transmission.
+    // Emitted by archive_payload at the start of every first burst.
     refreshHistory().catch(() => {});
   });
 
@@ -601,7 +445,7 @@ function setupSdrBusHandlers() {
   onBus("tx:recompress", () => { if (txState.sourceFile && !txState.fileMode) scheduleTxCompress(50); });
   onBus("tx:relay", (p) => { relayHistoryItem(p); });
   onBus("tx:resume", (p) => { resumeTxFromHistory(p); });
-  onBus("tx:refresh-estimate", () => { refreshTxEstimate(); });
+  onBus("tx:refresh-estimate", () => { refreshTxEstimate(); refreshTxLevel(); });
   onBus("rx:refresh-controls", () => { refreshRxDeviceLabel(); refreshStartButtonFromRx(); });
   onBus("capture:started", () => {
     refreshDuplexTxBar();
@@ -660,15 +504,10 @@ async function init() {
   document.getElementById("btn-raw").addEventListener("click", toggleRawRecording);
   setupWavPlayback();
   window.addEventListener("resize", redrawAll);
-  document
-    .getElementById("btn-sessions-refresh")
-    ?.addEventListener("click", refreshSessions);
   await refreshRawRecordingState();
-  await refreshSessions();
+  renderSessionsTable();
   resetRxVisuals();
-  // #HB9TOB: periodic tick to clear the OVD chip if no overdrive batch
-  // has arrived for OVD_STICKY_MS (also useful when capture is stopped).
-  setInterval(refreshOverdriveChip, 200);
+  setRxState("idle");
   // Auto-start RX capture if a device is configured.
   await tryAutoStartCapture();
 }

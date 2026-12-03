@@ -1,109 +1,16 @@
-// Sounder tab — channel sounding: emit a multitone/chirp/AWGN probe sequence,
-// capture + analyze the RX chain response, plot it (SVG), and POST a report to
-// the collector. Self-contained; the TX-emit and RX-regenerate paths share
-// buildStandardSoundingRequest internally.
+// Sounder (Channel tab) — emit the standard probe, capture and analyse the RX
+// side, plot the response (SVG), propose the TX level (sweet spot − 2 dB) and
+// store it for the station, POST the signature to the collector. The link
+// metadata (relay, rigs, callsigns) comes from the form in channel.js; the
+// backend validates it (relay, TX rig and RX rig mandatory).
 import { invoke, openExternalUrl } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings } from "../lib/state.js";
+import { currentSettings, setSettings } from "../lib/state.js";
 import { getSelectedBackendId } from "../lib/dom.js";
 import { now, fmtNumOrDash } from "../lib/format.js";
-
-export const SOUNDER_LEVELS_DBFS = [
-  -30, -27, -24, -21, -18, -15, -12, -9, -6, -3, 0,
-];
-
-export function levelDbToAmp(level_db) {
-  return Math.pow(10, level_db / 20);
-}
-
-export function expandLevels(factory) {
-  const probes = [];
-  const levels = [];
-  for (const level_db of SOUNDER_LEVELS_DBFS) {
-    probes.push(factory(levelDbToAmp(level_db)));
-    levels.push(level_db);
-  }
-  return { probes, levels };
-}
-
-export function defaultSounderProbes() {
-  const probes = [];
-  const levels = [];
-  // 1 — Level sweep on tone @ 1500 Hz. Runs FIRST so the analyser
-  //     can pin down the sweet spot before evaluating the other
-  //     probe families. Each family is then evaluated at the same
-  //     11 levels so the analyser can chart degradation against
-  //     TX level (and flag over-modulation explicitly).
-  probes.push({
-    kind: "level_sweep",
-    inner_tone_freq_hz: 1500.0,
-    levels_db: SOUNDER_LEVELS_DBFS,
-    duration_s_per_level: 0.6,
-    gap_s: 0.15,
-  });
-  levels.push(null);
-  const families = [
-    // 2 — Two-tone IMD3. f1=1300/f2=1700 so the IMD3 bins
-    //     (2·f1−f2=900 Hz, 2·f2−f1=2100 Hz) land inside the clean
-    //     part of the NBFM audio band.
-    (amp) => ({
-      kind: "two_tone",
-      f1_hz: 1300.0,
-      f2_hz: 1700.0,
-      amp_each: 0.5 * amp,
-    }),
-    // 3 — Linear chirp (group delay, BW).
-    (amp) => ({
-      kind: "chirp_linear",
-      f0_hz: 200.0,
-      f1_hz: 2600.0,
-      amplitude: 0.9 * amp,
-    }),
-    // 4 — Multitone (frequency response).
-    (amp) => ({
-      kind: "multitone",
-      freqs_hz: [300, 600, 900, 1200, 1500, 1800, 2100, 2400],
-      amp_each: 0.3 * amp,
-    }),
-    // 5 — AWGN (noise-floor shape under AGC).
-    (amp) => ({
-      kind: "awgn",
-      rms: 0.2 * amp,
-      seed: 0xc0ffee,
-    }),
-    // 6 — Golay complementary-pair impulse response (high-BW). BPSK on
-    //     1500 Hz carrier, 256 chips at 1200 chip/s → ≈ 213 ms per
-    //     sequence × 2 + 100 ms gap × 2 ≈ 0.63 s / level instance.
-    (amp) => ({
-      kind: "golay_pair",
-      length_bits: 256,
-      chip_rate_hz: 1200.0,
-      carrier_hz: 1500.0,
-      amplitude: 0.7 * amp,
-      gap_s: 0.1,
-    }),
-    // 7 — Golay complementary-pair impulse response (low-BW). Same
-    //     carrier + length as #6 but half the chip rate (600 chip/s),
-    //     which doubles the IR mainlobe width. Pairing the two BWs at
-    //     the analyser lets us split true multipath from OTA-chain
-    //     group-delay smear (see `sounder.rs` dual-BW Golay solve).
-    //     ≈ 427 ms per sequence × 2 + 100 ms gap × 2 ≈ 1.05 s / level.
-    (amp) => ({
-      kind: "golay_pair",
-      length_bits: 256,
-      chip_rate_hz: 600.0,
-      carrier_hz: 1500.0,
-      amplitude: 0.7 * amp,
-      gap_s: 0.1,
-    }),
-  ];
-  for (const factory of families) {
-    const ex = expandLevels(factory);
-    probes.push(...ex.probes);
-    levels.push(...ex.levels);
-  }
-  return { probes, levels };
-}
+import { emit } from "../lib/bus.js";
+import { readLinkMetadata } from "./channel.js";
+import { renderStationLevels } from "./settings.js";
 
 export function setSounderStatus(id, text, level) {
   const el = document.getElementById(id);
@@ -114,362 +21,217 @@ export function setSounderStatus(id, text, level) {
   else if (level === "err") el.classList.add("err");
 }
 
-export function buildStandardSoundingRequest() {
-  const { probes, levels } = defaultSounderProbes();
-  return {
-    channel_family: "fm",
-    probes,
-    probe_levels_db: levels,
-    wake_up_amplitude: 0.6,
-    sync_marker_amplitude: 0.7,
-    // 0.4 s per non-sweep probe instance keeps 56 segments × 0.4 ≈
-    // 22 s of probe airtime in the new ramp-first schedule. The
-    // level sweep (probe #1) has its own duration_s_per_level (0.6).
-    default_probe_duration_s: 0.4,
-    // 0.1 s inter-probe gap reduces total gap airtime to ~5.6 s
-    // across the 56 segments — enough for AGC settle between probes
-    // but avoiding the 16 s we'd get with the legacy 0.3 s default.
-    inter_probe_gap_s: 0.1,
-    metadata: {
-      tx_callsign: "",
-      rx_callsign: "",
-      equipment: "",
-      notes: "",
-      // Deterministic timestamp (0) so the schedule stays
-      // byte-identical between machines that run the sounder at
-      // different wall-clock times; metadata.ts_unix is only used
-      // to label the signature on the RX side anyway.
-      ts_unix: 0,
-    },
-  };
-}
+// Last analysis or loaded signature: { report, wavPath }.
+export let lastSounderResult = null;
 
 export async function runSounderTxEmit() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
-  // Read the device from the persisted settings (Paramètres tab).
-  // The previous version queried `getElementById("tx-device")` which
-  // never existed in the DOM (the actual id is `tx-device-select` and
-  // it lives under Paramètres), so the button always errored out
-  // even with a device configured.
   const txDevice = ((currentSettings && currentSettings.tx_device) || "").trim();
   if (!txDevice) {
-    setSounderStatus(
-      "sounder-tx-status",
-      t("sounder.tx_pick_in_settings"),
-      "err",
-    );
+    setSounderStatus("sounder-tx-status", t("sounder.tx_pick_in_settings"), "err");
     return;
   }
   const btn = document.getElementById("sounder-tx-emit");
-  const oldText = btn ? btn.textContent : null;
   if (btn) {
     btn.disabled = true;
     btn.textContent = t("sounder.tx_emitting");
   }
   setSounderStatus("sounder-tx-status", t("sounder.preparing"));
   try {
-    const request = buildStandardSoundingRequest();
-    const res = await invoke("sounding_tx_emit", {
-      args: { request, tx_device: txDevice },
-    });
-    // Update the duration estimate next to the helper text.
-    const est = document.getElementById("sounder-tx-duration-est");
-    if (est) est.textContent = res.duration_s.toFixed(0);
-    setSounderStatus(
-      "sounder-tx-status",
-      t("sounder.emitting_s", { s: res.duration_s.toFixed(0) }),
-    );
-    // Re-enable the button after the airtime + a small safety margin.
-    const reenableMs = Math.ceil(res.duration_s * 1000) + 500;
-    setTimeout(() => {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = oldText ?? t("channel.sounder_tx_emit");
-      }
-      setSounderStatus("sounder-tx-status", t("sounder.done_at", { time: now() }), "ok");
-    }, reenableMs);
+    const res = await invoke("sounding_tx_emit", { metadata: readLinkMetadata(), txDevice });
+    setSounderStatus("sounder-tx-status", t("sounder.emitting_s", { s: res.duration_s.toFixed(0) }));
   } catch (err) {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = oldText ?? t("channel.sounder_tx_emit");
-    }
+    restoreEmitButton();
     setSounderStatus("sounder-tx-status", t("status.error_prefix", { err }), "err");
   }
 }
 
-export async function runSounderTxRender() {
+function restoreEmitButton() {
+  const btn = document.getElementById("sounder-tx-emit");
+  if (!btn) return;
+  btn.disabled = false;
+  btn.textContent = t("channel.sounder_tx_emit");
+}
+
+// Probe playback events (sounder_ prefix, see sounder_cmd.rs).
+export function onSounderTxDone(ok, payload) {
+  restoreEmitButton();
+  if (ok) {
+    setSounderStatus("sounder-tx-status", t("sounder.done_at", { time: now() }), "ok");
+  } else {
+    const err = payload && payload.message ? payload.message : String(payload);
+    setSounderStatus("sounder-tx-status", t("status.error_prefix", { err }), "err");
+  }
+}
+
+export async function runSounderAnalyze() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
-  setSounderStatus("sounder-an-status", t("sounder.generating"));
+  const capture = (document.getElementById("sounder-an-capture")?.value || "").trim();
+  if (!capture) {
+    setSounderStatus("sounder-an-status", t("sounder.no_capture"), "err");
+    return;
+  }
+  setSounderStatus("sounder-an-status", t("sounder.analyzing"));
   try {
-    const request = buildStandardSoundingRequest();
-    const res = await invoke("sounding_tx_render", { request });
-    const sched = document.getElementById("sounder-an-schedule");
-    if (sched) sched.value = res.schedule_json;
-    setSounderStatus(
-      "sounder-an-status",
-      t("sounder.ref_regenerated", { s: res.duration_s.toFixed(0) }),
-      "ok",
-    );
+    const report = await invoke("sounding_analyze", {
+      captureWav: capture,
+      metadata: readLinkMetadata(),
+    });
+    showReport(report, capture);
+    setSounderStatus("sounder-an-status", `OK ${now()}`, "ok");
   } catch (err) {
     setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
   }
 }
 
-export function buildRxChainMetadata() {
-  const txModel = (
-    document.getElementById("sounder-rx-tx-model")?.value || ""
-  ).trim();
-  const rxModel = (
-    document.getElementById("sounder-rx-rx-model")?.value || ""
-  ).trim();
-  // The TX station's Maidenhead grid is dictated by phonie from the
-  // remote operator (the local locator lives in Paramètres). It's
-  // optional — leave empty if not communicated.
-  const txLocator = (
-    document.getElementById("sounder-rx-tx-locator")?.value || ""
-  ).trim();
-  const relay = (
-    document.getElementById("sounder-rx-relay")?.value || "none"
-  ).trim();
-  const mode = (
-    document.getElementById("sounder-rx-mode")?.value || "fm_5khz"
-  ).trim();
-  // Compact human-readable equipment string for the in-signature
-  // `SoundingMetadata` (legacy flat schema).
-  const eqParts = [];
-  if (txModel) eqParts.push(`TX=${txModel}`);
-  if (rxModel) eqParts.push(`RX=${rxModel}`);
-  const equipment = eqParts.join(" / ");
-  const notes = `relay=${relay} mode=${mode}`;
-  // Also surface the individual fields so the collector-submit code
-  // can map them onto the structured `ReportMeta` (tx_model, relay,
-  // profile) the server expects. `txLocator` rides alongside as an
-  // extra `tx_locator` field — the server doesn't parse it today but
-  // preserves it in the on-disk metadata.json for later indexing.
-  return { equipment, notes, txModel, rxModel, txLocator, relay, mode };
-}
-
-export async function runSounderAnalyze() {
+// A signature sent back by the RX station, to calibrate this TX.
+export async function runSounderLoadSignature() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
-  const capture = (
-    document.getElementById("sounder-an-capture")?.value || ""
-  ).trim();
-  let schedule = (
-    document.getElementById("sounder-an-schedule")?.value || ""
-  ).trim();
-  if (!capture) {
-    setSounderStatus("sounder-an-status", t("sounder.no_capture"), "err");
+  const path = (document.getElementById("sounder-sig-path")?.value || "").trim();
+  if (!path) {
+    setSounderStatus("sounder-an-status", t("sounder.no_signature"), "err");
     return;
   }
-  // Auto-regenerate the reference schedule if the user didn't already
-  // produce one. The generator is deterministic so re-running on the
-  // RX side gives bit-identical bytes to whatever the TX side built.
-  if (!schedule) {
-    setSounderStatus("sounder-an-status", t("sounder.gen_ref"));
-    try {
-      const request = buildStandardSoundingRequest();
-      const ref = await invoke("sounding_tx_render", { request });
-      schedule = ref.schedule_json;
-      const sched = document.getElementById("sounder-an-schedule");
-      if (sched) sched.value = schedule;
-    } catch (err) {
-      setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
-      return;
-    }
-  }
-  const threshold =
-    Number(document.getElementById("sounder-an-threshold")?.value) || 6;
-  const { equipment, notes } = buildRxChainMetadata();
-  setSounderStatus("sounder-an-status", t("sounder.analyzing"));
   try {
-    const sig = await invoke("sounding_analyze", {
-      captureWav: capture,
-      scheduleJson: schedule,
-      family: "fm",
-      metadata: {
-        tx_callsign: "",
-        rx_callsign: "",
-        equipment,
-        notes,
-        ts_unix: Math.floor(Date.now() / 1000),
-      },
-      syncThreshold: threshold,
-    });
-    const d = sig.derived || {};
-    document.getElementById("sd-snr").textContent = fmtNumOrDash(d.snr_est_db, 2);
-    document.getElementById("sd-ip3").textContent = fmtNumOrDash(d.ip3_dbfs, 2);
-    document.getElementById("sd-p1db").textContent = fmtNumOrDash(d.p1db_dbfs, 2);
-    document.getElementById("sd-sweet").textContent =
-      fmtNumOrDash(d.sweet_spot_dbfs, 2);
-    if (d.bw_3db_hz && d.bw_3db_hz[1] > 0) {
-      document.getElementById("sd-bw").textContent = `${Math.round(
-        d.bw_3db_hz[0],
-      )}–${Math.round(d.bw_3db_hz[1])}`;
-    } else {
-      document.getElementById("sd-bw").textContent = "—";
-    }
-    document.getElementById("sd-gd").textContent = fmtNumOrDash(
-      d.group_delay_peak_us,
-      0,
-    );
-    document.getElementById("sd-noise").textContent = fmtNumOrDash(
-      d.noise_floor_dbfs,
-      2,
-    );
-    document.getElementById("sd-d50").textContent = fmtNumOrDash(
-      d.delay_spread_50_us,
-      0,
-    );
-    document.getElementById("sd-d90").textContent = fmtNumOrDash(
-      d.delay_spread_90_us,
-      0,
-    );
-    document.getElementById("sd-mp50").textContent = fmtNumOrDash(
-      d.multipath_delay_50_us,
-      0,
-    );
-    document.getElementById("sd-mp90").textContent = fmtNumOrDash(
-      d.multipath_delay_90_us,
-      0,
-    );
-    document.getElementById("sd-smear").textContent = fmtNumOrDash(
-      d.ota_smear_us,
-      0,
-    );
-    document.getElementById("sd-echo").textContent = fmtNumOrDash(
-      d.strongest_echo_dbc,
-      1,
-    );
-    document.getElementById("sd-anchor").textContent =
-      sig.capture_anchor_sample != null
-        ? String(sig.capture_anchor_sample)
-        : "—";
-    document.getElementById("sounder-an-signature-path").textContent =
-      t("sounder.signature_written", { n: sig.measurements?.length ?? 0 });
-    // Verdict from the over-modulation analyser.
-    const v = sig.verdict || {};
-    const vEl = document.getElementById("sd-verdict");
-    if (vEl) {
-      vEl.textContent = v.message || "—";
-      vEl.classList.remove("ok", "warn");
-      if ((v.message || "").includes("OK")) vEl.classList.add("ok");
-      else if ((v.message || "").includes("⚠️")) vEl.classList.add("warn");
-    }
-    // Recommended attenuation to dictate over the air to the TX
-    // operator. The sweet_spot_dbfs is the peak level (relative to
-    // full-scale) at which the rig stops over-modulating; the TX
-    // operator types that same negative value into Canal → Cascade.
-    // Round to the nearest integer dB because that's what gets
-    // dictated by voice (and matches the cascade slider's effective
-    // resolution after the recent fix).
-    const recoEl = document.getElementById("sd-reco-att");
-    if (recoEl) {
-      const sweet = Number(v.sweet_spot_dbfs);
-      if (Number.isFinite(sweet)) {
-        // Clamp to [-30, 0] like the TX attenuation chain itself.
-        const clamped = Math.min(0, Math.max(-30, sweet));
-        recoEl.textContent = String(Math.round(clamped));
-      } else {
-        recoEl.textContent = "—";
-      }
-    }
-    // Stash the result so the collector-send button can pick it up
-    // later without re-invoking the analyser. Keep both the raw form
-    // fields (mapped to the collector's ReportMeta schema) and a
-    // free-text `notes` line that carries the rx_model — for which
-    // the server schema has no dedicated field yet.
-    const chain = buildRxChainMetadata();
-    const noteParts = [];
-    if (chain.rxModel) noteParts.push(`RX=${chain.rxModel}`);
-    if (chain.mode && chain.mode !== "fm_5khz") {
-      noteParts.push(`mode=${chain.mode}`);
-    }
-    lastSounderResult = {
-      wavPath: capture,
-      signatureJson: JSON.stringify(sig),
-      txModel: chain.txModel || null,
-      txLocator: chain.txLocator || null,
-      relay: chain.relay && chain.relay !== "none" ? chain.relay : null,
-      profile: chain.mode || null,
-      notes: noteParts.length ? noteParts.join(" / ") : null,
-    };
-    const sendBtn = document.getElementById("sd-collector-send");
-    if (sendBtn) sendBtn.disabled = false;
-    const sendStatus = document.getElementById("sd-collector-status");
-    if (sendStatus) {
-      sendStatus.textContent = "";
-      sendStatus.classList.remove("ok", "err");
-    }
-    const res = document.getElementById("sounder-an-results");
-    if (res) res.hidden = false;
-    // Render the channel-characterisation plots from the per-segment
-    // measurements that are now in the signature.
-    try {
-      renderSounderPlots(sig);
-    } catch (plotErr) {
-      console.error("renderSounderPlots", plotErr);
-    }
-    setSounderStatus("sounder-an-status", `OK ${now()}`, "ok");
+    const report = await invoke("sounding_load_signature", { path });
+    showReport(report, "");
+    setSounderStatus("sounder-an-status", t("sounder.signature_loaded"), "ok");
   } catch (err) {
-    setSounderStatus("sounder-an-status", `erreur : ${err}`, "err");
+    setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
   }
 }
 
-export let lastSounderResult = null;
+function showReport(report, wavPath) {
+  const sig = report.signature;
+  lastSounderResult = { report, wavPath };
+  const d = sig.derived || {};
+  const set = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = text;
+  };
+  set("sd-snr", fmtNumOrDash(d.snr_est_db, 2));
+  set("sd-ip3", fmtNumOrDash(d.ip3_dbfs, 2));
+  set("sd-p1db", fmtNumOrDash(d.p1db_dbfs, 2));
+  set("sd-sweet", fmtNumOrDash(d.sweet_spot_dbfs, 2));
+  set("sd-bw", d.bw_3db_hz && d.bw_3db_hz[1] > 0
+    ? `${Math.round(d.bw_3db_hz[0])}–${Math.round(d.bw_3db_hz[1])}`
+    : "—");
+  set("sd-gd", fmtNumOrDash(d.group_delay_peak_us, 0));
+  set("sd-noise", fmtNumOrDash(d.noise_floor_dbfs, 2));
+  set("sd-d50", fmtNumOrDash(d.delay_spread_50_us, 0));
+  set("sd-d90", fmtNumOrDash(d.delay_spread_90_us, 0));
+  set("sd-mp50", fmtNumOrDash(d.multipath_delay_50_us, 0));
+  set("sd-mp90", fmtNumOrDash(d.multipath_delay_90_us, 0));
+  set("sd-smear", fmtNumOrDash(d.ota_smear_us, 0));
+  set("sd-echo", fmtNumOrDash(d.strongest_echo_dbc, 1));
+  set("sd-anchor", sig.capture_anchor_sample != null ? String(sig.capture_anchor_sample) : "—");
+  set("sounder-an-signature-path", t("sounder.signature_written_path", {
+    n: sig.measurements?.length ?? 0,
+    path: report.signature_path,
+  }));
+  const v = sig.verdict || {};
+  const vEl = document.getElementById("sd-verdict");
+  if (vEl) {
+    vEl.textContent = v.message || "—";
+    vEl.classList.remove("ok", "warn");
+    if ((v.message || "").includes("OK")) vEl.classList.add("ok");
+    else if ((v.message || "").includes("⚠")) vEl.classList.add("warn");
+  }
+  // Proposed TX level for the TX station of this sounding.
+  const m = sig.metadata || {};
+  const proposed = report.proposed_tx_level_dbfs;
+  set("sd-reco-station", t("sounder.reco_station", {
+    call: m.tx_callsign || "?", rig: m.tx_rig || "?", relay: m.relay || "?",
+  }));
+  set("sd-reco-level", proposed != null ? proposed.toFixed(1) : "—");
+  set("sd-reco-hint", proposed != null
+    ? t("sounder.reco_hint", { sweet: fmtNumOrDash(v.sweet_spot_dbfs ?? d.sweet_spot_dbfs, 1), margin: report.margin_db })
+    : t("sounder.reco_none"));
+  const store = document.getElementById("sd-reco-store");
+  if (store) store.disabled = proposed == null;
+  const sendBtn = document.getElementById("sd-collector-send");
+  if (sendBtn) sendBtn.disabled = false;
+  setSounderStatus("sd-collector-status", "");
+  const res = document.getElementById("sounder-an-results");
+  if (res) res.hidden = false;
+  try {
+    renderSounderPlots(sig);
+  } catch (plotErr) {
+    console.error("renderSounderPlots", plotErr);
+  }
+}
+
+export async function runSounderStoreLevel() {
+  if (!lastSounderResult) return;
+  const { report } = lastSounderResult;
+  const sig = report.signature;
+  if (report.proposed_tx_level_dbfs == null) return;
+  const sweet = sig.verdict && Number.isFinite(sig.verdict.sweet_spot_dbfs)
+    ? sig.verdict.sweet_spot_dbfs
+    : (sig.derived ? sig.derived.sweet_spot_dbfs : null);
+  try {
+    const saved = await invoke("store_tx_level", {
+      metadata: sig.metadata,
+      txLevelDbfs: report.proposed_tx_level_dbfs,
+      sweetSpotDbfs: Number.isFinite(sweet) ? sweet : null,
+    });
+    setSettings(saved);
+    renderStationLevels();
+    emit("tx:refresh-estimate");
+    setSounderStatus("sounder-an-status", t("sounder.level_stored", {
+      db: report.proposed_tx_level_dbfs.toFixed(1),
+    }), "ok");
+  } catch (err) {
+    setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
+  }
+}
 
 export async function runSounderCollectorSend() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   if (!lastSounderResult) return;
   const btn = document.getElementById("sd-collector-send");
-  const statusEl = document.getElementById("sd-collector-status");
   const wavChk = document.getElementById("sd-collector-with-wav");
-  const setStatus = (msg, kind) => {
-    if (!statusEl) return;
-    statusEl.textContent = msg;
-    statusEl.classList.remove("ok", "err");
-    if (kind) statusEl.classList.add(kind);
-  };
+  const setStatus = (msg, kind) => setSounderStatus("sd-collector-status", msg, kind);
   const callsign = (currentSettings && currentSettings.callsign || "").trim();
   if (!callsign) {
     setStatus(t("status.callsign_empty"), "err");
     return;
   }
-  const collectorUrl =
-    (currentSettings && currentSettings.collector_url || "").trim();
+  const collectorUrl = (currentSettings && currentSettings.collector_url || "").trim();
   if (!collectorUrl) {
     setStatus(t("status.collector_url_empty"), "err");
     return;
   }
+  const withWav = !!(wavChk && wavChk.checked);
+  if (withWav && !lastSounderResult.wavPath) {
+    setStatus(t("sounder.no_wav_for_loaded"), "err");
+    return;
+  }
   if (btn) btn.disabled = true;
-  setStatus("envoi en cours…");
+  setStatus(t("sounder.sending"));
   try {
     const locator = (currentSettings && currentSettings.locator || "").trim();
+    // Relay and rigs travel inside the signature (validated at analysis).
     const res = await invoke("submit_sounding", {
       args: {
         wav_path: lastSounderResult.wavPath || "",
         callsign,
         collector_url: collectorUrl,
-        signature_json: lastSounderResult.signatureJson,
+        signature_json: JSON.stringify(lastSounderResult.report.signature),
         locator: locator || null,
-        tx_locator: lastSounderResult.txLocator || null,
-        profile: lastSounderResult.profile || null,
-        relay: lastSounderResult.relay || null,
-        tx_model: lastSounderResult.txModel || null,
-        notes: lastSounderResult.notes || null,
-        include_wav: !!(wavChk && wavChk.checked),
+        profile: "fm",
+        include_wav: withWav,
       },
     });
     const link = `${collectorUrl.replace(/\/+$/, "")}${res.url || ""}`;
     setStatus(`OK ${(res.bytes_uploaded / 1024).toFixed(0)} KiB — ${link}`, "ok");
-    // Best-effort: open the entry in the OS browser. The opener
-    // plugin is optional; swallow the error if it's not registered.
     try {
       await openExternalUrl(link);
     } catch (_) {
       /* the URL is shown in the status line anyway */
     }
   } catch (err) {
-    setStatus(`erreur : ${err}`, "err");
+    setStatus(t("status.error_prefix", { err }), "err");
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -484,22 +246,14 @@ export async function runSounderRxCaptureToggle() {
   const btn = document.getElementById("sounder-rx-capture-toggle");
   const analyseBtn = document.getElementById("sounder-an-run");
   if (!sounderRxRecording) {
-    // Reuse the RX device the user has already configured in
-    // Paramètres — same dropdown as the main RX play button.
-    const deviceSelect = document.getElementById("rx-device-select");
-    const deviceName = deviceSelect ? deviceSelect.value : "";
-    // If an SDR receiver is already running, don't reopen the device (it's
-    // exclusive) — tap its live audio via the raw-capture tee instead, so
-    // reception keeps going while we sound the channel.
+    const deviceName = document.getElementById("rx-device-select")?.value || "";
+    // An SDR receiver already running is exclusive: tap its live audio via
+    // the raw-capture tee instead of opening the device a second time.
     const rxStopBtn = document.getElementById("btn-stop");
     const rxRunning = rxStopBtn && !rxStopBtn.disabled;
     const tapLive = rxRunning && getSelectedBackendId("rx-device-select") !== null;
     if (!tapLive && !deviceName) {
-      setSounderStatus(
-        "sounder-an-status",
-        t("sounder.pick_rx_card"),
-        "err",
-      );
+      setSounderStatus("sounder-an-status", t("sounder.pick_rx_card"), "err");
       return;
     }
     try {
@@ -515,17 +269,12 @@ export async function runSounderRxCaptureToggle() {
         btn.classList.add("recording");
       }
       if (analyseBtn) analyseBtn.disabled = true;
-      setSounderStatus(
-        "sounder-an-status",
-        t("sounder.capture_in_progress"),
-      );
+      setSounderStatus("sounder-an-status", t("sounder.capture_in_progress"));
     } catch (err) {
       setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
     }
   } else {
     try {
-      // Match the stop to how we started: raw-capture tee vs standalone
-      // device capture. Both return { path, duration_sec }.
       const info = sounderRxLiveTap
         ? await invoke("stop_raw_recording")
         : await invoke("sounding_rx_stop_capture");
@@ -537,15 +286,10 @@ export async function runSounderRxCaptureToggle() {
         btn.classList.remove("recording");
       }
       if (analyseBtn) analyseBtn.disabled = false;
-      setSounderStatus(
-        "sounder-an-status",
-        t("sounder.capture_analyzing", { s: info.duration_sec.toFixed(0) }),
-      );
-      // Auto-fire the analyser. The function regenerates the
-      // reference schedule itself if the field is empty.
+      setSounderStatus("sounder-an-status", t("sounder.capture_analyzing", { s: info.duration_sec.toFixed(0) }));
       await runSounderAnalyze();
     } catch (err) {
-      setSounderStatus("sounder-an-status", `erreur stop : ${err}`, "err");
+      setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
     }
   }
 }
@@ -863,22 +607,11 @@ export function renderSounderPlots(sig) {
 }
 
 export function setupSounderTab() {
-  document
-    .getElementById("sounder-tx-emit")
-    ?.addEventListener("click", runSounderTxEmit);
-  document
-    .getElementById("sounder-rx-capture-toggle")
-    ?.addEventListener("click", runSounderRxCaptureToggle);
-  document
-    .getElementById("sounder-an-run")
-    ?.addEventListener("click", runSounderAnalyze);
-  // Advanced: regenerate the reference schedule manually (the
-  // analyse-side does it automatically when the field is blank, but
-  // power users may want to ferry the file or inspect it).
-  document
-    .getElementById("sounder-an-regen-ref")
-    ?.addEventListener("click", runSounderTxRender);
-  document
-    .getElementById("sd-collector-send")
-    ?.addEventListener("click", runSounderCollectorSend);
+  const click = (id, fn) => document.getElementById(id)?.addEventListener("click", fn);
+  click("sounder-tx-emit", runSounderTxEmit);
+  click("sounder-rx-capture-toggle", runSounderRxCaptureToggle);
+  click("sounder-an-run", runSounderAnalyze);
+  click("sounder-sig-load", runSounderLoadSignature);
+  click("sd-reco-store", runSounderStoreLevel);
+  click("sd-collector-send", runSounderCollectorSend);
 }
