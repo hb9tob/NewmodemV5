@@ -12,6 +12,7 @@ v5-dsp = { path = "../v5-dsp" }
 v5-framing = { path = "../v5-framing" }
 io-audio = { path = "../io-audio" }
 sdr-dsp = { path = "../sdr-dsp" }
+sdr-core = { path = "../sdr-core" }
 hound = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
