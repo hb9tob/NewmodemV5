@@ -10,10 +10,12 @@
 //! capture into the ring.
 //!
 //! The TX side ([`tx_worker`]) renders a payload into one burst through
-//! `v5-link` and plays it with PTT.
+//! `v5-link` and plays it with PTT. The [`journal`] records what the modem
+//! does (publishable subset of the events, audio queue, encode costs).
 
 pub mod capture;
 pub mod events;
+pub mod journal;
 pub mod ring;
 pub mod rx_worker;
 pub mod session_store;

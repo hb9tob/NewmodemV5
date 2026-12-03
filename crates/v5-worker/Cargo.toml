@@ -16,8 +16,22 @@ io-audio = { path = "../io-audio" }
 v5-dsp = { path = "../v5-dsp" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Journal bundles (gzip, readable with stock tools).
+flate2 = "1"
+
+# Thread / process CPU time for the journal.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
+tempfile = "3"
 rustfft = { workspace = true }
 hound = { workspace = true }
 
