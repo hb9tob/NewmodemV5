@@ -6,8 +6,13 @@
 //! statelessly by `v5-phy`, the [`tracker`] deduplicates superframes and
 //! fixes the grid of those whose CTRL failed, and the [`session_store`]
 //! reassembles files through `v5-framing`. [`events`] reach the GUI/CLI
-//! through the `v5-worker-base` event sink.
+//! through the `v5-worker-base` event sink. [`capture`] drains a live
+//! capture into the ring.
+//!
+//! The TX side ([`tx_worker`]) renders a payload into one burst through
+//! `v5-link` and plays it with PTT.
 
+pub mod capture;
 pub mod events;
 pub mod ring;
 pub mod rx_worker;
@@ -15,9 +20,11 @@ pub mod session_store;
 pub mod tracker;
 pub mod tx_worker;
 
+pub use capture::spawn_capture_pump;
 pub use events::{EndReason, RxEvent};
 pub use ring::AudioRing;
 pub use rx_worker::{spawn_rx_worker, RxConfig, RxEngine};
+pub use tx_worker::{render, spawn_tx_worker, tx_plan, RenderedBurst, TxOutput, TxRequest};
 
 /// Audio rate of the stream (Hz).
 pub const FS: f64 = v5_dsp::types::AUDIO_RATE as f64;
