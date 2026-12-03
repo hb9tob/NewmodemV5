@@ -902,3 +902,41 @@ cut SF (no training on its partial pilots); only full CWs decoded.
 - Checked: HIGH and ROBUST 6 kB through WAV (fast and realtime) and HIGH
   live through a virtual audio cable: files exact. Parser tests (one TX
   destination, realtime only for WAV, relay mandatory).
+
+## Front ends: GUI (2026-12-03)
+
+### v5-worker-base: signatures with NaN measurements
+- `ChannelSignature::from_json`: a measurement that is NaN is written as
+  `null`, which plain serde refused to read back. Nulls in number
+  position are now read as NaN (test: round trip keeps NaN). Used by the
+  GUI (load a signature) and by the collector client.
+
+### apps/gui: Tauri 2 backend over v5-worker (`v5-modem-gui`)
+- RX: sound card, SDR (Radio tab live) or WAV replayed in real time,
+  through the capture pump and the streaming RX worker; RX history in
+  `<save_dir>/rx_history.jsonl`; level meter (`audio_level`).
+- TX: `tx_start` sends K + repair packets from `first_esi`; a
+  continuation burst ("TX +") starts at the session's next ESI and keeps
+  its history entry. An exact block count ("TX more N blocks") is gone:
+  V5 bursts are whole.
+- TX level: the calibrated level of the station (callsign, TX rig,
+  relay) or the default level; `store_tx_level` saves the proposal of a
+  sounding.
+- Sounder: `sounding_tx_emit` plays the standard probe (events prefixed
+  `sounder_`), `sounding_rx_start/stop_capture`, `sounding_analyze`,
+  `sounding_load_signature`; metadata checked (relay, TX rig, RX rig).
+- Dropped with no V5 backing: SDR TX (Pluto uplink, TX power, CW tune),
+  turbo toggle, power mode (legacy grid), forced / experimental profiles,
+  scrambler toggle, RX de-emphasis toggle, ATT cascade, persisted partial
+  sessions (the Sessions tab is live only), `restart_capture`.
+
+### apps/gui: frontend
+- Ported from the previous GUI; every control maps to a V5 command or
+  event. Settings: RX profile set, station (rigs, relay, repeater list,
+  HB9MM by default, Simplex always offered). Channel tab: sounded-link
+  form with mandatory relay and rigs, TX level panel, proposed level
+  (sweet spot - 2 dB) stored per station. User strings in French (and
+  English), legacy keys and CSS removed.
+- Not checked yet: the GUI on hardware (no JS test runner here; syntax,
+  named imports and i18n keys checked by script). The OTA acceptance
+  (HB9MM, two stations, HIGH and ROBUST, results/ota/<date>/) is to run.
