@@ -212,6 +212,9 @@ struct ReportMeta {
     notes: Option<String>,
     #[serde(default)]
     gui_version: Option<String>,
+    /// `"sounding"` or `"rx_capture"`.
+    #[serde(default)]
+    source: Option<String>,
     /// UTC timestamp of the recording on the client side (epoch sec).
     #[serde(default)]
     timestamp: Option<i64>,
@@ -342,14 +345,19 @@ async fn submit_sondage(
     }))
 }
 
-/// A sounding is only comparable with others when its link is known:
-/// repeater (or "Simplex"), TX rig and RX rig are mandatory.
+/// A submission is only comparable with others when its link is known:
+/// the relay (repeater or "Simplex") is mandatory for every submission,
+/// the TX and RX rigs for every one but an RX capture (whose remote TX rig
+/// the receiving operator may not know).
 fn check_link_fields(meta: &ReportMeta) -> Result<(), ApiError> {
     let filled = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
     if !filled(&meta.relay) {
         return Err(ApiError::bad(
             "metadata.json: 'relay' missing (repeater or Simplex)",
         ));
+    }
+    if meta.source.as_deref() == Some("rx_capture") {
+        return Ok(());
     }
     if !filled(&meta.tx_rig) {
         return Err(ApiError::bad("metadata.json: 'tx_rig' missing"));
@@ -433,6 +441,7 @@ fn render_index(rows: &[IndexRow]) -> String {
                 rx_rig: None,
                 notes: None,
                 gui_version: None,
+                source: None,
                 timestamp: None,
             };
             let m = row.meta.as_ref().unwrap_or(&meta_default);
@@ -729,6 +738,7 @@ mod tests {
             rx_rig: rx.map(Into::into),
             notes: None,
             gui_version: None,
+            source: None,
             timestamp: None,
         }
     }
@@ -742,6 +752,18 @@ mod tests {
         assert!(!ok(Some(" "), Some("FTX-1"), Some("IC-705")));
         assert!(!ok(Some("HB9MM"), None, Some("IC-705")));
         assert!(!ok(Some("HB9MM"), Some("FTX-1"), Some("")));
+    }
+
+    #[test]
+    fn rx_captures_need_the_relay_only() {
+        let mut m = meta(Some("HB9MM"), None, None);
+        m.source = Some("rx_capture".into());
+        assert!(check_link_fields(&m).is_ok());
+        m.relay = None;
+        assert!(check_link_fields(&m).is_err());
+        m.relay = Some("HB9MM".into());
+        m.source = Some("sounding".into());
+        assert!(check_link_fields(&m).is_err());
     }
 
     #[test]
