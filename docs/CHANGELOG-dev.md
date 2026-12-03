@@ -839,3 +839,10 @@ rows from results/bench/baseline/results.csv (HIGH+, same seeds).
   0.053 ULTRA. Pi 4 not measured (none available).
 - "unique ESI / K" of the oracle is an upper bound (converged LDPC blocks,
   repair included, can exceed 1): it is not compared run by run.
+
+### Decision: entry latency bound for ULTRA and ROBUST (user, 2026-12-03)
+The entry latency bound L_SF + 2 s is read, for ULTRA and ROBUST, as
+lead-in + L_SF+META + 2 s (their first SF carries META and is decoded
+whole), leaving enough margin: ULTRA 7.84 s (measured median 5.95 s),
+ROBUST 7.42 s (5.53 s). HIGH and HIGH++ keep L_SF + 2 s (met with
+margin 0.6 s). No code change.
