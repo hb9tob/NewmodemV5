@@ -204,20 +204,8 @@ pub fn run_playback(
     ptt: SharedPtt,
     sink: Arc<dyn EventSink>,
 ) {
-    // Optional PM-emulation pre-emphasis (+6 dB/oct, 300 Hz zero /
-    // 12 kHz pole): a plain FM radio that lacks the PM slope gets it
-    // painted on by the modem, so the on-air signal matches what a PM
-    // radio produces. The shelf lifts the band edge by up to ~18 dB, so the
-    // result is scaled back to the peak the modulator chose (the TX
-    // level), never above it.
     if preemphasis_enabled {
-        let peak_in = peak_abs(&samples);
-        PreemphasisHpf::calibrated(AUDIO_RATE as f32).process(&mut samples);
-        let peak_out = peak_abs(&samples);
-        if peak_out > 0.0 {
-            let scale = peak_in / peak_out;
-            samples.iter_mut().for_each(|s| *s *= scale);
-        }
+        apply_preemphasis(&mut samples);
     }
     // Optional WAV dump of the processed signal (what the sound card
     // plays). Best-effort: errors are logged, never abort the TX.
@@ -305,6 +293,21 @@ pub fn run_playback(
             stopped_early,
         },
     );
+}
+
+/// PM-emulation pre-emphasis (+6 dB/oct, 300 Hz zero / 12 kHz pole): a
+/// plain FM radio that lacks the PM slope gets it painted on by the modem,
+/// so the on-air signal matches what a PM radio produces. The shelf lifts
+/// the band edge by up to ~18 dB, so the result is scaled back to the
+/// input peak (the TX level chosen by the modulator), never above it.
+pub fn apply_preemphasis(samples: &mut [f32]) {
+    let peak_in = peak_abs(samples);
+    PreemphasisHpf::calibrated(AUDIO_RATE as f32).process(samples);
+    let peak_out = peak_abs(samples);
+    if peak_out > 0.0 {
+        let scale = peak_in / peak_out;
+        samples.iter_mut().for_each(|s| *s *= scale);
+    }
 }
 
 fn peak_abs(samples: &[f32]) -> f32 {

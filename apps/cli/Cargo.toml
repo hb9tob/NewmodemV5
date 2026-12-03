@@ -5,14 +5,24 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 publish = false
-description = "NewModem V5 command-line front end."
+description = "NewModem V5 command-line front end: TX, RX, profile table, channel sounder."
 
 [[bin]]
-name = "newmodem-v5"
+name = "v5-modem"
 path = "src/main.rs"
 
 [dependencies]
 v5-worker = { path = "../../crates/v5-worker" }
+v5-worker-base = { path = "../../crates/v5-worker-base" }
+v5-link = { path = "../../crates/v5-link" }
+v5-phy = { path = "../../crates/v5-phy" }
+v5-framing = { path = "../../crates/v5-framing" }
+v5-dsp = { path = "../../crates/v5-dsp" }
+io-audio = { path = "../../crates/io-audio" }
+clap = { workspace = true }
+hound = { workspace = true }
+serde_json = { workspace = true }
+ctrlc = "3"
 
 [lints]
 workspace = true

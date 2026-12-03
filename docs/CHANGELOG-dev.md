@@ -857,3 +857,48 @@ META schedule): HIGH D3-D8, HIGH++ D3-D12, enough for the file. On the
 user's request this is written in section 8 as a future improvement,
 not implemented: the next SF's equaliser and phase are rewound onto the
 cut SF (no training on its partial pilots); only full CWs decoded.
+
+## Front ends: CLI (2026-12-03)
+
+### v5-worker: TX worker, capture pump
+- `tx_worker`: `render` (v5-link `prepare_burst` + PHY modulation, one
+  burst), `tx_plan` (K, codewords, durations by arithmetic only; test:
+  equal to the rendered burst for ULTRA, HIGH, HIGH++), `spawn_tx_worker`
+  (render on a thread, `run_playback` with PTT, `tx_*` events). The burst
+  lead-in opens the repeater and the VOX; no extra tone.
+- `tx_runtime`: the attenuation cascade is gone (the TX level is
+  `TxOptions::level_dbfs`), so is the VOX constant (the lead-in does it).
+  `apply_preemphasis` scales the result back to the input peak, so the
+  level holds with the shelf.
+- `capture::spawn_capture_pump`: live chunks into the ring, optional WAV
+  tee (the shared `SharedWavSink` slot).
+
+### Sounder metadata and TX level proposal
+- `SoundingMetadata`: `relay` (repeater or `SIMPLEX`), `tx_rig`, `rx_rig`
+  replace the free `equipment` string; `validate` requires all three.
+- `standard_request`: the standard NBFM sounding (level sweep, then six
+  families x 11 levels), moved from the GUI JavaScript so CLI and GUI send
+  the same probe. Measured: the 8-tone multitone peaks at 2.0 at the
+  0 dBFS step (1.0 at -6 dBFS): its top two levels clip at the sound card.
+  Unchanged (same schedule as the deployed GUI); to be decided.
+- `proposed_tx_level_dbfs`: sweet spot - 2 dB, at most 0 dBFS.
+
+### Collector
+- Sounding submissions without `relay`, `tx_rig` or `rx_rig` in
+  metadata.json are rejected (400). `tx_model` replaced by both rigs in
+  the index and detail pages.
+
+### apps/cli: `v5-modem`
+- `tx --profile P --level-dbfs X --in FILE (--out WAV | --device DEV)`,
+  callsign, filename, mime, repair, first ESI, pre-emphasis, PTT
+  (port, RTS/DTR/both, active low), backend, `--save-wav`.
+- `rx (--in WAV | --device DEV) --out DIR [--profiles L] [--realtime]`,
+  `--capture WAV` and `--duration S` for a device, `--json`; every event
+  appended to `<out>/events.jsonl` with a wall-clock stamp.
+- `profiles` (table from `v5-phy::profile`, net bit rate), `devices`
+  (sound cards, serial ports), `sound tx` (probe.wav, schedule.json,
+  play with PTT) and `sound rx` (WAV or device, relay/rigs mandatory,
+  signature.json, proposed TX level).
+- Checked: HIGH and ROBUST 6 kB through WAV (fast and realtime) and HIGH
+  live through a virtual audio cable: files exact. Parser tests (one TX
+  destination, realtime only for WAV, relay mandatory).
