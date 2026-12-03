@@ -1,34 +1,17 @@
-//! Family-independent TX runtime — playback orchestration, PTT
-//! coordination, on-disk WAV archiving, and the event-payload structs
-//! the GUI listens to.
-//!
-//! What this module owns:
+//! TX runtime: playback orchestration, PTT coordination, on-disk WAV
+//! archiving, and the event payloads the GUI listens to.
 //!
 //! - The four TX event payloads (`TxPlanEvent`, `TxProgressEvent`,
-//!   `TxCompleteEvent`, `TxErrorEvent`).
-//! - `TxHandle` — Arc<AtomicBool> + JoinHandle pair returned by every
-//!   `spawn` routine, mirrors `WorkerHandle` semantics one-to-one.
-//! - [`run_playback`] — the core PTT-engage → SampleSink → progress
-//!   polling → PTT-release loop. Takes a pre-rendered `Vec<f32>` (the
-//!   V3 vs V4 split happens upstream, in the caller).
+//!   `TxCompleteEvent`, `TxErrorEvent`) and the arithmetic [`TxPlan`].
+//! - `TxHandle`: stop flag + join handle of a TX thread.
+//! - [`run_playback`]: PTT engage -> `SampleSink` -> progress polling ->
+//!   PTT release, on a pre-rendered `Vec<f32>`.
 //! - [`archive_payload`], [`build_tx_wav_path`], [`write_tx_wav`],
-//!   [`sanitize_filename`] — file-system glue around the TX history.
+//!   [`sanitize_filename`]: file-system glue around the TX history.
 //!
-//! What this module deliberately does NOT touch:
-//!
-//! - Modem encoding (`V3Modem.encode_to_samples` or
-//!   `V4Modem.encode_to_samples`) — that's family-specific and stays in
-//!   `modem-worker::tx_worker` / `modem-worker2x::tx_worker2x`. Those
-//!   wrappers compute the audio buffer + plan, then hand off to this
-//!   module's `run_playback`.
-//! - Profile-arithmetic (`tx_plan`) — also family-specific.
-//!
-//! Dependency consequence: `v5-worker-base` gains direct deps on
-//! `io-audio` (SampleSink trait), `sdr-dsp` (NBFM pre-emphasis),
-//! and `v5-framing` (mime byte enum for the archive metadata). All
-//! three are family-independent transport / DSP layers, so this stays
-//! consistent with the "shared infrastructure" charter the rest of the
-//! crate follows.
+//! Modulation and the plan arithmetic live in `v5-worker::tx_worker`; this
+//! module has no frame knowledge. The TX level is set by the modulator
+//! (`TxOptions::level_dbfs`), not here.
 
 use hound::{SampleFormat, WavSpec, WavWriter};
 use io_audio::SampleSink;
@@ -43,13 +26,6 @@ use v5_dsp::types::AUDIO_RATE;
 
 use crate::event_sink::{EventSink, EventSinkExt};
 use crate::ptt::{SharedPtt, PTT_GUARD_MS};
-
-/// VOX preamble duration handed to the modem's `encode_to_samples`.
-/// 0.5 s matches what `nbfm-modem tx` writes by default (`--vox 0.5`)
-/// and what the GUI played on air before the in-process migration.
-/// Required for stations whose transceiver triggers TX via VOX rather
-/// than a wired PTT. Same constant for both families.
-pub const TX_VOX_SECONDS: f64 = 0.5;
 
 #[derive(Serialize, Clone)]
 pub struct TxPlanEvent {
@@ -84,20 +60,16 @@ pub struct TxErrorEvent {
     pub message: String,
 }
 
-/// Per-profile transmission plan, derived purely from arithmetic (no
-/// symbol synthesis). Computed by both V3 (`modem-worker::tx_worker::tx_plan`)
-/// and V4 (`modem-worker2x::tx_worker2x::tx_plan`) ahead of any TX so
-/// the GUI can pre-populate the duration / block-count widgets and
-/// expose the RaptorQ fountain math to the operator. The struct is
-/// family-independent; only the routine that *computes* it knows about
-/// frame layout.
+/// Transmission plan, by arithmetic only (no symbol synthesis): lets the
+/// GUI show durations and the RaptorQ counts before sending. Computed by
+/// `v5-worker::tx_worker::tx_plan`.
 pub struct TxPlan {
     /// Number of LDPC codewords required at RX to reconstruct the payload
     /// (the RaptorQ "K" source-symbol count). The RX must accumulate at
     /// least this many unique ESIs before `try_decode` succeeds.
     pub k_source: u32,
-    /// Number of codewords the initial TX burst actually emits (K + default
-    /// repair ≈ 30 %). The progress bar counts up to here.
+    /// Codewords the burst emits (K + repair, padded to whole
+    /// superframes). The progress bar counts up to here.
     pub n_initial: u32,
     /// Seconds of audio needed to transmit `n_initial` codewords at this
     /// profile's net bitrate. Includes pilot + LDPC overhead.
@@ -110,10 +82,9 @@ pub struct TxPlan {
     pub seconds_per_cw: f64,
 }
 
-/// Per-TX cancellation token + join handle. Identical shape to
-/// [`WorkerHandle`](crate::worker_handle::WorkerHandle) but distinct so
-/// callers can hold an RX worker and a TX worker simultaneously without
-/// type confusion (the GUI's `AppState` already does).
+/// Per-TX cancellation token + join handle. Same shape as
+/// [`WorkerHandle`](crate::worker_handle::WorkerHandle), distinct type so an
+/// RX worker and a TX worker are never confused.
 pub struct TxHandle {
     pub stop: Arc<AtomicBool>,
     pub thread: Option<JoinHandle<()>>,
@@ -213,25 +184,20 @@ fn ptt_release(ptt: &SharedPtt) {
     }
 }
 
-/// Render the pre-built audio buffer to the chosen `SampleSink`,
-/// emitting `tx_progress` ticks every ~200 ms and observing the `stop`
-/// cancellation flag. Applies optional NBFM pre-emphasis (75 µs shelf)
-/// and the dB-domain attenuation cascade BEFORE handing the buffer to
-/// the sink; the post-processing buffer is also what gets dumped to
-/// disk when `wav_path` is non-empty, so Audacity reproduces on-air
-/// audio exactly.
+/// Play the pre-built audio buffer on `tx_sink`, emitting `tx_progress`
+/// every ~200 ms and observing the `stop` flag. Optional pre-emphasis is
+/// applied first; the processed buffer is also what is written to
+/// `wav_path` (non-empty), so the file is the on-air audio.
 ///
 /// PTT discipline: switch to TX, wait `PTT_GUARD_MS`, play, wait
-/// `PTT_GUARD_MS` after playback completes, switch back to RX. A failed
-/// `SampleSink::play_buffer` flashes the PTT briefly before reporting
-/// `tx_error`; accepted trade-off for the simpler one-call sink trait.
+/// `PTT_GUARD_MS`, switch back to RX. A failed `play_buffer` flashes the
+/// PTT briefly before `tx_error`.
 pub fn run_playback(
     device_name: &str,
     mut samples: Vec<f32>,
     total_blocks: u32,
     duration_s: f64,
     wav_path: String,
-    attenuation_db: f32,
     preemphasis_enabled: bool,
     tx_sink: Arc<dyn SampleSink>,
     stop: Arc<AtomicBool>,
@@ -239,41 +205,22 @@ pub fn run_playback(
     sink: Arc<dyn EventSink>,
 ) {
     // Optional PM-emulation pre-emphasis (+6 dB/oct, 300 Hz zero /
-    // 12 kHz pole). Symmetric counterpart of the RX-side
-    // `DeemphasisLpf::calibrated` setting: a plain FM radio that lacks
-    // the PM ±6 dB/oct intrinsic gets the rising slope painted on by
-    // the modem so the over-the-air signal matches what a PM radio
-    // would produce. Applied BEFORE the attenuation so the re-
-    // normalized peak still respects the ATT setpoint. In-band gain
-    // tops out around +18 dB at 2.6 kHz, so re-normalization is still
-    // required to avoid sound-card clipping.
+    // 12 kHz pole): a plain FM radio that lacks the PM slope gets it
+    // painted on by the modem, so the on-air signal matches what a PM
+    // radio produces. The shelf lifts the band edge by up to ~18 dB, so the
+    // result is scaled back to the peak the modulator chose (the TX
+    // level), never above it.
     if preemphasis_enabled {
+        let peak_in = peak_abs(&samples);
         PreemphasisHpf::calibrated(AUDIO_RATE as f32).process(&mut samples);
-        // Re-peak-normalize to at most 0.9 full scale: keeps ~0.9 dB of
-        // headroom before int16/F32 saturation regardless of the shelf
-        // HF lift.
-        let peak = samples.iter().map(|&x| x.abs()).fold(0.0f32, f32::max);
-        if peak > 0.9 {
-            let scale = 0.9 / peak;
-            for s in samples.iter_mut() {
-                *s *= scale;
-            }
+        let peak_out = peak_abs(&samples);
+        if peak_out > 0.0 {
+            let scale = peak_in / peak_out;
+            samples.iter_mut().for_each(|s| *s *= scale);
         }
     }
-    // Apply the ATT cascade attenuation (Channel tab). Clamp to
-    // [-60, 0] dB defensively — beyond that range it serves no purpose
-    // and an unexpected positive sign would saturate the sound card.
-    let att_db = attenuation_db.clamp(-60.0, 0.0);
-    if att_db < 0.0 {
-        let gain = 10f32.powf(att_db / 20.0);
-        for s in samples.iter_mut() {
-            *s *= gain;
-        }
-    }
-    // Optional WAV dump (settings: tx_save_wav). We write the
-    // *post-processing* signal — what actually goes to the sound card /
-    // Pluto — so reopening the file in Audacity reproduces the on-air
-    // audio exactly. Best-effort: errors get logged, never abort the TX.
+    // Optional WAV dump of the processed signal (what the sound card
+    // plays). Best-effort: errors are logged, never abort the TX.
     if !wav_path.is_empty() {
         write_tx_wav(&wav_path, &samples);
     }
@@ -289,14 +236,6 @@ pub fn run_playback(
         thread::sleep(Duration::from_millis(PTT_GUARD_MS));
     }
 
-    // The Tauri layer resolved `tx_sink` upfront (Pluto SampleSink for a
-    // composite SDR device name, or CpalSink for a plain cpal name).
-    // Both implementations return `io_audio::PlaybackHandle`, so the
-    // polling loop below is uniform — one trait dispatch on
-    // `play_buffer`, then direct method calls on the handle. The
-    // `device_name` arg is ignored by the Pluto adapter (it already
-    // knows its libiio URI from the SdrConfig that built the sink) but
-    // kept for the cpal sink which still needs it for device lookup.
     let handle = match tx_sink.play_buffer(device_name, AUDIO_RATE, samples) {
         Ok(h) => h,
         Err(e) => {
@@ -368,6 +307,10 @@ pub fn run_playback(
     );
 }
 
+fn peak_abs(samples: &[f32]) -> f32 {
+    samples.iter().map(|x| x.abs()).fold(0.0, f32::max)
+}
+
 /// Archive the TX payload file under `<save_dir>/tx_history/` at the
 /// moment the user starts a transmission. Guarantees that the TX
 /// history traces every attempt, including the ones aborted mid-burst
@@ -378,9 +321,8 @@ pub fn run_playback(
 /// `tx_preview.zst`). `filename` is the original name chosen by the
 /// user, preserved as-is in the metadata for thumbnail display.
 ///
-/// Family-agnostic: `mode` is stored as an opaque string, the mime
-/// type is inferred from the file extension. Same routine for V3 and
-/// V4 callers.
+/// `mode` is the profile name, stored as an opaque string; the mime type
+/// is inferred from the file extension.
 pub fn archive_payload(
     save_dir: &Path,
     payload_path: &Path,
