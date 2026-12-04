@@ -1065,3 +1065,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   burst (0 codeword lost out of 2691), profile geometry, open points.
 - RX journals of the four trial sessions archived under
   `results/ota/2026-12-04/{2238,2242,2254,2307}/`.
+- Added: sender journals (`results/ota/2026-12-04/tx/`), whose `tx_plan`
+  records now give the codewords sent (all match the K + 10 % rule), and
+  the 23:15 session at 2000 Bd through the La Praz relay (MMDVM, 8 kHz
+  audio, slow squelch; `2315/`): files complete, HIGH++ loses 7 and 6
+  codewords, all in the first superframe of its bursts.

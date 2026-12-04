@@ -47,6 +47,7 @@ th, td { padding: 6px 7px; border-bottom: 1px solid var(--line); text-align: lef
 th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td.ok { color: var(--ok); font-weight: 650; }
+td.lost { font-weight: 650; }
 .scroll { overflow-x: auto; }
 code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
 ul { padding-left: 20px; margin: 8px 0; }
@@ -78,14 +79,14 @@ li { margin: 4px 0; }
 <main>
 <header>
   <h1>Symbol rate trials on air — 2026-12-04</h1>
-  <p>HIGH, HIGH+ and HIGH++ above the 1500 Bd of the spec, through the HB9MM relay.
-     Four sessions on trial branches, one reference session on <code>main</code>.</p>
+  <p>HIGH, HIGH+ and HIGH++ above the 1500 Bd of the spec. Four trial sessions and one reference session
+     (<code>main</code>) through the HB9MM relay, one trial session at 2000 Bd through the La Praz relay (MMDVM).</p>
 </header>
 
 <div class="kpis">
   <div class="kpi"><div class="v">7.8 kbit/s</div><div class="l">delivered file rate, HIGH++ at 2000 Bd (56 kB file)</div></div>
   <div class="kpi"><div class="v">+34 %</div><div class="l">net bit rate, 2000 Bd vs 1500 Bd, every fast profile</div></div>
-  <div class="kpi"><div class="v">0 / 2 691</div><div class="l">codewords lost over the 9 trial bursts (sps 28, 26, 24)</div></div>
+  <div class="kpi"><div class="v">0 / 2 691</div><div class="l">codewords lost over the 9 trial bursts through HB9MM (sps 28, 26, 24)</div></div>
   <div class="kpi"><div class="v">≈ −1 dB</div><div class="l">median SNR, HIGH++ 1500 → 2000 Bd (23.6 → 22.5 dB)</div></div>
 </div>
 
@@ -129,20 +130,47 @@ li { margin: 4px 0; }
 
 <section>
   <h2>Every burst</h2>
-  <p class="sub">Sender: HB9TOB, Windows GUI. Receiver: Linux GUI on the Surface (i5-1035G4), ALSA, all profiles searched,
-     relay HB9MM. RaptorQ repair 10 %.</p>
+  <p class="sub">Sender: HB9TOB, Windows GUI. Receiver: Linux GUI on the Surface (i5-1035G4), ALSA, all profiles searched.
+     RaptorQ repair 10 %.</p>
   <div class="scroll">
   <table>
-    <thead><tr><th class=n>Rs (Bd)</th><th>Profile</th><th class=n>File (B)</th><th class=n>K</th><th class=n>Sent</th>
+    <thead><tr><th>Relay</th><th class=n>Rs (Bd)</th><th>Profile</th><th class=n>File (B)</th><th class=n>K</th><th class=n>Sent</th>
       <th class=n>Unique ESI</th><th class=n>Lost</th><th class=n>Complete after (s)</th><th class=n>Delivered (kbit/s)</th>
       <th class=n>Nominal (bit/s)</th><th class=n>SNR med (dB)</th><th class=n>SNR min (dB)</th><th class=n>SFO (ppm)</th>
       <th class=n>Max window (ms)</th></tr></thead>
-    <tbody><tr><td>1500</td><td>HIGH++</td><td class=n>26 110</td><td class=n>122</td><td class=n>143</td><td class=n>143</td><td class='n ok'>0</td><td class=n>37.1</td><td class=n>5.64</td><td class=n>5 866</td><td class=n>23.6</td><td class=n>20.8</td><td class=n>14.7</td><td class=n>57</td></tr><tr><td>1500</td><td>HIGH+56</td><td class=n>21 146</td><td class=n>89</td><td class=n>99</td><td class=n>99</td><td class='n ok'>0</td><td class=n>32.2</td><td class=n>5.25</td><td class=n>5 521</td><td class=n>24.3</td><td class=n>23.7</td><td class=n>13.1</td><td class=n>53</td></tr><tr><td>1500</td><td>HIGH+</td><td class=n>14 008</td><td class=n>66</td><td class=n>77</td><td class=n>77</td><td class='n ok'>0</td><td class=n>19.9</td><td class=n>5.62</td><td class=n>4 969</td><td class=n>26.9</td><td class=n>24.1</td><td class=n>17.6</td><td class=n>52</td></tr><tr><td>1714.29</td><td>HIGH++</td><td class=n>71 673</td><td class=n>333</td><td class=n>375</td><td class=n>375</td><td class='n ok'>0</td><td class=n>90.1</td><td class=n>6.36</td><td class=n>6 724</td><td class=n>23.1</td><td class=n>19.3</td><td class=n>13.0</td><td class=n>73</td></tr><tr><td>1714.29</td><td>HIGH+</td><td class=n>60 200</td><td class=n>279</td><td class=n>312</td><td class=n>312</td><td class='n ok'>0</td><td class=n>87.8</td><td class=n>5.49</td><td class=n>5 698</td><td class=n>23.8</td><td class=n>19.9</td><td class=n>14.9</td><td class=n>69</td></tr><tr><td>1714.29</td><td>HIGH+56</td><td class=n>60 200</td><td class=n>252</td><td class=n>286</td><td class=n>286</td><td class='n ok'>0</td><td class=n>79.1</td><td class=n>6.09</td><td class=n>6 332</td><td class=n>23.6</td><td class=n>20.9</td><td class=n>11.5</td><td class=n>70</td></tr><tr><td>1846.15</td><td>HIGH++</td><td class=n>73 106</td><td class=n>339</td><td class=n>384</td><td class=n>384</td><td class='n ok'>0</td><td class=n>83.6</td><td class=n>7.00</td><td class=n>7 250</td><td class=n>22.8</td><td class=n>19.4</td><td class=n>14.2</td><td class=n>79</td></tr><tr><td>1846.15</td><td>HIGH+56</td><td class=n>48 149</td><td class=n>201</td><td class=n>224</td><td class=n>224</td><td class='n ok'>0</td><td class=n>57.8</td><td class=n>6.66</td><td class=n>6 828</td><td class=n>23.3</td><td class=n>22.5</td><td class=n>15.5</td><td class=n>58</td></tr><tr><td>1846.15</td><td>HIGH+</td><td class=n>48 149</td><td class=n>224</td><td class=n>252</td><td class=n>252</td><td class='n ok'>0</td><td class=n>62.4</td><td class=n>6.18</td><td class=n>6 145</td><td class=n>23.3</td><td class=n>19.7</td><td class=n>14.0</td><td class=n>60</td></tr><tr><td>2000</td><td>HIGH++</td><td class=n>56 327</td><td class=n>262</td><td class=n>288</td><td class=n>288</td><td class='n ok'>0</td><td class=n>57.9</td><td class=n>7.78</td><td class=n>7 870</td><td class=n>22.5</td><td class=n>18.6</td><td class=n>11.9</td><td class=n>76</td></tr><tr><td>2000</td><td>HIGH+56</td><td class=n>56 327</td><td class=n>235</td><td class=n>270</td><td class=n>270</td><td class='n ok'>0</td><td class=n>61.4</td><td class=n>7.34</td><td class=n>7 406</td><td class=n>22.9</td><td class=n>21.9</td><td class=n>15.2</td><td class=n>72</td></tr><tr><td>2000</td><td>HIGH+</td><td class=n>56 327</td><td class=n>262</td><td class=n>300</td><td class=n>300</td><td class='n ok'>0</td><td class=n>69.2</td><td class=n>6.51</td><td class=n>6 665</td><td class=n>22.7</td><td class=n>19.5</td><td class=n>15.3</td><td class=n>74</td></tr></tbody>
+    <tbody><tr><td>HB9MM</td><td>1500</td><td>HIGH++</td><td class=n>26 110</td><td class=n>122</td><td class=n>143</td><td class=n>143</td><td class='n ok'>0</td><td class=n>37.1</td><td class=n>5.64</td><td class=n>5 866</td><td class=n>23.6</td><td class=n>20.8</td><td class=n>14.7</td><td class=n>57</td></tr><tr><td>HB9MM</td><td>1500</td><td>HIGH+56</td><td class=n>21 146</td><td class=n>89</td><td class=n>99</td><td class=n>99</td><td class='n ok'>0</td><td class=n>32.2</td><td class=n>5.25</td><td class=n>5 521</td><td class=n>24.3</td><td class=n>23.7</td><td class=n>13.1</td><td class=n>53</td></tr><tr><td>HB9MM</td><td>1500</td><td>HIGH+</td><td class=n>14 008</td><td class=n>66</td><td class=n>77</td><td class=n>77</td><td class='n ok'>0</td><td class=n>19.9</td><td class=n>5.62</td><td class=n>4 969</td><td class=n>26.9</td><td class=n>24.1</td><td class=n>17.6</td><td class=n>52</td></tr><tr><td>HB9MM</td><td>1714.29</td><td>HIGH++</td><td class=n>71 673</td><td class=n>333</td><td class=n>375</td><td class=n>375</td><td class='n ok'>0</td><td class=n>90.1</td><td class=n>6.36</td><td class=n>6 724</td><td class=n>23.1</td><td class=n>19.3</td><td class=n>13.0</td><td class=n>73</td></tr><tr><td>HB9MM</td><td>1714.29</td><td>HIGH+</td><td class=n>60 200</td><td class=n>279</td><td class=n>312</td><td class=n>312</td><td class='n ok'>0</td><td class=n>87.8</td><td class=n>5.49</td><td class=n>5 698</td><td class=n>23.8</td><td class=n>19.9</td><td class=n>14.9</td><td class=n>69</td></tr><tr><td>HB9MM</td><td>1714.29</td><td>HIGH+56</td><td class=n>60 200</td><td class=n>252</td><td class=n>286</td><td class=n>286</td><td class='n ok'>0</td><td class=n>79.1</td><td class=n>6.09</td><td class=n>6 332</td><td class=n>23.6</td><td class=n>20.9</td><td class=n>11.5</td><td class=n>70</td></tr><tr><td>HB9MM</td><td>1846.15</td><td>HIGH++</td><td class=n>73 106</td><td class=n>339</td><td class=n>384</td><td class=n>384</td><td class='n ok'>0</td><td class=n>83.6</td><td class=n>7.00</td><td class=n>7 250</td><td class=n>22.8</td><td class=n>19.4</td><td class=n>14.2</td><td class=n>79</td></tr><tr><td>HB9MM</td><td>1846.15</td><td>HIGH+56</td><td class=n>48 149</td><td class=n>201</td><td class=n>224</td><td class=n>224</td><td class='n ok'>0</td><td class=n>57.8</td><td class=n>6.66</td><td class=n>6 828</td><td class=n>23.3</td><td class=n>22.5</td><td class=n>15.5</td><td class=n>58</td></tr><tr><td>HB9MM</td><td>1846.15</td><td>HIGH+</td><td class=n>48 149</td><td class=n>224</td><td class=n>252</td><td class=n>252</td><td class='n ok'>0</td><td class=n>62.4</td><td class=n>6.18</td><td class=n>6 145</td><td class=n>23.3</td><td class=n>19.7</td><td class=n>14.0</td><td class=n>60</td></tr><tr><td>HB9MM</td><td>2000</td><td>HIGH++</td><td class=n>56 327</td><td class=n>262</td><td class=n>288</td><td class=n>288</td><td class='n ok'>0</td><td class=n>57.9</td><td class=n>7.78</td><td class=n>7 870</td><td class=n>22.5</td><td class=n>18.6</td><td class=n>11.9</td><td class=n>76</td></tr><tr><td>HB9MM</td><td>2000</td><td>HIGH+56</td><td class=n>56 327</td><td class=n>235</td><td class=n>270</td><td class=n>270</td><td class='n ok'>0</td><td class=n>61.4</td><td class=n>7.34</td><td class=n>7 406</td><td class=n>22.9</td><td class=n>21.9</td><td class=n>15.2</td><td class=n>72</td></tr><tr><td>HB9MM</td><td>2000</td><td>HIGH+</td><td class=n>56 327</td><td class=n>262</td><td class=n>300</td><td class=n>300</td><td class='n ok'>0</td><td class=n>69.2</td><td class=n>6.51</td><td class=n>6 665</td><td class=n>22.7</td><td class=n>19.5</td><td class=n>15.3</td><td class=n>74</td></tr><tr><td>La Praz</td><td>2000</td><td>HIGH+</td><td class=n>40 493</td><td class=n>188</td><td class=n>210</td><td class=n>210</td><td class='n ok'>0</td><td class=n>49.1</td><td class=n>6.60</td><td class=n>6 665</td><td class=n>20.0</td><td class=n>6.6</td><td class=n>14.5</td><td class=n>76</td></tr><tr><td>La Praz</td><td>2000</td><td>HIGH++</td><td class=n>40 493</td><td class=n>188</td><td class=n>216</td><td class=n>209</td><td class='n lost'>7</td><td class=n>41.5</td><td class=n>7.81</td><td class=n>7 870</td><td class=n>19.8</td><td class=n>15.6</td><td class=n>15.2</td><td class=n>74</td></tr><tr><td>La Praz</td><td>2000</td><td>HIGH+56</td><td class=n>40 493</td><td class=n>169</td><td class=n>195</td><td class=n>195</td><td class='n ok'>0</td><td class=n>44.6</td><td class=n>7.26</td><td class=n>7 406</td><td class=n>19.8</td><td class=n>18.8</td><td class=n>13.0</td><td class=n>60</td></tr><tr><td>La Praz</td><td>2000</td><td>HIGH++</td><td class=n>67 963</td><td class=n>315</td><td class=n>360</td><td class=n>354</td><td class='n lost'>6</td><td class=n>70.4</td><td class=n>7.72</td><td class=n>7 870</td><td class=n>19.7</td><td class=n>16.2</td><td class=n>17.0</td><td class=n>74</td></tr></tbody>
   </table>
   </div>
-  <p class="note"><b>Sent</b> is not in the RX journal: it is K + ⌊K × 10 / 100⌋ rounded up to whole superframes
-    (<code>v5-link::BurstSize::Repair</code>). It equals the unique ESI count of every burst, so no codeword was lost.
-    <b>Max window</b>: longest wall time of one analysis window during the burst (1 s hop), i.e. under 8 % of one core.</p>
+  <p class="note"><b>Sent</b>: <code>total_blocks</code> of the <code>tx_plan</code> record in the sender's journal
+    (it also equals K + ⌊K × 10 / 100⌋ rounded up to whole superframes, <code>v5-link::BurstSize::Repair</code>).
+    <b>Lost</b> = sent − unique ESI received. <b>Max window</b>: longest wall time of one analysis window during the burst (1 s hop), i.e. under 8 % of one core.</p>
+</section>
+
+<section>
+  <h2>La Praz relay (MMDVM), 2000 Bd</h2>
+  <p class="sub">23:15 session, branch <code>2000</code>. Average reception, no suitable RX antenna. The relay is an MMDVM
+     repeater: it samples the audio at 8 kHz only and opens its squelch slowly. Every file complete.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Profile</th><th class=n>File (B)</th><th class=n>K</th><th class=n>Sent</th><th class=n>Unique ESI</th>
+      <th class=n>Lost</th><th class=n>Complete after (s)</th><th class=n>Delivered (kbit/s)</th><th class=n>SNR med (dB)</th>
+      <th>New ESI per decoded window</th></tr></thead>
+    <tbody><tr><td>HIGH+</td><td class=n>40 493</td><td class=n>188</td><td class=n>210</td><td class=n>210</td><td class='n ok'>0</td><td class=n>49.1</td><td class=n>6.60</td><td class=n>20.0</td><td><code>30 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15</code></td></tr><tr><td>HIGH++</td><td class=n>40 493</td><td class=n>188</td><td class=n>216</td><td class=n>209</td><td class='n lost'>7</td><td class=n>41.5</td><td class=n>7.81</td><td class=n>19.8</td><td><code>11 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18</code></td></tr><tr><td>HIGH+56</td><td class=n>40 493</td><td class=n>169</td><td class=n>195</td><td class=n>195</td><td class='n ok'>0</td><td class=n>44.6</td><td class=n>7.26</td><td class=n>19.8</td><td><code>15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15 · 15</code></td></tr><tr><td>HIGH++</td><td class=n>67 963</td><td class=n>315</td><td class=n>360</td><td class=n>354</td><td class='n lost'>6</td><td class=n>70.4</td><td class=n>7.72</td><td class=n>19.7</td><td><code>12 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18 · 18</code></td></tr></tbody>
+  </table>
+  </div>
+  <ul>
+    <li>SNR about 3 dB under the HB9MM sessions (median ≈ 19.8 dB instead of 22.5–23 dB).</li>
+    <li>The 300–2700 Hz band of 2000 Bd fits under the 4 kHz Nyquist limit of the 8 kHz MMDVM path: the fast profiles
+      pass through it, with no sign of a cut edge in the steady state.</li>
+    <li>HIGH+ and HIGH+56 lose nothing. Both HIGH++ bursts lose codewords <b>only in their first superframe</b>
+      (11 and 12 of 18); every later superframe brings its 18. RaptorQ repair (10 %) covers the loss.</li>
+    <li>Likely cause: the slow squelch opening of the relay eats into the start of the burst, beyond the 400 ms lead-in.
+      HIGH++ is the profile that needs the cleanest start (64APSK, equaliser and phase starting cold).
+      Not measured at 1500 Bd through this relay, so not shown to be specific to 2000 Bd.</li>
+  </ul>
+  <p class="note">“New ESI per decoded window”: unique ESI gained at each step of the RX progress; the first HIGH+ step
+    covers two superframes (30 = 2 × 15). The RX journal header says <code>relay: HB9MM</code>: that is a GUI setting,
+    not the path used.</p>
 </section>
 
 <section>
@@ -159,11 +187,12 @@ li { margin: 4px 0; }
 
 <section>
   <h2>Sessions and journals</h2>
-  <p class="sub">RX journals uploaded to the collector, archived under <code>results/ota/2026-12-04/</code>. Local time (CET).</p>
+  <p class="sub">RX journals uploaded to the collector, archived under <code>results/ota/2026-12-04/</code>; sender journals
+     (Windows GUI, with the <code>tx_plan</code> records) under <code>results/ota/2026-12-04/tx/</code>. Local time (CET).</p>
   <div class="scroll">
   <table>
-    <thead><tr><th>Start</th><th>Commit</th><th>Branch</th><th class=n>Rs (Bd)</th><th>Bursts</th><th>Archive</th></tr></thead>
-    <tbody><tr><td>21:38</td><td><code>ee9eb48</code></td><td>main</td><td class=n>1500</td><td>HIGH++, HIGH+56, HIGH+, HIGH56, HIGH, NORMAL, ROBUST, ULTRA</td><td><code>results/ota/2026-12-04/2138/</code></td></tr><tr><td>22:38</td><td><code>816e731</code></td><td>1714.29</td><td class=n>1714.29</td><td>HIGH++</td><td><code>results/ota/2026-12-04/2238/</code></td></tr><tr><td>22:42</td><td><code>816e731</code></td><td>1714.29</td><td class=n>1714.29</td><td>HIGH+, HIGH+56</td><td><code>results/ota/2026-12-04/2242/</code></td></tr><tr><td>22:54</td><td><code>ad5f1c6</code></td><td>1846.15</td><td class=n>1846.15</td><td>HIGH++, HIGH+56, HIGH+</td><td><code>results/ota/2026-12-04/2254/</code></td></tr><tr><td>23:07</td><td><code>61cbe37</code></td><td>2000</td><td class=n>2000</td><td>HIGH++, HIGH+56, HIGH+</td><td><code>results/ota/2026-12-04/2307/</code></td></tr></tbody>
+    <thead><tr><th>Start</th><th>Commit</th><th>Branch</th><th class=n>Rs (Bd)</th><th>Bursts</th><th>Relay</th><th>Archive</th></tr></thead>
+    <tbody><tr><td>21:38</td><td><code>ee9eb48</code></td><td>main</td><td class=n>1500</td><td>HIGH++, HIGH+56, HIGH+, HIGH56, HIGH, NORMAL, ROBUST, ULTRA</td><td>HB9MM</td><td><code>results/ota/2026-12-04/2138/</code></td></tr><tr><td>22:38</td><td><code>816e731</code></td><td>1714.29</td><td class=n>1714.29</td><td>HIGH++</td><td>HB9MM</td><td><code>results/ota/2026-12-04/2238/</code></td></tr><tr><td>22:42</td><td><code>816e731</code></td><td>1714.29</td><td class=n>1714.29</td><td>HIGH+, HIGH+56</td><td>HB9MM</td><td><code>results/ota/2026-12-04/2242/</code></td></tr><tr><td>22:54</td><td><code>ad5f1c6</code></td><td>1846.15</td><td class=n>1846.15</td><td>HIGH++, HIGH+56, HIGH+</td><td>HB9MM</td><td><code>results/ota/2026-12-04/2254/</code></td></tr><tr><td>23:07</td><td><code>61cbe37</code></td><td>2000</td><td class=n>2000</td><td>HIGH++, HIGH+56, HIGH+</td><td>HB9MM</td><td><code>results/ota/2026-12-04/2307/</code></td></tr><tr><td>23:15</td><td><code>61cbe37</code></td><td>2000</td><td class=n>2000</td><td>HIGH+, HIGH++, HIGH+56, HIGH++</td><td>La Praz (MMDVM)</td><td><code>results/ota/2026-12-04/2315/</code></td></tr></tbody>
   </table>
   </div>
 </section>
@@ -174,8 +203,11 @@ li { margin: 4px 0; }
     <li><b>The margin.</b> Not one codeword was lost at any rate, so the SNR at which 2000 Bd starts losing, and how far it
       is from the 1500 Bd one, is unknown. Next: lower the TX level until the first losses, at 1500 and 2000 Bd, same file,
       back to back.</li>
-    <li><b>Other paths.</b> Only one relay (HB9MM) and one evening. 300–2700 Hz is the whole of a usual audio channel;
+    <li><b>Other paths.</b> Two relays and one evening. 300–2700 Hz is the whole of a usual audio channel;
       a relay or radio with a narrower filter would cut both edges.</li>
+    <li><b>The start of a burst on slow relays.</b> Through La Praz, HIGH++ loses part of its first superframe. Whether
+      1500 Bd does the same there, and whether a longer lead-in or decoding the first superframe backwards from the
+      second (noted as future work in spec §8) removes it, is not known.</li>
     <li><b>The Raspberry Pi 4 budget</b> (RX ≤ 0.5× realtime, rule 9). The i5 peak per window grew from ~57 ms
       (1500 Bd) to ~79 ms (1846 Bd); the Pi must be measured.</li>
     <li><b>The spec and its tests.</b> On the trial branches four tests fail by design: the two that compare the profile
