@@ -10,8 +10,9 @@
 //! other.
 //!
 //! Field choices:
-//! - `AppHeader.session_id` = FNV-1a of the envelope bytes mixed with the
-//!   profile (`compute_session_id`); CTRL carries its low 16 bits.
+//! - `AppHeader.session_id` = FNV-1a of the profile index and the envelope
+//!   bytes (`compute_session_id`); CTRL carries its low 16 bits, which
+//!   differ between profiles for the same envelope.
 //! - `AppHeader.mode_code` = `profile_index`.
 //! - `AppHeader.t_bytes` = `k_bytes` of the profile (144, 216 or 240).
 //! - `AppHeader.hash_short` = low 16 bits of the CRC-32 of the envelope.
@@ -97,7 +98,7 @@ pub fn prepare_burst(
         return Err(LinkError::TooLarge(k));
     }
     let header = AppHeader {
-        session_id: compute_session_id(&envelope, profile.index, profile.index),
+        session_id: compute_session_id(&envelope, profile.index),
         file_size: envelope.len() as u32,
         k_symbols: k as u16,
         t_bytes: t as u8,

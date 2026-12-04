@@ -1000,3 +1000,18 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   Kalman-RTS track (line) minus the track's straight-line fit, in mrad,
   with that slope as the residual CFO in Hz. Both keep the latest SF until
   the next transmission starts.
+
+## session_id: the CTRL tag depends on the profile (2026-12-04)
+- Found in the 20:49 OTA journal: the same file sent in NORMAL then ROBUST
+  gave session_ids 0x958A97C3 and 0x968997C3, i.e. the same CTRL tag
+  0x97C3. `compute_session_id` XORed the profile into bits 16-31 only, so
+  the low 16 bits (CTRL) depended on the content alone. The RX coped (the
+  ROBUST META ended the NORMAL session), but with that META lost the
+  ROBUST codewords (other `t_bytes`) would have joined the NORMAL session.
+- `v5-framing::compute_session_id(content, profile_index)`: FNV-1a over the
+  profile byte then the content, so every bit depends on the profile. The
+  redundant `mode_code` argument (always = profile_index, spec section 7)
+  is gone. Same (content, profile) still gives the same id (retransmissions
+  merge). Still "FNV-1a over the content, mixed with the profile" (spec
+  section 6); spec unchanged. Test: the eight profiles give eight CTRL tags
+  for one content.

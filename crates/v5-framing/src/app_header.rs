@@ -20,23 +20,20 @@
 
 use crate::crc::crc16;
 
-/// Compute a deterministic 32-bit session identifier from the payload bytes
-/// and the transmission mode. Same (content, mode) → same session_id →
-/// RX reuses the same on-disk session folder across retransmissions (both
-/// initial and "More" bursts), accumulating packets seamlessly. Any change
-/// of content or mode → different session_id → different folder.
+/// Deterministic 32-bit session identifier of `content` sent with profile
+/// `profile_index`. Same (content, profile) → same session_id, so
+/// retransmissions merge; another content or profile → another session.
 ///
-/// Uses FNV-1a 32-bit over the content, mixed with mode_code (8 bits) and
-/// profile_index (8 bits) so changing the modulation parameters rolls the
-/// session even if content is identical.
-pub fn compute_session_id(content: &[u8], mode_code: u8, profile_index: u8) -> u32 {
+/// FNV-1a 32-bit over the profile byte followed by the content: the profile
+/// goes through the hash, so every bit depends on it, the low 16 bits (the
+/// CTRL tag) included. The same file sent with two profiles therefore gets
+/// two CTRL tags, and their codewords (of different sizes) never merge.
+pub fn compute_session_id(content: &[u8], profile_index: u8) -> u32 {
     let mut h: u32 = 0x811C_9DC5;
-    for &b in content {
+    for &b in std::iter::once(&profile_index).chain(content) {
         h ^= b as u32;
         h = h.wrapping_mul(0x0100_0193);
     }
-    h ^= (mode_code as u32) << 16;
-    h ^= (profile_index as u32) << 24;
     h
 }
 
@@ -147,6 +144,28 @@ pub fn decode_meta_payload(payload: &[u8]) -> Option<AppHeader> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Same (content, profile) gives the same id; for one content, the eight
+    /// profiles give eight different CTRL tags (low 16 bits), for any of a
+    /// set of contents.
+    #[test]
+    fn session_id_ctrl_tag_follows_the_profile() {
+        for n in [0usize, 1, 100, 6225, 60_000] {
+            let content: Vec<u8> = (0..n).map(|i| (i * 31 + n) as u8).collect();
+            assert_eq!(
+                compute_session_id(&content, 3),
+                compute_session_id(&content, 3)
+            );
+            let mut tags: Vec<u16> = (0..8)
+                .map(|p| compute_session_id(&content, p) as u16)
+                .collect();
+            tags.sort_unstable();
+            tags.dedup();
+            assert_eq!(tags.len(), 8, "content of {n} bytes");
+        }
+        let a = compute_session_id(b"file A", 2);
+        assert_ne!(a, compute_session_id(b"file B", 2));
+    }
 
     fn sample_header() -> AppHeader {
         AppHeader {
