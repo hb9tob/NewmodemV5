@@ -995,3 +995,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - `v5-worker`: `Scope` event, at most one per window, from the latest SF of
   the window with CTRL or a decoded codeword. Not journalled (not in the
   sanitize list); the CLI drops it.
+- GUI RX tab: constellation (auto-scaled on the outer ring, profile
+  name) and phase-estimator plots back as overlays, as in the previous
+  GUI. The phase plot shows the pilot observations (dots) and the
+  Kalman-RTS track (line) minus the track's straight-line fit, in mrad,
+  with that slope as the residual CFO in Hz. Both keep the latest SF until
+  the next transmission starts.

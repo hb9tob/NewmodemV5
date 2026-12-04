@@ -416,6 +416,28 @@ main {
   padding: 4px;
   overflow: hidden;
 }
+.rx-constellation {
+  position: absolute;
+  bottom: 16px;
+  right: 8px;
+  width: 200px;
+  height: 200px;
+  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.7);
+  z-index: 5;
+  border-radius: 3px;
+}
+.rx-pilot-phase {
+  position: absolute;
+  bottom: 16px;
+  left: 8px;
+  width: calc(100% - 232px);
+  height: 100px;
+  border: 1px solid #3a3a3a;
+  background: rgba(0, 0, 0, 0.7);
+  z-index: 5;
+  border-radius: 3px;
+}
 .rx-placeholder {
   color: #555;
   font-size: 0.9rem;
@@ -2129,6 +2151,10 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   /* RX toolbar / force-bar — tighter. */
   .rx-layout .rx-toolbar { padding: 3px 6px; gap: 4px; }
   .rx-layout .rx-toolbar button { padding: 3px 8px; font-size: 11px; }
+
+  /* Constellation / phase overlays — smaller. */
+  .rx-constellation { width: 140px; height: 140px; bottom: 4px; right: 4px; }
+  .rx-pilot-phase { width: calc(100% - 160px); height: 80px; bottom: 4px; left: 4px; }
 
   /* TX layout — KEEP horizontal (sidebar + image). Slim the
      sidebar to leave more room for the image preview. */

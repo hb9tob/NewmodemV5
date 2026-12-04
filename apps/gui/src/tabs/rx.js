@@ -2,7 +2,9 @@
 // RaptorQ progress bitmap and fountain status, realtime chip, raw-WAV
 // recording and the collector capture-submit prompt. Everything is driven
 // by the V5 worker events (SignalDetected, CwDecoded, MetaRecovered,
-// Progress, FileComplete, BurstEnd, Backlog, Stats) and `audio_level`.
+// Progress, FileComplete, BurstEnd, Backlog, Scope, Stats) and
+// `audio_level`. Scope feeds the constellation and the phase-estimator
+// plots (latest decoded SF; kept until the next transmission).
 // TX half-duplex repaints the bitmap through setProgressBitmap.
 import { invoke, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
@@ -253,6 +255,8 @@ export function noteRxStats(p) {
 // codeword and its mean over the transmission (cleared when the
 // transmission ends), codewords decoded (cleared when a new one starts).
 let txMetrics = { cw: 0, snrLast: null, snrSum: 0, snrN: 0 };
+// Latest worker `Scope` payload (constellation and phase plots).
+let lastScope = null;
 
 function clearSnr() {
   txMetrics = { ...txMetrics, snrLast: null, snrSum: 0, snrN: 0 };
@@ -261,6 +265,9 @@ function clearSnr() {
 function startTransmission() {
   txMetrics = { cw: 0, snrLast: null, snrSum: 0, snrN: 0 };
   renderRxMetrics();
+  lastScope = null;
+  drawConstellation();
+  drawPhaseScope();
 }
 
 function renderRxMetrics() {
@@ -496,6 +503,170 @@ export function updateFountainStatus(partial) {
 
 export function redrawAll() {
   drawProgressBlocks();
+  drawConstellation();
+  drawPhaseScope();
+}
+
+// ── Scope: equalised DATA symbols and phase estimate of the latest decoded
+// SF (worker `Scope` event); `lastScope` is declared with the metrics.
+
+export function noteScope(p) {
+  lastScope = p;
+  drawConstellation();
+  drawPhaseScope();
+}
+
+// Match the canvas pixel size to its CSS size; returns the device ratio.
+function fitCanvas(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.round(rect.width * dpr);
+  const h = Math.round(rect.height * dpr);
+  if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return dpr;
+}
+
+export function drawConstellation() {
+  const canvas = document.getElementById("constellation-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const dpr = fitCanvas(canvas);
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = "#2a2a2a";
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    ctx.beginPath();
+    ctx.moveTo((i * w) / 4, 0);
+    ctx.lineTo((i * w) / 4, h);
+    ctx.moveTo(0, (i * h) / 4);
+    ctx.lineTo(w, (i * h) / 4);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = "#4a4a4a";
+  ctx.beginPath();
+  ctx.moveTo(w / 2, 0);
+  ctx.lineTo(w / 2, h);
+  ctx.moveTo(0, h / 2);
+  ctx.lineTo(w, h / 2);
+  ctx.stroke();
+  const pts = lastScope ? lastScope.symbols : [];
+  if (!pts.length) return;
+  // Scale on the outer ring: 98th percentile of |y|, 25 % margin.
+  const mags = pts.map((p) => Math.hypot(p[0], p[1])).sort((a, b) => a - b);
+  const rMax = Math.max(1.2, 1.25 * mags[Math.floor(0.98 * (mags.length - 1))]);
+  const scale = Math.min(w, h) / 2 / rMax;
+  ctx.fillStyle = "rgba(129, 212, 250, 0.85)";
+  const r = 1.6 * dpr;
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.arc(w / 2 + p[0] * scale, h / 2 - p[1] * scale, r, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.fillStyle = "#888";
+  ctx.font = `${10 * dpr}px monospace`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(lastScope.profile, 4 * dpr, 4 * dpr);
+}
+
+// Phase estimator of the SF: pilot-group observations (dots) and the
+// Kalman-RTS track (line), both minus the track's straight-line fit (the
+// residual CFO, shown in Hz), in mrad against the symbol index.
+export function drawPhaseScope() {
+  const canvas = document.getElementById("pilot-phase-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const dpr = fitCanvas(canvas);
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const sc = lastScope;
+  const n = sc ? sc.phase_t.length : 0;
+  if (n < 2) {
+    ctx.fillStyle = "#888";
+    ctx.font = `bold ${12 * dpr}px monospace`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(t("rx.phase_waiting"), 8 * dpr, 8 * dpr);
+    return;
+  }
+  // Least-squares line through the smoothed track.
+  const ts = sc.phase_t;
+  const tm = ts.reduce((a, v) => a + v, 0) / n;
+  const pm = sc.phase_smooth.reduce((a, v) => a + v, 0) / n;
+  let num = 0;
+  let den = 0;
+  for (let i = 0; i < n; i++) {
+    num += (ts[i] - tm) * (sc.phase_smooth[i] - pm);
+    den += (ts[i] - tm) ** 2;
+  }
+  const slope = den > 0 ? num / den : 0; // rad / symbol
+  const line = (i) => pm + slope * (ts[i] - tm);
+  const smooth = sc.phase_smooth.map((v, i) => (v - line(i)) * 1000);
+  const obs = sc.phase_obs.map((v, i) => (v - line(i)) * 1000);
+  // Y range over both series, at least +-50 mrad.
+  let ymin = Math.min(...smooth, ...obs);
+  let ymax = Math.max(...smooth, ...obs);
+  const half = Math.max(50, ((ymax - ymin) / 2) * 1.15);
+  const mid = (ymax + ymin) / 2;
+  ymin = mid - half;
+  ymax = mid + half;
+  const gutter = 52 * dpr;
+  const plotW = w - gutter;
+  const x = (tv) => gutter + ((tv - ts[0]) / Math.max(1e-9, ts[n - 1] - ts[0])) * plotW;
+  const y = (v) => h - ((v - ymin) / (ymax - ymin)) * h;
+  // Grid and mrad labels.
+  ctx.strokeStyle = "#2a2a2a";
+  ctx.fillStyle = "#aaa";
+  ctx.lineWidth = 1 * dpr;
+  ctx.font = `${10 * dpr}px monospace`;
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (let i = 0; i <= 4; i++) {
+    const v = ymin + (i / 4) * (ymax - ymin);
+    const yy = y(v);
+    ctx.beginPath();
+    ctx.moveTo(gutter, yy);
+    ctx.lineTo(w, yy);
+    ctx.stroke();
+    ctx.fillText(Math.abs(v) < 10 ? v.toFixed(1) : v.toFixed(0), gutter - 4 * dpr, Math.min(h - 6 * dpr, Math.max(6 * dpr, yy)));
+  }
+  ctx.save();
+  ctx.translate(10 * dpr, h / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#888";
+  ctx.fillText(t("rx.phase_axis"), 0, 0);
+  ctx.restore();
+  // Observations, then the smoothed track over them.
+  ctx.fillStyle = "rgba(255, 183, 77, 0.8)";
+  for (let i = 0; i < n; i++) {
+    ctx.beginPath();
+    ctx.arc(x(ts[i]), y(obs[i]), 1.8 * dpr, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.strokeStyle = "rgba(129, 212, 250, 0.95)";
+  ctx.lineWidth = 2 * dpr;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    if (i === 0) ctx.moveTo(x(ts[i]), y(smooth[i]));
+    else ctx.lineTo(x(ts[i]), y(smooth[i]));
+  }
+  ctx.stroke();
+  // Legend with the residual CFO (Hz = rad/symbol * Rs / 2 pi).
+  const prof = modemProfiles.find((p) => p.name === sc.profile);
+  const cfo = prof ? ((slope * prof.symbol_rate) / (2 * Math.PI)).toFixed(2) : "?";
+  ctx.fillStyle = "#888";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(`${sc.profile} · ${t("rx.phase_legend", { cfo })}`, gutter + 6 * dpr, 4 * dpr);
 }
 
 export function drawProgressBlocks() {
