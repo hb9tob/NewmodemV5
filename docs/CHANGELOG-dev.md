@@ -1043,3 +1043,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   ULTRA rule (8 sub-blocks) on sps >= 96.
 - N per superframe: HIGH/HIGH56 10 (was 9), HIGH+/HIGH+56 13 (was 11),
   HIGH++ 15 (was 13). Lead-in 685 symbols (400 ms).
+
+## Trial branch `1846.15`: sps 26, centre 1450 Hz (2026-12-04)
+- From `1714.29` (on air via HB9MM: HIGH++, HIGH+, HIGH+56 with no lost
+  codeword at ~23-24 dB SNR). HIGH and faster now at sps 26 (1846.15 Bd),
+  centre 1450 Hz: occupied band 342..2558 Hz.
+- N per superframe: HIGH/HIGH56 11, HIGH+/HIGH+56 14, HIGH++ 16.
+  docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
