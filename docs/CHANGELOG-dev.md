@@ -946,6 +946,9 @@ cut SF (no training on its partial pilots); only full CWs decoded.
   the rustfmt/clippy pass had dropped `self`, so the Linux-only `imp` module
   (`mpsc::channel`, `mpsc::Sender`) no longer compiled in release builds.
 - `.gitignore`: `/dist/` (local native builds, e.g. `dist/native-icelake-<commit>/`).
+- Follow-up: `use std::sync::mpsc` moved into the Linux-only `imp` module, so
+  clippy `-D warnings` passes on Windows too (the `self` import was unused
+  there, which is why the earlier pass dropped it).
 
 ## GUI fix: exit dialog reads a callsign still being typed (2026-12-04)
 - Symptom (first GUI session): on exit, "Envoyer et quitter" was disabled
@@ -956,10 +959,6 @@ cut SF (no training on its partial pilots); only full CWs decoded.
 - `tabs/journal.js`: on the exit prompt, blur the focused field and await
   the settings write (`settingsWritten()` in `tabs/settings.js`) before
   acknowledging.
-
-- Follow-up: `use std::sync::mpsc` moved into the Linux-only `imp` module, so
-  clippy `-D warnings` passes on Windows too (the `self` import was unused
-  there, which is why the earlier pass dropped it).
 
 ## GUI RX tab: transmission metrics, surplus RaptorQ blocks (2026-12-04)
 First on-air tests: HIGH, HIGH+ and HIGH++ decoded through the HB9MM VHF
