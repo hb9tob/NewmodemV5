@@ -180,8 +180,11 @@ impl EventSink for RxConsole {
         let Some(ev) = RxEvent::from_json(&payload) else {
             return;
         };
-        if let RxEvent::FileComplete { .. } = ev {
-            *self.files.lock().unwrap() += 1;
+        match ev {
+            RxEvent::FileComplete { .. } => *self.files.lock().unwrap() += 1,
+            // Display data for the GUI, too large for a terminal.
+            RxEvent::Scope { .. } => return,
+            _ => {}
         }
         if self.json {
             println!("{line}");
@@ -251,6 +254,6 @@ fn describe(ev: &RxEvent) -> Option<String> {
         RxEvent::Backlog { dropped_ms, at_s } => {
             format!("[{at_s:8.2}] BACKLOG {dropped_ms:.0} ms of audio lost")
         }
-        RxEvent::CwDecoded { .. } | RxEvent::Stats { .. } => return None,
+        RxEvent::CwDecoded { .. } | RxEvent::Scope { .. } | RxEvent::Stats { .. } => return None,
     })
 }

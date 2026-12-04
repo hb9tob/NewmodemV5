@@ -138,6 +138,18 @@ fn file_through_the_worker() {
     );
     assert!(esis.len() <= sent.n_cw);
 
+    // Display data: one scope per window at most, from a decoded SF, with
+    // the Es/N0 of each codeword.
+    let scopes = ev
+        .iter()
+        .filter(|e| matches!(e, RxEvent::Scope { symbols, phase_t, .. } if !symbols.is_empty() && !phase_t.is_empty()))
+        .count();
+    let windows = ev.iter().filter(|e| matches!(e, RxEvent::Stats { .. })).count();
+    assert!(scopes > 0 && scopes <= windows, "{scopes} scopes, {windows} windows");
+    assert!(ev
+        .iter()
+        .all(|e| !matches!(e, RxEvent::CwDecoded { snr_db, .. } if snr_db.is_none())));
+
     let first = |f: &dyn Fn(&RxEvent) -> Option<f64>| ev.iter().find_map(f);
     let sig = first(&|e| match e {
         RxEvent::SignalDetected { profile, at_s } => {

@@ -77,6 +77,20 @@ pub enum RxEvent {
     },
     /// Audio the worker could not keep up with and lost (never silent).
     Backlog { dropped_ms: f64, at_s: f64 },
+    /// Display data of the latest SF of the window that decoded (CTRL or
+    /// a codeword), at most once per window (`v5-phy` `SfScope`).
+    Scope {
+        profile: String,
+        /// Equalised DATA symbols (re, im), constellation units.
+        symbols: Vec<[f32; 2]>,
+        /// Times (symbols from the SF start) of the phase points.
+        phase_t: Vec<f32>,
+        /// Phase observation per known-symbol group (rad).
+        phase_obs: Vec<f32>,
+        /// Kalman-RTS smoothed phase (rad).
+        phase_smooth: Vec<f32>,
+        at_s: f64,
+    },
     /// Once per analysis window.
     Stats {
         /// Wall time of the window over the hop (smoothed).
@@ -107,6 +121,7 @@ impl RxEvent {
             RxEvent::FileComplete { .. } => "FileComplete",
             RxEvent::BurstEnd { .. } => "BurstEnd",
             RxEvent::Backlog { .. } => "Backlog",
+            RxEvent::Scope { .. } => "Scope",
             RxEvent::Stats { .. } => "Stats",
         }
     }

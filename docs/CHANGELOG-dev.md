@@ -992,3 +992,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   group observations unwrapped to the track, Kalman-RTS track at the same
   times). `None` for partial, all-known and EOT SFs. `v5-dsp::phase_smoother::wrap_pi`
   made public for it. Test: `tests/window.rs::scope_of_a_decoded_superframe`.
+- `v5-worker`: `Scope` event, at most one per window, from the latest SF of
+  the window with CTRL or a decoded codeword. Not journalled (not in the
+  sanitize list); the CLI drops it.
