@@ -20,7 +20,7 @@
 //! the same scheduling slack the cpal 30 s ring + 100 ms buffer bought us.
 
 use crate::cpal_capture::CaptureHandle;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver};
 
 #[cfg(target_os = "linux")]
 pub fn start(device_name: &str) -> Result<(CaptureHandle, Receiver<Vec<f32>>), String> {

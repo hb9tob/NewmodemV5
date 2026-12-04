@@ -940,3 +940,9 @@ cut SF (no training on its partial pilots); only full CWs decoded.
 - Not checked yet: the GUI on hardware (no JS test runner here; syntax,
   named imports and i18n keys checked by script). The OTA acceptance
   (HB9MM, two stations, HIGH and ROBUST, results/ota/<date>/) is to run.
+
+## Build fix: io-audio ALSA capture import (2026-12-04)
+- `io-audio/alsa_capture.rs`: restore `use std::sync::mpsc::{self, Receiver}`;
+  the rustfmt/clippy pass had dropped `self`, so the Linux-only `imp` module
+  (`mpsc::channel`, `mpsc::Sender`) no longer compiled in release builds.
+- `.gitignore`: `/dist/` (local native builds, e.g. `dist/native-icelake-<commit>/`).
