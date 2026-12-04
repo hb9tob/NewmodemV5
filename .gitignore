@@ -9,3 +9,4 @@ crates/collector/secret.txt
 # Streaming worker acceptance run (committed on request).
 !/results/bench/2026-11-30/
 apps/gui/src-tauri/secret.txt
+/dist/
