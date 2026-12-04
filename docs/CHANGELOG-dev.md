@@ -1032,3 +1032,15 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - `v5-modem-gui` (tauri.conf.json, Cargo.toml) and `v5-modem` CLI at
   5.0.1; the library crates stay at 0.1.0. Release build (profile
   `release`, fat LTO) of the Windows installer.
+
+## Build: AppImage display-stack fix (2026-12-04)
+- `scripts/fix_appimage_egl.sh`, taken unchanged from the previous repository
+  (author: Serphentas, NewModem `cbb5de6`; licence clarified). Removes the
+  Wayland, xkbcommon and xcb/X11 helper libraries that linuxdeploy bundles
+  while leaving EGL/Mesa to the host (WebKitGTK aborts with
+  EGL_BAD_PARAMETER on rolling distributions, tauri-apps/tauri#15976), then
+  repacks with the original runtime. Needs `mksquashfs` (squashfs-tools).
+- Linux release: `cargo tauri build --bundles deb,appimage` in
+  `apps/gui/src-tauri`, then
+  `scripts/fix_appimage_egl.sh target/release/bundle/appimage/<name>.AppImage dist/<ver>/<name>.AppImage`.
+  5.0.1: 9 libraries removed, the repacked AppImage replaces the first upload.
