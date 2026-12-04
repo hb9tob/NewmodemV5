@@ -12,7 +12,7 @@ use std::sync::Arc;
 use io_audio::AudioBackend;
 use v5_framing::payload_envelope::PayloadEnvelope;
 use v5_framing::raptorq_codec::k_from_payload;
-use v5_link::{prepare_burst, LinkError, LinkTxOptions};
+use v5_link::{prepare_burst, BurstSize, LinkError, LinkTxOptions};
 use v5_phy::burst::{meta_schedule, padded_packet_count, sf_count};
 use v5_phy::profile::CTRL_SYMS;
 use v5_phy::{encode_burst_to_samples, Profile};
@@ -28,7 +28,7 @@ use crate::FS;
 pub struct TxRequest {
     pub profile: Profile,
     pub payload: Vec<u8>,
-    /// Filename, callsign, MIME, repair, first ESI and TX level.
+    /// Filename, callsign, MIME, burst size, first ESI and TX level.
     pub link: LinkTxOptions,
 }
 
@@ -54,7 +54,7 @@ pub struct RenderedBurst {
     pub samples: Vec<f32>,
     /// RaptorQ source packets K.
     pub k: u32,
-    /// DATA codewords sent (K + repair, padded to whole superframes).
+    /// DATA codewords sent (burst size padded to whole superframes).
     pub packets: u32,
     pub duration_s: f64,
 }
@@ -78,7 +78,7 @@ pub fn tx_plan(
     payload_len: usize,
     filename: &str,
     callsign: &str,
-    repair_pct: u32,
+    size: BurstSize,
 ) -> Result<TxPlan, LinkError> {
     let envelope_len = PayloadEnvelope::new(filename, callsign, Vec::new())
         .ok_or(LinkError::Envelope)?
@@ -88,7 +88,7 @@ pub fn tx_plan(
     if k > u16::MAX as usize {
         return Err(LinkError::TooLarge(k));
     }
-    let n = padded_packet_count(profile, k + k * repair_pct as usize / 100);
+    let n = padded_packet_count(profile, size.wanted(k).max(1));
     let n_k = padded_packet_count(profile, k);
     Ok(TxPlan {
         k_source: k as u32,
@@ -191,10 +191,25 @@ mod tests {
     fn plan_matches_render() {
         for p in [PROFILES[0], PROFILES[3], PROFILES[7]] {
             let req = request(p, 3000);
-            let plan = tx_plan(&p, 3000, "a.bin", "HB9TOB", req.link.repair_pct).unwrap();
+            let plan = tx_plan(&p, 3000, "a.bin", "HB9TOB", req.link.size).unwrap();
             let burst = render(&req).unwrap();
             assert_eq!(plan.k_source, burst.k, "{}", p.name);
             assert_eq!(plan.n_initial, burst.packets, "{}", p.name);
+            // A "more" burst of 3 packets: one superframe.
+            let more = TxRequest {
+                link: LinkTxOptions {
+                    size: BurstSize::Packets(3),
+                    first_esi: burst.packets,
+                    ..req.link.clone()
+                },
+                ..req.clone()
+            };
+            let plan_more = tx_plan(&p, 3000, "a.bin", "HB9TOB", more.link.size).unwrap();
+            assert_eq!(plan_more.n_initial, render(&more).unwrap().packets);
+            assert_eq!(
+                plan_more.n_initial as usize,
+                p.n_cw().max(3).div_ceil(p.n_cw()) * p.n_cw()
+            );
             assert!(
                 (plan.duration_s_initial - burst.duration_s).abs() < 0.05,
                 "{}: plan {} s, burst {} s",

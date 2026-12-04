@@ -8,7 +8,7 @@ use std::time::Duration;
 use clap::{ArgGroup, Args, ValueEnum};
 use v5_framing::app_header::mime;
 use v5_framing::raptorq_codec::REPAIR_PCT_DEFAULT;
-use v5_link::LinkTxOptions;
+use v5_link::{BurstSize, LinkTxOptions};
 use v5_phy::TxOptions;
 use v5_worker::{render, spawn_tx_worker, TxOutput, TxRequest};
 
@@ -124,7 +124,7 @@ pub fn run(a: TxArgs) -> CliResult {
             filename,
             callsign: a.callsign.clone(),
             mime_type: a.mime.unwrap_or(Mime::from_extension(&a.input)).code(),
-            repair_pct: a.repair,
+            size: BurstSize::Repair(a.repair),
             first_esi: a.first_esi,
         },
     };

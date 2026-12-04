@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::{Channel, FS};
-use v5_link::{prepare_burst, LinkTxOptions};
+use v5_link::{prepare_burst, BurstSize, LinkTxOptions};
 use v5_phy::modulate::{modulate_symbols, TxOptions};
 use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
 use v5_phy::profile::{CTRL_SYMS, CTRL_SYNC_SYMS};
@@ -38,7 +38,7 @@ fn send(p: &Profile, bytes: usize, ch: &Channel, lose_ctrl: &[usize]) -> Sent {
     let opts = LinkTxOptions {
         filename: "photo.bin".into(),
         callsign: "HB9TST".into(),
-        repair_pct: 20,
+        size: BurstSize::Repair(20),
         ..LinkTxOptions::default()
     };
     let prep = prepare_burst(p, &content, &opts).unwrap();
@@ -144,8 +144,14 @@ fn file_through_the_worker() {
         .iter()
         .filter(|e| matches!(e, RxEvent::Scope { symbols, phase_t, .. } if !symbols.is_empty() && !phase_t.is_empty()))
         .count();
-    let windows = ev.iter().filter(|e| matches!(e, RxEvent::Stats { .. })).count();
-    assert!(scopes > 0 && scopes <= windows, "{scopes} scopes, {windows} windows");
+    let windows = ev
+        .iter()
+        .filter(|e| matches!(e, RxEvent::Stats { .. }))
+        .count();
+    assert!(
+        scopes > 0 && scopes <= windows,
+        "{scopes} scopes, {windows} windows"
+    );
     assert!(ev
         .iter()
         .all(|e| !matches!(e, RxEvent::CwDecoded { snr_db, .. } if snr_db.is_none())));

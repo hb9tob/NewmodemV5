@@ -68,8 +68,9 @@ pub struct TxPlan {
     /// (the RaptorQ "K" source-symbol count). The RX must accumulate at
     /// least this many unique ESIs before `try_decode` succeeds.
     pub k_source: u32,
-    /// Codewords the burst emits (K + repair, padded to whole
-    /// superframes). The progress bar counts up to here.
+    /// Codewords the burst emits (K + repair, or the count of a "more"
+    /// burst, padded to whole superframes). The progress bar counts up to
+    /// here.
     pub n_initial: u32,
     /// Seconds of audio needed to transmit `n_initial` codewords at this
     /// profile's net bitrate. Includes pilot + LDPC overhead.

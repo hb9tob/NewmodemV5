@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-use v5_link::{prepare_burst, LinkTxOptions};
+use v5_link::{prepare_burst, BurstSize, LinkTxOptions};
 use v5_phy::ctrl::FLAG_META;
 use v5_phy::modulate::{modulate_symbols, TxOptions};
 use v5_phy::{build_burst, Profile, PROFILES};
@@ -203,7 +203,7 @@ impl Modem for V5 {
         let opts = LinkTxOptions {
             callsign: self.cfg.callsign.clone(),
             filename: "bench.bin".into(),
-            repair_pct: self.cfg.repair_pct,
+            size: BurstSize::Repair(self.cfg.repair_pct),
             ..LinkTxOptions::default()
         };
         let prep = prepare_burst(self.profile, &bytes, &opts)?;

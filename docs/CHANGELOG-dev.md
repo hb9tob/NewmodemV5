@@ -1015,3 +1015,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   merge). Still "FNV-1a over the content, mixed with the profile" (spec
   section 6); spec unchanged. Test: the eight profiles give eight CTRL tags
   for one content.
+
+## TX more: a given number of further blocks (2026-12-04)
+- The GUI port had replaced "TX more N blocs" of the previous GUI by
+  "TX +", a whole K + repair burst. Restored.
+- `v5-link::BurstSize`: `Repair(pct)` (K + pct % of K) or `Packets(n)` (a
+  "more" burst), replacing `LinkTxOptions.repair_pct`; both rounded up to
+  whole superframes. `tx_plan` takes a `BurstSize`. Tests:
+  `packets_size_gives_whole_superframes`, `plan_matches_render` (more burst).

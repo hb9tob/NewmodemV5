@@ -16,8 +16,10 @@
 //! - `AppHeader.mode_code` = `profile_index`.
 //! - `AppHeader.t_bytes` = `k_bytes` of the profile (144, 216 or 240).
 //! - `AppHeader.hash_short` = low 16 bits of the CRC-32 of the envelope.
-//! - The packet count is K + repair, rounded up to whole superframes with
-//!   further repair packets.
+//! - The packet count is [`BurstSize`]: K + repair for a burst that can
+//!   decode alone, or a given count for a "more" burst continuing a
+//!   session; either is rounded up to whole superframes with further repair
+//!   packets.
 
 use thiserror::Error;
 use v5_framing::app_header::{compute_session_id, encode_meta_payload, AppHeader};
@@ -28,6 +30,25 @@ use v5_phy::burst::padded_packet_count;
 use v5_phy::codeword::META_BYTES;
 use v5_phy::{encode_burst_to_samples, BurstContent, Profile, TxOptions};
 
+/// Packets of one burst, before rounding up to whole superframes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BurstSize {
+    /// K source packets plus this percentage of K as repair.
+    Repair(u32),
+    /// This many packets ("more" burst after an earlier one).
+    Packets(u32),
+}
+
+impl BurstSize {
+    /// Packets wanted for `k` source packets.
+    pub fn wanted(self, k: usize) -> usize {
+        match self {
+            BurstSize::Repair(pct) => k + k * pct as usize / 100,
+            BurstSize::Packets(n) => n as usize,
+        }
+    }
+}
+
 /// TX options of the link layer.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LinkTxOptions {
@@ -36,8 +57,8 @@ pub struct LinkTxOptions {
     pub callsign: String,
     /// `v5_framing::app_header::mime` tag.
     pub mime_type: u8,
-    /// Repair packets in percent of K.
-    pub repair_pct: u32,
+    /// Packets of the burst.
+    pub size: BurstSize,
     /// ESI of the first packet of the burst (0 for a first burst).
     pub first_esi: u32,
 }
@@ -49,7 +70,7 @@ impl Default for LinkTxOptions {
             filename: String::new(),
             callsign: String::new(),
             mime_type: v5_framing::app_header::mime::BINARY,
-            repair_pct: REPAIR_PCT_DEFAULT,
+            size: BurstSize::Repair(REPAIR_PCT_DEFAULT),
             first_esi: 0,
         }
     }
@@ -106,8 +127,7 @@ pub fn prepare_burst(
         mime_type: opts.mime_type,
         hash_short: (crc32(&envelope) & 0xFFFF) as u16,
     };
-    let wanted = k + k * opts.repair_pct as usize / 100;
-    let count = padded_packet_count(profile, wanted) as u32;
+    let count = padded_packet_count(profile, opts.size.wanted(k).max(1)) as u32;
     let packets = encode_packets_range(&envelope, t as u16, opts.first_esi, count);
     Ok(PreparedBurst {
         meta_payload: encode_meta_payload(&header, META_BYTES),
@@ -171,5 +191,23 @@ mod tests {
         let b = prepare_burst(p, &[1u8; 3000], &opts).unwrap();
         assert_eq!(a.packets[5], b.packets[0]);
         assert_eq!(b.content().base_esi, 5);
+    }
+
+    /// A "more" burst: the given count rounded up to whole superframes,
+    /// continuing the fountain where asked.
+    #[test]
+    fn packets_size_gives_whole_superframes() {
+        let p = &PROFILES[3];
+        let n = p.n_cw();
+        for count in [1, n as u32, n as u32 + 1] {
+            let opts = LinkTxOptions {
+                size: BurstSize::Packets(count),
+                first_esi: 200,
+                ..Default::default()
+            };
+            let b = prepare_burst(p, &[1u8; 3000], &opts).unwrap();
+            assert_eq!(b.packets.len(), (count as usize).div_ceil(n) * n);
+            assert_eq!(b.first_esi, 200);
+        }
     }
 }
