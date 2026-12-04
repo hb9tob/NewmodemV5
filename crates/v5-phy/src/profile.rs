@@ -9,6 +9,7 @@ use v5_dsp::constellation::{
     apsk16_dvbs2, apsk32_dvbs2, apsk64_dvbs2x, psk8_gray, qpsk_gray, Constellation,
 };
 use v5_dsp::profile_types::{ConstellationType, LdpcRate};
+use v5_dsp::types::AUDIO_RATE;
 
 /// LDPC codeword length in bits (WiMAX N = 2304, Z = 96).
 pub const LDPC_N: usize = 2304;
@@ -43,9 +44,7 @@ pub struct Profile {
     pub name: &'static str,
     pub constellation: ConstellationType,
     pub ldpc_rate: LdpcRate,
-    /// Symbol rate (Bd).
-    pub symbol_rate: u32,
-    /// Samples per symbol at 48 kHz.
+    /// Samples per symbol at 48 kHz (sets the symbol rate).
     pub sps: usize,
     /// RRC roll-off.
     pub beta: f64,
@@ -62,7 +61,6 @@ const fn row(
     name: &'static str,
     constellation: ConstellationType,
     ldpc_rate: LdpcRate,
-    symbol_rate: u32,
     sps: usize,
     beta: f64,
     pilot_d: usize,
@@ -74,7 +72,6 @@ const fn row(
         name,
         constellation,
         ldpc_rate,
-        symbol_rate,
         sps,
         beta,
         pilot_d,
@@ -87,59 +84,16 @@ use ConstellationType as C;
 use LdpcRate as R;
 
 /// The eight profiles of spec section 2, indexed by `profile_index`.
+/// HIGH and the faster profiles run at 28 samples per symbol (1714.29 Bd).
 pub const PROFILES: [Profile; 8] = [
-    row(0, "ULTRA", C::Qpsk, R::R1_2, 500, 96, 0.25, 16, 2, 1200.0),
-    row(1, "ROBUST", C::Qpsk, R::R1_2, 1000, 48, 0.25, 32, 2, 1300.0),
-    row(2, "NORMAL", C::Psk8, R::R1_2, 1500, 32, 0.20, 32, 2, 1400.0),
-    row(3, "HIGH", C::Apsk16, R::R3_4, 1500, 32, 0.20, 32, 2, 1400.0),
-    row(
-        4,
-        "HIGH56",
-        C::Apsk16,
-        R::R5_6,
-        1500,
-        32,
-        0.20,
-        32,
-        2,
-        1400.0,
-    ),
-    row(
-        5,
-        "HIGH+",
-        C::Apsk32,
-        R::R3_4,
-        1500,
-        32,
-        0.20,
-        32,
-        2,
-        1400.0,
-    ),
-    row(
-        6,
-        "HIGH+56",
-        C::Apsk32,
-        R::R5_6,
-        1500,
-        32,
-        0.20,
-        32,
-        2,
-        1400.0,
-    ),
-    row(
-        7,
-        "HIGH++",
-        C::Apsk64,
-        R::R3_4,
-        1500,
-        32,
-        0.20,
-        16,
-        2,
-        1400.0,
-    ),
+    row(0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
+    row(1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
+    row(2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
+    row(3, "HIGH", C::Apsk16, R::R3_4, 28, 0.20, 32, 2, 1400.0),
+    row(4, "HIGH56", C::Apsk16, R::R5_6, 28, 0.20, 32, 2, 1400.0),
+    row(5, "HIGH+", C::Apsk32, R::R3_4, 28, 0.20, 32, 2, 1400.0),
+    row(6, "HIGH+56", C::Apsk32, R::R5_6, 28, 0.20, 32, 2, 1400.0),
+    row(7, "HIGH++", C::Apsk64, R::R3_4, 28, 0.20, 16, 2, 1400.0),
 ];
 
 /// Data constellation of a constellation type with the spec ring ratios,
@@ -175,6 +129,11 @@ impl Profile {
     /// Profile for a CTRL `profile_index`, `None` if out of range.
     pub fn by_index(index: u8) -> Option<&'static Profile> {
         PROFILES.get(index as usize)
+    }
+
+    /// Symbol rate (Bd): `48000 / sps`.
+    pub fn symbol_rate(&self) -> f64 {
+        AUDIO_RATE as f64 / self.sps as f64
     }
 
     /// Bits per data symbol.
@@ -226,7 +185,7 @@ impl Profile {
     /// N: DATA codewords per superframe,
     /// `max(1, floor((SF_TARGET_S * Rs - 128) / L_CW))`.
     pub fn n_cw(&self) -> usize {
-        let room = SF_TARGET_S * self.symbol_rate as f64 - CTRL_SYMS as f64;
+        let room = SF_TARGET_S * self.symbol_rate() - CTRL_SYMS as f64;
         ((room / self.l_cw() as f64).floor() as usize).max(1)
     }
 
@@ -242,12 +201,12 @@ impl Profile {
 
     /// Duration of `n_sym` symbols, in seconds.
     pub fn symbols_to_s(&self, n_sym: usize) -> f64 {
-        n_sym as f64 / self.symbol_rate as f64
+        n_sym as f64 / self.symbol_rate()
     }
 
     /// Lead-in length in symbols.
     pub fn lead_in_syms(&self) -> usize {
-        (LEAD_IN_MS as usize * self.symbol_rate as usize) / 1000
+        (LEAD_IN_MS as usize * AUDIO_RATE as usize) / (1000 * self.sps)
     }
 
     /// Net bit rate (bit/s) of a stream of superframes without META:
@@ -267,7 +226,6 @@ impl Profile {
 mod tests {
     use super::*;
     use std::f64::consts::PI;
-    use v5_dsp::types::AUDIO_RATE;
 
     #[test]
     fn indices_follow_table_order() {
@@ -279,15 +237,10 @@ mod tests {
     }
 
     #[test]
-    fn sps_matches_audio_rate() {
-        for p in &PROFILES {
-            assert_eq!(
-                p.sps * p.symbol_rate as usize,
-                AUDIO_RATE as usize,
-                "{}",
-                p.name
-            );
-        }
+    fn symbol_rate_from_sps() {
+        let rates: Vec<f64> = PROFILES.iter().map(|p| p.symbol_rate()).collect();
+        let hi = AUDIO_RATE as f64 / 28.0;
+        assert_eq!(rates, [500.0, 1000.0, 1500.0, hi, hi, hi, hi, hi]);
     }
 
     #[test]
@@ -297,11 +250,11 @@ mod tests {
             (1296, 1, 1424),
             (1224, 3, 3800),
             (816, 7, 5840),
-            (612, 9, 5636),
-            (612, 9, 5636),
-            (510, 11, 5738),
-            (510, 11, 5738),
-            (432, 13, 5744),
+            (612, 10, 6248),
+            (612, 10, 6248),
+            (510, 13, 6758),
+            (510, 13, 6758),
+            (432, 15, 6608),
         ];
         for (p, &(l_cw, n, l_sf)) in PROFILES.iter().zip(&expected) {
             assert_eq!(

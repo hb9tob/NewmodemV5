@@ -128,7 +128,7 @@ fn all_profiles_found_with_timing_and_sfo() {
         assert_eq!(s.found, 2, "{}", p.name);
         assert_eq!(s.false_alarms, 0, "{}", p.name);
         assert!(s.max_timing_sym < 0.125, "{}", p.name);
-        let tol = if p.symbol_rate == 1500 { 2.0 } else { 5.0 };
+        let tol = if p.sps <= 32 { 2.0 } else { 5.0 };
         assert!(s.max_sfo_err < tol, "{}: sfo err {}", p.name, s.max_sfo_err);
         assert!(ctrl_ok > 0, "{}: no CTRL decoded", p.name);
     }

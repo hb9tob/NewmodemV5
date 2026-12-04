@@ -231,7 +231,7 @@ fn main() {
     }
 
     println!("\n== 3. Cross-profile (1500 Bd): max |corr(template A, burst B)| / own peak, worst of 10 runs (dB)");
-    let fast: Vec<&Profile> = PROFILES.iter().filter(|p| p.symbol_rate == 1500).collect();
+    let fast: Vec<&Profile> = PROFILES.iter().filter(|p| p.sps <= 32).collect();
     print!("tpl \\ sig |");
     for p in &fast {
         print!(" {:>7} |", p.name);

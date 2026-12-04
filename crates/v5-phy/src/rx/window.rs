@@ -107,10 +107,11 @@ pub const RING_MIN_SYMBOLS: usize = 16;
 /// Most DATA symbols of an SF in its [`SfScope`] (evenly spread).
 pub const SCOPE_SYMBOLS: usize = 512;
 
-/// T/2 taps of the equaliser (LS FFE study, results/ls_ffe): 17 at
-/// 1500 Bd, 25 for 64APSK (needed on 2 hops) and the slower profiles.
+/// T/2 taps of the equaliser (LS FFE study, results/ls_ffe): 17 for the
+/// fast profiles (sps <= 32), 25 for 64APSK (needed on 2 hops) and the
+/// slower profiles.
 pub fn ffe_taps(profile: &Profile) -> usize {
-    if profile.symbol_rate == 1500 && profile.constellation != ConstellationType::Apsk64 {
+    if profile.sps <= 32 && profile.constellation != ConstellationType::Apsk64 {
         17
     } else {
         25
@@ -352,7 +353,7 @@ struct ProfileRx {
 impl ProfileRx {
     fn new(profile: &'static Profile) -> Self {
         let map_meta = superframe_map(profile, true);
-        let rs = profile.symbol_rate as f64;
+        let rs = profile.symbol_rate();
         let rate_sd = 2.0 * std::f64::consts::PI * CFO_DEADBAND_HZ / rs;
         Self {
             profile,

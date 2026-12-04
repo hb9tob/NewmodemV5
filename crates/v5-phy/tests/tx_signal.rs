@@ -35,7 +35,7 @@ fn random_burst(p: &Profile, n_sf: usize) -> Burst {
 #[test]
 fn spectrum_1500_bd_profiles_inside_500_2300_hz() {
     let mut planner = FftPlanner::<f32>::new();
-    for p in PROFILES.iter().filter(|p| p.symbol_rate == 1500) {
+    for p in PROFILES.iter().filter(|p| p.sps <= 32) {
         let samples = modulate_symbols(p, &random_burst(p, 2).symbols, &TxOptions::default());
         let n = samples.len().next_power_of_two();
         let mut buf: Vec<Complex32> = samples.iter().map(|&x| Complex32::new(x, 0.0)).collect();

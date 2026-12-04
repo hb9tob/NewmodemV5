@@ -1032,3 +1032,14 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - `v5-modem-gui` (tauri.conf.json, Cargo.toml) and `v5-modem` CLI at
   5.0.1; the library crates stay at 0.1.0. Release build (profile
   `release`, fat LTO) of the Windows installer.
+
+## Trial branch `1714.29`: HIGH and faster at sps 28 (2026-12-04)
+- Experiment, outside the spec: HIGH, HIGH56, HIGH+, HIGH+56 and HIGH++
+  run at sps 28 (48000 / 28 = 1714.29 Bd) instead of 32 (1500 Bd). Same
+  centre (1400 Hz) and roll-off (0.20): occupied band 371..2429 Hz.
+  docs/V5_FRAME_SPEC.md unchanged.
+- `Profile.symbol_rate` (u32) is gone; `symbol_rate()` = 48000 / sps.
+  The rules keyed on 1500 Bd (FFE 17 taps, tests) key on sps <= 32, the
+  ULTRA rule (8 sub-blocks) on sps >= 96.
+- N per superframe: HIGH/HIGH56 10 (was 9), HIGH+/HIGH+56 13 (was 11),
+  HIGH++ 15 (was 13). Lead-in 685 symbols (400 ms).

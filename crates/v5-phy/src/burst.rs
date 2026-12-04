@@ -48,7 +48,7 @@ pub fn padded_packet_count(profile: &Profile, n_packets: usize) -> usize {
 /// META flags of `n_sf` consecutive superframes (the placement rule of the
 /// module docs).
 pub fn meta_schedule(profile: &Profile, n_sf: usize) -> Vec<bool> {
-    let rs = profile.symbol_rate as f64;
+    let rs = profile.symbol_rate();
     let mut out = Vec::with_capacity(n_sf);
     let (mut t, mut t_last_meta) = (0.0f64, 0.0f64);
     for i in 0..n_sf {

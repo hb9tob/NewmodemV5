@@ -121,7 +121,7 @@ pub fn sub_block_count(profile: &Profile) -> usize {
     // ULTRA, the slowest profile, has the fewest known symbols per second
     // of signal and runs at the lowest SNR: 8 blocks give the fit more
     // points to reject an outlier block from; 4 elsewhere.
-    if profile.symbol_rate <= 500 {
+    if profile.sps >= 96 {
         8
     } else {
         4
@@ -130,7 +130,7 @@ pub fn sub_block_count(profile: &Profile) -> usize {
 
 /// Correlation band of a profile (Hz).
 pub fn correlation_band(profile: &Profile) -> (f64, f64) {
-    let half = BAND_MARGIN * profile.symbol_rate as f64 * (1.0 + profile.beta) / 2.0;
+    let half = BAND_MARGIN * profile.symbol_rate() * (1.0 + profile.beta) / 2.0;
     (profile.centre_hz - half, profile.centre_hz + half)
 }
 
