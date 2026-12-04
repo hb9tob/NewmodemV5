@@ -1027,3 +1027,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   "TX more" button + "blocs" field (presets 1/2/5/10/20/50, default 5)
   send that many packets from the session's next ESI; the next ESI then
   moves by the padded count.
+
+## Version 5.0.1 (2026-12-04)
+- `v5-modem-gui` (tauri.conf.json, Cargo.toml) and `v5-modem` CLI at
+  5.0.1; the library crates stay at 0.1.0. Release build (profile
+  `release`, fat LTO) of the Windows installer.
