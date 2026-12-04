@@ -27,6 +27,10 @@
 //!    decodes, the decoded ones are re-encoded and join the known symbols
 //!    (with the CTRL payload when it decoded); FFE, phase and ring model are
 //!    re-estimated and the failed codewords tried once more.
+//! 7. Scope. For display, every demodulated SF reports [`SfScope`]: at most
+//!    [`SCOPE_SYMBOLS`] of its equalised DATA symbols and its phase
+//!    estimate (observations and smoothed track) from the last
+//!    equalisation.
 //!
 //! An SF whose span (plus the FFE and RRC margins) leaves the window is
 //! reported with `partial = true` and no codeword: it is never decoded from
@@ -54,7 +58,9 @@ use v5_dsp::farrow::interp_complex;
 use v5_dsp::ffe::{train_ls, LsFfe};
 use v5_dsp::interleaver::{apply_permutation_f32, deinterleave_table, padded_cw_bits};
 use v5_dsp::ldpc::decoder::LdpcDecoder;
-use v5_dsp::phase_smoother::{group_observation, smooth_level, smooth_phase, Track, TrackParams};
+use v5_dsp::phase_smoother::{
+    group_observation, smooth_level, smooth_phase, wrap_pi, Observation, Track, TrackParams,
+};
 use v5_dsp::profile_types::{ConstellationType, LdpcRate};
 use v5_dsp::rrc::rrc_taps;
 use v5_dsp::scrambler::descramble;
@@ -97,6 +103,9 @@ pub const LEVEL_Q_PER_S3: f64 = 1e-2;
 /// Fewest symbols on a ring for its own gain and variance; sparser rings
 /// keep gain 1 and the known-symbol variance.
 pub const RING_MIN_SYMBOLS: usize = 16;
+
+/// Most DATA symbols of an SF in its [`SfScope`] (evenly spread).
+pub const SCOPE_SYMBOLS: usize = 512;
 
 /// T/2 taps of the equaliser (LS FFE study, results/ls_ffe): 17 at
 /// 1500 Bd, 25 for 64APSK (needed on 2 hops) and the slower profiles.
@@ -224,6 +233,24 @@ pub struct SfResult {
     /// codewords, or against hard decisions when none decoded. NaN if
     /// partial.
     pub evm_db: f64,
+    /// Display data; `None` when the SF was not demodulated (partial, all
+    /// codewords known, EOT).
+    pub scope: Option<SfScope>,
+}
+
+/// Display data of one demodulated SF, from its last equalisation.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SfScope {
+    /// Equalised DATA symbols (re, im), at most [`SCOPE_SYMBOLS`] evenly
+    /// spread over the SF, in constellation units.
+    pub symbols: Vec<[f32; 2]>,
+    /// Times (symbols from the SF start) of the phase observations.
+    pub phase_t: Vec<f32>,
+    /// Phase observation of each known-symbol group (rad), unwrapped to
+    /// the nearest turn of the smoothed track.
+    pub phase_obs: Vec<f32>,
+    /// Kalman-RTS smoothed phase at `phase_t` (rad).
+    pub phase_smooth: Vec<f32>,
 }
 
 /// Wall-clock time spent per stage, summed over the SFs of the window.
@@ -385,6 +412,8 @@ struct Equalised {
     gain: Complex64,
     phase: Track,
     level: Track,
+    /// Phase observations the track was smoothed from.
+    phase_obs: Vec<Observation>,
     /// Noise variance on the known symbols after all corrections.
     sigma2: f64,
 }
@@ -398,6 +427,31 @@ impl Equalised {
 
     fn symbols(&self, s: &SfSamples, positions: &[usize]) -> Vec<Complex64> {
         positions.iter().map(|&n| self.symbol(s, n)).collect()
+    }
+
+    /// Scope of the SF: `data` = positions of its DATA symbols.
+    fn scope(&self, s: &SfSamples, data: &[usize]) -> SfScope {
+        let step = data.len().div_ceil(SCOPE_SYMBOLS).max(1);
+        let symbols = data
+            .iter()
+            .step_by(step)
+            .map(|&n| {
+                let y = self.symbol(s, n);
+                [y.re as f32, y.im as f32]
+            })
+            .collect();
+        let smooth: Vec<f64> = self.phase_obs.iter().map(|o| self.phase.at(o.t)).collect();
+        SfScope {
+            symbols,
+            phase_t: self.phase_obs.iter().map(|o| o.t as f32).collect(),
+            phase_obs: self
+                .phase_obs
+                .iter()
+                .zip(&smooth)
+                .map(|(o, &m)| (m + wrap_pi(o.value - m)) as f32)
+                .collect(),
+            phase_smooth: smooth.iter().map(|&m| m as f32).collect(),
+        }
     }
 }
 
@@ -633,6 +687,7 @@ impl WindowDecoder {
             gain,
             phase,
             level,
+            phase_obs: obs_p,
             sigma2: sigma2_ffe,
         };
         let rss: f64 = known
@@ -714,6 +769,7 @@ impl WindowDecoder {
             skipped: Vec::new(),
             snr_est_db: f64::NAN,
             evm_db: f64::NAN,
+            scope: None,
         };
         let meta_known = det
             .ctrl
@@ -768,6 +824,7 @@ impl WindowDecoder {
             skipped: Vec::new(),
             snr_est_db: 10.0 * (1.0 / eq_a.sigma2).log10(),
             evm_db: f64::NAN,
+            scope: None,
         };
         if ctrl.is_some_and(|c| c.has_flag(FLAG_EOT)) {
             return Some(result);
@@ -837,6 +894,12 @@ impl WindowDecoder {
             })
             .collect();
         let mut ys = self.decode_slots(&slots, &eq, &s, &mut attempts, diag);
+        let data_pos: Vec<usize> = slots
+            .iter()
+            .filter(|sl| sl.0 != CwKind::Meta)
+            .flat_map(|sl| sl.1.iter().copied())
+            .collect();
+        result.scope = Some(eq.scope(&s, &data_pos));
 
         // Decision-aided pass.
         let n_ok = attempts
@@ -862,6 +925,7 @@ impl WindowDecoder {
             known2.sort_by_key(|k| k.0);
             if let Some(eq2) = self.equalise(pr, &s, &known2, &mut diag.times) {
                 diag.refined += 1;
+                result.scope = Some(eq2.scope(&s, &data_pos));
                 // Only the failed codewords are tried again.
                 let mut retry: Vec<Option<CwAttempt>> = attempts
                     .iter()

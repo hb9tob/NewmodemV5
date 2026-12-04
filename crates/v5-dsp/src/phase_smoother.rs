@@ -138,7 +138,8 @@ pub fn group_observation(
     ))
 }
 
-fn wrap_pi(e: f64) -> f64 {
+/// `e` wrapped to `(-pi, pi]`.
+pub fn wrap_pi(e: f64) -> f64 {
     let w = (e + PI).rem_euclid(2.0 * PI) - PI;
     if w == -PI {
         PI

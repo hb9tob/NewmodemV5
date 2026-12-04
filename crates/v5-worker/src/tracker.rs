@@ -342,6 +342,7 @@ mod tests {
             skipped: Vec::new(),
             snr_est_db: 20.0,
             evm_db: -20.0,
+            scope: None,
         }
     }
 

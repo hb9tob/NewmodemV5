@@ -984,3 +984,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   fade. Only the first CW / META after a detection starts a new
   transmission, so a false detection no longer clears the CW count. A
   `BurstEnd` of another session than the one shown no longer sets idle.
+
+## RX scope: constellation and phase estimator (2026-12-04)
+- `v5-phy::rx::window`: every demodulated SF reports `SfScope` (step 7 of
+  the module doc): at most `SCOPE_SYMBOLS` = 512 equalised DATA symbols
+  evenly spread, and the phase estimate of its last equalisation (pilot
+  group observations unwrapped to the track, Kalman-RTS track at the same
+  times). `None` for partial, all-known and EOT SFs. `v5-dsp::phase_smoother::wrap_pi`
+  made public for it. Test: `tests/window.rs::scope_of_a_decoded_superframe`.

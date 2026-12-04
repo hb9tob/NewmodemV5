@@ -432,3 +432,41 @@ fn grid_prior_accepts_a_weaker_peak() {
     }
     assert!(found, "no SNR gave a peak the prior rescued");
 }
+
+/// Every demodulated SF reports its scope: at most SCOPE_SYMBOLS unit-energy
+/// DATA symbols, phase observations around the smoothed track; partial SFs
+/// report none.
+#[test]
+fn scope_of_a_decoded_superframe() {
+    use v5_phy::rx::window::SCOPE_SYMBOLS;
+    for (i, drift) in [(3, 105.0), (7, -200.0)] {
+        let p = &PROFILES[i];
+        let run = transmit(p, &s7(drift), 25.0, 1, 1200 + i as u64);
+        let res = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[]);
+        let sf = res.sfs.iter().find(|s| !s.partial).expect("decoded SF");
+        let sc = sf.scope.as_ref().expect("scope");
+        assert!(!sc.symbols.is_empty() && sc.symbols.len() <= SCOPE_SYMBOLS);
+        let es = sc
+            .symbols
+            .iter()
+            .map(|&[re, im]| f64::from(re * re + im * im))
+            .sum::<f64>()
+            / sc.symbols.len() as f64;
+        assert!((es - 1.0).abs() < 0.2, "{}: Es {es}", p.name);
+        let n = sc.phase_t.len();
+        assert!(n > 2 && sc.phase_obs.len() == n && sc.phase_smooth.len() == n);
+        assert!(sc.phase_t.windows(2).all(|w| w[0] < w[1]));
+        let rms = (sc
+            .phase_obs
+            .iter()
+            .zip(&sc.phase_smooth)
+            .map(|(o, m)| f64::from((o - m) * (o - m)))
+            .sum::<f64>()
+            / n as f64)
+            .sqrt();
+        assert!(rms < 0.15, "{}: phase residual {rms} rad", p.name);
+        for s in res.sfs.iter().filter(|s| s.partial) {
+            assert!(s.scope.is_none());
+        }
+    }
+}
