@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NewModem V5 — symbol rate trials on air, 2026-12-04</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f7f7f5; --card: #ffffff; --ink: #1d1f23; --muted: #6b6f76;
+  --line: #e3e3df; --grid: #ececea; --accent: #2d5bd7;
+  --ok: #1f8a4c; --ok-bg: #e2f4ea;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894;
+  --r1: #84b9f3; --r2: #338ced; --r3: #1b64be; --r4: #0e3d7e;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #15171a; --card: #1e2126; --ink: #e8e9eb; --muted: #9aa0a8;
+    --line: #2f343b; --grid: #2a2e34; --accent: #7aa2ff;
+    --ok: #5fd08f; --ok-bg: #173826;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888;
+    --r1: #1757ac; --r2: #257de0; --r3: #6aabf1; --r4: #b6d5f8;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 40px 24px 80px; }
+header h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); }
+section { background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; padding: 22px 24px; margin-top: 28px; }
+h2 { font-size: 19px; margin: 0 0 4px; }
+h3 { font-size: 15px; margin: 22px 0 8px; }
+.sub { color: var(--muted); margin: 0 0 16px; font-size: 14px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px; margin-top: 22px; }
+.kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+  padding: 16px 18px; }
+.kpi .v { font-size: 30px; font-weight: 650; letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums; }
+.kpi .l { color: var(--muted); font-size: 13px; }
+table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+th, td { padding: 6px 7px; border-bottom: 1px solid var(--line); text-align: left;
+  vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12.5px; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+td.ok { color: var(--ok); font-weight: 650; }
+.scroll { overflow-x: auto; }
+code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; }
+ul { padding-left: 20px; margin: 8px 0; }
+li { margin: 4px 0; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart .axis text, .chart .lbl { fill: var(--muted); font-size: 12px; }
+.chart .gridl { stroke: var(--grid); stroke-width: 1; }
+.chart .base { stroke: var(--line); stroke-width: 1; }
+.chart .dlabel { font-size: 12px; font-weight: 600; fill: var(--ink); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px;
+  color: var(--ink); margin: 4px 0 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend i { display: inline-block; width: 16px; height: 3px; border-radius: 2px; }
+.legend i.dot { width: 9px; height: 9px; border-radius: 50%; }
+.tip { position: absolute; pointer-events: none; background: var(--card);
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+  font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.12); display: none;
+  white-space: nowrap; z-index: 2; }
+.tip b { font-weight: 650; }
+.tip .sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%;
+  margin-right: 6px; vertical-align: -1px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+@media (max-width: 900px) { .two { grid-template-columns: 1fr; } }
+.note { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Symbol rate trials on air — 2026-12-04</h1>
+  <p>HIGH, HIGH+ and HIGH++ above the 1500 Bd of the spec, through the HB9MM relay.
+     Four sessions on trial branches, one reference session on <code>main</code>.</p>
+</header>
+
+<div class="kpis">
+  <div class="kpi"><div class="v">7.8 kbit/s</div><div class="l">delivered file rate, HIGH++ at 2000 Bd (56 kB file)</div></div>
+  <div class="kpi"><div class="v">+34 %</div><div class="l">net bit rate, 2000 Bd vs 1500 Bd, every fast profile</div></div>
+  <div class="kpi"><div class="v">0 / 2 691</div><div class="l">codewords lost over the 9 trial bursts (sps 28, 26, 24)</div></div>
+  <div class="kpi"><div class="v">≈ −1 dB</div><div class="l">median SNR, HIGH++ 1500 → 2000 Bd (23.6 → 22.5 dB)</div></div>
+</div>
+
+<section>
+  <h2>What was tried</h2>
+  <p class="sub">The profile table is data: only <code>sps</code> and the centre frequency of the fast profiles change.
+     ULTRA, ROBUST and NORMAL are untouched.</p>
+  <ul>
+    <li>The symbol rate is <code>48000 / sps</code>. HIGH, HIGH56, HIGH+, HIGH+56 and HIGH++ went from sps 32 (1500 Bd)
+      to 28 (1714.29 Bd), then 26 (1846.15 Bd), then 24 (2000 Bd).</li>
+    <li>Roll-off stays 0.20, so the occupied band is centre ± 0.6 Rs. The centre was raised with the rate to keep the low
+      edge near 300–370 Hz: 1400 Hz, 1400 Hz, 1450 Hz, 1500 Hz.</li>
+    <li>The superframe target stays 4 s, so N (codewords per superframe) grows with the rate; the overhead per codeword
+      (CTRL, pilots) is unchanged.</li>
+    <li>Code: <code>Profile.symbol_rate</code> became the method <code>symbol_rate() = 48000 / sps</code>; the rules that
+      tested “1500 Bd” test <code>sps</code>. Branches <code>1714.29</code> (<code>816e731</code>),
+      <code>1846.15</code> (<code>ad5f1c6</code>), <code>2000</code> (<code>61cbe37</code>).
+      <code>docs/V5_FRAME_SPEC.md</code> is not changed.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>Throughput against symbol rate</h2>
+  <p class="sub">Lines: nominal net bit rate of a superframe stream without META (spec section 4 formulas).
+     Dots: delivered file rate measured on air, file bytes × 8 / (FileComplete − SignalDetected).</p>
+  <div class="legend" id="legA"></div>
+  <div class="chart" id="chartA"></div>
+  <p class="note">The measured rate starts at SignalDetected, which comes once the first superframe has been analysed:
+    the first superframe is not counted, so short files read above the nominal rate. The 1500 Bd dots come from the 21:38
+    reference session (files of 14–26 kB, HIGH+ even reads above its line); the trial files are 48–73 kB.</p>
+</section>
+
+<section>
+  <h2>Signal quality: HIGH++ at the four rates</h2>
+  <p class="sub">SNR reported by the RX worker per analysis window (hop 1 s), time from signal detection.</p>
+  <div class="legend" id="legB"></div>
+  <div class="chart" id="chartB"></div>
+  <p class="note">The four bursts were sent over 90 minutes; part of the drift is the link, not the rate
+    (HIGH+ at 1500 Bd read 26.9 dB at 21:43, HIGH+ at 1714 Bd 23.8 dB at 22:42).</p>
+</section>
+
+<section>
+  <h2>Every burst</h2>
+  <p class="sub">Sender: HB9TOB, Windows GUI. Receiver: Linux GUI on the Surface (i5-1035G4), ALSA, all profiles searched,
+     relay HB9MM. RaptorQ repair 10 %.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th class=n>Rs (Bd)</th><th>Profile</th><th class=n>File (B)</th><th class=n>K</th><th class=n>Sent</th>
+      <th class=n>Unique ESI</th><th class=n>Lost</th><th class=n>Complete after (s)</th><th class=n>Delivered (kbit/s)</th>
+      <th class=n>Nominal (bit/s)</th><th class=n>SNR med (dB)</th><th class=n>SNR min (dB)</th><th class=n>SFO (ppm)</th>
+      <th class=n>Max window (ms)</th></tr></thead>
+    <tbody><tr><td>1500</td><td>HIGH++</td><td class=n>26 110</td><td class=n>122</td><td class=n>143</td><td class=n>143</td><td class='n ok'>0</td><td class=n>37.1</td><td class=n>5.64</td><td class=n>5 866</td><td class=n>23.6</td><td class=n>20.8</td><td class=n>14.7</td><td class=n>57</td></tr><tr><td>1500</td><td>HIGH+56</td><td class=n>21 146</td><td class=n>89</td><td class=n>99</td><td class=n>99</td><td class='n ok'>0</td><td class=n>32.2</td><td class=n>5.25</td><td class=n>5 521</td><td class=n>24.3</td><td class=n>23.7</td><td class=n>13.1</td><td class=n>53</td></tr><tr><td>1500</td><td>HIGH+</td><td class=n>14 008</td><td class=n>66</td><td class=n>77</td><td class=n>77</td><td class='n ok'>0</td><td class=n>19.9</td><td class=n>5.62</td><td class=n>4 969</td><td class=n>26.9</td><td class=n>24.1</td><td class=n>17.6</td><td class=n>52</td></tr><tr><td>1714.29</td><td>HIGH++</td><td class=n>71 673</td><td class=n>333</td><td class=n>375</td><td class=n>375</td><td class='n ok'>0</td><td class=n>90.1</td><td class=n>6.36</td><td class=n>6 724</td><td class=n>23.1</td><td class=n>19.3</td><td class=n>13.0</td><td class=n>73</td></tr><tr><td>1714.29</td><td>HIGH+</td><td class=n>60 200</td><td class=n>279</td><td class=n>312</td><td class=n>312</td><td class='n ok'>0</td><td class=n>87.8</td><td class=n>5.49</td><td class=n>5 698</td><td class=n>23.8</td><td class=n>19.9</td><td class=n>14.9</td><td class=n>69</td></tr><tr><td>1714.29</td><td>HIGH+56</td><td class=n>60 200</td><td class=n>252</td><td class=n>286</td><td class=n>286</td><td class='n ok'>0</td><td class=n>79.1</td><td class=n>6.09</td><td class=n>6 332</td><td class=n>23.6</td><td class=n>20.9</td><td class=n>11.5</td><td class=n>70</td></tr><tr><td>1846.15</td><td>HIGH++</td><td class=n>73 106</td><td class=n>339</td><td class=n>384</td><td class=n>384</td><td class='n ok'>0</td><td class=n>83.6</td><td class=n>7.00</td><td class=n>7 250</td><td class=n>22.8</td><td class=n>19.4</td><td class=n>14.2</td><td class=n>79</td></tr><tr><td>1846.15</td><td>HIGH+56</td><td class=n>48 149</td><td class=n>201</td><td class=n>224</td><td class=n>224</td><td class='n ok'>0</td><td class=n>57.8</td><td class=n>6.66</td><td class=n>6 828</td><td class=n>23.3</td><td class=n>22.5</td><td class=n>15.5</td><td class=n>58</td></tr><tr><td>1846.15</td><td>HIGH+</td><td class=n>48 149</td><td class=n>224</td><td class=n>252</td><td class=n>252</td><td class='n ok'>0</td><td class=n>62.4</td><td class=n>6.18</td><td class=n>6 145</td><td class=n>23.3</td><td class=n>19.7</td><td class=n>14.0</td><td class=n>60</td></tr><tr><td>2000</td><td>HIGH++</td><td class=n>56 327</td><td class=n>262</td><td class=n>288</td><td class=n>288</td><td class='n ok'>0</td><td class=n>57.9</td><td class=n>7.78</td><td class=n>7 870</td><td class=n>22.5</td><td class=n>18.6</td><td class=n>11.9</td><td class=n>76</td></tr><tr><td>2000</td><td>HIGH+56</td><td class=n>56 327</td><td class=n>235</td><td class=n>270</td><td class=n>270</td><td class='n ok'>0</td><td class=n>61.4</td><td class=n>7.34</td><td class=n>7 406</td><td class=n>22.9</td><td class=n>21.9</td><td class=n>15.2</td><td class=n>72</td></tr><tr><td>2000</td><td>HIGH+</td><td class=n>56 327</td><td class=n>262</td><td class=n>300</td><td class=n>300</td><td class='n ok'>0</td><td class=n>69.2</td><td class=n>6.51</td><td class=n>6 665</td><td class=n>22.7</td><td class=n>19.5</td><td class=n>15.3</td><td class=n>74</td></tr></tbody>
+  </table>
+  </div>
+  <p class="note"><b>Sent</b> is not in the RX journal: it is K + ⌊K × 10 / 100⌋ rounded up to whole superframes
+    (<code>v5-link::BurstSize::Repair</code>). It equals the unique ESI count of every burst, so no codeword was lost.
+    <b>Max window</b>: longest wall time of one analysis window during the burst (1 s hop), i.e. under 8 % of one core.</p>
+</section>
+
+<section>
+  <h2>Geometry of the tried profiles</h2>
+  <p class="sub">Computed from the spec formulas: N = max(1, ⌊(4 · Rs − 128) / L_CW⌋), L_SF = 128 + N · L_CW.</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th class=n>Rs (Bd)</th><th class=n>sps</th><th class=n>Centre (Hz)</th><th class=n>Band (Hz)</th><th>Profile</th>
+      <th class=n>N</th><th class=n>L_SF (sym)</th><th class=n>L_SF (s)</th><th class=n>Net (bit/s)</th><th class=n>vs 1500 Bd</th></tr></thead>
+    <tbody><tr><td>1500</td><td class=n>32</td><td class=n>1400</td><td class=n>500–2300</td><td>HIGH</td><td class=n>9</td><td class=n>5 636</td><td class=n>3.76</td><td class=n>4 139</td><td class=n>+0 %</td></tr><tr><td>1500</td><td class=n>32</td><td class=n>1400</td><td class=n>500–2300</td><td>HIGH56</td><td class=n>9</td><td class=n>5 636</td><td class=n>3.76</td><td class=n>4 599</td><td class=n>+0 %</td></tr><tr><td>1500</td><td class=n>32</td><td class=n>1400</td><td class=n>500–2300</td><td>HIGH+</td><td class=n>11</td><td class=n>5 738</td><td class=n>3.83</td><td class=n>4 969</td><td class=n>+0 %</td></tr><tr><td>1500</td><td class=n>32</td><td class=n>1400</td><td class=n>500–2300</td><td>HIGH+56</td><td class=n>11</td><td class=n>5 738</td><td class=n>3.83</td><td class=n>5 521</td><td class=n>+0 %</td></tr><tr><td>1500</td><td class=n>32</td><td class=n>1400</td><td class=n>500–2300</td><td>HIGH++</td><td class=n>13</td><td class=n>5 744</td><td class=n>3.83</td><td class=n>5 866</td><td class=n>+0 %</td></tr><tr><td>1714.29</td><td class=n>28</td><td class=n>1400</td><td class=n>371–2429</td><td>HIGH</td><td class=n>10</td><td class=n>6 248</td><td class=n>3.64</td><td class=n>4 741</td><td class=n>+15 %</td></tr><tr><td>1714.29</td><td class=n>28</td><td class=n>1400</td><td class=n>371–2429</td><td>HIGH56</td><td class=n>10</td><td class=n>6 248</td><td class=n>3.64</td><td class=n>5 268</td><td class=n>+15 %</td></tr><tr><td>1714.29</td><td class=n>28</td><td class=n>1400</td><td class=n>371–2429</td><td>HIGH+</td><td class=n>13</td><td class=n>6 758</td><td class=n>3.94</td><td class=n>5 698</td><td class=n>+15 %</td></tr><tr><td>1714.29</td><td class=n>28</td><td class=n>1400</td><td class=n>371–2429</td><td>HIGH+56</td><td class=n>13</td><td class=n>6 758</td><td class=n>3.94</td><td class=n>6 332</td><td class=n>+15 %</td></tr><tr><td>1714.29</td><td class=n>28</td><td class=n>1400</td><td class=n>371–2429</td><td>HIGH++</td><td class=n>15</td><td class=n>6 608</td><td class=n>3.85</td><td class=n>6 724</td><td class=n>+15 %</td></tr><tr><td>1846.15</td><td class=n>26</td><td class=n>1450</td><td class=n>342–2558</td><td>HIGH</td><td class=n>11</td><td class=n>6 860</td><td class=n>3.72</td><td class=n>5 115</td><td class=n>+24 %</td></tr><tr><td>1846.15</td><td class=n>26</td><td class=n>1450</td><td class=n>342–2558</td><td>HIGH56</td><td class=n>11</td><td class=n>6 860</td><td class=n>3.72</td><td class=n>5 684</td><td class=n>+24 %</td></tr><tr><td>1846.15</td><td class=n>26</td><td class=n>1450</td><td class=n>342–2558</td><td>HIGH+</td><td class=n>14</td><td class=n>7 268</td><td class=n>3.94</td><td class=n>6 145</td><td class=n>+24 %</td></tr><tr><td>1846.15</td><td class=n>26</td><td class=n>1450</td><td class=n>342–2558</td><td>HIGH+56</td><td class=n>14</td><td class=n>7 268</td><td class=n>3.94</td><td class=n>6 828</td><td class=n>+24 %</td></tr><tr><td>1846.15</td><td class=n>26</td><td class=n>1450</td><td class=n>342–2558</td><td>HIGH++</td><td class=n>16</td><td class=n>7 040</td><td class=n>3.81</td><td class=n>7 250</td><td class=n>+24 %</td></tr><tr><td>2000</td><td class=n>24</td><td class=n>1500</td><td class=n>300–2700</td><td>HIGH</td><td class=n>12</td><td class=n>7 472</td><td class=n>3.74</td><td class=n>5 550</td><td class=n>+34 %</td></tr><tr><td>2000</td><td class=n>24</td><td class=n>1500</td><td class=n>300–2700</td><td>HIGH56</td><td class=n>12</td><td class=n>7 472</td><td class=n>3.74</td><td class=n>6 167</td><td class=n>+34 %</td></tr><tr><td>2000</td><td class=n>24</td><td class=n>1500</td><td class=n>300–2700</td><td>HIGH+</td><td class=n>15</td><td class=n>7 778</td><td class=n>3.89</td><td class=n>6 665</td><td class=n>+34 %</td></tr><tr><td>2000</td><td class=n>24</td><td class=n>1500</td><td class=n>300–2700</td><td>HIGH+56</td><td class=n>15</td><td class=n>7 778</td><td class=n>3.89</td><td class=n>7 406</td><td class=n>+34 %</td></tr><tr><td>2000</td><td class=n>24</td><td class=n>1500</td><td class=n>300–2700</td><td>HIGH++</td><td class=n>18</td><td class=n>7 904</td><td class=n>3.95</td><td class=n>7 870</td><td class=n>+34 %</td></tr></tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Sessions and journals</h2>
+  <p class="sub">RX journals uploaded to the collector, archived under <code>results/ota/2026-12-04/</code>. Local time (CET).</p>
+  <div class="scroll">
+  <table>
+    <thead><tr><th>Start</th><th>Commit</th><th>Branch</th><th class=n>Rs (Bd)</th><th>Bursts</th><th>Archive</th></tr></thead>
+    <tbody><tr><td>21:38</td><td><code>ee9eb48</code></td><td>main</td><td class=n>1500</td><td>HIGH++, HIGH+56, HIGH+, HIGH56, HIGH, NORMAL, ROBUST, ULTRA</td><td><code>results/ota/2026-12-04/2138/</code></td></tr><tr><td>22:38</td><td><code>816e731</code></td><td>1714.29</td><td class=n>1714.29</td><td>HIGH++</td><td><code>results/ota/2026-12-04/2238/</code></td></tr><tr><td>22:42</td><td><code>816e731</code></td><td>1714.29</td><td class=n>1714.29</td><td>HIGH+, HIGH+56</td><td><code>results/ota/2026-12-04/2242/</code></td></tr><tr><td>22:54</td><td><code>ad5f1c6</code></td><td>1846.15</td><td class=n>1846.15</td><td>HIGH++, HIGH+56, HIGH+</td><td><code>results/ota/2026-12-04/2254/</code></td></tr><tr><td>23:07</td><td><code>61cbe37</code></td><td>2000</td><td class=n>2000</td><td>HIGH++, HIGH+56, HIGH+</td><td><code>results/ota/2026-12-04/2307/</code></td></tr></tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>What these trials do not say yet</h2>
+  <ul>
+    <li><b>The margin.</b> Not one codeword was lost at any rate, so the SNR at which 2000 Bd starts losing, and how far it
+      is from the 1500 Bd one, is unknown. Next: lower the TX level until the first losses, at 1500 and 2000 Bd, same file,
+      back to back.</li>
+    <li><b>Other paths.</b> Only one relay (HB9MM) and one evening. 300–2700 Hz is the whole of a usual audio channel;
+      a relay or radio with a narrower filter would cut both edges.</li>
+    <li><b>The Raspberry Pi 4 budget</b> (RX ≤ 0.5× realtime, rule 9). The i5 peak per window grew from ~57 ms
+      (1500 Bd) to ~79 ms (1846 Bd); the Pi must be measured.</li>
+    <li><b>The spec and its tests.</b> On the trial branches four tests fail by design: the two that compare the profile
+      table with <code>docs/V5_FRAME_SPEC.md</code>, and the two band templates (500–2300 Hz TX, 400–2400 Hz correlation).</li>
+    <li><b>How to integrate it.</b> Open: one rate for the fast profiles, or several selectable rates. Every rate added
+      multiplies the profiles the RX searches and the choices of the operator; too few leaves throughput unused on good links.</li>
+  </ul>
+</section>
+</main>
+
+<script>
+const D = {"nominal": {"HIGH": [4139, 4741, 5115, 5550], "HIGH56": [4599, 5268, 5684, 6167], "HIGH+": [4969, 5698, 6145, 6665], "HIGH+56": [5521, 6332, 6828, 7406], "HIGH++": [5866, 6724, 7250, 7870]}, "rates": [1500, 1714.2857142857142, 1846.1538461538462, 2000], "meas": [{"p": "HIGH++", "rs": 1500, "v": 5.64, "bytes": 26110, "t": 37.1}, {"p": "HIGH+56", "rs": 1500, "v": 5.25, "bytes": 21146, "t": 32.2}, {"p": "HIGH+", "rs": 1500, "v": 5.62, "bytes": 14008, "t": 19.9}, {"p": "HIGH++", "rs": 1714.29, "v": 6.36, "bytes": 71673, "t": 90.1}, {"p": "HIGH+", "rs": 1714.29, "v": 5.49, "bytes": 60200, "t": 87.8}, {"p": "HIGH+56", "rs": 1714.29, "v": 6.09, "bytes": 60200, "t": 79.1}, {"p": "HIGH++", "rs": 1846.15, "v": 7.0, "bytes": 73106, "t": 83.6}, {"p": "HIGH+56", "rs": 1846.15, "v": 6.66, "bytes": 48149, "t": 57.8}, {"p": "HIGH+", "rs": 1846.15, "v": 6.18, "bytes": 48149, "t": 62.4}, {"p": "HIGH++", "rs": 2000, "v": 7.78, "bytes": 56327, "t": 57.9}, {"p": "HIGH+56", "rs": 2000, "v": 7.34, "bytes": 56327, "t": 61.4}, {"p": "HIGH+", "rs": 2000, "v": 6.51, "bytes": 56327, "t": 69.2}], "snr": [{"rs": 1500, "label": "1500 Bd", "pts": [[0.0, 20.77], [3.83, 23.97], [7.66, 23.56], [12.35, 23.06], [16.18, 23.64], [20.01, 23.67], [24.7, 23.25], [28.53, 24.09], [32.36, 24.02], [37.06, 23.4], [40.89, 23.05]]}, {"rs": 1714.29, "label": "1714.29 Bd", "pts": [[0.0, 19.28], [3.85, 23.68], [7.71, 23.47], [12.32, 23.43], [16.17, 23.08], [20.03, 23.08], [24.64, 23.0], [28.49, 23.26], [32.35, 22.98], [36.96, 23.11], [40.82, 22.93], [44.67, 22.88], [49.28, 22.18], [53.14, 23.23], [56.99, 23.04], [61.6, 23.25], [65.46, 23.44], [69.31, 23.12], [73.86, 22.99], [77.78, 22.82], [81.63, 23.1], [86.24, 22.43], [90.1, 23.63], [93.86, 23.25], [98.56, 22.79]]}, {"rs": 1846.15, "label": "1846.15 Bd", "pts": [[0.0, 19.36], [3.81, 22.06], [7.63, 22.82], [11.44, 22.9], [15.96, 22.8], [19.77, 22.85], [23.58, 22.29], [27.4, 23.04], [31.91, 22.6], [35.72, 22.85], [39.54, 22.97], [43.35, 23.26], [47.87, 21.98], [51.68, 22.94], [55.49, 22.93], [59.31, 22.83], [63.82, 22.28], [67.64, 22.98], [71.45, 22.87], [75.26, 22.62], [79.78, 22.39], [83.59, 22.82], [87.4, 23.26], [91.22, 23.49]]}, {"rs": 2000, "label": "2000 Bd", "pts": [[0.0, 18.63], [4.54, 22.79], [7.9, 22.65], [12.5, 23.11], [16.46, 22.44], [20.41, 22.91], [25.01, 22.56], [28.96, 22.33], [32.91, 22.56], [37.51, 21.21], [41.46, 22.58], [45.54, 22.92], [50.02, 22.18], [53.97, 22.28], [57.92, 22.31], [62.52, 21.98]]}]};
+const NS = 'http://www.w3.org/2000/svg';
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function legend(id, items) {
+  document.getElementById(id).innerHTML = items.map(([c, t, dot]) =>
+    `<span><i class="${dot ? 'dot' : ''}" style="background:${c}"></i>${t}</span>`).join('');
+}
+function frame(host, W, H, m, xs, ys, xticks, yticks, xfmt, yfmt, xtitle, ytitle) {
+  const svg = el('svg', {viewBox: `0 0 ${W} ${H}`, role: 'img'}, host);
+  const X = v => m.l + (v - xs[0]) / (xs[1] - xs[0]) * (W - m.l - m.r);
+  const Y = v => H - m.b - (v - ys[0]) / (ys[1] - ys[0]) * (H - m.t - m.b);
+  const ax = el('g', {class: 'axis'}, svg);
+  for (const t of yticks) {
+    el('line', {x1: m.l, x2: W - m.r, y1: Y(t), y2: Y(t), class: t === ys[0] ? 'base' : 'gridl'}, ax);
+    el('text', {x: m.l - 8, y: Y(t) + 4, 'text-anchor': 'end'}, ax).textContent = yfmt(t);
+  }
+  for (const t of xticks)
+    el('text', {x: X(t), y: H - m.b + 18, 'text-anchor': 'middle'}, ax).textContent = xfmt(t);
+  el('text', {x: (m.l + W - m.r) / 2, y: H - 4, 'text-anchor': 'middle', class: 'lbl'}, svg).textContent = xtitle;
+  el('text', {x: 14, y: m.t - 18, class: 'lbl'}, svg).textContent = ytitle;
+  return {svg, X, Y};
+}
+function tipAt(host, tip, html, e) {
+  tip.innerHTML = html; tip.style.display = 'block';
+  const r = host.getBoundingClientRect();
+  const x = e.clientX - r.left, y = e.clientY - r.top;
+  let left = x + 14; if (left + tip.offsetWidth > r.width) left = x - tip.offsetWidth - 14;
+  tip.style.left = left + 'px'; tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + 'px';
+}
+
+function chartA() {
+  const host = document.getElementById('chartA'); host.innerHTML = '';
+  const P = [['HIGH++', '--s1'], ['HIGH+56', '--s2'], ['HIGH+', '--s3']];
+  legend('legA', [...P.map(([p, v]) => [css(v), p]), [css('--muted'), 'line: nominal', false], [css('--muted'), 'dot: measured', true]]);
+  const W = 1100, H = 380, m = {l: 60, r: 90, t: 40, b: 46};
+  const f = frame(host, W, H, m, [1450, 2050], [4000, 8500], D.rates, [4000, 5000, 6000, 7000, 8000],
+    v => v % 1 ? v.toFixed(2) : v, v => (v / 1000) + 'k', 'symbol rate (Bd)', 'bit/s');
+  const tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
+  for (const [p, v] of P) {
+    const c = css(v), nom = D.nominal[p];
+    el('polyline', {points: D.rates.map((r, i) => `${f.X(r)},${f.Y(nom[i])}`).join(' '),
+      fill: 'none', stroke: c, 'stroke-width': 2, 'stroke-linejoin': 'round'}, f.svg);
+    const lx = f.X(D.rates[3]) + 10, ly = f.Y(nom[3]) + 4;
+    el('text', {x: lx, y: ly, class: 'dlabel'}, f.svg).textContent = p;
+    D.rates.forEach((r, i) => {
+      const hit = el('circle', {cx: f.X(r), cy: f.Y(nom[i]), r: 12, fill: 'transparent'}, f.svg);
+      hit.addEventListener('mousemove', e => tipAt(host, tip,
+        `<b>${p}</b> · ${r % 1 ? r.toFixed(2) : r} Bd<br>nominal ${nom[i].toLocaleString('en')} bit/s`, e));
+      hit.addEventListener('mouseleave', () => tip.style.display = 'none');
+    });
+    for (const q of D.meas.filter(q => q.p === p)) {
+      el('circle', {cx: f.X(q.rs), cy: f.Y(q.v * 1000), r: 5, fill: c, stroke: css('--card'), 'stroke-width': 2}, f.svg);
+      const hit = el('circle', {cx: f.X(q.rs), cy: f.Y(q.v * 1000), r: 13, fill: 'transparent'}, f.svg);
+      hit.addEventListener('mousemove', e => tipAt(host, tip,
+        `<span class="sw" style="background:${c}"></span><b>${p}</b> · ${q.rs % 1 ? q.rs.toFixed(2) : q.rs} Bd<br>` +
+        `delivered ${q.v.toFixed(2)} kbit/s<br>${q.bytes.toLocaleString('en')} B in ${q.t} s`, e));
+      hit.addEventListener('mouseleave', () => tip.style.display = 'none');
+    }
+  }
+}
+
+function chartB() {
+  const host = document.getElementById('chartB'); host.innerHTML = '';
+  const V = ['--r1', '--r2', '--r3', '--r4'];
+  const S = D.snr.map((s, i) => ({...s, c: css(V[i])}));
+  legend('legB', S.map(s => [s.c, s.label]));
+  const W = 1100, H = 340, m = {l: 60, r: 90, t: 40, b: 46};
+  const f = frame(host, W, H, m, [0, 100], [17, 25], [0, 20, 40, 60, 80, 100], [17, 19, 21, 23, 25],
+    v => v + ' s', v => v, 'time from signal detection (s)', 'SNR (dB)');
+  for (const s of S) {
+    el('polyline', {points: s.pts.map(([t, v]) => `${f.X(t)},${f.Y(v)}`).join(' '),
+      fill: 'none', stroke: s.c, 'stroke-width': 2, 'stroke-linejoin': 'round'}, f.svg);
+  }
+  // direct labels at the line ends, spread to avoid collisions
+  const ends = S.map(s => ({s, x: f.X(s.pts.at(-1)[0]), y: f.Y(s.pts.at(-1)[1])})).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+  for (const e of ends) el('text', {x: e.x + 8, y: e.y + 4, class: 'dlabel'}, f.svg).textContent = e.s.label;
+  const cross = el('line', {y1: m.t, y2: H - m.b, stroke: css('--muted'), 'stroke-width': 1, 'stroke-dasharray': '3 3', visibility: 'hidden'}, f.svg);
+  const tip = document.createElement('div'); tip.className = 'tip'; host.appendChild(tip);
+  const zone = el('rect', {x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent'}, f.svg);
+  zone.addEventListener('mousemove', e => {
+    const pt = f.svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
+    const p = pt.matrixTransform(f.svg.getScreenCTM().inverse());
+    const t = (p.x - m.l) / (W - m.l - m.r) * 100;
+    cross.setAttribute('x1', p.x); cross.setAttribute('x2', p.x); cross.setAttribute('visibility', 'visible');
+    const lines = S.map(s => {
+      const q = s.pts.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a);
+      return Math.abs(q[0] - t) < 3 ? `<span class="sw" style="background:${s.c}"></span>${s.label}: <b>${q[1].toFixed(1)} dB</b>` : null;
+    }).filter(Boolean);
+    if (!lines.length) { tip.style.display = 'none'; return; }
+    tipAt(host, tip, `t ≈ ${t.toFixed(0)} s<br>` + lines.join('<br>'), e);
+  });
+  zone.addEventListener('mouseleave', () => { tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); });
+}
+function draw() { chartA(); chartB(); }
+draw();
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
+</script>
+</body>
+</html>

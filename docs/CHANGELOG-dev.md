@@ -1057,3 +1057,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   centre 1500 Hz: occupied band 300..2700 Hz.
 - N per superframe: HIGH/HIGH56 12, HIGH+/HIGH+56 15, HIGH++ 18.
   docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
+
+## Symbol rate trials: report and journals (2026-12-04)
+- `docs/symbol_rate_trials.html`: the on-air trials of the fast profiles at
+  1714.29, 1846.15 and 2000 Bd through HB9MM, against the 21:38 reference
+  at 1500 Bd: throughput against symbol rate, HIGH++ SNR per window, every
+  burst (0 codeword lost out of 2691), profile geometry, open points.
+- RX journals of the four trial sessions archived under
+  `results/ota/2026-12-04/{2238,2242,2254,2307}/`.
