@@ -338,8 +338,14 @@ impl RxEngine {
             for (slot, bytes) in &t.cws {
                 if let CwSlot::Data(j) = *slot {
                     if t.delivered.insert(*slot) {
-                        self.store
-                            .add_cw(pl.tag, pl.base_esi + j as u32, bytes, now, out);
+                        self.store.add_cw(
+                            pl.tag,
+                            pl.base_esi + j as u32,
+                            bytes,
+                            t.snr_db,
+                            now,
+                            out,
+                        );
                     }
                 }
             }

@@ -29,13 +29,16 @@ pub enum EndReason {
 pub enum RxEvent {
     /// A superframe of a profile appeared after silence on that profile.
     SignalDetected { profile: String, at_s: f64 },
-    /// A new unique DATA codeword reached the session store.
+    /// A new unique DATA codeword reached the session store (also after
+    /// the file is complete: surplus ESIs are counted, not kept).
     CwDecoded {
         /// CTRL tag (low 16 bits of the session_id).
         session: u16,
         /// Full session_id once META is known.
         session_id: Option<u32>,
         esi: u32,
+        /// Es/N0 estimate of the SF that carried the codeword (dB).
+        snr_db: Option<f64>,
         at_s: f64,
     },
     /// The AppHeader of a session decoded from META.

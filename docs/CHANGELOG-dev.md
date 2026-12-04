@@ -961,3 +961,11 @@ cut SF (no training on its partial pilots); only full CWs decoded.
   clippy `-D warnings` passes on Windows too (the `self` import was unused
   there, which is why the earlier pass dropped it).
 
+## GUI RX tab: transmission metrics, surplus RaptorQ blocks (2026-12-04)
+First on-air tests: HIGH, HIGH+ and HIGH++ decoded through the HB9MM VHF
+repeater. The RX tab could not be read during a transmission; fixed here.
+- `v5-worker`: `CwDecoded` carries `snr_db`, the Es/N0 of the SF that
+  carried the codeword (latest decode of that SF). The session store keeps
+  counting ESIs after the file is complete (`CwDecoded` + `Progress`; the
+  codeword bytes are dropped, only the ESI stays), so `unique_esi` now
+  includes the surplus beyond what RaptorQ needed (also in bench outcomes).

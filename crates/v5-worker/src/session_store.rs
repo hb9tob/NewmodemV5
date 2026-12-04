@@ -10,6 +10,9 @@
 //! session (the old one ends with `SessionChange`). A session without any
 //! new codeword for [`SESSION_TIMEOUT_S`] of stream time is dropped.
 //!
+//! Once the file is complete the codeword bytes are dropped; later ESIs
+//! are still counted (surplus shown by the GUI) but not kept.
+//!
 //! Memory is bounded: at most [`MAX_SESSIONS`] sessions (the least recently
 //! active is evicted) and [`MAX_ESIS`] codewords per session.
 
@@ -146,22 +149,35 @@ impl SessionStore {
         self.find(tag).map_or(0, |i| self.sessions[i].unique())
     }
 
-    /// A DATA codeword of session `tag`.
-    pub fn add_cw(&mut self, tag: u16, esi: u32, bytes: &[u8], now: u64, out: &mut Vec<RxEvent>) {
+    /// A DATA codeword of session `tag`, carried by an SF of Es/N0
+    /// `snr_db` (dB, NaN if unknown).
+    pub fn add_cw(
+        &mut self,
+        tag: u16,
+        esi: u32,
+        bytes: &[u8],
+        snr_db: f64,
+        now: u64,
+        out: &mut Vec<RxEvent>,
+    ) {
         let i = self.get_or_create(tag, now, out);
         let s = &mut self.sessions[i];
         s.last_activity = now;
-        if s.state != State::Collecting || s.packets.contains_key(&esi) {
+        if s.packets.contains_key(&esi) || s.packets.len() >= MAX_ESIS {
             return;
         }
-        if s.packets.len() >= MAX_ESIS {
-            return;
-        }
-        s.packets.insert(esi, bytes.to_vec());
+        // A complete session only counts the ESI.
+        let kept = if s.state == State::Collecting {
+            bytes.to_vec()
+        } else {
+            Vec::new()
+        };
+        s.packets.insert(esi, kept);
         out.push(RxEvent::CwDecoded {
             session: tag,
             session_id: s.header.as_ref().map(|h| h.session_id),
             esi,
+            snr_db: snr_db.is_finite().then_some(snr_db),
             at_s: at(now),
         });
         out.push(RxEvent::Progress {
@@ -281,8 +297,9 @@ impl SessionStore {
             return;
         };
         s.state = State::Complete;
-        // The file is complete: the codewords are no longer needed.
-        s.packets.shrink_to_fit();
+        // The file is complete: the codeword bytes are no longer needed,
+        // the ESIs stay to count the surplus.
+        s.packets.values_mut().for_each(|v| *v = Vec::new());
         let path = match &self.out_dir {
             Some(dir) => {
                 let p = free_path(dir, &sanitize_filename(&env.filename));
@@ -343,15 +360,15 @@ mod tests {
         let tag = 0xBEEF;
         // Before META: collected, no file.
         for (esi, p) in packets.iter().enumerate().skip(1).take(5) {
-            st.add_cw(tag, esi as u32, p, 100, &mut ev);
-            st.add_cw(tag, esi as u32, p, 100, &mut ev); // duplicate
+            st.add_cw(tag, esi as u32, p, 12.0, 100, &mut ev);
+            st.add_cw(tag, esi as u32, p, 12.0, 100, &mut ev); // duplicate
         }
         assert_eq!(st.unique(tag), 5);
         assert_eq!(names(&ev).iter().filter(|&&n| n == "CwDecoded").count(), 5);
         st.add_meta(h.clone(), 200, &mut ev);
         assert!(names(&ev).contains(&"MetaRecovered"));
         for (esi, p) in packets.iter().enumerate().skip(6) {
-            st.add_cw(tag, esi as u32, p, 300, &mut ev);
+            st.add_cw(tag, esi as u32, p, 12.0, 300, &mut ev);
         }
         let file = ev.iter().find_map(|e| match e {
             RxEvent::FileComplete { path, filename, .. } => Some((path.clone(), filename.clone())),
@@ -362,6 +379,14 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), content);
         assert_eq!(st.state(tag), Some(State::Complete));
         assert!(st.has(tag, 0), "complete session needs nothing more");
+        // Surplus ESIs after completion are counted, not kept.
+        let n = st.unique(tag);
+        ev.clear();
+        st.add_cw(tag, 1000, &packets[0], 12.0, 350, &mut ev);
+        st.add_cw(tag, 1000, &packets[0], 12.0, 350, &mut ev);
+        assert_eq!(names(&ev), ["CwDecoded", "Progress"]);
+        assert_eq!(st.unique(tag), n + 1);
+        assert!(st.sessions[0].packets.values().all(Vec::is_empty));
         ev.clear();
         st.burst_end(tag, EndReason::Eot, 400, &mut ev);
         assert!(matches!(
@@ -381,7 +406,7 @@ mod tests {
         let mut st = SessionStore::new(None);
         let mut ev = Vec::new();
         st.add_meta(h.clone(), 0, &mut ev);
-        st.add_cw(0xBEEF, 0, &packets[0], 0, &mut ev);
+        st.add_cw(0xBEEF, 0, &packets[0], f64::NAN, 0, &mut ev);
         let mut h2 = h.clone();
         h2.session_id = 0x1234_BEEF;
         ev.clear();
@@ -394,7 +419,7 @@ mod tests {
             }
         ));
         assert_eq!(st.unique(0xBEEF), 0);
-        st.add_cw(0xBEEF, 3, &packets[3], 10, &mut ev);
+        st.add_cw(0xBEEF, 3, &packets[3], f64::NAN, 10, &mut ev);
         ev.clear();
         st.expire(10 + (SESSION_TIMEOUT_S * FS) as u64, &mut ev);
         assert!(ev.is_empty(), "not yet");
