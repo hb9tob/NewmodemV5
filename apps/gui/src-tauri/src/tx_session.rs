@@ -14,7 +14,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use v5_framing::app_header::mime;
-use v5_link::LinkTxOptions;
+use v5_link::{BurstSize, LinkTxOptions};
 use v5_phy::{Profile, TxOptions, PROFILES};
 use v5_worker::journal::{Journal, JournalSink};
 use v5_worker::{spawn_tx_worker, tx_plan, TxOutput, TxRequest};
@@ -70,7 +70,7 @@ pub fn tx_estimate(
     repair_pct: u32,
 ) -> Result<TxEstimate, String> {
     let profile = profile_by_name(&mode)?;
-    let plan = tx_plan(&profile, payload_bytes, &filename, callsign.trim(), repair_pct)
+    let plan = tx_plan(&profile, payload_bytes, &filename, callsign.trim(), BurstSize::Repair(repair_pct))
         .map_err(|e| e.to_string())?;
     Ok(TxEstimate {
         duration_s: plan.duration_s_initial,
@@ -94,6 +94,10 @@ pub struct TxStartArgs {
     /// continues. Absent for a first burst (ESI 0, new history entry).
     #[serde(default)]
     first_esi: Option<u32>,
+    /// "TX more": packets of the burst (rounded up to whole superframes)
+    /// instead of K + repair. Only with `first_esi`.
+    #[serde(default)]
+    count: Option<u32>,
 }
 
 #[derive(serde::Serialize)]
@@ -135,16 +139,23 @@ pub fn tx_start(args: TxStartArgs, app: AppHandle, state: State<'_, AppState>) -
     let cfg = settings::load();
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     let first_esi = args.first_esi.unwrap_or(0);
+    let size = match args.count {
+        Some(_) if args.first_esi.is_none() => {
+            return Err("TX more : aucune émission précédente à compléter".into())
+        }
+        Some(n) => BurstSize::Packets(n.max(1)),
+        None => BurstSize::Repair(args.repair_pct),
+    };
     let level_dbfs = cfg.effective_tx_level_dbfs();
     let link = LinkTxOptions {
         phy: TxOptions { level_dbfs },
         filename: args.filename.clone(),
         callsign: callsign.clone(),
         mime_type: mime_for(&payload_path),
-        repair_pct: args.repair_pct,
+        size,
         first_esi,
     };
-    let plan = tx_plan(&profile, payload.len(), &link.filename, &callsign, link.repair_pct)
+    let plan = tx_plan(&profile, payload.len(), &link.filename, &callsign, link.size)
         .map_err(|e| e.to_string())?;
 
     let ui: Arc<dyn EventSink> = Arc::new(TauriEventSink(app.clone()));

@@ -1023,3 +1023,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   "more" burst), replacing `LinkTxOptions.repair_pct`; both rounded up to
   whole superframes. `tx_plan` takes a `BurstSize`. Tests:
   `packets_size_gives_whole_superframes`, `plan_matches_render` (more burst).
+- GUI: `tx_start` takes `count` (only with `first_esi`, else an error);
+  "TX more" button + "blocs" field (presets 1/2/5/10/20/50, default 5)
+  send that many packets from the session's next ESI; the next ESI then
+  moves by the padded count.

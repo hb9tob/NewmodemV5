@@ -185,8 +185,19 @@
             <button id="tx-btn-stop" class="tx-btn tx-btn-stop" disabled data-i18n="tx.btn_stop">Stop</button>
           </div>
           <div class="tx-actions-row">
-            <button id="tx-btn-more" class="tx-btn tx-btn-more" disabled data-i18n="tx.btn_more">TX +</button>
-            <span class="tx-unit" data-i18n="tx.more_unit">rafale suivante (nouveaux paquets)</span>
+            <button id="tx-btn-more" class="tx-btn tx-btn-more" disabled data-i18n="tx.btn_more">TX more</button>
+            <input type="number" id="tx-more-count" class="tx-more-pct"
+                   list="tx-more-count-presets" min="1" max="999" step="1" value="5"
+                   data-i18n-title="tx.more_tip" title="Nombre de blocs supplémentaires à émettre à la suite (arrondi à la superframe complète)" disabled>
+            <span class="tx-unit" data-i18n="tx.more_unit">blocs</span>
+            <datalist id="tx-more-count-presets">
+              <option value="1"></option>
+              <option value="2"></option>
+              <option value="5"></option>
+              <option value="10"></option>
+              <option value="20"></option>
+              <option value="50"></option>
+            </datalist>
           </div>
           <div id="tx-progress-text" class="tx-progress-text" role="status" aria-live="polite">—</div>
         </div>

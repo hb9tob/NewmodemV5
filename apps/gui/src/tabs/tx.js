@@ -48,6 +48,9 @@ export const txState = {
   // belongs to. A burst never re-emits an ESI already sent. Reset when the
   // payload or the mode changes. Null = next burst is a first burst.
   lastTx: null,  // { nextEsi, mode }
+  // "TX more": packets of the next more burst (rounded up to whole
+  // superframes by the backend).
+  moreCount: 5,
   // tx_history entry of the current session (tx_start / tx_resume), used to
   // persist the ESI high-water (tx_set_next_esi) after every burst.
   archivePath: null,
@@ -104,6 +107,7 @@ export function refreshTxButtons() {
   const btnTx = document.getElementById("tx-btn-tx");
   const btnStop = document.getElementById("tx-btn-stop");
   const btnMore = document.getElementById("tx-btn-more");
+  const moreCountEl = document.getElementById("tx-more-count");
   const btnCompress = document.getElementById("tx-btn-compress");
   const repairPct = document.getElementById("tx-repair-pct");
   if (!btnTx) return;
@@ -147,6 +151,7 @@ export function refreshTxButtons() {
     txState.lastTx != null && txState.lastTx.mode === txState.mode;
   btnMore.disabled = !hasSource || txState.txActive || !hasPriorTx;
   btnMore.title = moreButtonTitle();
+  if (moreCountEl) moreCountEl.disabled = btnMore.disabled;
   btnStop.disabled = !txState.txActive;
   if (repairPct) repairPct.disabled = !hasSource || txState.txActive;
 
@@ -198,9 +203,13 @@ export function txButtonTitle(est, dur, longTx) {
 }
 
 export function moreButtonTitle() {
-  const est = txState.estimate;
-  if (!est) return t("tx.emit_more");
-  return t("tx.emit_more_dur", { n: est.total_blocks, dur: fmtSeconds(est.duration_s) });
+  return t("tx.emit_more", { n: computeMoreCount() });
+}
+
+export function computeMoreCount() {
+  const el = document.getElementById("tx-more-count");
+  const v = el ? parseInt(el.value, 10) : NaN;
+  return Number.isFinite(v) && v > 0 ? v : txState.moreCount;
 }
 
 export function txFitInto(w, h, maxW, maxH) {
@@ -958,9 +967,18 @@ export function setupTxTab() {
     runTxCompress();
   });
 
-  document.getElementById("tx-btn-tx").addEventListener("click", txStart);
+  document.getElementById("tx-btn-tx").addEventListener("click", () => txStart());
   document.getElementById("tx-btn-stop").addEventListener("click", txStop);
   document.getElementById("tx-btn-more").addEventListener("click", txMore);
+  const moreCountEl = document.getElementById("tx-more-count");
+  if (moreCountEl) {
+    moreCountEl.value = String(txState.moreCount);
+    moreCountEl.addEventListener("change", () => {
+      txState.moreCount = computeMoreCount();
+      moreCountEl.value = String(txState.moreCount);
+      refreshTxButtons();
+    });
+  }
   const repairPctEl = document.getElementById("tx-repair-pct");
   if (repairPctEl) {
     repairPctEl.value = String(txState.repairPct);
@@ -1004,7 +1022,14 @@ export function showKioskInfoToast(text, durationMs = 5000) {
   }, durationMs);
 }
 
+// TX: a burst of K + repair packets (continuing the fountain when this
+// payload was already sent in this mode).
 export async function txStart() {
+  await startBurst(null);
+}
+
+// `moreCount` set: a "TX more" burst of that many packets after the last one.
+async function startBurst(moreCount) {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   if (txState.txActive) return;
   if (!txState.estimate) {
@@ -1033,7 +1058,7 @@ export async function txStart() {
     const est = txState.estimate;
     const dur = est.duration_s;
     const warnSeconds = txState.fileMode ? TX_FILE_WARN_SECONDS : TX_WARN_SECONDS;
-    showKioskInfoToast(txButtonTitle(est, dur, dur > warnSeconds));
+    showKioskInfoToast(moreCount != null ? moreButtonTitle() : txButtonTitle(est, dur, dur > warnSeconds));
   }
   const rxStopBtn = document.getElementById("btn-stop");
   const rxWasActive = rxStopBtn && !rxStopBtn.disabled;
@@ -1054,8 +1079,9 @@ export async function txStart() {
   txState.error = null;
   updateTxProgressText();
   refreshTxButtons();
-  logEvent("tx_start", {
+  logEvent(moreCount != null ? "tx_more_start" : "tx_start", {
     mode: txState.mode,
+    ...(moreCount != null ? { count: moreCount } : {}),
     callsign: currentSettings.callsign,
     tx_device: currentSettings.tx_device,
     estimate: txState.estimate,
@@ -1063,12 +1089,12 @@ export async function txStart() {
   // The ESI never rewinds: a TX on a payload already (partly) sent in this
   // mode continues the fountain from its next ESI, so every burst adds
   // packets recipients don't hold yet.
-  await emitBurst(callsign, txDevice);
+  await emitBurst(callsign, txDevice, moreCount);
 }
 
-// One burst of K + repair packets: a first burst (ESI 0, archived) or a
-// continuation from the session's next ESI.
-async function emitBurst(callsign, txDevice) {
+// One burst of K + repair packets (or `moreCount` packets): a first burst
+// (ESI 0, archived) or a continuation from the session's next ESI.
+async function emitBurst(callsign, txDevice, moreCount) {
   const cont = txState.lastTx && txState.lastTx.mode === txState.mode ? txState.lastTx.nextEsi : null;
   const args = {
     mode: txState.mode,
@@ -1078,6 +1104,7 @@ async function emitBurst(callsign, txDevice) {
     repair_pct: txState.repairPct,
   };
   if (cont != null && cont > 0) args.first_esi = cont;
+  if (moreCount != null) args.count = moreCount;
   try {
     const started = await invoke("tx_start", { args });
     if (started.archive_path) txState.archivePath = started.archive_path;
@@ -1106,13 +1133,15 @@ export async function persistNextEsi() {
   }
 }
 
-// "TX +": one more burst continuing the current session.
+// "TX more": the given number of further packets of the current session,
+// from its next ESI (the backend rounds up to whole superframes).
 export async function txMore() {
-  if (!txState.lastTx || txState.lastTx.mode !== txState.mode) {
+  if (!txState.lastTx || txState.lastTx.mode !== txState.mode || !(txState.lastTx.nextEsi > 0)) {
     logEvent("tx_more_skipped", { reason: "pas de TX initial pour ce mode" });
     return;
   }
-  await txStart();
+  txState.moreCount = computeMoreCount();
+  await startBurst(txState.moreCount);
 }
 
 export async function txStop() {
