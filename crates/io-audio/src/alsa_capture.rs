@@ -20,7 +20,7 @@
 //! the same scheduling slack the cpal 30 s ring + 100 ms buffer bought us.
 
 use crate::cpal_capture::CaptureHandle;
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 
 #[cfg(target_os = "linux")]
 pub fn start(device_name: &str) -> Result<(CaptureHandle, Receiver<Vec<f32>>), String> {
@@ -38,6 +38,7 @@ mod imp {
     use crate::alsa_pcm::{self, TARGET_RATE};
     use alsa::pcm::{State, IO, PCM};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc;
     use std::sync::Arc;
     use std::thread;
     use std::time::{Duration, Instant};

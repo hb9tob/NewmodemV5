@@ -956,3 +956,8 @@ cut SF (no training on its partial pilots); only full CWs decoded.
 - `tabs/journal.js`: on the exit prompt, blur the focused field and await
   the settings write (`settingsWritten()` in `tabs/settings.js`) before
   acknowledging.
+
+- Follow-up: `use std::sync::mpsc` moved into the Linux-only `imp` module, so
+  clippy `-D warnings` passes on Windows too (the `self` import was unused
+  there, which is why the earlier pass dropped it).
+
