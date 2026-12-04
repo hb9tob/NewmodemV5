@@ -1050,3 +1050,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   centre 1450 Hz: occupied band 342..2558 Hz.
 - N per superframe: HIGH/HIGH56 11, HIGH+/HIGH+56 14, HIGH++ 16.
   docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
+
+## Trial branch `2000`: sps 24, centre 1500 Hz (2026-12-04)
+- From `1846.15` (on air via HB9MM: HIGH++, HIGH+, HIGH+56 with no lost
+  codeword at ~23 dB SNR). HIGH and faster now at sps 24 (2000 Bd),
+  centre 1500 Hz: occupied band 300..2700 Hz.
+- N per superframe: HIGH/HIGH56 12, HIGH+/HIGH+56 15, HIGH++ 18.
+  docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
