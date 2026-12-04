@@ -246,12 +246,47 @@ export function refreshRxRealtimeChip() {
 export function noteRxStats(p) {
   lastStats = p;
   refreshRxRealtimeChip();
+  renderRxMetrics();
+}
+
+// ── Metrics of the current transmission (top bar): Es/N0 of the last
+// codeword and its mean over the transmission (cleared when the
+// transmission ends), codewords decoded (cleared when a new one starts).
+let txMetrics = { cw: 0, snrLast: null, snrSum: 0, snrN: 0 };
+
+function clearSnr() {
+  txMetrics = { ...txMetrics, snrLast: null, snrSum: 0, snrN: 0 };
+}
+
+function startTransmission() {
+  txMetrics = { cw: 0, snrLast: null, snrSum: 0, snrN: 0 };
+  renderRxMetrics();
+}
+
+function renderRxMetrics() {
   const mini = document.getElementById("v2-progress-text");
-  if (mini) {
-    const snr = Number.isFinite(p.snr) ? `${p.snr.toFixed(1)} dB` : "—";
-    const ppm = Number.isFinite(p.ppm) ? `${p.ppm.toFixed(1)} ppm` : "—";
-    mini.textContent = `Es/N0 ${snr} · ${ppm} · CW ${p.cw_total}`;
-  }
+  if (!mini) return;
+  const db = (v) => (Number.isFinite(v) ? `${v.toFixed(1)} dB` : "—");
+  const ppm = lastStats && Number.isFinite(lastStats.ppm) ? `${lastStats.ppm.toFixed(1)} ppm` : "—";
+  mini.textContent = t("topbar.rx_metrics", {
+    last: db(txMetrics.snrLast),
+    mean: db(txMetrics.snrN > 0 ? txMetrics.snrSum / txMetrics.snrN : null),
+    ppm,
+    cw: txMetrics.cw,
+  });
+}
+
+// A signal appeared after silence: a new transmission.
+export function noteSignalDetected() {
+  startTransmission();
+}
+
+// End of the transmission shown on the RX tab: the Es/N0 is cleared, the
+// codeword count stays until the next transmission.
+export function noteBurstEnd(p) {
+  if (p.session !== shownTag) return;
+  clearSnr();
+  renderRxMetrics();
 }
 
 export function noteRxBacklog(p) {
@@ -262,6 +297,7 @@ export function noteRxBacklog(p) {
 
 export function noteRxRealtimeReset() {
   lastStats = null;
+  startTransmission();
   lastBacklogMs = 0;
   backlogTotalMs = 0;
   refreshRxRealtimeChip();
@@ -283,7 +319,8 @@ export function setRxState(state, profile) {
 
 // ── Progress bitmap: one slot per source ESI (0..K-1). ESIs above K
 // (repair, continuation bursts) fill the remaining holes: RaptorQ needs K
-// symbols, not these exact ones.
+// symbols, not these exact ones. Blocks beyond K (surplus, also after the
+// file is decoded) get extra slots of their own colour.
 export let lastProgress = { bitmap: null, expected: 0, converged: 0 };
 
 // TX half-duplex repaints the bitmap; ESM bindings are read-only in tx.js.
@@ -301,8 +338,6 @@ export function resetRxVisuals() {
   shownEsis = new Set();
   shownK = 0;
   lastProgress = { bitmap: null, expected: 0, converged: 0 };
-  const text = document.getElementById("v2-progress-text");
-  if (text) text.textContent = "—";
   hideFountainStatus();
   drawProgressBlocks();
 }
@@ -317,16 +352,25 @@ function rebuildBitmap() {
   drawProgressBlocks();
 }
 
-// A new session takes over the RX tab when its tag differs.
+// A new session takes over the RX tab when its tag differs; it starts a
+// new transmission.
 function followSession(tag) {
   if (shownTag === tag) return;
   resetRxVisuals();
+  startTransmission();
   shownTag = tag;
 }
 
 export function noteCwDecoded(p) {
   followSession(p.session);
   shownEsis.add(p.esi);
+  txMetrics.cw++;
+  if (Number.isFinite(p.snr_db)) {
+    txMetrics.snrLast = p.snr_db;
+    txMetrics.snrSum += p.snr_db;
+    txMetrics.snrN++;
+  }
+  renderRxMetrics();
   if (shownK > 0) rebuildBitmap();
 }
 
@@ -375,7 +419,9 @@ export function updateFountainStatus(partial) {
   const r = next.received || 0;
   const missing = Math.max(0, k - r);
   const missingTail = next.decoded
-    ? ""
+    ? k > 0 && r > k
+      ? t("fountain.surplus_n", { n: r - k })
+      : ""
     : k === 0
     ? ""
     : missing > 0
@@ -424,7 +470,8 @@ export function drawProgressBlocks() {
   // "plug the holes" as soon as `converged` exceeds the number of bits
   // set in [0..expected): ESIs > expected (coming from More or repair)
   // are not lost, they repaint the first red hole.
-  const bw = w / expected;
+  const extra = Math.max(0, (converged || 0) - expected);
+  const bw = w / (expected + extra);
   const slotConverged = new Array(expected).fill(false);
   let filled = 0;
   if (bitmap) {
@@ -447,8 +494,8 @@ export function drawProgressBlocks() {
       }
     }
   }
-  for (let i = 0; i < expected; i++) {
-    ctx.fillStyle = slotConverged[i] ? "#9ccc65" : "#c62828";
+  for (let i = 0; i < expected + extra; i++) {
+    ctx.fillStyle = i >= expected ? "#42a5f5" : slotConverged[i] ? "#9ccc65" : "#c62828";
     ctx.fillRect(Math.floor(i * bw), 0, Math.max(1, Math.ceil(bw) - 1), h);
   }
 }

@@ -969,3 +969,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   counting ESIs after the file is complete (`CwDecoded` + `Progress`; the
   codeword bytes are dropped, only the ESI stays), so `unique_esi` now
   includes the surplus beyond what RaptorQ needed (also in bench outcomes).
+- GUI top bar: Es/N0 of the last codeword and its mean over the
+  transmission (cleared at `BurstEnd` of the session shown), clock drift,
+  codewords decoded in the transmission (cleared when a new transmission
+  starts: `SignalDetected` or a new session tag). The per-window `Stats`
+  SNR (absent from windows without a complete SF, hence the flicker) and
+  the stream-wide `cw_total` are no longer shown.
+- GUI RaptorQ bar: blocks beyond K get their own slots (blue), also after
+  decoding; the fountain counter shows `+n excédentaires` once decoded.
