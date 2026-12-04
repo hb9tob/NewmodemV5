@@ -946,3 +946,13 @@ cut SF (no training on its partial pilots); only full CWs decoded.
   the rustfmt/clippy pass had dropped `self`, so the Linux-only `imp` module
   (`mpsc::channel`, `mpsc::Sender`) no longer compiled in release builds.
 - `.gitignore`: `/dist/` (local native builds, e.g. `dist/native-icelake-<commit>/`).
+
+## GUI fix: exit dialog reads a callsign still being typed (2026-12-04)
+- Symptom (first GUI session): on exit, "Envoyer et quitter" was disabled
+  although the callsign was set. The callsign field saves on change/blur;
+  closing with the cursor still in it made the backend read settings.json
+  before the write (journal_exit_ack), so `callsign_ok` was false. The
+  dialog then took the focus, the field saved, too late.
+- `tabs/journal.js`: on the exit prompt, blur the focused field and await
+  the settings write (`settingsWritten()` in `tabs/settings.js`) before
+  acknowledging.

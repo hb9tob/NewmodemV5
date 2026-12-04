@@ -9,6 +9,7 @@ import { t } from "../i18n.js";
 import { currentSettings } from "../lib/state.js";
 import { formatBytes } from "../lib/format.js";
 import { logEvent } from "../lib/log.js";
+import { settingsWritten } from "./settings.js";
 
 // Measured on real journals, only to announce a size.
 const GZIP_RATIO = 7.5;
@@ -196,7 +197,14 @@ async function togglePreview() {
 }
 
 async function onExitPrompt() {
-  // Acknowledge first: the backend leaves after 3 s of silence.
+  // The backend reads the callsign and collector URL from settings.json, and
+  // form fields save on change or blur: a field still focused (callsign just
+  // typed) is not on disk yet and the dialog would disable sending. Blurring
+  // runs its save synchronously up to the write, which is then awaited.
+  const field = document.activeElement;
+  if (field && field !== document.body && typeof field.blur === "function") field.blur();
+  await settingsWritten();
+  // Acknowledge next: the backend leaves after 3 s of silence.
   try {
     const info = await invoke("journal_exit_ack");
     open("exit", info);

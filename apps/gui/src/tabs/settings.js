@@ -389,6 +389,14 @@ export function renderPttStatus(payload) {
   el.textContent = msg;
 }
 
+// The last settings write, so that a reader of settings.json (the exit
+// dialog) can wait for the form to reach the disk.
+let lastSave = Promise.resolve();
+
+export function settingsWritten() {
+  return lastSave;
+}
+
 export async function persistSettings() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   const call = document.getElementById("callsign-input");
@@ -436,7 +444,9 @@ export async function persistSettings() {
   // `persistSettings` runs — no per-backend reading block here.
   const statusEl = document.getElementById("settings-status");
   try {
-    await invoke("save_settings", { settings: currentSettings });
+    const save = invoke("save_settings", { settings: currentSettings });
+    lastSave = save.catch(() => {});
+    await save;
     if (statusEl) statusEl.textContent = t("status.saved_at", { time: now() });
     renderStationLevels();
     emit("tx:refresh-estimate");
