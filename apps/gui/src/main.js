@@ -251,8 +251,7 @@ function wireEvents() {
   // ── RX worker (v5-worker RxEvent, event name = variant name).
   listen("SignalDetected", (event) => {
     const p = event.payload;
-    setRxState("signal", p.profile);
-    noteSignalDetected();
+    noteSignalDetected(p.profile);
     logEvent("SignalDetected", p);
   });
   listen("CwDecoded", (event) => {
@@ -297,7 +296,6 @@ function wireEvents() {
       ...(p.k != null ? { k: p.k } : {}),
       ...(p.complete ? {} : { ended: p.reason }),
     });
-    setRxState("idle");
     noteBurstEnd(p);
     logEvent("BurstEnd", p);
   });

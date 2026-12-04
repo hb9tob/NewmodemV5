@@ -6,7 +6,7 @@
 // TX half-duplex repaints the bitmap through setProgressBitmap.
 import { invoke, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings } from "../lib/state.js";
+import { currentSettings, modemProfiles } from "../lib/state.js";
 import { logEvent, eventLogBuffer } from "../lib/log.js";
 import { formatBytes, isImageFilename, escapeHtml } from "../lib/format.js";
 import { openLightbox } from "../lib/lightbox.js";
@@ -276,15 +276,69 @@ function renderRxMetrics() {
   });
 }
 
-// A signal appeared after silence: a new transmission.
-export function noteSignalDetected() {
-  startTransmission();
+// ── Signal hold. A detection (possibly a false one on noise) shows the
+// profile; the first CW or META after it starts a new transmission. With no
+// CW / META for SIGNAL_HOLD_SF superframes of that profile plus
+// SIGNAL_HOLD_MARGIN_S, the signal is considered gone: back to idle.
+const SIGNAL_HOLD_SF = 2;
+const SIGNAL_HOLD_MARGIN_S = 2;
+let signalTimer = null;
+// A detection not yet confirmed by a CW / META.
+let pendingTransmission = false;
+
+function signalHoldMs() {
+  const sfs = modemProfiles.map((p) => p.superframe_s);
+  const own = modemProfiles.find((p) => p.name === currentProfile);
+  const sf = own ? own.superframe_s : Math.max(0, ...sfs);
+  return (SIGNAL_HOLD_SF * sf + SIGNAL_HOLD_MARGIN_S) * 1000;
+}
+
+function stopSignalHold() {
+  if (signalTimer !== null) clearTimeout(signalTimer);
+  signalTimer = null;
+}
+
+function armSignalHold() {
+  stopSignalHold();
+  signalTimer = setTimeout(onSignalLost, signalHoldMs());
+}
+
+function onSignalLost() {
+  signalTimer = null;
+  setRxState("idle");
+  // A false detection leaves the last transmission's figures alone.
+  if (!pendingTransmission) {
+    clearSnr();
+    renderRxMetrics();
+  }
+  pendingTransmission = false;
+}
+
+// A CW or META of the transmission: confirms a detection, re-arms the hold
+// (and shows the signal again if the hold had run out during a fade).
+function noteActivity() {
+  if (pendingTransmission) {
+    pendingTransmission = false;
+    startTransmission();
+  }
+  if (signalTimer === null) setRxState("signal", currentProfile);
+  armSignalHold();
+}
+
+// A superframe of `profile` appeared after silence.
+export function noteSignalDetected(profile) {
+  setRxState("signal", profile);
+  pendingTransmission = true;
+  armSignalHold();
 }
 
 // End of the transmission shown on the RX tab: the Es/N0 is cleared, the
 // codeword count stays until the next transmission.
 export function noteBurstEnd(p) {
   if (p.session !== shownTag) return;
+  stopSignalHold();
+  pendingTransmission = false;
+  setRxState("idle");
   clearSnr();
   renderRxMetrics();
 }
@@ -297,6 +351,8 @@ export function noteRxBacklog(p) {
 
 export function noteRxRealtimeReset() {
   lastStats = null;
+  stopSignalHold();
+  pendingTransmission = false;
   startTransmission();
   lastBacklogMs = 0;
   backlogTotalMs = 0;
@@ -363,6 +419,7 @@ function followSession(tag) {
 
 export function noteCwDecoded(p) {
   followSession(p.session);
+  noteActivity();
   shownEsis.add(p.esi);
   txMetrics.cw++;
   if (Number.isFinite(p.snr_db)) {
@@ -377,6 +434,7 @@ export function noteCwDecoded(p) {
 export function noteMetaRecovered(p) {
   const tag = p.session_id & 0xffff;
   followSession(tag);
+  noteActivity();
   shownK = p.k;
   rebuildBitmap();
   updateFountainStatus({ sessionId: p.session_id, needed: p.k });

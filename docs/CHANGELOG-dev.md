@@ -977,3 +977,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   the stream-wide `cw_total` are no longer shown.
 - GUI RaptorQ bar: blocks beyond K get their own slots (blue), also after
   decoding; the fountain counter shows `+n excédentaires` once decoded.
+- GUI state chip: a detection (false ones on white noise included: the
+  worker reports every full acquisition hit, CTRL or not) goes back to idle
+  when no CW / META follows within 2 superframes of the detected profile
+  + 2 s; each CW / META re-arms the hold and shows the signal again after a
+  fade. Only the first CW / META after a detection starts a new
+  transmission, so a false detection no longer clears the CW count. A
+  `BurstEnd` of another session than the one shown no longer sets idle.
