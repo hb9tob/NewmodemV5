@@ -4,7 +4,7 @@
 import { initI18n, setLang, getLang, supportedLangs, t, applyI18n } from "./i18n.js";
 import { MIME_TYPES, MIME_BINARY, MIME_TEXT, MIME_IMAGE_AVIF, MIME_IMAGE_JPEG, MIME_IMAGE_PNG, MIME_ZSTD, mimeToExt, isImageMime, now, escapeHtml, numOr, fmtSeconds, txFormatBytes, IMAGE_EXTS, isImageFilename, formatTimestamp, formatBytes, fmtNumOrDash } from "./lib/format.js";
 import { invoke, listen, convertFileSrc, getCurrentWindow, openExternalUrl } from "./lib/ipc.js";
-import { getSelectedBackendId, makeRow, makeFieldLabel, rxIsRunning } from "./lib/dom.js";
+import { makeRow, makeFieldLabel, rxIsRunning } from "./lib/dom.js";
 import { eventLogBuffer, logEvent } from "./lib/log.js";
 import { currentSettings, setSettings, modemProfiles, setModemProfiles } from "./lib/state.js";
 import { openLightbox, setupLightbox } from "./lib/lightbox.js";
@@ -73,7 +73,7 @@ function setupTabs() {
       }
       if (target === "sessions") renderSessionsTable();
       if (target === "history") refreshHistory();
-      if (target === "channel") stopRxAndTxForChannelTab();
+      if (target === "channel") stopTxForChannelTab();
       if (target === "settings") refreshSettingsRxWarn();
       if (target === "radio") startRadioRender();
       else stopRadioRender();
@@ -82,22 +82,11 @@ function setupTabs() {
 }
 
 // Channel tab: a running TX would interfere with sounding, it is stopped on
-// entry. RX is stopped too for sound-card sources — the standalone sounder
-// capture needs the audio device free. An SDR receiver is KEPT running: the
-// sounder taps its live audio (raw-capture tee, see runSounderRxCaptureToggle)
-// instead of opening the device a second time.
-async function stopRxAndTxForChannelTab() {
-  const stopBtn = document.getElementById("btn-stop");
+// entry. RX keeps listening: the sounder pauses it only while it uses the
+// audio device (probe TX in half-duplex, sound-card capture), see sounder.js.
+async function stopTxForChannelTab() {
   const txStopBtn = document.getElementById("tx-btn-stop");
-  const rxRunning = stopBtn && !stopBtn.disabled;
-  const txRunning = txStopBtn && !txStopBtn.disabled;
-  const rxIsSdr = getSelectedBackendId("rx-device-select") !== null;
-  if (rxRunning && !rxIsSdr) {
-    try { await stopCapture(); } catch (err) {
-      logEvent("channel_tab_stop_rx_error", { message: String(err) });
-    }
-  }
-  if (txRunning) {
+  if (txStopBtn && !txStopBtn.disabled) {
     try { await txStop(); } catch (err) {
       logEvent("channel_tab_stop_tx_error", { message: String(err) });
     }

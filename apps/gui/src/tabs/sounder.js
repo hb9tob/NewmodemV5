@@ -10,6 +10,7 @@ import { currentSettings, setSettings } from "../lib/state.js";
 import { getSelectedBackendId } from "../lib/dom.js";
 import { now, fmtNumOrDash } from "../lib/format.js";
 import { emit } from "../lib/bus.js";
+import { pauseRx, resumeRx } from "../lib/capture.js";
 import { readLinkMetadata } from "./channel.js";
 import { renderStationLevels } from "./settings.js";
 
@@ -25,6 +26,15 @@ export function setSounderStatus(id, text, level) {
 // Last analysis or loaded signature: { report, wavPath }.
 export let lastSounderResult = null;
 
+// RX paused for the probe TX (half-duplex), restarted when it ends.
+let rxPausedForProbe = false;
+
+async function resumeRxAfterProbe() {
+  const paused = rxPausedForProbe;
+  rxPausedForProbe = false;
+  await resumeRx(paused);
+}
+
 export async function runSounderTxEmit() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   const txDevice = ((currentSettings && currentSettings.tx_device) || "").trim();
@@ -38,12 +48,14 @@ export async function runSounderTxEmit() {
     btn.textContent = t("sounder.tx_emitting");
   }
   setSounderStatus("sounder-tx-status", t("sounder.preparing"));
+  if (!currentSettings.full_duplex_enabled) rxPausedForProbe = await pauseRx();
   try {
     const res = await invoke("sounding_tx_emit", { txDevice });
     setSounderStatus("sounder-tx-status", t("sounder.emitting_s", { s: res.duration_s.toFixed(0) }));
   } catch (err) {
     restoreEmitButton();
     setSounderStatus("sounder-tx-status", t("status.error_prefix", { err }), "err");
+    await resumeRxAfterProbe();
   }
 }
 
@@ -57,6 +69,7 @@ function restoreEmitButton() {
 // Probe playback events (sounder_ prefix, see sounder_cmd.rs).
 export function onSounderTxDone(ok, payload) {
   restoreEmitButton();
+  resumeRxAfterProbe();
   if (ok) {
     setSounderStatus("sounder-tx-status", t("sounder.done_at", { time: now() }), "ok");
   } else {
@@ -220,6 +233,9 @@ export let sounderRxRecording = false;
 
 export let sounderRxLiveTap = false;
 
+// RX paused for a sound-card capture, restarted when the capture stops.
+let rxPausedForCapture = false;
+
 export async function runSounderRxCaptureToggle() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   const btn = document.getElementById("sounder-rx-capture-toggle");
@@ -235,6 +251,8 @@ export async function runSounderRxCaptureToggle() {
       setSounderStatus("sounder-an-status", t("sounder.pick_rx_card"), "err");
       return;
     }
+    // A sound-card capture needs the device: the RX is paused meanwhile.
+    if (!tapLive) rxPausedForCapture = await pauseRx();
     try {
       const path = tapLive
         ? await invoke("start_raw_recording")
@@ -251,6 +269,8 @@ export async function runSounderRxCaptureToggle() {
       setSounderStatus("sounder-an-status", t("sounder.capture_in_progress"));
     } catch (err) {
       setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
+      await resumeRx(rxPausedForCapture);
+      rxPausedForCapture = false;
     }
   } else {
     try {
@@ -266,6 +286,9 @@ export async function runSounderRxCaptureToggle() {
       }
       if (analyseBtn) analyseBtn.disabled = false;
       setSounderStatus("sounder-an-status", t("sounder.capture_analyzing", { s: info.duration_sec.toFixed(0) }));
+      const paused = rxPausedForCapture;
+      rxPausedForCapture = false;
+      await resumeRx(paused);
       await runSounderAnalyze();
     } catch (err) {
       setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");

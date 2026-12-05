@@ -2,13 +2,14 @@
 // all sequence on the one audio device. Pure lifecycle: it invokes the Rust
 // start/stop, sets the start/stop button state, and EMITS capture:started /
 // capture:stopped on the bus so the tabs refresh their own chips/bars (it never
-// imports a tab). tx-coupled maybeRestartRx and channel-coupled
-// stopRxAndTxForChannelTab stay with their tabs and call these.
+// imports a tab). tx-coupled maybeRestartRx stays with its tab and calls
+// these; pauseRx / resumeRx bracket the sounder's use of the audio device.
 import { invoke } from "./ipc.js";
 import { t } from "../i18n.js";
 import { currentSettings } from "./state.js";
 import { logEvent } from "./log.js";
 import { emit } from "./bus.js";
+import { rxIsRunning } from "./dom.js";
 
 export async function startCapture() {
   const select = document.getElementById("rx-device-select");
@@ -46,6 +47,22 @@ export async function tryAutoStartCapture() {
   if (!stopBtn.disabled) return;
   if (txStopBtn && !txStopBtn.disabled) return;
   if (startBtn.disabled) return;
+  await startCapture();
+}
+
+// Stops a running RX for a job that needs the audio device; true when it
+// did, to be handed to resumeRx once the job ends.
+export async function pauseRx() {
+  if (!rxIsRunning()) return false;
+  await stopCapture();
+  return true;
+}
+
+// Restarts the RX paused by pauseRx, after a short delay that lets the
+// sound card release its handles (same card for TX and RX).
+export async function resumeRx(paused) {
+  if (!paused) return;
+  await new Promise((r) => setTimeout(r, 300));
   await startCapture();
 }
 

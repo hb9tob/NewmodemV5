@@ -1229,3 +1229,12 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - The received-file panel shows the Es/N0 of the file's transmission (mean,
   last CW, CW count). It follows the surplus CWs while that session is on
   the RX tab, then stays with the file.
+
+## GUI: the Channel tab no longer stops RX (2026-12-05)
+- Entering the Channel tab used to stop a sound-card RX, which came back
+  only when the RX tab was clicked again; TXs and image preparation done
+  meanwhile from the TX tab left the station deaf (HB3YNJ, 2026-12-05,
+  17:20-17:25 and 17:39-17:50). The tab now stops only a running TX.
+- The sounder pauses RX only while it uses the audio device: around the
+  probe TX (half-duplex) and around a sound-card capture, then restarts it
+  (`pauseRx` / `resumeRx` in `lib/capture.js`).
