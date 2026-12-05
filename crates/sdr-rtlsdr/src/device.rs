@@ -64,10 +64,18 @@ pub const DEFAULT_LO_OFFSET_HZ: i32 = 250_000;
 /// Must be a multiple of 512 (USB block size); 16 384 satisfies it.
 const READ_ASYNC_BUF_LEN: u32 = 16_384;
 
-/// Number of concurrent USB transfers librtlsdr keeps in flight. 8 is
-/// what `rtl_sdr` itself uses — enough headroom that a single slow
-/// callback doesn't cause UNDERRUN on the dongle.
-const READ_ASYNC_BUF_NUM: u32 = 8;
+/// Number of concurrent USB transfers librtlsdr keeps in flight. At
+/// 2.304 MS/s, 8 buffers gave only ~28 ms of slack before libusb has
+/// nowhere to land the next transfer — on a Raspberry Pi, a GUI/
+/// compositor scheduling hiccup on the callback thread (it also runs
+/// the DSP chain and the Radio-tab telemetry inline) can exceed that
+/// and drop USB transfers outright, corrupting the SFO/phase
+/// continuity of any window spanning the gap. 32 buffers ≈ 114 ms of
+/// slack. The worst case this trades away is a bigger one-off catch-up
+/// delay for someone live-monitoring NBFM audio on the Radio tab after
+/// a stall; a stall during modem RX would otherwise lose a frame
+/// outright, which costs far more.
+const READ_ASYNC_BUF_NUM: u32 = 32;
 
 /// Hardware variant detected at enumeration time, used for friendly
 /// labelling in the GUI dropdown.

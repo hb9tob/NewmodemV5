@@ -1097,3 +1097,52 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   GUI background off default). Not on-air compatible with 5.0.1 for HIGH
   and faster unless both run 1500 Bd. Release build (fat LTO) of the
   Windows installer.
+
+## RTL-SDR on Raspberry Pi: USB buffer margin (2026-12-05)
+- First Pi 5 install of the GUI (`.deb` built with `cargo tauri build
+  --bundles deb`), done the same way `nbfm-modem-gui` was packaged for
+  NewModem: binary at `/usr/bin/v5-modem-gui`, `.desktop` entry in the menu
+  and on the Desktop.
+- `apps/gui/src-tauri/secret.txt` was missing on this machine, so the
+  collector HMAC secret compiled in was `build.rs`'s all-zero placeholder —
+  sounder uploads were rejected. Fixed by copying the real secret (kept at
+  `~/secret.txt`, identical to NewModem's) into place before rebuilding.
+  `secret.txt` is gitignored; every fresh machine needs this step once.
+- RTL-SDR RX on the Pi 5 dropped some frames outright (strong SNR ~30 dB on
+  the ones that did decode) while the same signal, same dongle, decoded
+  fine from a Surface. Journal metrics (`cpu_duty` ~30%, hop never widened
+  by the CPU guard, zero ring `Backlog` events) ruled out the DSP chain and
+  the RX worker — `crates/sdr-dsp::FreqXlatingFir`'s decimation-only FIR
+  evaluation is documented as well under 1% of one Pi 5 core even at
+  2.304 MS/s. The loss is upstream of all of that: `sdr-rtlsdr`'s USB
+  callback thread runs the whole chain (u8→Complex32, NbfmRxChain, Radio-tab
+  telemetry FFT + Tauri IPC emit) synchronously, with only
+  `READ_ASYNC_BUF_NUM=8` libusb transfer buffers (~28 ms of slack at
+  2.304 MS/s) between a scheduling hiccup and a dropped USB transfer. A Pi 5
+  under GUI/compositor load hits that margin; a Surface doesn't.
+- Two fixes, applied on this machine and still **TODO for the Pi
+  installer/release process** (see below):
+  - `usbcore.usbfs_memory_mb` raised from the Debian default (16) to 1000 —
+    standard RTL-SDR-on-Linux advice, applied live and via a new
+    `usbfs-memory-mb.service` (systemd oneshot, `sysinit.target`).
+  - `crates/sdr-rtlsdr/src/device.rs`: `READ_ASYNC_BUF_NUM` 8 → 32 (~28 ms
+    → ~114 ms of slack). Trades a bigger one-off catch-up delay for anyone
+    live-monitoring NBFM audio on the Radio tab after a stall against
+    outright dropping a modem frame, which costs more.
+- **Follow-up needed before the next Pi-targeted release**: neither fix is
+  packaged. `usbfs-memory-mb.service` was installed by hand on this Pi; the
+  `.deb` built from `configs/tauri.pi.conf.json` doesn't ship or enable it.
+  Tauri 2's `bundle.linux.deb` config has no postinst-script hook as of
+  this writing, so shipping the unit file alone (via `bundle.resources` or
+  `linux.deb.files`) won't get it enabled on install — needs either a
+  packaging-time workaround or systemd's `udev`-triggered path unit
+  instead of a plain oneshot. Note it here so it isn't lost before the
+  next Pi release; the Pi overlay's own `configs/README.md` is the right
+  place to document the final mechanism once chosen.
+- Core pinning on Linux: the RTL-SDR USB capture thread pins itself to
+  core 0 (`sdr-rtlsdr::rx::pin_to_core`) and the `v5-rx` decode thread
+  drops core 0 from its affinity mask (`v5-worker::rx_worker::avoid_core`),
+  so a long decode burst can never delay the capture callback. Best-effort:
+  a failed affinity call leaves both threads floating as before.
+- `tx_runtime::purge_history`: `sort_by_key` with `Reverse` (clippy
+  `unnecessary_sort_by`).
