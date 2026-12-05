@@ -2,11 +2,11 @@ use crate::overlay::{apply_overlay, Overlay};
 use exif::{In, Reader as ExifReader, Tag};
 use image::imageops::FilterType;
 use image::metadata::Orientation;
-use v5_worker::journal::Op;
 use ravif::{BitDepth, Encoder, Img};
 use rgb::FromSlice;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
+use v5_worker::journal::Op;
 
 /// Read `/proc/meminfo` and return the `MemAvailable` value in MiB. Linux
 /// only — Windows / macOS return None and skip the pre-flight check below.
@@ -22,7 +22,9 @@ fn meminfo_available_mib() -> Option<u64> {
     None
 }
 #[cfg(not(target_os = "linux"))]
-fn meminfo_available_mib() -> Option<u64> { None }
+fn meminfo_available_mib() -> Option<u64> {
+    None
+}
 
 /// Read this process' resident set size in MiB from `/proc/self/status`.
 /// Linux only.
@@ -38,15 +40,21 @@ fn self_rss_mib() -> Option<u64> {
     None
 }
 #[cfg(not(target_os = "linux"))]
-fn self_rss_mib() -> Option<u64> { None }
+fn self_rss_mib() -> Option<u64> {
+    None
+}
 
 /// Trace one line on stderr with the current RSS / available memory at
 /// a named compression phase. Cheap (4 file reads), unconditional so the
 /// trace is there when launched from a terminal — invaluable for
 /// post-mortem diagnosis of OOM-kill events that bypass our panic hook.
 fn mem_trace(phase: &str) {
-    let rss = self_rss_mib().map(|v| format!("{v}")).unwrap_or_else(|| "?".into());
-    let avail = meminfo_available_mib().map(|v| format!("{v}")).unwrap_or_else(|| "?".into());
+    let rss = self_rss_mib()
+        .map(|v| format!("{v}"))
+        .unwrap_or_else(|| "?".into());
+    let avail = meminfo_available_mib()
+        .map(|v| format!("{v}"))
+        .unwrap_or_else(|| "?".into());
     eprintln!("[compress_avif/{phase}] rss={rss}MiB avail={avail}MiB");
 }
 
@@ -215,7 +223,11 @@ pub fn compress_avif(
     // at the finest speed settings for best visual quality, Triangle (bilinear)
     // for fast previews — Lanczos3 costs can show on very large source images.
     let speed = opts.speed.unwrap_or(6).clamp(1, 10);
-    let filter = if speed >= 7 { FilterType::Triangle } else { FilterType::Lanczos3 };
+    let filter = if speed >= 7 {
+        FilterType::Triangle
+    } else {
+        FilterType::Lanczos3
+    };
     let mut resized = if needs_resize {
         let r = img.resize_exact(opts.target_w, opts.target_h, filter);
         // `img` (full-resolution decoded buffer) is dropped here when the

@@ -201,7 +201,9 @@ fn get_backend_library_status(backend_id: String) -> BackendLibraryStatus {
 /// Capabilities of the device behind a composite name (antennas, tuners,
 /// gain table), falling back to the family capabilities.
 #[tauri::command]
-fn get_sdr_device_capabilities(composite_name: String) -> Result<sdr_core::BackendCapabilities, String> {
+fn get_sdr_device_capabilities(
+    composite_name: String,
+) -> Result<sdr_core::BackendCapabilities, String> {
     let (backend, device_id) = sdr_registry::parse_composite_name(&composite_name)
         .ok_or_else(|| format!("nom de périphérique invalide : {composite_name}"))?;
     let descriptor = backend
@@ -209,7 +211,13 @@ fn get_sdr_device_capabilities(composite_name: String) -> Result<sdr_core::Backe
         .map_err(|e| e.to_string())?
         .into_iter()
         .find(|d| d.id == device_id)
-        .unwrap_or_else(|| DeviceDescriptor::new(backend.id(), device_id, format!("{}:{device_id}", backend.id())));
+        .unwrap_or_else(|| {
+            DeviceDescriptor::new(
+                backend.id(),
+                device_id,
+                format!("{}:{device_id}", backend.id()),
+            )
+        });
     Ok(backend.capabilities_for(&descriptor).clone())
 }
 
@@ -255,7 +263,10 @@ struct PttStatusEvent {
 
 fn compute_ptt_status(slot: &SharedPtt, settings: &Settings) -> PttStatusEvent {
     match ptt::refresh(slot, settings) {
-        Ok(Some(msg)) => PttStatusEvent { state: "ok", message: msg },
+        Ok(Some(msg)) => PttStatusEvent {
+            state: "ok",
+            message: msg,
+        },
         Ok(None) => PttStatusEvent {
             state: "off",
             message: "PTT désactivée".into(),
@@ -273,7 +284,11 @@ fn get_settings() -> Settings {
 }
 
 #[tauri::command]
-fn save_settings(settings: Settings, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+fn save_settings(
+    settings: Settings,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let previous = settings::load();
     settings::save(&settings)?;
     modem_journal::record_settings_change(&state.journal, &previous, &settings);
@@ -285,7 +300,8 @@ fn save_settings(settings: Settings, app: AppHandle, state: State<'_, AppState>)
         || previous.ptt_use_dtr != settings.ptt_use_dtr
         || previous.ptt_rts_tx_high != settings.ptt_rts_tx_high
         || previous.ptt_dtr_tx_high != settings.ptt_dtr_tx_high;
-    let needs_recovery = settings.ptt_enabled && state.ptt.lock().map(|g| g.is_none()).unwrap_or(false);
+    let needs_recovery =
+        settings.ptt_enabled && state.ptt.lock().map(|g| g.is_none()).unwrap_or(false);
     if (ptt_changed || needs_recovery) && !state.exit.is_quitting() {
         let _ = app.emit("ptt_status", compute_ptt_status(&state.ptt, &settings));
     }
@@ -343,22 +359,39 @@ fn effective_tx_level() -> f32 {
 // ------------------------------------------------------------ RX
 
 #[tauri::command]
-fn start_capture(device_name: String, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+fn start_capture(
+    device_name: String,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let mut guard = state.session.lock().map_err(|e| e.to_string())?;
     state.exit.ensure_running()?;
     if guard.is_some() {
         return Err("réception déjà en cours".into());
     }
-    if state.sounder_capture.lock().map(|g| g.is_some()).unwrap_or(false) {
+    if state
+        .sounder_capture
+        .lock()
+        .map(|g| g.is_some())
+        .unwrap_or(false)
+    {
         return Err("capture sondeur en cours".into());
     }
-    *guard = Some(rx_session::start(Source::Device(&device_name), &app, &state)?);
+    *guard = Some(rx_session::start(
+        Source::Device(&device_name),
+        &app,
+        &state,
+    )?);
     Ok(())
 }
 
 /// Replay a 48 kHz WAV in real time as if it were live audio.
 #[tauri::command]
-fn start_capture_from_wav(bytes: Vec<u8>, app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+fn start_capture_from_wav(
+    bytes: Vec<u8>,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let samples = rx_session::decode_wav(bytes)?;
     let mut guard = state.session.lock().map_err(|e| e.to_string())?;
     state.exit.ensure_running()?;
@@ -437,7 +470,10 @@ async fn submit_sounding(
 fn send_radio_cmd(state: &State<'_, AppState>, cmd: RadioUiCommand) -> Result<(), String> {
     let guard = state.radio.lock().map_err(|e| e.to_string())?;
     match guard.as_ref() {
-        Some(ctrl) => ctrl.ui_tx.send(cmd).map_err(|_| "session radio terminée".to_string()),
+        Some(ctrl) => ctrl
+            .ui_tx
+            .send(cmd)
+            .map_err(|_| "session radio terminée".to_string()),
         None => Err("Radio indisponible : la source RX active n'est pas une SDR".into()),
     }
 }
@@ -483,7 +519,11 @@ fn set_deviation(hz: f32, state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 fn set_demod_mode(mode: String, state: State<'_, AppState>) -> Result<(), String> {
-    let m = if mode == "ssb_usb" { DemodMode::SsbUsb } else { DemodMode::Nbfm };
+    let m = if mode == "ssb_usb" {
+        DemodMode::SsbUsb
+    } else {
+        DemodMode::Nbfm
+    };
     send_radio_cmd(&state, RadioUiCommand::SetDemodMode(m))
 }
 
@@ -500,7 +540,10 @@ fn set_squelch(dbfs: f32, enabled: bool, state: State<'_, AppState>) -> Result<(
 
 #[tauri::command]
 fn set_monitor_output(device: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
-    send_radio_cmd(&state, RadioUiCommand::SetMonitorDevice(device.filter(|d| !d.is_empty())))
+    send_radio_cmd(
+        &state,
+        RadioUiCommand::SetMonitorDevice(device.filter(|d| !d.is_empty())),
+    )
 }
 
 #[tauri::command]
@@ -525,7 +568,9 @@ struct RxHistoryItem {
 
 fn image_ext(path: &str) -> bool {
     let p = path.to_ascii_lowercase();
-    [".avif", ".jpg", ".jpeg", ".png", ".webp"].iter().any(|e| p.ends_with(e))
+    [".avif", ".jpg", ".jpeg", ".png", ".webp"]
+        .iter()
+        .any(|e| p.ends_with(e))
 }
 
 #[tauri::command]
@@ -550,7 +595,11 @@ fn list_rx_history(state: State<'_, AppState>) -> Result<Vec<RxHistoryItem>, Str
 /// Delete a history entry: `kind` "tx" (key = archived payload path) or
 /// "rx" (key = received file path, which stays on disk).
 #[tauri::command]
-fn delete_history_item(kind: String, key: String, state: State<'_, AppState>) -> Result<(), String> {
+fn delete_history_item(
+    kind: String,
+    key: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     match kind.as_str() {
         "tx" => {
@@ -580,7 +629,12 @@ fn overlays_logos_dir() -> Result<String, String> {
 
 #[tauri::command]
 fn get_save_dir(state: State<'_, AppState>) -> Result<String, String> {
-    Ok(state.save_dir.lock().map_err(|e| e.to_string())?.to_string_lossy().into_owned())
+    Ok(state
+        .save_dir
+        .lock()
+        .map_err(|e| e.to_string())?
+        .to_string_lossy()
+        .into_owned())
 }
 
 #[tauri::command]
@@ -604,11 +658,22 @@ fn install_panic_hook() {
         let dir = default_save_dir();
         let _ = std::fs::create_dir_all(&dir);
         let log_path = dir.join("panic.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&log_path)
+        {
             use std::io::Write;
-            let _ = writeln!(f, "==== panic @ unix={} ====\n{info}\nBacktrace:\n{backtrace}\n", now_unix());
+            let _ = writeln!(
+                f,
+                "==== panic @ unix={} ====\n{info}\nBacktrace:\n{backtrace}\n",
+                now_unix()
+            );
         }
-        eprintln!("Backtrace:\n{backtrace}\n(also written to {})", log_path.display());
+        eprintln!(
+            "Backtrace:\n{backtrace}\n(also written to {})",
+            log_path.display()
+        );
     }));
 }
 

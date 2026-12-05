@@ -21,8 +21,8 @@ use sdr_core::DeviceDescriptor;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 use v5_worker_base::sounder::{
-    analyze_capture, build_probe_schedule, proposed_tx_level_dbfs, standard_request, ChannelSignature,
-    MetadataError, SoundingMetadata, SIMPLEX, TX_LEVEL_MARGIN_DB,
+    analyze_capture, build_probe_schedule, proposed_tx_level_dbfs, standard_request,
+    ChannelSignature, MetadataError, SoundingMetadata, SIMPLEX, TX_LEVEL_MARGIN_DB,
 };
 use v5_worker_base::{run_playback, EventSink, TxHandle, WavSink};
 
@@ -87,7 +87,8 @@ struct PrefixSink {
 
 impl EventSink for PrefixSink {
     fn emit_json(&self, name: &str, payload: Value) {
-        self.inner.emit_json(&format!("{}{name}", self.prefix), payload);
+        self.inner
+            .emit_json(&format!("{}{name}", self.prefix), payload);
     }
 }
 
@@ -121,7 +122,9 @@ pub fn sounding_tx_emit(
     let duration_s = audio.len() as f64 / crate::FS;
 
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
-    let dir = save_dir.join("sounder").join(format!("tx-{}", metadata.ts_unix));
+    let dir = save_dir
+        .join("sounder")
+        .join(format!("tx-{}", metadata.ts_unix));
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} : {e}", dir.display()))?;
     let mut probe = WavSink::create(&dir.join("probe.wav")).map_err(|e| e.to_string())?;
     probe.write_chunk(&audio);
@@ -147,7 +150,18 @@ pub fn sounding_tx_emit(
     let thread = std::thread::Builder::new()
         .name("v5-sounder-tx".into())
         .spawn(move || {
-            run_playback(&tx_device, audio, 0, duration_s, String::new(), false, sink, flag, ptt, events)
+            run_playback(
+                &tx_device,
+                audio,
+                0,
+                duration_s,
+                String::new(),
+                false,
+                sink,
+                flag,
+                ptt,
+                events,
+            )
         })
         .map_err(|e| e.to_string())?;
     *slot = Some(TxHandle {
@@ -163,7 +177,10 @@ pub fn sounding_tx_emit(
 /// Record `device_name` (sound card or SDR) into
 /// `<save_dir>/sounder/rx-<ts>/capture.wav`. Returns the WAV path.
 #[tauri::command]
-pub fn sounding_rx_start_capture(device_name: String, state: State<'_, AppState>) -> Result<String, String> {
+pub fn sounding_rx_start_capture(
+    device_name: String,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
     let mut guard = state.sounder_capture.lock().map_err(|e| e.to_string())?;
     state.exit.ensure_running()?;
     if guard.is_some() {
@@ -179,15 +196,22 @@ pub fn sounding_rx_start_capture(device_name: String, state: State<'_, AppState>
     let (capture, chunks): (CaptureKind, Receiver<Vec<f32>>) =
         if let Some((backend, device_id)) = sdr_registry::parse_composite_name(&device_name) {
             let sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
-            let descriptor = DeviceDescriptor::new(backend.id(), device_id, format!("{}:{device_id}", backend.id()));
+            let descriptor = DeviceDescriptor::new(
+                backend.id(),
+                device_id,
+                format!("{}:{device_id}", backend.id()),
+            );
             let mut device = backend
                 .open(&descriptor, &sdr_cfg)
                 .map_err(|e| format!("{}: {e}", backend.id()))?;
-            let (handle, rx) = device.start_rx().map_err(|e| format!("{}: {e}", backend.id()))?;
+            let (handle, rx) = device
+                .start_rx()
+                .map_err(|e| format!("{}: {e}", backend.id()))?;
             (CaptureKind::Sdr(device, handle), rx)
         } else {
             let backend = io_audio::AudioBackend::from_setting(&cfg.audio_backend);
-            let (h, rx) = io_audio::start_capture(backend, &device_name, cfg.audio_sound_server_fallback)?;
+            let (h, rx) =
+                io_audio::start_capture(backend, &device_name, cfg.audio_sound_server_fallback)?;
             (CaptureKind::Audio(h), rx)
         };
     let ts = SystemTime::now()
@@ -274,20 +298,33 @@ fn report(signature: ChannelSignature, path: &Path) -> SoundingReport {
 /// Analyse a capture of the standard probe; writes `signature.json` next
 /// to the capture.
 #[tauri::command]
-pub async fn sounding_analyze(capture_wav: String, metadata: SoundingMetadata) -> Result<SoundingReport, String> {
+pub async fn sounding_analyze(
+    capture_wav: String,
+    metadata: SoundingMetadata,
+) -> Result<SoundingReport, String> {
     let metadata = checked_metadata(metadata)?;
     tauri::async_runtime::spawn_blocking(move || analyze_file(Path::new(&capture_wav), metadata))
         .await
         .map_err(|e| e.to_string())?
 }
 
-pub fn analyze_file(capture_wav: &Path, metadata: SoundingMetadata) -> Result<SoundingReport, String> {
-    let bytes = std::fs::read(capture_wav).map_err(|e| format!("{} : {e}", capture_wav.display()))?;
+pub fn analyze_file(
+    capture_wav: &Path,
+    metadata: SoundingMetadata,
+) -> Result<SoundingReport, String> {
+    let bytes =
+        std::fs::read(capture_wav).map_err(|e| format!("{} : {e}", capture_wav.display()))?;
     let capture = crate::rx_session::decode_wav(bytes)?;
     let request = standard_request(SoundingMetadata::default());
     let (_, schedule) = build_probe_schedule(&request);
-    let sig = analyze_capture(&capture, &schedule, request.channel_family, metadata, SYNC_THRESHOLD)
-        .map_err(|e| format!("analyse : {e}"))?;
+    let sig = analyze_capture(
+        &capture,
+        &schedule,
+        request.channel_family,
+        metadata,
+        SYNC_THRESHOLD,
+    )
+    .map_err(|e| format!("analyse : {e}"))?;
     let path = capture_wav.with_file_name("signature.json");
     let json = serde_json::to_string_pretty(&sig).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| format!("{} : {e}", path.display()))?;

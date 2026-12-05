@@ -71,11 +71,9 @@ fn compute_signature(
 fn checked_secret() -> Result<&'static str, String> {
     let secret = HMAC_SECRET.trim();
     if secret.len() < 32 || secret.chars().all(|c| c == '0') {
-        return Err(
-            "secret HMAC non configuré (placeholder dans secret.txt). \
+        return Err("secret HMAC non configuré (placeholder dans secret.txt). \
              Génère via `openssl rand -hex 32` côté GUI ET côté collector."
-                .into(),
-        );
+            .into());
     }
     Ok(secret)
 }
@@ -153,8 +151,7 @@ pub async fn submit(args: SubmitCaptureArgs) -> Result<SubmitResult, String> {
         .as_bytes()
         .to_vec();
 
-    let signature =
-        compute_signature(secret, &callsign, ts, &metadata_bytes, &report_bytes)?;
+    let signature = compute_signature(secret, &callsign, ts, &metadata_bytes, &report_bytes)?;
 
     // Read the WAV. tokio::fs so we don't block the runtime on a large
     // file (captures can reach a few MB).
@@ -266,9 +263,8 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
 
     // Relay and rigs come from the signature itself, validated when the
     // capture was analysed: what is submitted is what was measured.
-    let signature =
-        v5_worker_base::sounder::ChannelSignature::from_json(&args.signature_json)
-            .map_err(|e| format!("signature illisible : {e}"))?;
+    let signature = v5_worker_base::sounder::ChannelSignature::from_json(&args.signature_json)
+        .map_err(|e| format!("signature illisible : {e}"))?;
     let link = &signature.metadata;
     link.validate().map_err(|e| match e {
         MetadataError::Relay => "relais manquant (un relais ou Simplex)".to_string(),
@@ -279,10 +275,26 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let locator = args.locator.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let tx_locator = args.tx_locator.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let profile = args.profile.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let notes = args.notes.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let locator = args
+        .locator
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let tx_locator = args
+        .tx_locator
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let profile = args
+        .profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let notes = args
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     // `source` lets the collector tell soundings from RX captures.
     let metadata = serde_json::json!({
         "callsign": callsign,
@@ -297,11 +309,10 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
         "timestamp": ts,
         "source": "sounding",
     });
-    let metadata_bytes = serde_json::to_vec(&metadata)
-        .map_err(|e| format!("metadata serialize: {e}"))?;
+    let metadata_bytes =
+        serde_json::to_vec(&metadata).map_err(|e| format!("metadata serialize: {e}"))?;
 
-    let signature_hmac =
-        compute_signature(secret, &callsign, ts, &metadata_bytes, &report_bytes)?;
+    let signature_hmac = compute_signature(secret, &callsign, ts, &metadata_bytes, &report_bytes)?;
 
     let mut bytes_uploaded = metadata_bytes.len() + report_bytes.len();
     let mut form = reqwest::multipart::Form::new()
@@ -347,7 +358,15 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
         );
     }
 
-    post_signed_multipart(&url, &signature_hmac, ts, form, bytes_uploaded, REPORT_TIMEOUT).await
+    post_signed_multipart(
+        &url,
+        &signature_hmac,
+        ts,
+        form,
+        bytes_uploaded,
+        REPORT_TIMEOUT,
+    )
+    .await
 }
 
 /// A callsign the collector accepts for a journal.
@@ -356,7 +375,11 @@ pub fn checked_callsign(callsign: &str) -> Result<String, String> {
     if callsign.is_empty() {
         return Err("indicatif vide (Paramètres → Indicatif)".into());
     }
-    if callsign.len() > 16 || !callsign.chars().all(|c| c.is_ascii_alphanumeric() || c == '/') {
+    if callsign.len() > 16
+        || !callsign
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '/')
+    {
         return Err("indicatif invalide (16 caractères max : lettres, chiffres, /)".into());
     }
     Ok(callsign)

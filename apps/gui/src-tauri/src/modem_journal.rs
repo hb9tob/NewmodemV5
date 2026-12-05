@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::sync::{mpsc, OnceLock};
 use std::time::{Duration, Instant};
 
-use v5_worker::journal::{sanitize, store::Limits, Journal};
 use serde_json::{Map, Value};
 use tauri::AppHandle;
+use v5_worker::journal::{sanitize, store::Limits, Journal};
 
 use crate::settings::{self, Settings};
 
@@ -36,7 +36,10 @@ pub fn root() -> PathBuf {
 /// prevents the modem from running.
 pub fn open(app: &AppHandle, cfg: &Settings) -> Journal {
     let mut about = Map::new();
-    about.insert("version".into(), app.package_info().version.to_string().into());
+    about.insert(
+        "version".into(),
+        app.package_info().version.to_string().into(),
+    );
     about.insert("commit".into(), env!("NEWMODEM_COMMIT").into());
     about.insert("debug_build".into(), cfg!(debug_assertions).into());
     about.insert("settings".into(), Value::Object(journal_settings(cfg)));
@@ -99,8 +102,10 @@ fn settings_diff(before: &Map<String, Value>, after: &Map<String, Value>) -> Map
 
 /// `soundcard` or the SDR backend id, never the device.
 pub fn device_kind(device_name: &str) -> String {
-    crate::sdr_registry::parse_composite_name(device_name)
-        .map_or_else(|| "soundcard".to_string(), |(backend, _)| sanitize::text(backend.id()))
+    crate::sdr_registry::parse_composite_name(device_name).map_or_else(
+        || "soundcard".to_string(),
+        |(backend, _)| sanitize::text(backend.id()),
+    )
 }
 
 /// What feeds the RX worker about to start.
@@ -120,7 +125,10 @@ pub fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
     if let Some(at) = info.location() {
         // Source file name only: the full path shows the builder's home.
         let file = at.file().rsplit(['/', '\\']).next().unwrap_or("?");
-        f.insert("reason".into(), sanitize::text(&format!("{file}:{}", at.line())).into());
+        f.insert(
+            "reason".into(),
+            sanitize::text(&format!("{file}:{}", at.line())).into(),
+        );
     }
     journal.record("panic", None, f);
     journal.flush(Duration::from_millis(500));
@@ -147,7 +155,10 @@ fn spawn_main_thread_probe(app: AppHandle, journal: Journal) {
             let late = posted.elapsed();
             if late >= MAIN_THREAD_LATE {
                 let mut f = Map::new();
-                f.insert("main_thread_ms".into(), Value::from(late.as_millis() as u64));
+                f.insert(
+                    "main_thread_ms".into(),
+                    Value::from(late.as_millis() as u64),
+                );
                 journal.record("main_thread", None, f);
             }
         });
@@ -173,8 +184,14 @@ mod tests {
             changed["full_duplex"]["from"],
             Value::from(before.full_duplex_enabled)
         );
-        assert_eq!(changed["full_duplex"]["to"], Value::from(after.full_duplex_enabled));
-        assert_eq!(changed["tx_level_dbfs"]["to"], Value::from(after.tx_level_dbfs));
+        assert_eq!(
+            changed["full_duplex"]["to"],
+            Value::from(after.full_duplex_enabled)
+        );
+        assert_eq!(
+            changed["tx_level_dbfs"]["to"],
+            Value::from(after.tx_level_dbfs)
+        );
     }
 
     #[test]

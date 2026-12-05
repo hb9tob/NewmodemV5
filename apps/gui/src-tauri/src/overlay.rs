@@ -145,7 +145,10 @@ pub fn import_logo_bytes(bytes: &[u8], original_name: &str) -> Result<String, St
         .and_then(|s| s.to_str())
         .unwrap_or("png")
         .to_ascii_lowercase();
-    let allowed = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif");
+    let allowed = matches!(
+        ext.as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif"
+    );
     if !allowed {
         return Err(format!("unsupported logo extension: {ext}"));
     }
@@ -178,10 +181,7 @@ pub fn import_logo_bytes(bytes: &[u8], original_name: &str) -> Result<String, St
 /// logo is silent (the logo just doesn't appear) so a missing file
 /// never breaks the TX pipeline.
 pub fn apply_overlay(img: &mut DynamicImage, overlay: &Overlay) {
-    let has_text = overlay
-        .text
-        .as_ref()
-        .is_some_and(|t| !t.content.is_empty());
+    let has_text = overlay.text.as_ref().is_some_and(|t| !t.content.is_empty());
     let has_logo = overlay
         .logo
         .as_ref()

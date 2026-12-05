@@ -155,7 +155,11 @@ struct RadioSetup {
 }
 
 /// Open `source`, start the pump and the RX worker.
-pub fn start(source: Source<'_>, app: &AppHandle, state: &State<'_, AppState>) -> Result<CaptureSession, String> {
+pub fn start(
+    source: Source<'_>,
+    app: &AppHandle,
+    state: &State<'_, AppState>,
+) -> Result<CaptureSession, String> {
     let cfg = settings::load();
     let profiles = rx_profiles(&cfg.rx_profiles)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
@@ -173,16 +177,24 @@ pub fn start(source: Source<'_>, app: &AppHandle, state: &State<'_, AppState>) -
             }
             if let Some((backend, device_id)) = sdr_registry::parse_composite_name(name) {
                 let sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
-                let descriptor =
-                    DeviceDescriptor::new(backend.id(), device_id, format!("{}:{device_id}", backend.id()));
+                let descriptor = DeviceDescriptor::new(
+                    backend.id(),
+                    device_id,
+                    format!("{}:{device_id}", backend.id()),
+                );
                 let mut device = backend
                     .open(&descriptor, &sdr_cfg)
                     .map_err(|e| format!("{}: {e}", backend.id()))?;
-                let (mut handle, rx) = device.start_rx().map_err(|e| format!("{}: {e}", backend.id()))?;
-                if let (Some(telemetry), Some(control)) = (handle.take_telemetry(), handle.control().cloned()) {
+                let (mut handle, rx) = device
+                    .start_rx()
+                    .map_err(|e| format!("{}: {e}", backend.id()))?;
+                if let (Some(telemetry), Some(control)) =
+                    (handle.take_telemetry(), handle.control().cloned())
+                {
                     let caps = device.capabilities();
                     let input_rate = caps.sample_rate_strategy.host_iq_rate_hz as u32;
-                    let mut tuner = RadioTuner::new(&caps.radio_tuning, sdr_cfg.rx_freq_hz, input_rate);
+                    let mut tuner =
+                        RadioTuner::new(&caps.radio_tuning, sdr_cfg.rx_freq_hz, input_rate);
                     // Wideband captures (QO-100) keep the LO fixed across the
                     // transponder: widen the digital window toward Nyquist.
                     if sdr_cfg.rf_bandwidth_hz.is_some_and(|bw| bw >= 450_000) {
@@ -194,10 +206,16 @@ pub fn start(source: Source<'_>, app: &AppHandle, state: &State<'_, AppState>) -
                         tuner,
                     });
                 }
-                (CaptureKind::Sdr(device, handle), rx, modem_journal::device_kind(name), None)
+                (
+                    CaptureKind::Sdr(device, handle),
+                    rx,
+                    modem_journal::device_kind(name),
+                    None,
+                )
             } else {
                 let backend = io_audio::AudioBackend::from_setting(&cfg.audio_backend);
-                let (h, rx) = io_audio::start_capture(backend, name, cfg.audio_sound_server_fallback)?;
+                let (h, rx) =
+                    io_audio::start_capture(backend, name, cfg.audio_sound_server_fallback)?;
                 (
                     CaptureKind::Audio(h),
                     rx,
@@ -226,8 +244,14 @@ pub fn start(source: Source<'_>, app: &AppHandle, state: &State<'_, AppState>) -
     let chunks = match radio_setup {
         Some(setup) => {
             let (ui_tx, ui_rx) = mpsc::channel::<RadioUiCommand>();
-            let (handle, audio) =
-                radio::spawn_session(chunks, setup.telemetry, setup.control, ui_rx, Arc::clone(&ui), setup.tuner);
+            let (handle, audio) = radio::spawn_session(
+                chunks,
+                setup.telemetry,
+                setup.control,
+                ui_rx,
+                Arc::clone(&ui),
+                setup.tuner,
+            );
             *state.radio.lock().map_err(|e| e.to_string())? = Some(RadioControl { ui_tx });
             (audio, Some(handle))
         }
@@ -244,15 +268,25 @@ pub fn start(source: Source<'_>, app: &AppHandle, state: &State<'_, AppState>) -
     let mut about = serde_json::Map::new();
     about.insert(
         "profiles".into(),
-        rx_cfg.profiles.iter().map(|p| p.name).collect::<Vec<_>>().into(),
+        rx_cfg
+            .profiles
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>()
+            .into(),
     );
     let run = state.journal.worker_started(queue.clone(), about);
-    let history: Arc<dyn EventSink> = Arc::new(RxHistorySink::new(Arc::clone(&ui), history_path(&save_dir)));
+    let history: Arc<dyn EventSink> =
+        Arc::new(RxHistorySink::new(Arc::clone(&ui), history_path(&save_dir)));
     let sink: Arc<dyn EventSink> =
         Arc::new(JournalSink::new(history, state.journal.clone(), Some(run)).with_queue(queue));
 
     let (chunks, meter) = spawn_level_meter(chunks, Arc::clone(&ui));
-    let pump = spawn_capture_pump(chunks, Arc::clone(&ring), SharedWavSink::clone(&state.wav_sink));
+    let pump = spawn_capture_pump(
+        chunks,
+        Arc::clone(&ring),
+        SharedWavSink::clone(&state.wav_sink),
+    );
     let worker = spawn_rx_worker(rx_cfg, ring, sink, RX_POLL);
     Ok(CaptureSession {
         capture,
@@ -315,7 +349,10 @@ impl LevelMeter {
 const LEVEL_PERIOD_S: f64 = 0.1;
 
 /// Forward every chunk unchanged and emit `audio_level` events.
-fn spawn_level_meter(chunks: Receiver<Vec<f32>>, ui: Arc<dyn EventSink>) -> (Receiver<Vec<f32>>, JoinHandle<()>) {
+fn spawn_level_meter(
+    chunks: Receiver<Vec<f32>>,
+    ui: Arc<dyn EventSink>,
+) -> (Receiver<Vec<f32>>, JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
     let thread = std::thread::Builder::new()
         .name("v5-level".into())
@@ -337,7 +374,12 @@ fn spawn_level_meter(chunks: Receiver<Vec<f32>>, ui: Arc<dyn EventSink>) -> (Rec
 }
 
 /// Feed `samples` in real time, then tell the frontend the file is done.
-fn spawn_replay(samples: Vec<f32>, tx: Sender<Vec<f32>>, stop: Arc<AtomicBool>, app: AppHandle) -> JoinHandle<()> {
+fn spawn_replay(
+    samples: Vec<f32>,
+    tx: Sender<Vec<f32>>,
+    stop: Arc<AtomicBool>,
+    app: AppHandle,
+) -> JoinHandle<()> {
     std::thread::Builder::new()
         .name("v5-wav-replay".into())
         .spawn(move || {
@@ -434,7 +476,10 @@ impl EventSink for RxHistorySink {
     fn emit_json(&self, name: &str, payload: Value) {
         match name {
             "MetaRecovered" => {
-                if let (Some(id), Some(idx)) = (payload["session_id"].as_u64(), payload["profile_index"].as_u64()) {
+                if let (Some(id), Some(idx)) = (
+                    payload["session_id"].as_u64(),
+                    payload["profile_index"].as_u64(),
+                ) {
                     if let Ok(mut m) = self.profiles.lock() {
                         m.insert(id as u32, idx as u8);
                     }
@@ -453,7 +498,10 @@ pub fn read_history(save_dir: &Path) -> Vec<RxHistoryRecord> {
     let Ok(text) = std::fs::read_to_string(history_path(save_dir)) else {
         return Vec::new();
     };
-    let mut out: Vec<RxHistoryRecord> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let mut out: Vec<RxHistoryRecord> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect();
     out.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
     out
 }
@@ -486,7 +534,10 @@ mod tests {
     fn empty_profile_list_means_all() {
         assert_eq!(rx_profiles(&[]).unwrap().len(), PROFILES.len());
         let two = rx_profiles(&["high".into(), "ROBUST".into()]).unwrap();
-        assert_eq!(two.iter().map(|p| p.name).collect::<Vec<_>>(), ["HIGH", "ROBUST"]);
+        assert_eq!(
+            two.iter().map(|p| p.name).collect::<Vec<_>>(),
+            ["HIGH", "ROBUST"]
+        );
         assert!(rx_profiles(&["TURBO".into()]).is_err());
     }
 
@@ -545,7 +596,8 @@ mod tests {
         {
             let mut w = hound::WavWriter::new(&mut buf, spec).unwrap();
             for i in 0..100 {
-                w.write_sample(if i % 2 == 0 { 16384i16 } else { 0 }).unwrap();
+                w.write_sample(if i % 2 == 0 { 16384i16 } else { 0 })
+                    .unwrap();
             }
             w.finalize().unwrap();
         }

@@ -327,10 +327,8 @@ pub fn default_sdr_config_for(backend_id: &str) -> SdrConfig {
                 rf_bandwidth_hz: Some(200_000),
                 ..SdrConfig::default()
             };
-            cfg.backend_extras.insert(
-                "tx_attenuation_db".into(),
-                serde_json::json!(30.0),
-            );
+            cfg.backend_extras
+                .insert("tx_attenuation_db".into(), serde_json::json!(30.0));
             cfg.backend_extras
                 .insert("prefer_low_rate".into(), serde_json::json!(true));
             cfg

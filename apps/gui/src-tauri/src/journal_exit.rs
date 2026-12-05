@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use v5_worker::journal::store;
 use tauri::{AppHandle, CloseRequestApi, Emitter, Manager};
+use v5_worker::journal::store;
 
 use crate::collector_client::{self, SubmitResult};
 use crate::{modem_journal, release_ptt_sounder, settings, AppState};
@@ -139,7 +139,9 @@ impl ExitControl {
 /// Close button, Alt+F4 and the kiosk exit button all land here, on the
 /// main thread.
 pub fn on_close_requested(app: &AppHandle, api: &CloseRequestApi) {
-    let Some(state) = app.try_state::<AppState>() else { return };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
     api.prevent_close();
     let decision = state.exit.close_requested(|| {
         state.journal.had_activity()
@@ -272,7 +274,9 @@ fn resolve(id: &str) -> Result<PathBuf, String> {
         .ok_or_else(|| "journal introuvable".to_string())
 }
 
-async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work)
         .await
         .map_err(|e| format!("journal : {e}"))
@@ -368,7 +372,11 @@ pub async fn journal_crashed() -> Result<Option<JournalInfo>, String> {
 }
 
 #[tauri::command]
-pub async fn journal_send(app: AppHandle, id: String, notes: String) -> Result<SubmitResult, String> {
+pub async fn journal_send(
+    app: AppHandle,
+    id: String,
+    notes: String,
+) -> Result<SubmitResult, String> {
     let dir = resolve(&id)?;
     let journal = app.state::<AppState>().journal.clone();
     let live = journal.dir() == Some(dir.as_path());
@@ -468,7 +476,9 @@ mod tests {
     fn an_old_timer_does_not_kill_a_new_request() {
         let (exit, first) = asked();
         assert!(exit.cancel());
-        let OnClose::Ask(second) = exit.close_requested(|| true) else { panic!("no dialog") };
+        let OnClose::Ask(second) = exit.close_requested(|| true) else {
+            panic!("no dialog")
+        };
         assert!(!exit.ack_timed_out(first));
         assert!(exit.ack_timed_out(second));
     }

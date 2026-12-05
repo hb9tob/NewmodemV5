@@ -1179,7 +1179,10 @@ struct NullAsNan(serde_json::Value);
 impl<'de> serde::Deserializer<'de> for NullAsNan {
     type Error = serde_json::Error;
 
-    fn deserialize_any<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+    fn deserialize_any<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
         use serde::de::value::{MapDeserializer, SeqDeserializer};
         use serde_json::Value;
         match self.0 {
@@ -1200,14 +1203,20 @@ impl<'de> serde::Deserializer<'de> for NullAsNan {
         }
     }
 
-    fn deserialize_option<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+    fn deserialize_option<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
         match self.0 {
             serde_json::Value::Null => visitor.visit_none(),
             v => visitor.visit_some(NullAsNan(v)),
         }
     }
 
-    fn deserialize_unit<V: serde::de::Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
+    fn deserialize_unit<V: serde::de::Visitor<'de>>(
+        self,
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
         self.0.deserialize_unit(visitor)
     }
 
@@ -1695,11 +1704,21 @@ mod tests {
         let (audio, sched) = build_probe_schedule(&req);
         let mut capture = vec![0.0f32; 4800];
         capture.extend(&audio);
-        let mut sig = analyze_capture(&capture, &sched, req.channel_family, synthetic_metadata(), 6.0).unwrap();
+        let mut sig = analyze_capture(
+            &capture,
+            &sched,
+            req.channel_family,
+            synthetic_metadata(),
+            6.0,
+        )
+        .unwrap();
         sig.derived.ip3_dbfs = f32::NAN;
         let text = serde_json::to_string(&sig).unwrap();
         assert!(text.contains("null"));
-        assert!(serde_json::from_str::<ChannelSignature>(&text).is_err(), "plain serde refuses null");
+        assert!(
+            serde_json::from_str::<ChannelSignature>(&text).is_err(),
+            "plain serde refuses null"
+        );
         let back = ChannelSignature::from_json(&text).unwrap();
         assert!(back.derived.ip3_dbfs.is_nan());
         assert_eq!(back.derived.lorentzian_corner_hz, None);

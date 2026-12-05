@@ -33,7 +33,12 @@ pub fn profile_by_name(name: &str) -> Result<Profile, String> {
 
 /// MIME tag of a prepared payload, from its extension.
 pub fn mime_for(path: &Path) -> u8 {
-    match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("avif") => mime::IMAGE_AVIF,
         Some("zst") => mime::ZSTD,
         Some("jpg") | Some("jpeg") => mime::IMAGE_JPEG,
@@ -70,8 +75,14 @@ pub fn tx_estimate(
     repair_pct: u32,
 ) -> Result<TxEstimate, String> {
     let profile = profile_by_name(&mode)?;
-    let plan = tx_plan(&profile, payload_bytes, &filename, callsign.trim(), BurstSize::Repair(repair_pct))
-        .map_err(|e| e.to_string())?;
+    let plan = tx_plan(
+        &profile,
+        payload_bytes,
+        &filename,
+        callsign.trim(),
+        BurstSize::Repair(repair_pct),
+    )
+    .map_err(|e| e.to_string())?;
     Ok(TxEstimate {
         duration_s: plan.duration_s_initial,
         total_blocks: plan.n_initial,
@@ -111,7 +122,11 @@ pub struct TxStarted {
 }
 
 #[tauri::command]
-pub fn tx_start(args: TxStartArgs, app: AppHandle, state: State<'_, AppState>) -> Result<TxStarted, String> {
+pub fn tx_start(
+    args: TxStartArgs,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<TxStarted, String> {
     let mut slot = state.tx_handle.lock().map_err(|e| e.to_string())?;
     state.exit.ensure_running()?;
     if slot.is_some() {
@@ -155,8 +170,14 @@ pub fn tx_start(args: TxStartArgs, app: AppHandle, state: State<'_, AppState>) -
         size,
         first_esi,
     };
-    let plan = tx_plan(&profile, payload.len(), &link.filename, &callsign, link.size)
-        .map_err(|e| e.to_string())?;
+    let plan = tx_plan(
+        &profile,
+        payload.len(),
+        &link.filename,
+        &callsign,
+        link.size,
+    )
+    .map_err(|e| e.to_string())?;
 
     let ui: Arc<dyn EventSink> = Arc::new(TauriEventSink(app.clone()));
     // A continuation keeps the history entry of the payload it continues;
@@ -194,7 +215,13 @@ pub fn tx_start(args: TxStartArgs, app: AppHandle, state: State<'_, AppState>) -
         preemphasis: cfg.tx_preemphasis_enabled,
         wav_path,
     };
-    let sink = tx_event_sink(ui, &state.journal, &args.tx_device, profile.name, level_dbfs);
+    let sink = tx_event_sink(
+        ui,
+        &state.journal,
+        &args.tx_device,
+        profile.name,
+        level_dbfs,
+    );
     let req = TxRequest {
         profile,
         payload,
@@ -273,14 +300,19 @@ pub fn tx_history_meta_path(save_dir: &Path, archive_path: &str) -> Result<PathB
 
 /// Store the ESI high-water of a TX history entry (after each burst).
 #[tauri::command]
-pub fn tx_set_next_esi(archive_path: String, next_esi: u32, state: State<'_, AppState>) -> Result<(), String> {
+pub fn tx_set_next_esi(
+    archive_path: String,
+    next_esi: u32,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     set_next_esi(&save_dir, &archive_path, next_esi)
 }
 
 pub fn set_next_esi(save_dir: &Path, archive_path: &str, next_esi: u32) -> Result<(), String> {
     let meta_path = tx_history_meta_path(save_dir, archive_path)?;
-    let raw = std::fs::read_to_string(&meta_path).map_err(|e| format!("{} : {e}", meta_path.display()))?;
+    let raw = std::fs::read_to_string(&meta_path)
+        .map_err(|e| format!("{} : {e}", meta_path.display()))?;
     let mut v: Value = serde_json::from_str(&raw).map_err(|e| format!("meta : {e}"))?;
     // Never rewind: an older burst finishing late must not lower it.
     let current = v.get("next_esi").and_then(Value::as_u64).unwrap_or(0) as u32;
@@ -308,7 +340,8 @@ pub fn tx_resume(archive_path: String, state: State<'_, AppState>) -> Result<TxR
     let meta_path = tx_history_meta_path(&save_dir, &archive_path)?;
     let payload = PathBuf::from(&archive_path);
     let bytes = std::fs::read(&payload).map_err(|e| format!("{} : {e}", payload.display()))?;
-    let raw = std::fs::read_to_string(&meta_path).map_err(|e| format!("{} : {e}", meta_path.display()))?;
+    let raw = std::fs::read_to_string(&meta_path)
+        .map_err(|e| format!("{} : {e}", meta_path.display()))?;
     let v: Value = serde_json::from_str(&raw).map_err(|e| format!("meta : {e}"))?;
     let byte_len = bytes.len() as u64;
     {
@@ -367,11 +400,13 @@ pub fn list_tx_history_in(save_dir: &Path) -> Vec<TxHistoryItem> {
         .iter()
         .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
         .filter_map(|json| {
-            let meta: TxHistoryMeta = serde_json::from_str(&std::fs::read_to_string(json).ok()?).ok()?;
+            let meta: TxHistoryMeta =
+                serde_json::from_str(&std::fs::read_to_string(json).ok()?).ok()?;
             let stem = json.file_stem()?;
-            let payload = files
-                .iter()
-                .find(|p| p.file_stem() == Some(stem) && p.extension().and_then(|e| e.to_str()) != Some("json"))?;
+            let payload = files.iter().find(|p| {
+                p.file_stem() == Some(stem)
+                    && p.extension().and_then(|e| e.to_str()) != Some("json")
+            })?;
             Some(TxHistoryItem {
                 timestamp: meta.timestamp,
                 mode: meta.mode,
@@ -429,7 +464,9 @@ impl AppState {
     /// The TX source and its generation, read together under the lock.
     fn tx_source_snapshot(&self) -> Result<(Vec<u8>, u64), String> {
         let slot = self.tx_source.lock().map_err(|e| e.to_string())?;
-        let source = slot.clone().ok_or_else(|| "aucun fichier source chargé".to_string())?;
+        let source = slot
+            .clone()
+            .ok_or_else(|| "aucun fichier source chargé".to_string())?;
         Ok((source, self.tx_source_gen.load(Ordering::SeqCst)))
     }
 
@@ -464,8 +501,10 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
     let mut f = std::fs::File::create(&tmp).map_err(|e| format!("{} : {e}", tmp.display()))?;
-    f.write_all(bytes).map_err(|e| format!("{} : {e}", tmp.display()))?;
-    f.sync_all().map_err(|e| format!("{} : {e}", tmp.display()))?;
+    f.write_all(bytes)
+        .map_err(|e| format!("{} : {e}", tmp.display()))?;
+    f.sync_all()
+        .map_err(|e| format!("{} : {e}", tmp.display()))?;
     drop(f);
     std::fs::rename(&tmp, path).map_err(|e| format!("{} : {e}", path.display()))
 }
