@@ -1198,3 +1198,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   TX slot freed after a sounder probe, persistent RX sessions and TX ESI
   continuation, RTL-SDR capture fixes from the Pi. Release build (fat
   LTO) of the Windows installer.
+
+## Version 5.0.4 (2026-12-05)
+- Same content as 5.0.3, released as 5.0.4: the `5.0.3` tag points at a
+  commit whose version numbers still read 5.0.2, so no 5.0.3 is released.
