@@ -129,7 +129,7 @@ pub fn tx_start(
 ) -> Result<TxStarted, String> {
     let mut slot = state.tx_handle.lock().map_err(|e| e.to_string())?;
     state.exit.ensure_running()?;
-    if slot.is_some() {
+    if !v5_worker_base::tx_slot_free(&mut slot) {
         return Err("TX déjà en cours".into());
     }
     let callsign = args.callsign.trim().to_uppercase();

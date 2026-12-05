@@ -98,6 +98,23 @@ impl TxHandle {
             let _ = h.join();
         }
     }
+
+    /// The playback thread has ended (complete, error or stopped).
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+}
+
+/// Whether a new transmission may start in `slot`. A transmission whose
+/// thread has ended is cleared here, whoever started it (file TX or
+/// sounder probe), so the slot never stays busy after the end of a TX.
+pub fn tx_slot_free(slot: &mut Option<TxHandle>) -> bool {
+    if slot.as_ref().is_some_and(TxHandle::is_finished) {
+        if let Some(h) = slot.take() {
+            h.stop();
+        }
+    }
+    slot.is_none()
 }
 
 /// Build the path the TX worker writes the synthesised WAV to when the
@@ -437,5 +454,37 @@ pub fn sanitize_filename(name: &str) -> String {
         trimmed.chars().take(80).collect()
     } else {
         trimmed
+    }
+}
+
+#[cfg(test)]
+mod slot_tests {
+    use super::*;
+
+    fn handle(run_ms: u64) -> TxHandle {
+        TxHandle {
+            stop: Arc::new(AtomicBool::new(false)),
+            thread: Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(run_ms))
+            })),
+        }
+    }
+
+    #[test]
+    fn a_finished_transmission_frees_the_slot() {
+        let mut slot = Some(handle(0));
+        while !slot.as_ref().unwrap().is_finished() {
+            std::thread::yield_now();
+        }
+        assert!(tx_slot_free(&mut slot));
+        assert!(slot.is_none());
+    }
+
+    #[test]
+    fn a_running_transmission_keeps_the_slot() {
+        let mut slot = Some(handle(2000));
+        assert!(!tx_slot_free(&mut slot));
+        slot.take().unwrap().stop();
+        assert!(tx_slot_free(&mut None));
     }
 }

@@ -871,7 +871,6 @@ fn main() {
             sounder_cmd::sounding_rx_start_capture,
             sounder_cmd::sounding_rx_stop_capture,
             sounder_cmd::sounding_analyze,
-            sounder_cmd::sounding_load_signature,
             sounder_cmd::store_tx_level,
             tx_session::set_tx_source,
             tx_session::set_tx_source_from_path,

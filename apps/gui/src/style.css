@@ -3064,21 +3064,33 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   gap: 0.25rem;
 }
 
-/* Sounded-link form and station fields */
-.sounder-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-  gap: 0.5rem 0.8rem;
-}
-
-.sounder-meta-grid label {
+/* Voice reports (Channel tab, TX column) */
+.cascade-add {
   display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
 }
-
-.sounder-link {
-  margin-bottom: 0.8rem;
+.cascade-add input[type="text"] {
+  max-width: 8rem;
+  text-transform: uppercase;
+}
+.cascade-add input[type="number"] {
+  width: 5rem;
+}
+.cascade-summary {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 0.85rem;
+  flex-wrap: wrap;
+}
+.cascade-summary strong {
+  color: #ffb74d;
+  font-family: ui-monospace, monospace;
+}
+.cascade-summary button:first-of-type {
+  margin-left: auto;
 }
 
 #tx-level-info {

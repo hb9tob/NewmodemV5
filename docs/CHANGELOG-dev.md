@@ -1098,6 +1098,33 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   and faster unless both run 1500 Bd. Release build (fat LTO) of the
   Windows installer.
 
+## Sounder: NewModem logic (2026-12-05)
+- The TX station does not know its receivers: "Emit" sends the standard
+  probe with no link data (no form, no check). The shared "Liaison sondée"
+  form is gone.
+- The RX column carries the link as far as its operator knows it, laid out
+  as in NewModem: TX callsign, TX locator, TX and RX equipment, relay (free
+  text, repeaters of the settings offered), mode, notes. Every field is
+  optional (`SoundingMetadata` gains `tx_locator` and `mode`, loses
+  `validate`); the collector gets null for an unknown field.
+- "Store for my station" stores the proposed level for this station's
+  callsign, TX rig and relay (settings), no longer for the signature's.
+- CLI `sound rx`: link arguments optional, `--tx-locator` and `--mode` added.
+- TX level calibration by voice, no internet needed: the "Signature reçue /
+  Charger" file path is gone; a "Rapports reçus (oral)" panel (as in
+  NewModem) takes the callsign and the dBFS level each RX station reads out,
+  shows median and mean, and stores the median for this station.
+- Sounder frequency analysis up to 5 kHz: chirp 200-5000 Hz, multitone
+  every 300 Hz from 300 to 4800 Hz plus 5000 Hz (17 tones at 0.2 each, was
+  8 tones at 0.3 up to 2400 Hz). The -3 dB band takes the upper quartile of
+  the chirp envelope as reference (a large part of the sweep is now in the
+  stop band) and a centred smoothing window (no edge shift). Both stations
+  need this version: the probe changed, its timing did not.
+- Fix: after a sounder probe, every TX (probe or file) was refused with
+  "TX déjà en cours": nothing cleared the TX slot, as the sounder events
+  are prefixed and the TX tab's reset never ran. A TX whose thread has
+  ended now frees the slot by itself (`tx_slot_free`), whoever started it.
+
 ## RTL-SDR on Raspberry Pi: USB buffer margin (2026-12-05)
 - First Pi 5 install of the GUI (`.deb` built with `cargo tauri build
   --bundles deb`), done the same way `nbfm-modem-gui` was packaged for

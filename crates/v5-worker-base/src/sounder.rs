@@ -193,58 +193,37 @@ pub struct SoundingRequest {
     pub metadata: SoundingMetadata,
 }
 
+/// What the RX operator knows of a sounded link. Every field is free text
+/// and may stay empty: the TX station does not know its receivers, and a
+/// receiver does not necessarily know the sender.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SoundingMetadata {
-    /// Operator callsign of the TX side.
+    /// Callsign of the TX station, if known.
     pub tx_callsign: String,
-    /// Operator callsign of the RX side (may be the same in loopback).
+    /// Callsign of the RX station.
     pub rx_callsign: String,
-    /// Repeater the link went through, or [`SIMPLEX`]. Mandatory: a
-    /// sounding without it cannot be compared with others.
+    /// Repeater or channel the link went through (free text, e.g. a
+    /// repeater callsign, "Simplex", "CTCSS").
     pub relay: String,
-    /// Transceiver of the TX station.
+    /// Transceiver of the TX station, if known.
     pub tx_rig: String,
     /// Transceiver of the RX station.
     pub rx_rig: String,
-    #[serde(default)]
+    /// Maidenhead locator of the TX station, if known.
+    pub tx_locator: String,
+    /// Mode of the link (free text, e.g. "NBFM 5 kHz").
+    pub mode: String,
     pub notes: String,
     pub ts_unix: i64,
 }
-
-/// `relay` value of a direct link without repeater.
-pub const SIMPLEX: &str = "Simplex";
 
 /// Repeaters offered by default in the relay list (the operator edits the
 /// list in the settings).
 pub const DEFAULT_REPEATERS: &[&str] = &["HB9MM"];
 
-/// What is missing from a sounding's metadata before it may be analysed or
-/// submitted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum MetadataError {
-    #[error("relay missing (a repeater or Simplex)")]
-    Relay,
-    #[error("TX rig missing")]
-    TxRig,
-    #[error("RX rig missing")]
-    RxRig,
-}
-
-impl SoundingMetadata {
-    /// Relay, TX rig and RX rig are mandatory.
-    pub fn validate(&self) -> Result<(), MetadataError> {
-        if self.relay.trim().is_empty() {
-            return Err(MetadataError::Relay);
-        }
-        if self.tx_rig.trim().is_empty() {
-            return Err(MetadataError::TxRig);
-        }
-        if self.rx_rig.trim().is_empty() {
-            return Err(MetadataError::RxRig);
-        }
-        Ok(())
-    }
-}
+/// Suggested `relay` value of a direct link without repeater.
+pub const SIMPLEX: &str = "Simplex";
 
 /// TX levels (dBFS) every probe family is repeated at, so the analyser can
 /// chart the degradation against the TX level and find the sweet spot.
@@ -252,11 +231,23 @@ pub const SOUNDER_LEVELS_DBFS: [f32; 11] = [
     -30.0, -27.0, -24.0, -21.0, -18.0, -15.0, -12.0, -9.0, -6.0, -3.0, 0.0,
 ];
 
+/// Top of the frequency analysis (chirp and multitone): well past the
+/// 3 kHz audio channel, to see the roll-off and what lies beyond it.
+pub const SOUNDER_TOP_HZ: f64 = 5000.0;
+
+/// Multitone frequencies: every 300 Hz from 300 to 4800 Hz, then the top.
+/// 17 tones at 0.2 each keep `amp_each * sqrt(N)` below 1 at full scale.
+pub fn multitone_freqs() -> Vec<f64> {
+    let mut f: Vec<f64> = (1..=16).map(|k| 300.0 * k as f64).collect();
+    f.push(SOUNDER_TOP_HZ);
+    f
+}
+
 /// The standard NBFM sounding, the one the CLI and the GUI both send:
 /// a 1500 Hz level sweep first (sweet spot), then each family at every
 /// level of [`SOUNDER_LEVELS_DBFS`]: two-tone IMD3 (1300/1700 Hz, IMD3
-/// bins at 900 and 2100 Hz), linear chirp 200-2600 Hz, 8-tone multitone
-/// 300-2400 Hz, AWGN, and two Golay pairs at 1200 and 600 chip/s on a
+/// bins at 900 and 2100 Hz), linear chirp 200-5000 Hz, 17-tone multitone
+/// 300-5000 Hz, AWGN, and two Golay pairs at 1200 and 600 chip/s on a
 /// 1500 Hz carrier (the pair at two bandwidths separates multipath from
 /// the chain group delay). `ts_unix` stays 0 so the schedule is identical
 /// on both machines; the metadata labels the signature on the RX side.
@@ -276,12 +267,12 @@ pub fn standard_request(metadata: SoundingMetadata) -> SoundingRequest {
         },
         |a| ProbeSpec::ChirpLinear {
             f0_hz: 200.0,
-            f1_hz: 2600.0,
+            f1_hz: SOUNDER_TOP_HZ,
             amplitude: 0.9 * a,
         },
         |a| ProbeSpec::Multitone {
-            freqs_hz: vec![300.0, 600.0, 900.0, 1200.0, 1500.0, 1800.0, 2100.0, 2400.0],
-            amp_each: 0.3 * a,
+            freqs_hz: multitone_freqs(),
+            amp_each: 0.2 * a,
         },
         |a| ProbeSpec::Awgn {
             rms: 0.2 * a,
@@ -1285,6 +1276,8 @@ mod tests {
             relay: "HB9MM".into(),
             tx_rig: "FTX-1".into(),
             rx_rig: "IC-705".into(),
+            tx_locator: "JN36LD".into(),
+            mode: "NBFM 5 kHz".into(),
             notes: "test".into(),
             ts_unix: 1_715_700_000,
         }
@@ -1640,29 +1633,10 @@ mod tests {
     }
 
     #[test]
-    fn metadata_requires_relay_and_rigs() {
-        let ok = synthetic_metadata();
-        assert_eq!(ok.validate(), Ok(()));
-        let simplex = SoundingMetadata {
-            relay: SIMPLEX.into(),
-            ..ok.clone()
-        };
-        assert_eq!(simplex.validate(), Ok(()));
-        let no_relay = SoundingMetadata {
-            relay: "  ".into(),
-            ..ok.clone()
-        };
-        assert_eq!(no_relay.validate(), Err(MetadataError::Relay));
-        let no_tx = SoundingMetadata {
-            tx_rig: String::new(),
-            ..ok.clone()
-        };
-        assert_eq!(no_tx.validate(), Err(MetadataError::TxRig));
-        let no_rx = SoundingMetadata {
-            rx_rig: String::new(),
-            ..ok
-        };
-        assert_eq!(no_rx.validate(), Err(MetadataError::RxRig));
+    fn metadata_fields_are_all_optional() {
+        let m: SoundingMetadata = serde_json::from_str(r#"{"ts_unix": 5}"#).unwrap();
+        assert_eq!(m.ts_unix, 5);
+        assert!(m.relay.is_empty() && m.tx_rig.is_empty() && m.tx_locator.is_empty());
     }
 
     #[test]

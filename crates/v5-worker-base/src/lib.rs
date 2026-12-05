@@ -23,7 +23,8 @@ pub mod sounder;
 pub use event_sink::{EventSink, EventSinkExt, NoopSink, RecordingSink};
 pub use tx_runtime::{
     apply_preemphasis, archive_payload, build_tx_wav_path, run_playback, sanitize_filename,
-    write_tx_wav, TxCompleteEvent, TxErrorEvent, TxHandle, TxPlan, TxPlanEvent, TxProgressEvent,
+    tx_slot_free, write_tx_wav, TxCompleteEvent, TxErrorEvent, TxHandle, TxPlan, TxPlanEvent,
+    TxProgressEvent,
 };
 pub use wav_sink::{SharedWavSink, WavSink};
 pub use worker_handle::WorkerHandle;

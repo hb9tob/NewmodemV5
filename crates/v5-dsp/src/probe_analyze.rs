@@ -464,39 +464,40 @@ pub fn measure_chirp(audio: &[f32], sr: u32, f0: f64, f1: f64) -> ChirpMeasure {
     // brittle on real radio chains because pre/de-emphasis slants the
     // envelope monotonically across the band — the global peak ends
     // up at one edge and everything else falls under -3 dB, producing
-    // a fake-narrow BW. Use the *median of the middle 80 %* of the
-    // smoothed envelope as the reference instead: it's the level at
-    // which the signal actually sits inside the passband, regardless
-    // of any monotonic slope from emphasis or AGC.
+    // a fake-narrow BW. The sweep also runs well past the audio
+    // channel (up to 5 kHz), so a large part of it sits in the stop
+    // band. Use the *upper quartile* of the smoothed envelope (fades
+    // excluded) as the reference: as long as the passband covers half
+    // the sweep it is the level at which the signal sits inside the
+    // passband, whatever the slope from emphasis or AGC.
     let env_raw: Vec<f64> = z
         .iter()
         .map(|c| (c.re * c.re + c.im * c.im).sqrt())
         .collect();
-    // Smooth envelope with a 20 ms boxcar — kills tone-period
-    // ripple but keeps roll-off edges visible.
-    let env_w = ((sr as f64 * 0.020) as usize).max(1);
-    let mut env: Vec<f64> = Vec::with_capacity(n);
-    {
-        let mut running = 0.0_f64;
-        let mut window: std::collections::VecDeque<f64> =
-            std::collections::VecDeque::with_capacity(env_w);
-        for &v in &env_raw {
-            if window.len() == env_w {
-                running -= window.pop_front().unwrap();
-            }
-            running += v;
-            window.push_back(v);
-            env.push(running / window.len() as f64);
-        }
+    // Smooth envelope with a centred 20 ms boxcar — kills tone-period
+    // ripple but keeps roll-off edges visible, without shifting them
+    // (a causal window would push both edges up the sweep).
+    let half = ((sr as f64 * 0.010) as usize).max(1);
+    let mut prefix = Vec::with_capacity(n + 1);
+    prefix.push(0.0_f64);
+    for &v in &env_raw {
+        prefix.push(prefix.last().unwrap() + v);
     }
-    let lo_mid = n / 10;
-    let hi_mid = n - n / 10;
+    let env: Vec<f64> = (0..n)
+        .map(|i| {
+            let lo = i.saturating_sub(half);
+            let hi = (i + half + 1).min(n);
+            (prefix[hi] - prefix[lo]) / (hi - lo) as f64
+        })
+        .collect();
+    let lo_mid = n / 50;
+    let hi_mid = n - n / 50;
     let mut mid_env: Vec<f64> = env[lo_mid..hi_mid].to_vec();
     mid_env.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let env_ref = if mid_env.is_empty() {
         env.iter().cloned().fold(0.0_f64, f64::max)
     } else {
-        mid_env[mid_env.len() / 2]
+        mid_env[mid_env.len() * 3 / 4]
     };
     let thresh = env_ref / std::f64::consts::SQRT_2;
     // From each end, advance inward until the envelope first crosses
@@ -1127,6 +1128,54 @@ mod tests {
             "bw {:?} suspicious",
             m.bw_3db_hz,
         );
+    }
+
+    /// Windowed-sinc low-pass, `taps` odd.
+    fn lowpass(x: &[f32], fc_hz: f64, taps: usize) -> Vec<f32> {
+        let m = (taps - 1) as f64 / 2.0;
+        let wc = 2.0 * PI * fc_hz / AUDIO_RATE as f64;
+        let h: Vec<f64> = (0..taps)
+            .map(|i| {
+                let k = i as f64 - m;
+                let sinc = if k == 0.0 {
+                    wc / PI
+                } else {
+                    (wc * k).sin() / (PI * k)
+                };
+                let w = 0.5 - 0.5 * (2.0 * PI * i as f64 / (taps - 1) as f64).cos();
+                sinc * w
+            })
+            .collect();
+        (0..x.len())
+            .map(|n| {
+                let mut acc = 0.0;
+                for (i, &hi) in h.iter().enumerate() {
+                    if let Some(j) = (n + m as usize).checked_sub(i) {
+                        if j < x.len() {
+                            acc += hi * x[j] as f64;
+                        }
+                    }
+                }
+                acc as f32
+            })
+            .collect()
+    }
+
+    /// The 200-5000 Hz sweep through a 3 kHz audio channel: the stop band
+    /// takes 40 % of the sweep, the -3 dB edge must still land at 3 kHz.
+    #[test]
+    fn measure_chirp_finds_the_edge_of_a_narrower_channel() {
+        let audio = lowpass(&chirp_linear(200.0, 5000.0, 0.4, 0.7), 3000.0, 401);
+        let m = measure_chirp(&audio, AUDIO_RATE, 200.0, 5000.0);
+        assert!(m.bw_3db_hz.0 < 400.0, "bw {:?}", m.bw_3db_hz);
+        assert!(
+            (2800.0..3200.0).contains(&m.bw_3db_hz.1),
+            "bw {:?}",
+            m.bw_3db_hz
+        );
+        let flat = chirp_linear(200.0, 5000.0, 0.4, 0.7);
+        let m = measure_chirp(&flat, AUDIO_RATE, 200.0, 5000.0);
+        assert!(m.bw_3db_hz.1 > 4700.0, "bw {:?}", m.bw_3db_hz);
     }
 
     #[test]
