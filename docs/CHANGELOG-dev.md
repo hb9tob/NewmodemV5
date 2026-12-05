@@ -1084,3 +1084,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - N per superframe: HIGH/HIGH56 14, HIGH+/HIGH+56 16, HIGH++ 19 (the last
   two unchanged, so their superframe shortens to ~3.8 s).
   docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
+
+## Trial branch `2285.71`: sps 21, centre 1670 Hz (2026-12-05)
+- From `2181.82` (on air via HB9MM: HIGH++ and HIGH+56 complete, no lost
+  codeword, but median SNR 1.2 dB below `2086.96`). HIGH and faster now at
+  sps 21 (2285.71 Bd), centre 1670 Hz: occupied band 299..3041 Hz, meant to
+  find where the radio chain breaks.
+- N per superframe: HIGH/HIGH56 14, HIGH+/HIGH+56 17, HIGH++ 20.
+  Built and pushed without running the tests (user request).
