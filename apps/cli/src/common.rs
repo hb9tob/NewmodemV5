@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::{Args, ValueEnum};
 use io_audio::AudioBackend;
-use v5_phy::{FastRate, Profile};
+use v5_phy::{FastRate, Profile, FAST_RATES};
 use v5_worker_base::ptt::{PttConfig, PttController, SharedPtt};
 use v5_worker_base::EventSink;
 
@@ -84,6 +84,44 @@ impl PttArgs {
             dtr_tx_high: high,
         };
         Ok(Arc::new(Mutex::new(Some(PttController::open(cfg)?))))
+    }
+}
+
+/// Fast rate option (spec section 2.1), shared by `tx`, `rx` and
+/// `profiles`.
+#[derive(Args, Clone, Debug)]
+pub struct RateArgs {
+    /// Symbol rate of HIGH and the faster profiles, in Bd: 1500, 1714.29,
+    /// 1846.15, 2000, 2181.82, 2400 or 2666.67. Not sent on air: the other
+    /// station must use the same rate.
+    #[arg(long, value_name = "BD", default_value = "2000", value_parser = parse_fast_rate)]
+    pub rate: &'static FastRate,
+}
+
+/// The fast rate within 0.5 Bd of `s` (Bd).
+pub fn parse_fast_rate(s: &str) -> CliResult<&'static FastRate> {
+    let bd: f64 = s
+        .trim()
+        .parse()
+        .map_err(|_| format!("'{s}' is not a symbol rate in Bd"))?;
+    FAST_RATES
+        .iter()
+        .find(|f| (f.symbol_rate() - bd).abs() < 0.5)
+        .ok_or_else(|| format!("no fast rate at {s} Bd (one of {})", rate_list()))
+}
+
+/// The fast rates, as `--rate` accepts them.
+pub fn rate_list() -> String {
+    let rates: Vec<String> = FAST_RATES.iter().map(|f| bd(f.symbol_rate())).collect();
+    rates.join(", ")
+}
+
+/// A symbol rate for display: integer when it is one, else 2 decimals.
+pub fn bd(rs: f64) -> String {
+    if rs.fract() == 0.0 {
+        format!("{rs:.0}")
+    } else {
+        format!("{rs:.2}")
     }
 }
 

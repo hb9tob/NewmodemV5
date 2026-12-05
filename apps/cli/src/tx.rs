@@ -9,11 +9,11 @@ use clap::{ArgGroup, Args, ValueEnum};
 use v5_framing::app_header::mime;
 use v5_framing::raptorq_codec::REPAIR_PCT_DEFAULT;
 use v5_link::{BurstSize, LinkTxOptions};
-use v5_phy::{FastRate, TxOptions};
+use v5_phy::TxOptions;
 use v5_worker::{render, spawn_tx_worker, TxOutput, TxRequest};
 
 use crate::common::{
-    interrupt_flag, profile_by_name, write_wav, AudioArgs, CliResult, PttArgs, TxConsole,
+    interrupt_flag, profile_by_name, write_wav, AudioArgs, CliResult, PttArgs, RateArgs, TxConsole,
 };
 
 /// Content type carried in the AppHeader.
@@ -97,6 +97,8 @@ pub struct TxArgs {
     #[arg(long, value_name = "WAV", conflicts_with = "out")]
     save_wav: Option<PathBuf>,
     #[command(flatten)]
+    rate: RateArgs,
+    #[command(flatten)]
     ptt: PttArgs,
     #[command(flatten)]
     audio: AudioArgs,
@@ -106,7 +108,7 @@ pub fn run(a: TxArgs) -> CliResult {
     if a.level_dbfs > 0.0 {
         return Err(format!("--level-dbfs {} is above full scale", a.level_dbfs));
     }
-    let profile = profile_by_name(FastRate::default_rate(), &a.profile)?;
+    let profile = profile_by_name(a.rate.rate, &a.profile)?;
     let payload = std::fs::read(&a.input).map_err(|e| format!("{}: {e}", a.input.display()))?;
     let filename = a.filename.clone().unwrap_or_else(|| {
         a.input

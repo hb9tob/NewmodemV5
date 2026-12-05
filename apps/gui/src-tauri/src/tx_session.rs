@@ -168,14 +168,8 @@ pub fn tx_start(
         size,
         first_esi,
     };
-    let plan = tx_plan(
-        profile,
-        payload.len(),
-        &link.filename,
-        &callsign,
-        link.size,
-    )
-    .map_err(|e| e.to_string())?;
+    let plan = tx_plan(profile, payload.len(), &link.filename, &callsign, link.size)
+        .map_err(|e| e.to_string())?;
 
     let ui: Arc<dyn EventSink> = Arc::new(TauriEventSink(app.clone()));
     // A continuation keeps the history entry of the payload it continues;

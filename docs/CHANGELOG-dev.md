@@ -1074,3 +1074,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   `every_fast_rate_decodes_at_its_own_rate_only` (HIGH and HIGH++ at each
   rate decoded; a decoder at another rate decodes nothing).
 - CLI and GUI use the default rate (2000 Bd) until their setting lands.
+- CLI: `--rate <Bd>` on `tx`, `rx` and `profiles` (default 2000; one of the
+  spec 2.1 rates within 0.5 Bd, else an error listing them). `rx` prints
+  the fast rate it listens at. Checked: a 2400 Bd HIGH++ WAV decodes with
+  `--rate 2400` and gives no file at the default rate.
