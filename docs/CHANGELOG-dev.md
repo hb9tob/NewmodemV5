@@ -1191,3 +1191,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - RX: a session taken back from disk sends `SessionRestored` (its ESIs) so
   the block grid of the RX tab shows the blocks received before, not only
   the RaptorQ counter. Emitted between `MetaRecovered` and `Progress`.
+
+## Version 5.0.3 (2026-12-05)
+- `v5-modem-gui` and `v5-modem` CLI at 5.0.3: sounder per NewModem
+  (optional link fields, voice-report calibration, analysis up to 5 kHz),
+  TX slot freed after a sounder probe, persistent RX sessions and TX ESI
+  continuation, RTL-SDR capture fixes from the Pi. Release build (fat
+  LTO) of the Windows installer.
