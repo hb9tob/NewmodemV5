@@ -7,6 +7,7 @@
 </head>
 <body>
   <header class="top-bar">
+    <span id="rate-chip" class="rate-chip" data-i18n-title="topbar.rate_tip" title="Vitesse des profils HIGH et plus rapides (Paramètres). Non transmise : l'autre station doit avoir la même.">— Bd</span>
     <span id="save-dir-label" class="save-dir" data-i18n-title="topbar.save_dir" title="Dossier de sauvegarde"></span>
     <span id="level-meter" class="level-meter">
       <span class="level-bar"><span id="level-fill"></span></span>
@@ -355,6 +356,16 @@
           <div id="sdr-backends-list" class="sdr-backends-list">
             <span class="tx-hint" data-i18n="settings.loading">Chargement…</span>
           </div>
+        </fieldset>
+        <fieldset id="fast-rate-fieldset">
+          <legend data-i18n="settings.legend_fast_rate">Vitesse des profils rapides</legend>
+          <select id="fast-rate-select"></select>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.fast_rate_hint">
+            Vitesse de HIGH, HIGH56, HIGH+, HIGH+56 et HIGH++. Elle n'est pas
+            transmise : l'autre station doit choisir la même, sinon rien n'est
+            décodé. 2000 Bd par défaut ; toute autre vitesse colore le fond en
+            rouge. ULTRA, ROBUST et NORMAL ne changent pas.
+          </p>
         </fieldset>
         <fieldset>
           <legend data-i18n="settings.legend_rx_device">Périphérique réception (RX)</legend>

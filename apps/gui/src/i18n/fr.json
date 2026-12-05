@@ -3,6 +3,12 @@
 
   "topbar.save_dir": "Dossier de sauvegarde",
   "topbar.rt": "RT",
+  "topbar.rate_tip": "Vitesse des profils HIGH et plus rapides (Paramètres). Non transmise : l'autre station doit avoir la même.",
+  "topbar.rate_trial_tip": "Vitesse différente du défaut (2000 Bd) : l'autre station doit avoir exactement la même.",
+  "settings.legend_fast_rate": "Vitesse des profils rapides",
+  "settings.fast_rate_hint": "Vitesse de HIGH, HIGH56, HIGH+, HIGH+56 et HIGH++. Elle n'est pas transmise : l'autre station doit choisir la même, sinon rien n'est décodé. 2000 Bd par défaut ; toute autre vitesse colore le fond en rouge. ULTRA, ROBUST et NORMAL ne changent pas.",
+  "settings.fast_rate_option": "{rate} Bd — bande {lo}–{hi} Hz",
+  "settings.fast_rate_default": "{rate} Bd (défaut) — bande {lo}–{hi} Hz",
   "topbar.rt_tip": "Charge temps-réel RX (part du temps de calcul par fenêtre) — vert = sain, orange = chargé, rouge = surcharge et audio perdu",
   "topbar.rx_metrics": "Es/N0 {last} (moy. {mean}) · {ppm} · CW {cw}",
   "topbar.v2_state": "idle",

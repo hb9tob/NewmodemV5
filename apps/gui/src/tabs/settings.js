@@ -23,8 +23,10 @@ export function refreshSettingsRxWarn() {
   warn.hidden = !rxRunning;
   if (stopRxBtn) stopRxBtn.disabled = !rxRunning;
   if (rxSel) rxSel.disabled = rxRunning;
-  // The RX profile set is read when the reception starts.
+  // The RX profile set and the fast rate are read when the reception starts.
   for (const cb of document.querySelectorAll("#rx-profiles-list input")) cb.disabled = rxRunning;
+  const rateSel = document.getElementById("fast-rate-select");
+  if (rateSel) rateSel.disabled = rxRunning;
 }
 
 export function populateDeviceSelect(selectId, devices, savedName, backendDevices, direction) {
@@ -151,6 +153,64 @@ export async function loadDevices() {
     status.textContent = `erreur : ${err}`;
     status.style.color = "#ef5350";
   }
+}
+
+// Fast rate (spec section 2.1): the table from the backend, the select of
+// the Settings tab and the top-bar chip; any rate but the default turns
+// the background red.
+let fastRates = [];
+
+function fmtBd(rs) {
+  return Number.isInteger(rs) ? String(rs) : rs.toFixed(2);
+}
+
+export function applyFastRateIndicator() {
+  const rate = fastRates.find((r) => r.sps === currentSettings.fast_sps)
+    || fastRates.find((r) => r.is_default);
+  const chip = document.getElementById("rate-chip");
+  const trial = !!rate && !rate.is_default;
+  document.body.classList.toggle("rate-trial", trial);
+  if (!chip || !rate) return;
+  chip.textContent = `${fmtBd(rate.symbol_rate)} Bd`;
+  chip.title = t(trial ? "topbar.rate_trial_tip" : "topbar.rate_tip");
+}
+
+export async function loadFastRates() {
+  if (!window.__TAURI__ || !window.__TAURI__.core) return;
+  try {
+    fastRates = await invoke("list_fast_rates");
+  } catch (err) {
+    console.error("list_fast_rates", err);
+    fastRates = [];
+  }
+  const sel = document.getElementById("fast-rate-select");
+  if (sel) {
+    sel.innerHTML = "";
+    for (const r of fastRates) {
+      const opt = document.createElement("option");
+      opt.value = String(r.sps);
+      opt.textContent = t(r.is_default ? "settings.fast_rate_default" : "settings.fast_rate_option", {
+        rate: fmtBd(r.symbol_rate),
+        lo: Math.round(r.band_lo_hz),
+        hi: Math.round(r.band_hi_hz),
+      });
+      sel.appendChild(opt);
+    }
+    const cur = fastRates.find((r) => r.sps === currentSettings.fast_sps) || fastRates.find((r) => r.is_default);
+    if (cur) sel.value = String(cur.sps);
+  }
+  applyFastRateIndicator();
+}
+
+async function onFastRateChange(ev) {
+  const sps = parseInt(ev.target.value, 10);
+  if (!Number.isFinite(sps)) return;
+  currentSettings.fast_sps = sps;
+  await persistSettings();
+  // Net rates and superframe lengths of the fast profiles change.
+  await loadModemProfiles();
+  applyRxProfilesToUI();
+  applyFastRateIndicator();
 }
 
 export async function loadModemProfiles() {
@@ -485,6 +545,9 @@ export function setupSettingsTab() {
   on("sdr:reload-devices", () => loadDevices());
   on("capture:started", () => refreshSettingsRxWarn());
   on("capture:stopped", () => refreshSettingsRxWarn());
+  const rateSel = document.getElementById("fast-rate-select");
+  if (rateSel) rateSel.addEventListener("change", onFastRateChange);
+  document.addEventListener("langchange", () => loadFastRates());
   const call = document.getElementById("callsign-input");
   const rxSel = document.getElementById("rx-device-select");
   const txSel = document.getElementById("tx-device-select");

@@ -15,7 +15,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use v5_framing::app_header::mime;
 use v5_link::{BurstSize, LinkTxOptions};
-use v5_phy::{FastRate, Profile, TxOptions};
+use v5_phy::{Profile, TxOptions};
 use v5_worker::journal::{Journal, JournalSink};
 use v5_worker::{spawn_tx_worker, tx_plan, TxOutput, TxRequest};
 use v5_worker_base::{archive_payload, build_tx_wav_path, EventSink};
@@ -23,8 +23,10 @@ use v5_worker_base::{archive_payload, build_tx_wav_path, EventSink};
 use crate::tx_encode::{compress_avif, compress_zstd, CompressOpts};
 use crate::{modem_journal, settings, AppState, TauriEventSink};
 
+/// Profile `name` at the fast rate of the settings.
 pub fn profile_by_name(name: &str) -> Result<&'static Profile, String> {
-    FastRate::default_rate()
+    settings::load()
+        .fast_rate()
         .profile_by_name(name)
         .ok_or_else(|| format!("profil inconnu : {name}"))
 }

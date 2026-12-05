@@ -1078,3 +1078,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   spec 2.1 rates within 0.5 Bd, else an error listing them). `rx` prints
   the fast rate it listens at. Checked: a 2400 Bd HIGH++ WAV decodes with
   `--rate 2400` and gives no file at the default rate.
+- GUI: setting `fast_sps` (default 24 = 2000 Bd), select "Vitesse des
+  profils rapides" in Settings (rate and band per option; locked while RX
+  runs, read at RX start and at each TX). The top bar shows the rate on
+  every tab; any rate but 2000 Bd turns the background red. RX/TX, the
+  profile table (`list_modem_profiles`) and the new `list_fast_rates` use
+  the setting. The journal header and `settings` records carry `fast_sps`
+  and `fast_rate_bd`, so collected journals tell which rate was used.

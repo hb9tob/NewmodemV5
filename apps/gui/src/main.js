@@ -16,7 +16,7 @@ import { upsertSession, renderSessionsTable, tagOf } from "./tabs/sessions.js";
 import { setupChannelTab } from "./tabs/channel.js";
 import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
 import { ensureRadioSettings, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
-import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
+import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, loadFastRates, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
 import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
@@ -121,7 +121,7 @@ async function loadSettings() {
       tx_quality: 10, tx_repair_pct: 30,
       tx_mode: "HIGH", tx_resize: "800x600",
       tx_free_w: 800, tx_free_h: 600,
-      tx_speed: 6, tx_history_max: 100, rx_profiles: [],
+      tx_speed: 6, tx_history_max: 100, rx_profiles: [], fast_sps: 24,
       overlays: makeDefaultOverlays(), active_overlay: 0,
     });
   }
@@ -132,6 +132,7 @@ async function loadSettings() {
   // Fetch the profile table BEFORE any code that touches the tx-mode select
   // or the RX profile checkboxes (they're empty in index.html).
   await loadModemProfiles();
+  await loadFastRates();
   applyPttSettingsToUI();
   applyRxProfilesToUI();
   applyStationSettingsToUI();

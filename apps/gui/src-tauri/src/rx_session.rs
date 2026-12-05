@@ -94,10 +94,9 @@ impl CaptureSession {
     }
 }
 
-/// Profiles searched by the RX worker: the names in the settings, all of
-/// them when the list is empty. Unknown names are an error, not ignored.
-pub fn rx_profiles(names: &[String]) -> Result<Vec<&'static Profile>, String> {
-    let rate = FastRate::default_rate();
+/// Profiles searched by the RX worker at fast rate `rate`: the names in
+/// the settings, all of them when the list is empty. Unknown names are an error, not ignored.
+pub fn rx_profiles(rate: &FastRate, names: &[String]) -> Result<Vec<&'static Profile>, String> {
     if names.is_empty() {
         return Ok(rate.profiles().iter().collect());
     }
@@ -159,7 +158,7 @@ pub fn start(
     state: &State<'_, AppState>,
 ) -> Result<CaptureSession, String> {
     let cfg = settings::load();
-    let profiles = rx_profiles(&cfg.rx_profiles)?;
+    let profiles = rx_profiles(cfg.fast_rate(), &cfg.rx_profiles)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     std::fs::create_dir_all(&save_dir).map_err(|e| format!("{}: {e}", save_dir.display()))?;
     let rx_cfg = RxConfig {
@@ -530,13 +529,22 @@ mod tests {
 
     #[test]
     fn empty_profile_list_means_all() {
-        assert_eq!(rx_profiles(&[]).unwrap().len(), default_profiles().len());
-        let two = rx_profiles(&["high".into(), "ROBUST".into()]).unwrap();
+        let rate = FastRate::default_rate();
+        assert_eq!(
+            rx_profiles(rate, &[]).unwrap().len(),
+            default_profiles().len()
+        );
+        let two = rx_profiles(rate, &["high".into(), "ROBUST".into()]).unwrap();
         assert_eq!(
             two.iter().map(|p| p.name).collect::<Vec<_>>(),
             ["HIGH", "ROBUST"]
         );
-        assert!(rx_profiles(&["TURBO".into()]).is_err());
+        assert!(rx_profiles(rate, &["TURBO".into()]).is_err());
+        let slow = FastRate::by_sps(32).unwrap();
+        assert_eq!(
+            rx_profiles(slow, &["HIGH".into()]).unwrap()[0].symbol_rate(),
+            1500.0
+        );
     }
 
     #[test]
