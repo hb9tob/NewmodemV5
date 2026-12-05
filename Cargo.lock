@@ -4541,6 +4541,7 @@ name = "sdr-rtlsdr"
 version = "0.1.0"
 dependencies = [
  "io-audio",
+ "libc",
  "libloading 0.8.9",
  "num-complex",
  "sdr-core",

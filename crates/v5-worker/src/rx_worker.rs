@@ -383,6 +383,39 @@ impl RxEngine {
     }
 }
 
+/// Keep the calling thread off `core` (best-effort hint, not a correctness
+/// requirement). Used to steer the RX decode burst — one core pegged for
+/// up to [`StageTimes::total`]'s worth of a hop, per [`crate::RxEngine`]'s
+/// doc comment — away from whatever core a time-sensitive capture callback
+/// reserved for itself (e.g. `sdr_rtlsdr::rx`'s matching `pin_to_core`), so
+/// the burst's length can never delay that callback. No-op if the mask
+/// would otherwise go empty (fewer cores than needed) or the platform
+/// isn't Linux.
+#[cfg(target_os = "linux")]
+fn avoid_core(core: usize) {
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        if libc::sched_getaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &mut set) != 0 {
+            return;
+        }
+        let allowed = (0..libc::CPU_SETSIZE as usize)
+            .filter(|&i| libc::CPU_ISSET(i, &set))
+            .count();
+        if allowed <= 1 || !libc::CPU_ISSET(core, &set) {
+            return;
+        }
+        libc::CPU_CLR(core, &mut set);
+        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn avoid_core(_core: usize) {}
+
+/// The core [`avoid_core`] steers the decode thread away from — must match
+/// the capture thread's reserved core (`sdr_rtlsdr::rx::CAPTURE_CORE`).
+const CAPTURE_CORE: usize = 0;
+
 /// Run an [`RxEngine`] on its own thread until stopped; events go to
 /// `sink`. Polls the ring every `poll` when no window is ready.
 pub fn spawn_rx_worker(
@@ -396,6 +429,7 @@ pub fn spawn_rx_worker(
     let thread = std::thread::Builder::new()
         .name("v5-rx".into())
         .spawn(move || {
+            avoid_core(CAPTURE_CORE);
             let mut engine = RxEngine::new(cfg, ring);
             while !flag.load(Ordering::Relaxed) {
                 match engine.step() {

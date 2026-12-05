@@ -174,6 +174,31 @@ impl CallbackState {
 
 const STATUS_TICK_PERIOD: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Reserve one core for the calling thread — called from the USB capture
+/// thread, which runs the whole DSP chain synchronously inside librtlsdr's
+/// callback with only `READ_ASYNC_BUF_NUM` transfer buffers of slack. On a
+/// multi-core host, pinning it away from whatever core the RX decode burst
+/// lands on (see `v5_worker::rx_worker`'s matching `avoid_core`) means that
+/// burst can never delay this thread regardless of how long it runs. A
+/// best-effort hint, not a correctness requirement: if the affinity call
+/// fails or the platform isn't Linux, capture just keeps floating like
+/// before.
+#[cfg(target_os = "linux")]
+fn pin_to_core(core: usize) {
+    unsafe {
+        let mut set: libc::cpu_set_t = std::mem::zeroed();
+        libc::CPU_ZERO(&mut set);
+        libc::CPU_SET(core, &mut set);
+        libc::sched_setaffinity(0, std::mem::size_of::<libc::cpu_set_t>(), &set);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pin_to_core(_core: usize) {}
+
+/// The core [`pin_to_core`] reserves for this thread.
+const CAPTURE_CORE: usize = 0;
+
 /// Open an RTL-SDR device for receive, kick off the async USB stream,
 /// and return a 48 kHz mono f32 mpsc channel. Mirrors
 /// `io_audio::cpal_capture::start(&str)` and
@@ -357,6 +382,7 @@ fn run_control(
 /// CaptureHandle's Drop fires `rtlsdr_cancel_async`, then tears the
 /// device down and reclaims the leaked Arc.
 fn run_capture(dev: *mut rtlsdr_dev_t, cb_ctx: *mut c_void, _stop: Arc<AtomicBool>) {
+    pin_to_core(CAPTURE_CORE);
     let lib = match RtlsdrLib::get() {
         Ok(l) => l,
         Err(_) => {
