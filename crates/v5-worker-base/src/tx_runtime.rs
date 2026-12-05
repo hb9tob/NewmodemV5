@@ -402,7 +402,7 @@ fn purge_history(history_dir: &Path, max_items: u32) {
     if metas.len() <= max {
         return;
     }
-    metas.sort_by(|a, b| b.0.cmp(&a.0)); // newest first
+    metas.sort_by_key(|m| std::cmp::Reverse(m.0)); // newest first
     for (_, json_path) in metas.into_iter().skip(max) {
         if let Some(stem) = json_path.file_stem().and_then(|s| s.to_str()) {
             if let Some(parent) = json_path.parent() {
