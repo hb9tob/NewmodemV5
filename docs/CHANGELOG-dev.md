@@ -1092,3 +1092,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   find where the radio chain breaks.
 - N per superframe: HIGH/HIGH56 14, HIGH+/HIGH+56 17, HIGH++ 20.
   Built and pushed without running the tests (user request).
+
+## Trial branch `2400`: sps 20, centre 1740 Hz (2026-12-05)
+- From `2285.71`. HIGH and faster now at sps 20 (2400 Bd), centre 1740 Hz:
+  occupied band 300..3180 Hz.
+- N per superframe: HIGH/HIGH56 15, HIGH+/HIGH+56 18, HIGH++ 21.
+  Built and pushed without running the tests (user request).
