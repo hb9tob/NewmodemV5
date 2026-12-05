@@ -1085,3 +1085,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   profile table (`list_modem_profiles`) and the new `list_fast_rates` use
   the setting. The journal header and `settings` records carry `fast_sps`
   and `fast_rate_bd`, so collected journals tell which rate was used.
+- Symbol rate trials report (`docs/symbol_rate_trials.html`) and the on-air
+  journals of 2026-12-04 and 05 (`results/ota/`) brought over from the
+  trial branches (`2000`, `2666.67`), as spec section 2.1 cites them.
