@@ -457,6 +457,60 @@ pub fn sanitize_filename(name: &str) -> String {
     }
 }
 
+/// File of `<save_dir>` holding, per TX session, the next ESI to send.
+pub const TX_ESI_FILE: &str = "tx_esi.json";
+/// Sessions remembered in [`TX_ESI_FILE`] (the least recently sent are
+/// forgotten beyond).
+pub const MAX_TX_ESI_SESSIONS: usize = 4096;
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+struct EsiMark {
+    next_esi: u32,
+    ts: i64,
+}
+
+fn esi_marks(save_dir: &Path) -> std::collections::BTreeMap<String, EsiMark> {
+    std::fs::read_to_string(save_dir.join(TX_ESI_FILE))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// The next ESI to send for `session_id`: one past the last packet ever
+/// sent for it, 0 for a session never sent. As in NewModem, sending a
+/// payload again never renumbers its RaptorQ packets from 0: every burst
+/// carries packets the receivers do not hold yet.
+pub fn next_tx_esi(save_dir: &Path, session_id: u32) -> u32 {
+    esi_marks(save_dir)
+        .get(&format!("{session_id:08x}"))
+        .map_or(0, |m| m.next_esi)
+}
+
+/// Record that the packets of `session_id` up to `next_esi - 1` were sent
+/// (never moves back).
+pub fn record_tx_esi(save_dir: &Path, session_id: u32, next_esi: u32) -> std::io::Result<()> {
+    let mut marks = esi_marks(save_dir);
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let key = format!("{session_id:08x}");
+    let next_esi = marks
+        .get(&key)
+        .map_or(next_esi, |m| m.next_esi.max(next_esi));
+    marks.insert(key, EsiMark { next_esi, ts });
+    if marks.len() > MAX_TX_ESI_SESSIONS {
+        let mut by_age: Vec<(i64, String)> = marks.iter().map(|(k, m)| (m.ts, k.clone())).collect();
+        by_age.sort();
+        for (_, k) in by_age.into_iter().take(marks.len() - MAX_TX_ESI_SESSIONS) {
+            marks.remove(&k);
+        }
+    }
+    std::fs::create_dir_all(save_dir)?;
+    let json = serde_json::to_string_pretty(&marks).map_err(std::io::Error::other)?;
+    std::fs::write(save_dir.join(TX_ESI_FILE), json)
+}
+
 #[cfg(test)]
 mod slot_tests {
     use super::*;
@@ -478,6 +532,36 @@ mod slot_tests {
         }
         assert!(tx_slot_free(&mut slot));
         assert!(slot.is_none());
+    }
+
+    /// A scratch directory removed on drop.
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn the_tx_esi_continues_and_never_moves_back() {
+        let dir = std::env::temp_dir().join(format!("v5-tx-esi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = TestDir(dir);
+        assert_eq!(next_tx_esi(dir.path(), 0xABCD), 0);
+        record_tx_esi(dir.path(), 0xABCD, 96).unwrap();
+        assert_eq!(next_tx_esi(dir.path(), 0xABCD), 96);
+        record_tx_esi(dir.path(), 0xABCD, 40).unwrap();
+        assert_eq!(next_tx_esi(dir.path(), 0xABCD), 96, "never back");
+        record_tx_esi(dir.path(), 0xABCD, 150).unwrap();
+        assert_eq!(next_tx_esi(dir.path(), 0xABCD), 150);
+        assert_eq!(next_tx_esi(dir.path(), 0x1234), 0, "per session");
     }
 
     #[test]

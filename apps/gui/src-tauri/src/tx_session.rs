@@ -153,9 +153,17 @@ pub fn tx_start(
         std::fs::read(&payload_path).map_err(|e| format!("{} : {e}", payload_path.display()))?;
     let cfg = settings::load();
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
-    let first_esi = args.first_esi.unwrap_or(0);
+    // The ESI never goes back: a payload already sent (same content, name,
+    // callsign and profile, so same session) continues from one past its
+    // last packet ever sent, whatever the frontend knows.
+    let session_id = v5_link::session_id_of(profile, &payload, &args.filename, &callsign)
+        .map_err(|e| e.to_string())?;
+    let first_esi = args
+        .first_esi
+        .unwrap_or(0)
+        .max(v5_worker_base::next_tx_esi(&save_dir, session_id));
     let size = match args.count {
-        Some(_) if args.first_esi.is_none() => {
+        Some(_) if first_esi == 0 => {
             return Err("TX more : aucune émission précédente à compléter".into())
         }
         Some(n) => BurstSize::Packets(n.max(1)),
@@ -222,6 +230,10 @@ pub fn tx_start(
         link,
     };
     *slot = Some(spawn_tx_worker(req, out, state.ptt.clone(), sink));
+    if let Err(e) = v5_worker_base::record_tx_esi(&save_dir, session_id, first_esi + plan.n_initial)
+    {
+        eprintln!("[tx] {}: {e}", v5_worker_base::TX_ESI_FILE);
+    }
     Ok(TxStarted {
         archive_path,
         first_esi,

@@ -104,6 +104,20 @@ impl PreparedBurst {
     }
 }
 
+/// AppHeader.session_id of `payload` sent with `profile`, `filename` and
+/// `callsign`: the key under which a sender continues a session's ESIs.
+pub fn session_id_of(
+    profile: &Profile,
+    payload: &[u8],
+    filename: &str,
+    callsign: &str,
+) -> Result<u32, LinkError> {
+    let envelope = PayloadEnvelope::new(filename, callsign, payload.to_vec())
+        .ok_or(LinkError::Envelope)?
+        .encode();
+    Ok(compute_session_id(&envelope, profile.index))
+}
+
 /// Envelope, AppHeader and RaptorQ packets of `payload` for `profile`.
 pub fn prepare_burst(
     profile: &Profile,
@@ -166,6 +180,20 @@ mod tests {
         assert!(prep.packets.iter().all(|pk| pk.len() == p.k_bytes()));
         assert_eq!(prep.header.t_bytes as usize, p.k_bytes());
         assert_eq!(prep.content().session_id, prep.header.session_id as u16);
+    }
+
+    #[test]
+    fn session_id_of_matches_the_burst_header() {
+        let p = &default_profiles()[4];
+        let opts = LinkTxOptions {
+            filename: "a.jpg".into(),
+            callsign: "HB9TOB".into(),
+            first_esi: 40,
+            ..Default::default()
+        };
+        let prep = prepare_burst(p, &[3u8; 2000], &opts).unwrap();
+        let id = session_id_of(p, &[3u8; 2000], "a.jpg", "HB9TOB").unwrap();
+        assert_eq!(id, prep.header.session_id);
     }
 
     #[test]

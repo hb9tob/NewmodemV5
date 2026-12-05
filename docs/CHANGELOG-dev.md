@@ -1173,3 +1173,18 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   a failed affinity call leaves both threads floating as before.
 - `tx_runtime::purge_history`: `sort_by_key` with `Reverse` (clippy
   `unnecessary_sort_by`).
+
+## Persistent sessions, RX and TX (2026-12-05)
+- RX: the session store is persistent, as in NewModem
+  (`v5-worker::session_disk`): `<out_dir>/sessions/<session_id>.session/`
+  holds `meta.json` (AppHeader, complete flag, file written) and
+  `packets.blob` (ESI + codeword records). A session met again, by its META
+  or by its CTRL tag when exactly one session on disk carries it, takes
+  back every block received before, however long ago and across restarts;
+  a complete session gives its file again. The 60 s timeout now only frees
+  memory. The 256 most recently used sessions are kept on disk.
+- TX: the next ESI of every session sent is kept in `<save_dir>/tx_esi.json`
+  (`next_tx_esi` / `record_tx_esi`, keyed by session_id via
+  `v5_link::session_id_of`). Sending the same payload again (same content,
+  name, callsign and profile) continues from one past its last packet sent,
+  never from 0, also after reloading the file or restarting the GUI.

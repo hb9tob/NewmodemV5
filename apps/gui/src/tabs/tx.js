@@ -365,12 +365,11 @@ export async function _runTxCompressImpl() {
   if (v2txt) v2txt.textContent = "—";
   hideFountainStatus();
   drawProgressBlocks();
-  // Fresh compressed bytes ⇒ a different RaptorQ session_id (it hashes the
+  // Fresh compressed bytes may be another RaptorQ session (its id hashes the
   // payload), so the previous session's ESI high-water + archive ref must NOT
-  // carry over — otherwise the next TX continues the OLD fountain (nextEsi)
-  // instead of starting a brand-new session at ESI 0. Resume bypasses this
-  // function entirely (it transmits the bit-exact archive without
-  // recompressing), so every call here IS a new session.
+  // carry over here. The backend keeps the high-water of every session sent
+  // (tx_esi.json): the same payload sent again continues from one past its
+  // last packet, never from ESI 0.
   clearTxSessionRef();
   txState.compressing = true;
   const previewEl = document.getElementById("tx-preview");
