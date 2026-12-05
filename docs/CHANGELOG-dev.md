@@ -1077,3 +1077,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   pulse centre, the RX T/2 grid (11.5 samples) is Farrow-interpolated.
 - N per superframe: HIGH/HIGH56 13, HIGH+/HIGH+56 16, HIGH++ 19.
   docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
+
+## Trial branch `2181.82`: sps 22, centre 1610 Hz (2026-12-05)
+- From `2086.96` (sounder result OK). HIGH and faster now at sps 22
+  (2181.82 Bd), centre 1610 Hz: occupied band 301..2919 Hz.
+- N per superframe: HIGH/HIGH56 14, HIGH+/HIGH+56 16, HIGH++ 19 (the last
+  two unchanged, so their superframe shortens to ~3.8 s).
+  docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
