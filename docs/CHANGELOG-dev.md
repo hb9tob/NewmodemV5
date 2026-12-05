@@ -1202,3 +1202,13 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 ## Version 5.0.4 (2026-12-05)
 - Same content as 5.0.3, released as 5.0.4: the `5.0.3` tag points at a
   commit whose version numbers still read 5.0.2, so no 5.0.3 is released.
+
+## On-air session report, 2026-12-05 (HB9MBP, HB9HFJ, HB3YNJ, HB9TOB)
+- `docs/session_2026-12-05.html` (French, for the operators): built from
+  the six journals on the collector. HB3YNJ reaches every receiver at
+  ~12 dB while the others reach 20-26 dB; lowering its TX level by 7 dB
+  raises the received SNR by ~3.5 dB, then the SNR swings at a fixed level:
+  a distorting, self-adjusting audio path on its PC (Windows audio
+  enhancements suspected). HB9HFJ receives 3-9 dB lower than the others.
+  A common fade on the relay at 18:06 was closed by a 24-packet top-up
+  (persistent RX sessions and TX ESI continuation of 5.0.4 at work).

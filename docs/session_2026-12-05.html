@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session du 5 décembre</title>
+<style>
+/* VOICE work: an on-air session report for the four stations, read like a lab note
+   IDEA the station logbook: one line per transmission, what each receiver heard
+   PICTURE SNR received per transmission over the session, one dot per receiver, coloured by sender
+   COLOUR the project's report palette (docs/*.html): light grey ground, white cards, one colour per station
+   TYPE system UI, as the other NewModem V5 reports
+   LAYOUT finding + key figures, then the chart full width; then the HB3YNJ level test, the fixes, the logbook */
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f7f5,#15171a);--card:light-dark(#fff,#1e2126);--ink:light-dark(#1d1f23,#e8e9eb);--muted:light-dark(#62666d,#9aa0a8);
+--line:light-dark(#e3e3df,#2f343b);--grid:light-dark(#ececea,#2a2e34);
+--ynj:light-dark(#d1343a,#ff6b6b);--mbp:light-dark(#257de0,#5aa2f0);--tob:light-dark(#e07a1f,#f0a050);--hfj:light-dark(#1f8a4c,#5fd08f);
+--ok:light-dark(#1f8a4c,#5fd08f);--bad:light-dark(#c62828,#ff7070);--warn-bg:light-dark(#fdecec,#3a1d1f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:0 auto;padding:36px max(16px,3vw) 72px}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:72ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px clamp(16px,2.5vw,26px);margin-top:24px}
+h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:16px;margin:20px 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin-top:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .v{font-size:clamp(26px,3vw,32px);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .l{color:var(--muted);font-size:13.5px}
+.kpi.hot{background:var(--warn-bg);border-color:transparent}
+.kpi.hot .v{color:var(--ynj)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:4px 0 8px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.legend i.h{background:transparent!important;border:2px solid var(--muted)}
+.fig{position:relative;height:clamp(300px,42vw,400px)}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px system-ui,sans-serif;fill:var(--muted);paint-order:stroke;stroke:var(--card);stroke-width:4px}
+.tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.14);display:none;white-space:nowrap;z-index:2}
+.rows{display:grid;gap:6px;margin-top:8px}
+.row{display:grid;grid-template-columns:4.6em 4.4em minmax(0,1fr) 5.2em 8.5em;gap:10px;align-items:center;font-size:14px;font-variant-numeric:tabular-nums}
+.row .bar{height:16px;background:var(--grid);border-radius:3px;position:relative}
+.row .bar b{position:absolute;inset:0 auto 0 0;border-radius:3px}
+.row .n{text-align:right;white-space:nowrap}
+.row.head{color:var(--muted);font-size:13px}
+.lv8{color:var(--ynj);font-weight:600}.lv15{color:var(--mbp);font-weight:600}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:8px 32px}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:5px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}.dim{color:var(--muted)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;vertical-align:0}
+tr.early td{color:var(--muted)}
+code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+a{color:var(--mbp)}
+@media(max-width:600px){table{font-size:13px}th,td{padding:5px 4px}.row{grid-template-columns:3.8em 3.6em minmax(0,1fr) 4.6em;font-size:13px}.row .x{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>HB3YNJ arrive à 12 dB chez tout le monde, les autres à 20–26 dB : le problème est dans sa chaîne d'émission</h1>
+<p class="lead">Session du samedi 5 décembre 2026, 17:14–18:21 (heure suisse), relais HB9MM, NewModem V5 5.0.4. Stations : HB9MBP, HB9HFJ, HB3YNJ, HB9TOB (deux PC à l'écoute, le Ryzen émet). Source : les six journaux envoyés au collecteur, aucun enregistrement audio.</p>
+</header>
+
+<div class="kpis" id="kpis"></div>
+
+<section>
+<h2>Le SNR reçu dépend de l'émetteur, pas du récepteur</h2>
+<p class="sub">SNR médian mesuré par chaque récepteur pendant chaque émission. Un point par récepteur, couleur de l'émetteur ; cercle vide = émission arrêtée avant la fin.</p>
+<div class="legend" id="leg"></div>
+<div class="fig" id="fig"><svg id="sv" role="img" aria-label="SNR reçu par émission au cours de la session"></svg><div class="tip" id="tip"></div></div>
+<p class="sub" style="margin-top:10px">Les signaux de HB3YNJ arrivent à 10–14 dB chez trois récepteurs différents, à moins d'1 dB près. Ces trois récepteurs entendent pourtant HB9MBP et HB9TOB à 20–26 dB. Le SNR de HB3YNJ est donc déjà dégradé avant le relais. HB3YNJ reçoit lui-même correctement (19–23 dB) : seule son émission est en cause.</p>
+</section>
+
+<section>
+<h2>Baisser le niveau améliore le signal, puis il varie tout seul</h2>
+<p class="sub">Les 11 émissions HIGH++ (2000 Bd) de HB3YNJ entre 17:37 et 17:46 : SNR médian sur les récepteurs et paquets décodés par HB9MBP.</p>
+<div class="two">
+<div>
+<div class="rows" id="lvl"></div>
+</div>
+<div>
+<ul>
+<li>À <span class="lv8">-8 dBFS</span>, le SNR plafonne à 11–13 dB et quasiment aucun paquet ne passe (17:37 : 46 s d'émission, en-tête décodé partout, 1 paquet).</li>
+<li>À <span class="lv15">-15 dBFS</span>, 7 dB de moins à l'entrée, le SNR <em>monte</em> à 15 dB et les paquets passent (16 à 18 en 6 s). Sur une chaîne linéaire, il aurait baissé de 7 dB : le niveau à -8 dBFS sature ou distord quelque part.</li>
+<li>Au même réglage de -15 dBFS, trois essais de suite tombent ensuite à 6, -7 et 0 dB, puis remontent à 12 dB. Le niveau envoyé à la radio change sans que le réglage bouge.</li>
+<li>C'est le comportement d'un traitement audio automatique : amélioration audio Windows, égalisation de la sonie ou AGC d'un pilote ou d'une suite (Realtek, Dolby, Nahimic, Waves). Il compresse ou distord, puis réajuste le gain au fil de l'émission.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section>
+<h2>À régler chez HB3YNJ avant la prochaine session</h2>
+<div class="two">
+<ol>
+<li>Paramètres Windows › Son › périphérique de sortie utilisé pour l'émission › <b>Améliorations audio : Désactivé</b>. Sous Windows 10 : Propriétés › Avancé, décocher « Activer les améliorations audio ».</li>
+<li>Même onglet : format <b>48000 Hz, 16 bits</b>, et désactiver « Égalisation de la sonie », « Son spatial » et tout effet du pilote.</li>
+<li>Panneau de configuration Son › Communications : <b>Ne rien faire</b>. Sinon Windows baisse le volume dès qu'il détecte une « communication ».</li>
+<li>Fermer ou désactiver les consoles audio du constructeur (Realtek Audio Console, Dolby, Nahimic, Waves MaxxAudio, Sonic Studio) : elles réactivent leurs effets en douce.</li>
+</ol>
+<ol start="5">
+<li>Côté radio : entrée DATA/ACC plutôt que micro, processeur de parole et égaliseur micro coupés, déviation dans la norme.</li>
+<li>Volume Windows de la sortie fixé une fois pour toutes, puis réglage fin du niveau avec le curseur TX du modem.</li>
+<li>Refaire la calibration avec le sondeur (« Rapports reçus (oral) ») une fois les effets coupés : le niveau à retenir est celui où le SNR reçu ne monte plus quand on baisse.</li>
+<li>Prochaine session : une station enregistre l'audio reçu pendant une émission de HB3YNJ, pour confirmer à l'oreille et au spectre.</li>
+</ol>
+</div>
+</section>
+
+<section>
+<h2>Les autres points de la session</h2>
+<div class="two">
+<div>
+<h3>HB9HFJ reçoit 3 à 9 dB plus bas que les autres</h3>
+<p>HB9HFJ entend HB9MBP à 16 dB, contre 19–26 dB chez les autres récepteurs. À ce niveau, HIGH++ passe tout juste : 87 kB reçu à 16,4 dB, mais 96 kB manqué à 15,7 dB (394 paquets sur 446 nécessaires). Les fichiers de HB3YNJ, à 10–12 dB, ne lui arrivent pas du tout. À vérifier : le niveau audio d'entrée de la carte son et le chemin de réception depuis le relais.</p>
+<h3>Les émissions de HB9HFJ coupées trop tôt</h3>
+<p>Ses trois émissions de 18:12 à 18:18 ont été arrêtées au bout de 3 à 4 s. Un récepteur a besoin d'une fenêtre d'environ 7 s pour détecter une émission : personne n'a rien vu. On ne sait donc pas si elles passaient.</p>
+</div>
+<div>
+<h3>Un creux commun à 18:06, rattrapé par un complément</h3>
+<p>Pendant l'émission HIGH++ de 98,7 kB du Ryzen, le SNR chute au même moment chez tous les récepteurs (18:06:26–50, puis 18:07:15–22, jusqu'à 9–11 dB). C'est une perturbation sur le relais, pas un problème de station. Chaque récepteur s'arrête vers 450 paquets sur 458. Un complément de 24 paquets à 18:09 suffit : la reprise des sessions de la 5.0.4 fonctionne.</p>
+<h3>Ce qui a bien marché</h3>
+<p>Le fichier de 30 kB de HB3YNJ est quand même arrivé chez trois stations : ses onze essais se sont additionnés. Le passage de 2000 à 2667 Bd s'est fait vers 17:50 sur les cinq postes avant l'émission suivante, sans aucune émission à un débit différent de celui des récepteurs. Le débit n'est pas en cause. Chez HB3YNJ, l'écoute était coupée pendant la préparation de son image : il a manqué la première moitié du fichier de HB9MBP de 17:24, puis l'a complété avec le complément de 17:27.</p>
+</div>
+</div>
+</section>
+
+<section>
+<h2>Journal des émissions</h2>
+<p class="sub">Par récepteur : SNR médian et paquets décodés pendant l'émission. <span class="ok">✓</span> = fichier complet à la fin de cette émission. Les lignes grises sont des émissions arrêtées avant la fin.</p>
+<div class="scroll"><table id="log"></table></div>
+</section>
+
+<section>
+<h2>Sources</h2>
+<p class="sub">Journaux du collecteur (hb9tob.duckdns.org/journals, 5 décembre). Heures des journaux en UTC, affichées ici en heure suisse.</p>
+<div class="scroll"><table>
+<thead><tr><th>Station</th><th>Poste</th><th class="n">Durée</th><th>Dossier</th></tr></thead>
+<tbody>
+<tr><td>HB3YNJ</td><td>Windows, Intel 8 cœurs</td><td class="n">52 min</td><td><code>HB3YNJ_170443_5500f09f</code></td></tr>
+<tr><td>HB3YNJ</td><td>Windows, Intel 8 cœurs</td><td class="n">10 min</td><td><code>HB3YNJ_171557_b26eb00e</code></td></tr>
+<tr><td>HB9HFJ</td><td>Windows, AMD 32 cœurs</td><td class="n">41 min</td><td><code>HB9HFJ_172551_d9bc8c1c</code></td></tr>
+<tr><td>HB9MBP</td><td>Windows, Intel 4 cœurs</td><td class="n">69 min</td><td><code>HB9MBP_172611_94ba7fc8</code></td></tr>
+<tr><td>HB9TOB</td><td>Ryzen, Windows</td><td class="n">132 min</td><td><code>HB9TOB_172557_0d242e77</code></td></tr>
+<tr><td>HB9TOB</td><td>Surface, Linux</td><td class="n">111 min</td><td><code>HB9TOB_172606_9c30713f</code></td></tr>
+</tbody></table></div>
+<p class="sub" style="margin-top:12px">Le SNR des journaux est celui estimé par le décodeur : la distorsion y compte comme du bruit. Les essais HB9TOB Ryzen ↔ Surface de 16:35–16:48, avant l'arrivée des autres stations, ne sont pas repris ici.</p>
+</section>
+</main>
+<script>
+{
+const TX=[["17:14:37","HB3YNJ","HIGH",2000,-8.0,36,1.1,1,{}],["17:15:46","HB9TOB-Ryzen","HIGH+",2000,-8.0,210,58.2,0,{"HB3YNJ":[22.6,210,1],"HB9TOB-Surface":[23.4,210,1]}],["17:17:32","HB3YNJ","HIGH",2000,-8.0,36,1.6,1,{}],["17:18:43","HB3YNJ","HIGH+",2000,-8.0,45,1.2,1,{"HB9TOB-Ryzen":[-11.2,0,0]}],["17:18:51","HB3YNJ","HIGH+",2000,-8.0,45,0.3,1,{}],["17:19:09","HB3YNJ","HIGH+",2000,-8.0,45,13.0,0,{"HB9MBP":[12.5,45,1],"HB9TOB-Ryzen":[12.9,45,1],"HB9TOB-Surface":[12.6,45,1]}],["17:24:37","HB9MBP","HIGH+",2000,-8.0,165,45.9,0,{"HB3YNJ":[22.5,76,0],"HB9TOB-Ryzen":[26.6,165,1],"HB9TOB-Surface":[23.0,165,1]}],["17:27:18","HB9MBP","HIGH+",2000,-8.0,75,21.4,0,{"HB3YNJ":[23.1,75,1],"HB9TOB-Ryzen":[26.6,75,1],"HB9TOB-Surface":[23.2,75,1]}],["17:28:55","HB9TOB-Ryzen","HIGH++",2000,-8.0,504,117.9,0,{"HB3YNJ":[19.3,501,1],"HB9MBP":[25.5,504,1],"HB9TOB-Surface":[23.4,504,1]}],["17:34:10","HB9MBP","HIGH++",2000,-8.0,252,59.3,0,{"HB3YNJ":[22.9,252,1],"HB9TOB-Ryzen":[26.3,252,1],"HB9TOB-Surface":[22.6,252,1]}],["17:37:13","HB3YNJ","HIGH++",2000,-8.0,198,46.8,0,{"HB9MBP":[11.7,1,0],"HB9TOB-Ryzen":[11.3,1,0],"HB9TOB-Surface":[11.3,1,0]}],["17:39:37","HB3YNJ","HIGH++",2000,-15.0,198,5.4,1,{"HB9MBP":[14.9,9,0],"HB9TOB-Ryzen":[15.0,16,0],"HB9TOB-Surface":[14.4,1,0]}],["17:41:24","HB3YNJ","HIGH++",2000,-8.0,198,6.5,1,{"HB9MBP":[11.6,1,0],"HB9TOB-Ryzen":[11.3,1,0],"HB9TOB-Surface":[11.2,1,0]}],["17:41:55","HB3YNJ","HIGH++",2000,-15.0,198,5.9,1,{"HB9MBP":[15.1,16,0],"HB9TOB-Ryzen":[15.3,18,0],"HB9TOB-Surface":[14.5,2,0]}],["17:42:28","HB3YNJ","HIGH++",2000,-15.0,198,6.3,1,{"HB9MBP":[15.2,17,0],"HB9TOB-Ryzen":[15.5,18,0],"HB9TOB-Surface":[14.7,5,0]}],["17:43:24","HB3YNJ","HIGH++",2000,-15.0,198,5.1,1,{"HB9MBP":[6.1,0,0],"HB9TOB-Ryzen":[6.2,0,0],"HB9TOB-Surface":[5.7,0,0]}],["17:43:47","HB3YNJ","HIGH++",2000,-15.0,198,3.8,1,{"HB9MBP":[-7.1,0,0],"HB9TOB-Ryzen":[-6.9,0,0],"HB9TOB-Surface":[-5.5,0,0]}],["17:44:04","HB3YNJ","HIGH++",2000,-15.0,198,4.9,1,{"HB9MBP":[-0.8,0,0],"HB9TOB-Ryzen":[-0.5,0,0],"HB9TOB-Surface":[-0.1,0,0]}],["17:44:37","HB3YNJ","HIGH++",2000,-15.0,198,6.1,1,{"HB9MBP":[12.0,6,0],"HB9TOB-Ryzen":[12.2,8,0],"HB9TOB-Surface":[12.0,1,0]}],["17:45:01","HB3YNJ","HIGH++",2000,-8.0,198,5.8,1,{"HB9HFJ":[11.9,1,0],"HB9MBP":[12.6,5,0],"HB9TOB-Ryzen":[13.3,8,0],"HB9TOB-Surface":[12.6,3,0]}],["17:45:23","HB3YNJ","HIGH++",2000,-8.0,198,46.8,0,{"HB9HFJ":[12.5,3,0],"HB9MBP":[13.1,176,1],"HB9TOB-Ryzen":[13.9,180,1],"HB9TOB-Surface":[13.2,149,1]}],["17:52:18","HB9MBP","HIGH+",2667,-8.0,260,52.9,0,{"HB3YNJ":[18.9,260,1],"HB9HFJ":[16.0,260,1],"HB9TOB-Ryzen":[25.3,260,1],"HB9TOB-Surface":[20.8,260,1]}],["17:55:48","HB9MBP","HIGH++",2667,-8.0,504,86.8,0,{"HB3YNJ":[19.0,504,1],"HB9HFJ":[15.7,395,0],"HB9TOB-Ryzen":[25.4,504,1],"HB9TOB-Surface":[23.6,503,1]}],["17:59:29","HB3YNJ","HIGH+",2667,-8.0,320,12.5,1,{"HB9HFJ":[10.8,1,0],"HB9MBP":[11.2,1,0],"HB9TOB-Ryzen":[10.6,1,0],"HB9TOB-Surface":[11.1,1,0]}],["18:00:10","HB3YNJ","HIGH+",2667,-8.0,320,12.3,1,{"HB9HFJ":[10.1,0,0],"HB9MBP":[-0.1,40,0],"HB9TOB-Ryzen":[0.1,40,0],"HB9TOB-Surface":[11.1,39,0]}],["18:01:16","HB3YNJ","HIGH+",2667,-8.0,320,64.5,0,{"HB9HFJ":[10.1,1,0],"HB9MBP":[11.4,305,1],"HB9TOB-Ryzen":[11.7,307,1],"HB9TOB-Surface":[11.5,303,1]}],["18:06:11","HB9TOB-Ryzen","HIGH++",2667,-8.0,504,86.8,0,{"HB3YNJ":[14.3,449,0],"HB9MBP":[17.5,451,0],"HB9TOB-Surface":[16.9,451,0]}],["18:09:47","HB9TOB-Ryzen","HIGH++",2667,-8.0,24,5.1,0,{"HB3YNJ":[17.2,24,1],"HB9MBP":[23.8,24,1],"HB9TOB-Surface":[20.9,24,1]}],["18:12:43","HB9HFJ","HIGH+",2667,-8.0,240,4.1,1,{"HB3YNJ":[-9.2,0,0],"HB9TOB-Ryzen":[-5.4,0,0]}],["18:13:20","HB9HFJ","HIGH+",2667,-8.0,240,3.2,1,{}],["18:18:25","HB9HFJ","HIGH+",2667,-8.0,240,3.9,1,{}],["18:19:24","HB9MBP","HIGH++",2667,-8.0,456,78.9,0,{"HB9HFJ":[16.4,444,1],"HB9TOB-Ryzen":[25.3,456,1],"HB9TOB-Surface":[20.8,456,1]}]];
+const ST={'HB3YNJ':['HB3YNJ','--ynj'],'HB9MBP':['HB9MBP','--mbp'],'HB9TOB-Ryzen':['HB9TOB (Ryzen)','--tob'],'HB9TOB-Surface':['HB9TOB (Surface)','--tob'],'HB9HFJ':['HB9HFJ','--hfj']};
+const RX=['HB9MBP','HB9HFJ','HB3YNJ','HB9TOB-Ryzen','HB9TOB-Surface'];
+const SENDERS=['HB3YNJ','HB9MBP','HB9TOB-Ryzen','HB9HFJ'];
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const col=k=>`var(${ST[k][1]})`;
+const sec=t=>{const[h,m,s]=t.split(':').map(Number);return h*3600+m*60+s};
+const med=a=>{const b=[...a].sort((x,y)=>x-y),n=b.length;return n?(n%2?b[(n-1)/2]:(b[n/2-1]+b[n/2])/2):null};
+const fmt=v=>v==null?'–':v.toFixed(1).replace('.',',');
+/* key figures */
+const full=TX.filter(t=>!t[7]);
+const snrOf=f=>full.filter(f).flatMap(t=>Object.values(t[8]).map(r=>r[0]).filter(v=>v!=null));
+const ynj=med(snrOf(t=>t[1]==='HB3YNJ')),oth=med(snrOf(t=>t[1]!=='HB3YNJ'));
+const ynjTx=TX.filter(t=>t[1]==='HB3YNJ'),ynjEarly=ynjTx.filter(t=>t[7]).length;
+const done=TX.reduce((n,t)=>n+Object.values(t[8]).filter(r=>r[2]).length,0);
+document.getElementById('kpis').innerHTML=[
+['hot',fmt(ynj)+' dB','SNR médian des émissions de HB3YNJ'],
+['',fmt(oth)+' dB','SNR médian des autres émetteurs'],
+['hot',`${ynjEarly} / ${ynjTx.length}`,'émissions de HB3YNJ arrêtées avant la fin'],
+['',String(done),'réceptions de fichier complètes (11 fichiers)']
+].map(([c,v,l])=>`<div class="kpi ${c}"><div class="v">${esc(v)}</div><div class="l">${esc(l)}</div></div>`).join('');
+document.getElementById('leg').innerHTML=SENDERS.map(k=>`<span><i style="background:${col(k)}"></i>${esc(ST[k][0].replace(' (Ryzen)',''))}</span>`).join('')+'<span><i class="h"></i>arrêtée avant la fin</span>';
+/* chart */
+const sv=document.getElementById('sv'),tip=document.getElementById('tip'),fig=document.getElementById('fig');
+const pts=TX.flatMap(t=>Object.entries(t[8]).filter(([,r])=>r[0]!=null).map(([k,r])=>({t:sec(t[0]),tt:t[0],tx:t[1],rx:k,snr:r[0],e:t[7],m:t[2],esi:r[1],blk:t[5]})));
+const t0=sec('17:12:00'),t1=sec('18:22:00');
+const draw=()=>{const W=sv.clientWidth,H=sv.clientHeight,ml=40,mr=12,mt=12,mb=30,lo=-10,hi=30;
+const x=v=>ml+(v-t0)/(t1-t0)*(W-ml-mr),y=v=>mt+(hi-v)/(hi-lo)*(H-mt-mb);
+let g='';
+for(let v=lo;v<=hi;v+=10)g+=`<line x1="${ml}" x2="${W-mr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${ml-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`;
+const step=W<520?20:10;
+for(let m=20;m<=80;m+=step){const tt=sec('17:00:00')+m*60;if(tt<t0||tt>t1)continue;const h=17+Math.floor(m/60),mm=String(m%60).padStart(2,'0');g+=`<text x="${x(tt)}" y="${H-8}" text-anchor="middle">${h}:${mm}</text>`}
+g+=`<text x="${ml+4}" y="${mt+12}" text-anchor="start">dB</text>`;
+g+=`<rect x="${ml}" y="${y(14)}" width="${W-ml-mr}" height="${y(10)-y(14)}" fill="var(--ynj)" opacity=".08"/>`;
+const r=W<520?4:5;
+g+=pts.map((p,i)=>`<circle data-i="${i}" cx="${x(p.t)}" cy="${y(Math.max(lo,p.snr))}" r="${r}" fill="${p.e?'var(--card)':col(p.tx)}" stroke="${col(p.tx)}" stroke-width="2"/>`).join('');
+sv.innerHTML=g};
+const ro=new ResizeObserver(draw);ro.observe(sv);
+sv.addEventListener('pointermove',ev=>{const i=ev.target.dataset&&ev.target.dataset.i;if(i==null){tip.style.display='none';return}const p=pts[i];
+tip.innerHTML=`<b>${esc(p.tt.slice(0,5))}</b> ${esc(ST[p.tx][0])} → ${esc(ST[p.rx][0])}<br>${esc(p.m)}, ${fmt(p.snr)} dB, ${p.esi}/${p.blk} paquets${p.e?' (arrêtée)':''}`;
+tip.style.display='block';const b=fig.getBoundingClientRect();let L=ev.clientX-b.left+12;if(L+tip.offsetWidth>b.width)L=ev.clientX-b.left-tip.offsetWidth-12;tip.style.left=Math.max(0,L)+'px';tip.style.top=(ev.clientY-b.top-50)+'px'});
+sv.addEventListener('pointerleave',()=>tip.style.display='none');
+/* level test */
+const lv=TX.filter(t=>t[1]==='HB3YNJ'&&sec(t[0])>=sec('17:37:00')&&sec(t[0])<=sec('17:46:00'));
+document.getElementById('lvl').innerHTML='<div class="row head"><span>Heure</span><span>Niveau</span><span>SNR médian (0–20 dB)</span><span class="n">SNR</span><span class="n x">Paquets HB9MBP</span></div>'+lv.map(t=>{const s=med(Object.values(t[8]).map(r=>r[0]).filter(v=>v!=null));const m=t[8]['HB9MBP'];const w=Math.max(0,Math.min(100,(s||0)/20*100));const c=t[4]<=-15?'--mbp':'--ynj';
+return `<div class="row"><span>${esc(t[0].slice(0,5))}</span><span class="${t[4]<=-15?'lv15':'lv8'}">${t[4]} dB</span><span class="bar"><b style="width:${w}%;background:var(${c})"></b></span><span class="n">${fmt(s)} dB</span><span class="n x">${m?m[1]:'–'} / ${Math.min(t[5],Math.round(t[5]*t[6]/46.6))}${t[7]?'':' (46 s)'}</span></div>`}).join('');
+/* logbook */
+const hd='<thead><tr><th>Heure</th><th>Émetteur</th><th>Mode</th><th class="n">Bd</th><th class="n">Niveau</th><th class="n">Durée</th>'+RX.map(k=>`<th>${esc(ST[k][0])}</th>`).join('')+'</tr></thead>';
+const bd='<tbody>'+TX.map(t=>`<tr class="${t[7]?'early':''}"><td class="c">${esc(t[0].slice(0,5))}</td><td class="c"><span class="dot" style="background:${col(t[1])}"></span>${esc(ST[t[1]][0])}</td><td class="c">${esc(t[2])}</td><td class="n">${t[3]}</td><td class="n">${t[4]}</td><td class="n">${String(t[6]).replace('.',',')} s</td>`+RX.map(k=>{if(k===t[1])return '<td class="dim">émet</td>';const r=t[8][k];if(!r)return '<td class="dim">–</td>';const cls=r[2]?'ok':(r[1]<t[5]*0.1&&!t[7]?'bad':'');return `<td class="c ${cls}">${fmt(r[0])} dB · ${r[1]}${r[2]?' ✓':''}</td>`}).join('')+'</tr>').join('')+'</tbody>';
+document.getElementById('log').innerHTML=hd+bd;
+}
+</script>
+</body>
+</html>
