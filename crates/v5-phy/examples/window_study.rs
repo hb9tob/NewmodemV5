@@ -23,7 +23,7 @@ use std::time::Duration;
 
 use common::{s7, transmit, true_esn0_db, Scenario, FS, S1, S4, S9};
 use v5_phy::ctrl::FLAG_META;
-use v5_phy::profile::{Profile, PROFILES};
+use v5_phy::profile::{default_profiles, Profile};
 use v5_phy::rx::window::{CwKind, Prior, StageTimes, WindowDecoder};
 
 const SNRS: [f64; 5] = [10.0, 15.0, 20.0, 25.0, 30.0];
@@ -124,7 +124,7 @@ fn case(dec: &WindowDecoder, p: &Profile, sc: &Scenario, snr: f64, seed: u64) ->
 fn sweep(args: &Args, out: &mut String) {
     let dec = WindowDecoder::default();
     let mut cases = Vec::new();
-    for (pi, _) in PROFILES.iter().enumerate() {
+    for (pi, _) in default_profiles().iter().enumerate() {
         for (si, sc) in scenarios().into_iter().enumerate() {
             for (ki, &snr) in SNRS.iter().enumerate() {
                 cases.push((pi, si, sc, snr, 1000 + (pi * 100 + si * 10 + ki) as u64));
@@ -132,7 +132,7 @@ fn sweep(args: &Args, out: &mut String) {
         }
     }
     let points = common::parallel(&cases, args.jobs, |&(pi, _, sc, snr, seed)| {
-        case(&dec, &PROFILES[pi], &sc, snr, seed)
+        case(&dec, &default_profiles()[pi], &sc, snr, seed)
     });
 
     let label = |sc: &Scenario| {
@@ -153,7 +153,7 @@ fn sweep(args: &Args, out: &mut String) {
     }
     writeln!(out, "\n|---|---|{}", "---:|".repeat(SNRS.len())).unwrap();
     let n_sc = scenarios().len();
-    for (pi, p) in PROFILES.iter().enumerate() {
+    for (pi, p) in default_profiles().iter().enumerate() {
         for (si, sc) in scenarios().iter().enumerate() {
             write!(out, "| {} | {} |", p.name, label(sc)).unwrap();
             for ki in 0..SNRS.len() {
@@ -182,7 +182,7 @@ fn sweep(args: &Args, out: &mut String) {
         writeln!(
             out,
             "| {} | {} | {snr:.0} | {}/{N_SF} | {} | {}/{} | {} | {:.1} | {:.1} | {:+.2} / {:.2} | {} | {} |",
-            PROFILES[pi].name,
+            default_profiles()[pi].name,
             label(&sc),
             pt.sf_found,
             pt.ctrl_ok,
@@ -205,14 +205,17 @@ fn ms(d: Duration) -> f64 {
 }
 
 fn timing(out: &mut String) {
-    let p = PROFILES.iter().find(|p| p.name == "HIGH++").unwrap();
+    let p = default_profiles()
+        .iter()
+        .find(|p| p.name == "HIGH++")
+        .unwrap();
     // Three SFs; the window holds SF 1 (no META) with 0.3 s on each side.
     let run = transmit(p, &S1, 20.0, 3, 4242);
     let l_sf = (run.burst.superframes[1].map.len() * p.sps) as f64;
     let a = (run.cap.sf_starts[1] - 0.3 * FS) as usize;
     let b = (run.cap.sf_starts[1] + l_sf + 0.3 * FS) as usize;
     let window = &run.cap.audio[a..b];
-    let dec = WindowDecoder::new(&PROFILES);
+    let dec = WindowDecoder::new(default_profiles());
     let mut acc = StageTimes::default();
     for _ in 0..TIMING_RUNS {
         let res = dec.decode(window, a as u64, &Prior::default(), &[]);

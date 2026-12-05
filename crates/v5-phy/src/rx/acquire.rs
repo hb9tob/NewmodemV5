@@ -67,7 +67,7 @@ use v5_dsp::types::{Complex64, AUDIO_RATE};
 use crate::ctrl::CtrlPayload;
 use crate::modulate::{shape_symbols, symbol0_sample};
 use crate::pn::{ctrl_sync, pilot_sequence};
-use crate::profile::{Profile, CTRL_SYMS, CTRL_SYNC_SYMS, PROFILES, RRC_SPAN_SYM};
+use crate::profile::{default_profiles, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, RRC_SPAN_SYM};
 use crate::superframe::{superframe_map, SymbolKind};
 
 /// Detection threshold: peak metric over the median sidelobe metric of the
@@ -121,7 +121,7 @@ pub fn sub_block_count(profile: &Profile) -> usize {
     // ULTRA, the slowest profile, has the fewest known symbols per second
     // of signal and runs at the lowest SNR: 8 blocks give the fit more
     // points to reject an outlier block from; 4 elsewhere.
-    if profile.symbol_rate <= 500 {
+    if profile.sps >= 96 {
         8
     } else {
         4
@@ -130,7 +130,7 @@ pub fn sub_block_count(profile: &Profile) -> usize {
 
 /// Correlation band of a profile (Hz).
 pub fn correlation_band(profile: &Profile) -> (f64, f64) {
-    let half = BAND_MARGIN * profile.symbol_rate as f64 * (1.0 + profile.beta) / 2.0;
+    let half = BAND_MARGIN * profile.symbol_rate() * (1.0 + profile.beta) / 2.0;
     (profile.centre_hz - half, profile.centre_hz + half)
 }
 
@@ -179,7 +179,7 @@ pub struct ExpectedStart {
 /// One superframe found in a window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Detection {
-    pub profile_index: u8,
+    pub profile: &'static Profile,
     /// Window position (samples) of the centre of CTRL sync symbol 0.
     pub start: f64,
     /// Sampling-frequency offset: the received symbol period is
@@ -202,7 +202,7 @@ pub struct Detection {
 
 impl Detection {
     pub fn profile(&self) -> &'static Profile {
-        Profile::by_index(self.profile_index).expect("detected profile index")
+        self.profile
     }
 
     /// Received symbol period (window samples).
@@ -218,7 +218,7 @@ impl Detection {
 
 /// Precomputed per-profile acquisition data.
 struct ProfileAcq {
-    profile: Profile,
+    profile: &'static Profile,
     /// Template length (samples).
     len: usize,
     /// Template sample of the centre of CTRL sync symbol 0.
@@ -235,7 +235,7 @@ struct ProfileAcq {
 }
 
 impl ProfileAcq {
-    fn new(profile: &Profile) -> (Self, Vec<f32>) {
+    fn new(profile: &'static Profile) -> (Self, Vec<f32>) {
         let known = template_symbols(profile);
         let full = shape_symbols(profile, &known);
         let m = sub_block_count(profile);
@@ -273,7 +273,7 @@ impl ProfileAcq {
         let (f_lo, f_hi) = correlation_band(profile);
         let refs: Vec<&[f32]> = blocks.iter().map(|b| b.as_slice()).collect();
         let acq = Self {
-            profile: *profile,
+            profile,
             len: full.len(),
             sym0: symbol0_sample(profile) as f64,
             l_sf: profile.l_sf() * profile.sps,
@@ -296,7 +296,7 @@ pub struct Acquirer {
 impl Default for Acquirer {
     /// All the profiles of spec section 2.
     fn default() -> Self {
-        Self::new(&PROFILES)
+        Self::new(default_profiles())
     }
 }
 
@@ -322,16 +322,17 @@ fn median_positive(v: impl Iterator<Item = f32>) -> (f64, usize) {
 }
 
 impl Acquirer {
-    /// Precompute templates for `profiles` (any subset of [`PROFILES`]).
-    pub fn new(profiles: &[Profile]) -> Self {
-        assert!(!profiles.is_empty(), "no profile");
+    /// Precompute templates for `profiles` (any subset of one fast rate's
+    /// profiles, [`crate::profile::FastRate::profiles`]).
+    pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
         let (profiles, templates): (Vec<ProfileAcq>, Vec<Vec<f32>>) =
-            profiles.iter().map(ProfileAcq::new).unzip();
+            profiles.into_iter().map(ProfileAcq::new).unzip();
+        assert!(!profiles.is_empty(), "no profile");
         let bands: Vec<BandTemplate> = profiles
             .iter()
             .zip(&templates)
             .map(|(pa, t)| {
-                let (f_lo_hz, f_hi_hz) = correlation_band(&pa.profile);
+                let (f_lo_hz, f_hi_hz) = correlation_band(pa.profile);
                 BandTemplate {
                     samples: t,
                     f_lo_hz,
@@ -346,8 +347,8 @@ impl Acquirer {
     }
 
     /// Profiles searched, in bank order.
-    pub fn profiles(&self) -> impl Iterator<Item = &Profile> {
-        self.profiles.iter().map(|pa| &pa.profile)
+    pub fn profiles(&self) -> impl Iterator<Item = &'static Profile> + '_ {
+        self.profiles.iter().map(|pa| pa.profile)
     }
 
     /// Detection template length (samples) of the `i`-th profile searched.
@@ -449,7 +450,7 @@ impl Acquirer {
         if mu_all <= 0.0 {
             return Vec::new();
         }
-        let tol = expected_tolerance(&pa.profile) + d as f64;
+        let tol = expected_tolerance(pa.profile) + d as f64;
         let threshold = |lag: f64| {
             if expected_lags.iter().any(|&e| (lag - e).abs() <= tol) {
                 min_ratio.min(PRIOR_K)
@@ -628,7 +629,7 @@ impl Acquirer {
             return None;
         }
         Some(Detection {
-            profile_index: pa.profile.index,
+            profile: pa.profile,
             start,
             sfo_ppm: slope * 1e6,
             ratio: cand.ratio,
@@ -649,7 +650,7 @@ impl Acquirer {
         start: f64,
         eps: f64,
     ) -> Option<CtrlPayload> {
-        let p = &pa.profile;
+        let p = pa.profile;
         let t = p.sps as f64 * (1.0 + eps);
         let half = (pa.taps.len() / 2) as isize;
         let a = start.floor() as isize - half - 8;
@@ -699,6 +700,7 @@ fn weighted_line_fit(pts: &[(f64, f64, f64)]) -> (f64, f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::FAST_RATES;
 
     #[test]
     fn line_fit_recovers_line() {
@@ -712,7 +714,7 @@ mod tests {
 
     #[test]
     fn template_holds_sync_and_pilots_only() {
-        for p in &PROFILES {
+        for p in default_profiles() {
             let t = template_symbols(p);
             assert_eq!(t.len(), p.l_sf());
             let n_known = t.iter().filter(|s| s.norm() > 0.0).count();
@@ -726,9 +728,19 @@ mod tests {
 
     #[test]
     fn bands_fit_the_audio_channel() {
-        for p in &PROFILES {
+        // 400-2400 Hz at 1500 Bd; at the fastest rate (300-3500 Hz nominal)
+        // the margin still keeps the band above 200 Hz and below 3600 Hz.
+        for p in FAST_RATES.iter().flat_map(|f| f.profiles().iter()) {
             let (lo, hi) = correlation_band(p);
-            assert!(lo > 400.0 && hi < 2400.0, "{}: {lo}..{hi}", p.name);
+            assert!(
+                lo > 200.0 && hi < 3600.0,
+                "{} at {} Bd: {lo}..{hi}",
+                p.name,
+                p.symbol_rate()
+            );
+            if p.sps == 32 {
+                assert!(lo > 400.0 && hi < 2400.0, "{}: {lo}..{hi}", p.name);
+            }
         }
     }
 }

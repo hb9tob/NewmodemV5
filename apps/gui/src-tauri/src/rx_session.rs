@@ -19,7 +19,7 @@ use io_audio::cpal_capture::CaptureHandle;
 use sdr_core::{DeviceDescriptor, SdrCaptureHandle, SdrDevice};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
-use v5_phy::{Profile, PROFILES};
+use v5_phy::{default_profiles, FastRate, Profile};
 use v5_worker::journal::{Journal, JournalSink, RingQueue};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig};
 use v5_worker_base::radio::{self, RadioSessionHandle, RadioTuner, RadioUiCommand};
@@ -96,17 +96,15 @@ impl CaptureSession {
 
 /// Profiles searched by the RX worker: the names in the settings, all of
 /// them when the list is empty. Unknown names are an error, not ignored.
-pub fn rx_profiles(names: &[String]) -> Result<Vec<Profile>, String> {
+pub fn rx_profiles(names: &[String]) -> Result<Vec<&'static Profile>, String> {
+    let rate = FastRate::default_rate();
     if names.is_empty() {
-        return Ok(PROFILES.to_vec());
+        return Ok(rate.profiles().iter().collect());
     }
     names
         .iter()
         .map(|n| {
-            PROFILES
-                .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(n.trim()))
-                .copied()
+            rate.profile_by_name(n)
                 .ok_or_else(|| format!("profil inconnu : {n}"))
         })
         .collect()
@@ -443,7 +441,7 @@ impl RxHistorySink {
             .lock()
             .ok()
             .and_then(|m| m.get(&session_id).copied())
-            .and_then(|i| PROFILES.get(i as usize))
+            .and_then(|i| default_profiles().get(i as usize))
             .map(|p| p.name.to_string());
         let rec = RxHistoryRecord {
             timestamp: SystemTime::now()
@@ -532,7 +530,7 @@ mod tests {
 
     #[test]
     fn empty_profile_list_means_all() {
-        assert_eq!(rx_profiles(&[]).unwrap().len(), PROFILES.len());
+        assert_eq!(rx_profiles(&[]).unwrap().len(), default_profiles().len());
         let two = rx_profiles(&["high".into(), "ROBUST".into()]).unwrap();
         assert_eq!(
             two.iter().map(|p| p.name).collect::<Vec<_>>(),

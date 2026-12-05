@@ -46,7 +46,7 @@ use v5_phy::burst::{build_burst, Burst, BurstContent};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
-use v5_phy::profile::{Profile, LDPC_N, PROFILES, RRC_SPAN_SYM};
+use v5_phy::profile::{default_profiles, Profile, LDPC_N, RRC_SPAN_SYM};
 use v5_phy::rx::acquire::Acquirer;
 use v5_phy::superframe::{SymbolKind, SymbolMap};
 
@@ -346,10 +346,10 @@ fn simulate(
 
 /// Channel delay (samples) of (profile, hops): median offset of the
 /// `rx::acquire` detections against the truth at 30 dB, 0 ppm.
-fn measure_delay(args: &Args, p: &Profile, hops: u32) -> f64 {
+fn measure_delay(args: &Args, p: &'static Profile, hops: u32) -> f64 {
     let stream = build_stream(p, 4, 0xDE1A + hops as u64 * 7 + p.index as u64 * 131);
     let rx = simulate(args, p, &stream, hops, 0.0, 30.0, 0xDE1A + p.index as u64);
-    let acq = Acquirer::new(std::slice::from_ref(p));
+    let acq = Acquirer::new([p]);
     let truth: Vec<f64> = stream
         .sf_j
         .iter()
@@ -712,7 +712,7 @@ fn bracket(curve: &BTreeMap<i64, Vec<Acc>>, i: usize) -> (Option<i64>, Option<i6
 }
 
 fn run_task(ctx: &Ctx, profile: usize, ch: usize) -> TaskOut {
-    let p = &PROFILES[profile];
+    let p = &default_profiles()[profile];
     let configs = all_configs();
     let mut coarse = BTreeMap::new();
     for &snr in &COARSE_SNRS {
@@ -806,7 +806,12 @@ fn main() {
     std::fs::create_dir_all(&args.out).unwrap();
     let profiles: Vec<usize> = STUDY_PROFILES
         .iter()
-        .map(|n| PROFILES.iter().position(|p| p.name == *n).unwrap())
+        .map(|n| {
+            default_profiles()
+                .iter()
+                .position(|p| p.name == *n)
+                .unwrap()
+        })
         .collect();
     let jobs = args.jobs;
 
@@ -816,12 +821,12 @@ fn main() {
         .flat_map(|&p| [1u32, 2].map(|h| (p, h)))
         .collect();
     let d = parallel(&pairs, jobs, |&(pi, h)| {
-        measure_delay(&args, &PROFILES[pi], h)
+        measure_delay(&args, &default_profiles()[pi], h)
     });
     let delays: BTreeMap<(u8, u32), f64> = pairs
         .iter()
         .zip(d)
-        .map(|(&(pi, h), v)| ((PROFILES[pi].index, h), v))
+        .map(|(&(pi, h), v)| ((default_profiles()[pi].index, h), v))
         .collect();
     eprintln!("[ls_ffe] delays {delays:?}");
     let ctx = Ctx {
@@ -851,7 +856,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     );
     for t in outs {
         let (h, s) = CHANNELS[t.ch];
-        let name = PROFILES[t.profile].name;
+        let name = default_profiles()[t.profile].name;
         for (&k, v) in &t.coarse {
             for (c, a) in configs.iter().zip(v) {
                 writeln!(
@@ -943,7 +948,10 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
          resolution; zero errors over 2e5 bits is read as BER < 1e-5).\n",
         ctx.delays
             .iter()
-            .map(|((pi, h), d)| format!("{} {h} hop(s) {d:.1}", PROFILES[*pi as usize].name))
+            .map(|((pi, h), d)| format!(
+                "{} {h} hop(s) {d:.1}",
+                default_profiles()[*pi as usize].name
+            ))
             .collect::<Vec<_>>()
             .join(", ")
     )
@@ -962,7 +970,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     for &pi in profiles {
         for ch in 0..CHANNELS.len() {
             let t = find(pi, ch);
-            write!(w, "| {} | {} |", PROFILES[pi].name, ch_label(ch)).unwrap();
+            write!(w, "| {} | {} |", default_profiles()[pi].name, ch_label(ch)).unwrap();
             for &(_, ci) in &t.chosen {
                 write!(w, " {} |", cfg_label(&configs[ci])).unwrap();
             }
@@ -989,7 +997,13 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
             let t = find(pi, ch);
             for &snr in &TABLE_SNRS {
                 let v = &t.curve[&key(snr)];
-                write!(w, "| {} | {} | {snr} |", PROFILES[pi].name, ch_label(ch)).unwrap();
+                write!(
+                    w,
+                    "| {} | {} | {snr} |",
+                    default_profiles()[pi].name,
+                    ch_label(ch)
+                )
+                .unwrap();
                 for a in v {
                     write!(w, " {:.2} |", a.mse_db()).unwrap();
                 }
@@ -1017,7 +1031,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
                 writeln!(
                     w,
                     "**{} — {} — {}**\n",
-                    PROFILES[pi].name,
+                    default_profiles()[pi].name,
                     ch_label(ch),
                     m.label()
                 )
@@ -1065,7 +1079,13 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
             let t = find(pi, ch);
             for &snr in &COARSE_SNRS {
                 let v = &t.curve[&key(snr)];
-                write!(w, "| {} | {} | {snr} |", PROFILES[pi].name, ch_label(ch)).unwrap();
+                write!(
+                    w,
+                    "| {} | {} | {snr} |",
+                    default_profiles()[pi].name,
+                    ch_label(ch)
+                )
+                .unwrap();
                 for a in v {
                     write!(w, " {} |", fmt_ber(a)).unwrap();
                 }
@@ -1102,7 +1122,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     for &pi in profiles {
         for ch in 0..CHANNELS.len() {
             let t = find(pi, ch);
-            write!(w, "| {} | {} |", PROFILES[pi].name, ch_label(ch)).unwrap();
+            write!(w, "| {} | {} |", default_profiles()[pi].name, ch_label(ch)).unwrap();
             for &m in &ms {
                 write!(w, " {} |", fmt_req(req(t, m))).unwrap();
             }
@@ -1163,7 +1183,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     let mut all_go = true;
     let mut need_ext: Vec<(usize, Option<usize>)> = Vec::new();
     for &pi in profiles {
-        write!(w, "| {} |", PROFILES[pi].name).unwrap();
+        write!(w, "| {} |", default_profiles()[pi].name).unwrap();
         let mut met = Vec::new();
         for &m in &cand {
             let (ok, a, b) = meets(pi, m);
@@ -1217,11 +1237,13 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
             .max_by_key(|x| x.unwrap_or(usize::MAX));
         for (pi, m) in &need_ext {
             match m {
-                Some(m) => writeln!(w, "- {}: met with E{m}.", PROFILES[*pi].name).unwrap(),
+                Some(m) => {
+                    writeln!(w, "- {}: met with E{m}.", default_profiles()[*pi].name).unwrap()
+                }
                 None => writeln!(
                     w,
                     "- {}: not met even with E{} (largest tested).",
-                    PROFILES[*pi].name,
+                    default_profiles()[*pi].name,
                     EXT[EXT.len() - 1]
                 )
                 .unwrap(),
@@ -1237,7 +1259,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
             .unwrap();
             writeln!(w, "| profile | L_SF | cost % | net bit/s before | after |").unwrap();
             writeln!(w, "|---|---:|---:|---:|---:|").unwrap();
-            for pr in &PROFILES {
+            for pr in default_profiles() {
                 let l = pr.l_sf() as f64;
                 let cost = m as f64 / (l + m as f64);
                 writeln!(

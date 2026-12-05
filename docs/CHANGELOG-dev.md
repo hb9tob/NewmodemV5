@@ -1055,3 +1055,22 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   from NewModem 0.x, the Windows 48 kHz sound-card setting, Linux and Windows
   builds (SDRplay headers needed for the GUI, AppImage fix, collector secret),
   licence.
+
+## Fast rate: profile table per symbol rate (2026-12-05)
+- Spec section 2.1 (new): HIGH and the faster profiles run at an
+  operator-selected fast rate, sps 32/28/26/24/22/20/18 (1500 to 2666.67
+  Bd, centres 1400 to 1900 Hz), default sps 24 (2000 Bd). Not signalled on
+  air: TX and RX must be set alike. Appendix A lists every rate.
+- `v5-phy::profile`: `FastRate`, `FAST_RATES`, `DEFAULT_FAST_SPS`; one
+  static profile table per fast rate (`FastRate::profiles`,
+  `default_profiles()`), `FastRate::profile_by_name`. `PROFILES` and
+  `Profile::by_index` are gone; `Profile::symbol_rate()` = 48000 / sps
+  (from trial branch `1714.29`).
+- RX: `Acquirer::new` / `WindowDecoder::new` take `&'static Profile`s of one
+  rate; `Detection.profile` replaces `profile_index`; `RxConfig.profiles` is
+  `Vec<&'static Profile>`.
+- Tests: band tests per fast rate (nominal band, correlation band 200..3600
+  Hz, 400..2400 Hz at 1500 Bd); new TX -> channel -> RX test
+  `every_fast_rate_decodes_at_its_own_rate_only` (HIGH and HIGH++ at each
+  rate decoded; a decoder at another rate decodes nothing).
+- CLI and GUI use the default rate (2000 Bd) until their setting lands.

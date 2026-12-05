@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use v5_framing::app_header::decode_meta_payload;
 use v5_phy::rx::window::{CwSlot, Prior, StageTimes, WindowDecoder};
-use v5_phy::{Profile, PROFILES};
+use v5_phy::{default_profiles, Profile};
 use v5_worker_base::{EventSink, WorkerHandle};
 
 use crate::events::{EndReason, RxEvent};
@@ -63,8 +63,9 @@ const DUTY_ALPHA: f64 = 0.3;
 
 #[derive(Clone, Debug)]
 pub struct RxConfig {
-    /// Profiles searched.
-    pub profiles: Vec<Profile>,
+    /// Profiles searched: a subset of one fast rate's profiles
+    /// (`FastRate::profiles`, spec section 2.1).
+    pub profiles: Vec<&'static Profile>,
     /// Where reassembled files go (`None`: not written).
     pub out_dir: Option<PathBuf>,
 }
@@ -72,7 +73,7 @@ pub struct RxConfig {
 impl Default for RxConfig {
     fn default() -> Self {
         Self {
-            profiles: PROFILES.to_vec(),
+            profiles: default_profiles().iter().collect(),
             out_dir: None,
         }
     }
@@ -131,7 +132,7 @@ impl RxEngine {
             "ring shorter than the longest window"
         );
         Self {
-            decoder: WindowDecoder::new(&cfg.profiles),
+            decoder: WindowDecoder::new(cfg.profiles.iter().copied()),
             store: SessionStore::new(cfg.out_dir.clone()),
             cfg,
             ring,
@@ -430,7 +431,7 @@ mod tests {
     #[test]
     fn backlog_is_reported() {
         let cfg = RxConfig {
-            profiles: vec![PROFILES[7]],
+            profiles: vec![&default_profiles()[7]],
             out_dir: None,
         };
         let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));

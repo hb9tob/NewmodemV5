@@ -23,7 +23,7 @@ use std::time::Instant;
 
 use common::{civil_from_days, parallel, random_burst, read_wav, run_python, write_wav};
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
-use v5_phy::profile::PROFILES;
+use v5_phy::profile::default_profiles;
 use v5_phy::rx::acquire::{Acquirer, Detection, DETECTION_K};
 
 const FS: f64 = 48_000.0;
@@ -87,7 +87,11 @@ impl Case {
     fn stem(&self) -> String {
         format!(
             "{}-{}-{}-{:+}ppm-{}dB",
-            self.id, PROFILES[self.profile].name, self.scenario, self.drift_ppm, self.snr
+            self.id,
+            default_profiles()[self.profile].name,
+            self.scenario,
+            self.drift_ppm,
+            self.snr
         )
         .replace('+', "p")
         .replace('-', "_")
@@ -177,7 +181,7 @@ fn scan(acq: &Acquirer, audio: &[f32]) -> (Vec<Detection>, usize, f64) {
 }
 
 fn simulate_and_scan(args: &Args, acq: &Acquirer, c: &Case, speech20: &Path) -> Outcome {
-    let p = &PROFILES[c.profile];
+    let p = &default_profiles()[c.profile];
     let burst = random_burst(p, N_SF, c.seed);
     let tx = modulate_symbols(p, &burst.symbols, &TxOptions::default());
     let stem = c.stem();
@@ -238,11 +242,11 @@ struct Scored {
 /// Offsets (detection - truth) of the detections of the right profile
 /// within L_SF/4 of a truth SF.
 fn raw_offsets(o: &Outcome) -> Vec<f64> {
-    let p = &PROFILES[o.case.profile];
+    let p = &default_profiles()[o.case.profile];
     let tol = (p.l_sf() * p.sps) as f64 / 4.0;
     o.dets
         .iter()
-        .filter(|d| d.profile_index == p.index)
+        .filter(|d| d.profile.index == p.index)
         .filter_map(|d| o.truth.iter().map(|&t| d.start - t).find(|e| e.abs() < tol))
         .collect()
 }
@@ -256,7 +260,7 @@ fn median(mut v: Vec<f64>) -> Option<f64> {
 }
 
 fn score(o: &Outcome, delay: f64) -> Scored {
-    let p = &PROFILES[o.case.profile];
+    let p = &default_profiles()[o.case.profile];
     let sps = p.sps as f64;
     let mut s = Scored {
         found: 0,
@@ -268,7 +272,7 @@ fn score(o: &Outcome, delay: f64) -> Scored {
         ratios: Vec::new(),
     };
     let matches =
-        |d: &Detection, t: f64| d.profile_index == p.index && (d.start - t - delay).abs() < sps;
+        |d: &Detection, t: f64| d.profile.index == p.index && (d.start - t - delay).abs() < sps;
     for &t in &o.truth {
         let hits: Vec<&Detection> = o.dets.iter().filter(|d| matches(d, t)).collect();
         if !hits.is_empty() {
@@ -325,7 +329,7 @@ fn part_detect(
     csv: &mut String,
 ) {
     let mut cases = Vec::new();
-    for (pi, _) in PROFILES.iter().enumerate() {
+    for (pi, _) in default_profiles().iter().enumerate() {
         for (si, sc) in ["S1", "S2", "S3", "S4"].iter().enumerate() {
             for (k, &snr) in SNRS.iter().enumerate() {
                 cases.push(Case {
@@ -354,7 +358,7 @@ fn part_detect(
     .unwrap();
     writeln!(report, "| profile | scenario | delay (samples) | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB | timing rms / max (sym) | CTRL ok | min ratio |").unwrap();
     writeln!(report, "|---|---|---:|---|---|---|---|---|---|---:|---:|").unwrap();
-    for (pi, p) in PROFILES.iter().enumerate() {
+    for (pi, p) in default_profiles().iter().enumerate() {
         for sc in ["S1", "S2", "S3", "S4"] {
             let row: Vec<&Outcome> = outs
                 .iter()
@@ -384,7 +388,7 @@ fn part_detect(
                         sc,
                         o.case.snr,
                         o.case.drift_ppm,
-                        PROFILES[d.profile_index as usize].name,
+                        d.profile.name,
                         d.start,
                         d.sfo_ppm,
                         d.ratio,
@@ -430,7 +434,7 @@ fn part_detect(
 
 fn part_sfo(args: &Args, acq: &Acquirer, speech20: &Path, report: &mut String, csv: &mut String) {
     let mut cases = Vec::new();
-    for (pi, _) in PROFILES.iter().enumerate() {
+    for (pi, _) in default_profiles().iter().enumerate() {
         for (k, &d) in SFOS.iter().enumerate() {
             cases.push(Case {
                 id: "sfo".into(),
@@ -464,7 +468,7 @@ fn part_sfo(args: &Args, acq: &Acquirer, speech20: &Path, report: &mut String, c
     )
     .unwrap();
     writeln!(report, "|---|{}---:|", "---|".repeat(SFOS.len())).unwrap();
-    for (pi, p) in PROFILES.iter().enumerate() {
+    for (pi, p) in default_profiles().iter().enumerate() {
         let dl = delay.get(&pi).copied().unwrap_or(0.0);
         let mut cells = Vec::new();
         let mut tmax = 0.0f64;
@@ -488,7 +492,7 @@ fn part_sfo(args: &Args, acq: &Acquirer, speech20: &Path, report: &mut String, c
                     p.name,
                     o.case.snr,
                     o.case.drift_ppm,
-                    PROFILES[d.profile_index as usize].name,
+                    d.profile.name,
                     d.start,
                     d.sfo_ppm,
                     d.ratio,
@@ -626,7 +630,7 @@ fn part_pfa(args: &Args, acq: &Acquirer, speech: &Path, report: &mut String) {
 }
 
 fn part_cpu(acq: &Acquirer, report: &mut String) {
-    let p = &PROFILES[5];
+    let p = &default_profiles()[5];
     let ch = common::Channel {
         hops: 1,
         snr_db: 15.0,
@@ -669,7 +673,7 @@ fn part_cpu(acq: &Acquirer, report: &mut String) {
 fn part_stream(acq: &Acquirer, report: &mut String) {
     // Stream A: every profile in turn (2 SF each), separated by speech.
     let mut traffic = Vec::new();
-    for (i, p) in PROFILES.iter().enumerate() {
+    for (i, p) in default_profiles().iter().enumerate() {
         let ch = common::Channel {
             hops: 1,
             snr_db: 15.0,

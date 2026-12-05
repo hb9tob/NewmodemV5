@@ -15,7 +15,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 use v5_framing::app_header::mime;
 use v5_link::{BurstSize, LinkTxOptions};
-use v5_phy::{Profile, TxOptions, PROFILES};
+use v5_phy::{FastRate, Profile, TxOptions};
 use v5_worker::journal::{Journal, JournalSink};
 use v5_worker::{spawn_tx_worker, tx_plan, TxOutput, TxRequest};
 use v5_worker_base::{archive_payload, build_tx_wav_path, EventSink};
@@ -23,11 +23,9 @@ use v5_worker_base::{archive_payload, build_tx_wav_path, EventSink};
 use crate::tx_encode::{compress_avif, compress_zstd, CompressOpts};
 use crate::{modem_journal, settings, AppState, TauriEventSink};
 
-pub fn profile_by_name(name: &str) -> Result<Profile, String> {
-    PROFILES
-        .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
-        .copied()
+pub fn profile_by_name(name: &str) -> Result<&'static Profile, String> {
+    FastRate::default_rate()
+        .profile_by_name(name)
         .ok_or_else(|| format!("profil inconnu : {name}"))
 }
 
@@ -76,7 +74,7 @@ pub fn tx_estimate(
 ) -> Result<TxEstimate, String> {
     let profile = profile_by_name(&mode)?;
     let plan = tx_plan(
-        &profile,
+        profile,
         payload_bytes,
         &filename,
         callsign.trim(),
@@ -171,7 +169,7 @@ pub fn tx_start(
         first_esi,
     };
     let plan = tx_plan(
-        &profile,
+        profile,
         payload.len(),
         &link.filename,
         &callsign,
@@ -223,7 +221,7 @@ pub fn tx_start(
         level_dbfs,
     );
     let req = TxRequest {
-        profile,
+        profile: *profile,
         payload,
         link,
     };

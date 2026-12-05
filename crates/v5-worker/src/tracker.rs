@@ -302,8 +302,8 @@ fn walk(n: &SfTrack, start: f64) -> Option<(Placement, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use v5_phy::default_profiles;
     use v5_phy::rx::window::{DecodedCw, LlrStats};
-    use v5_phy::PROFILES;
 
     fn sf(
         p: &'static Profile,
@@ -369,7 +369,7 @@ mod tests {
 
     #[test]
     fn duplicates_merge_and_signal_once() {
-        let p = &PROFILES[3];
+        let p = &default_profiles()[3];
         let s = starts(p, 2);
         let mut tr = Tracker::default();
         let a = tr.ingest(&[sf(p, s[0], Some(ctrl(p, 0, true)), true, 3)], 10);
@@ -388,7 +388,7 @@ mod tests {
 
     #[test]
     fn grid_assist_gives_counter_and_esi() {
-        let p = &PROFILES[3];
+        let p = &default_profiles()[3];
         let s = starts(p, 6);
         let mut tr = Tracker::default();
         // SF 2 and 5 without CTRL, SF 3 with CTRL.
@@ -412,7 +412,7 @@ mod tests {
     /// codewords are dropped once the assist confirms the META grid.
     #[test]
     fn wrong_grid_codewords_are_dropped() {
-        let p = &PROFILES[3];
+        let p = &default_profiles()[3];
         let s = starts(p, 2);
         let mut tr = Tracker::default();
         tr.ingest(
@@ -431,7 +431,7 @@ mod tests {
 
     #[test]
     fn expected_starts_follow_the_schedule() {
-        let p = &PROFILES[7];
+        let p = &default_profiles()[7];
         let s = starts(p, 3);
         let mut tr = Tracker::default();
         tr.ingest(&[sf(p, s[0], Some(ctrl(p, 0, true)), true, 1)], 0);

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::{Args, ValueEnum};
 use io_audio::AudioBackend;
-use v5_phy::{Profile, PROFILES};
+use v5_phy::{FastRate, Profile};
 use v5_worker_base::ptt::{PttConfig, PttController, SharedPtt};
 use v5_worker_base::EventSink;
 
@@ -87,16 +87,12 @@ impl PttArgs {
     }
 }
 
-/// Profile by name, case-insensitive.
-pub fn profile_by_name(name: &str) -> CliResult<Profile> {
-    PROFILES
-        .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
-        .copied()
-        .ok_or_else(|| {
-            let names: Vec<&str> = PROFILES.iter().map(|p| p.name).collect();
-            format!("unknown profile '{name}' (one of {})", names.join(", "))
-        })
+/// Profile by name, case-insensitive, at fast rate `rate`.
+pub fn profile_by_name(rate: &FastRate, name: &str) -> CliResult<&'static Profile> {
+    rate.profile_by_name(name).ok_or_else(|| {
+        let names: Vec<&str> = rate.profiles().iter().map(|p| p.name).collect();
+        format!("unknown profile '{name}' (one of {})", names.join(", "))
+    })
 }
 
 /// Read a 48 kHz WAV as mono f32 (first channel of a multichannel file).

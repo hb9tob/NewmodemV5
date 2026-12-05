@@ -48,7 +48,7 @@ pub fn padded_packet_count(profile: &Profile, n_packets: usize) -> usize {
 /// META flags of `n_sf` consecutive superframes (the placement rule of the
 /// module docs).
 pub fn meta_schedule(profile: &Profile, n_sf: usize) -> Vec<bool> {
-    let rs = profile.symbol_rate as f64;
+    let rs = profile.symbol_rate();
     let mut out = Vec::with_capacity(n_sf);
     let (mut t, mut t_last_meta) = (0.0f64, 0.0f64);
     for i in 0..n_sf {
@@ -175,7 +175,7 @@ pub fn build_burst(profile: &Profile, content: &BurstContent) -> Burst {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::PROFILES;
+    use crate::profile::default_profiles;
 
     fn starts(p: &Profile, schedule: &[bool]) -> Vec<f64> {
         let mut t = 0.0;
@@ -191,7 +191,7 @@ mod tests {
 
     #[test]
     fn meta_in_sf0_and_at_most_every_16_s() {
-        for p in &PROFILES {
+        for p in default_profiles() {
             let sched = meta_schedule(p, 200);
             assert!(sched[0]);
             let t = starts(p, &sched);
@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn padded_packet_count_fills_superframes() {
-        let p = &PROFILES[2];
+        let p = &default_profiles()[2];
         assert_eq!(p.n_cw(), 7);
         assert_eq!(padded_packet_count(p, 1), 7);
         assert_eq!(padded_packet_count(p, 7), 7);
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn burst_layout_esi_and_flags() {
-        let p = &PROFILES[1];
+        let p = &default_profiles()[1];
         let n = p.n_cw();
         let packets: Vec<Vec<u8>> = (0..5 * n).map(|j| vec![j as u8; p.k_bytes()]).collect();
         let meta = vec![0u8; META_BYTES];
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn net_bit_rate_with_meta_is_below_without() {
-        for p in &PROFILES {
+        for p in default_profiles() {
             let (a, b) = (p.net_bit_rate(), net_bit_rate_with_meta(p));
             assert!(b < a && b > 0.75 * a, "{}: {b} vs {a}", p.name);
         }

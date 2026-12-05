@@ -9,7 +9,7 @@ use clap::{ArgGroup, Args, ValueEnum};
 use v5_framing::app_header::mime;
 use v5_framing::raptorq_codec::REPAIR_PCT_DEFAULT;
 use v5_link::{BurstSize, LinkTxOptions};
-use v5_phy::TxOptions;
+use v5_phy::{FastRate, TxOptions};
 use v5_worker::{render, spawn_tx_worker, TxOutput, TxRequest};
 
 use crate::common::{
@@ -106,7 +106,7 @@ pub fn run(a: TxArgs) -> CliResult {
     if a.level_dbfs > 0.0 {
         return Err(format!("--level-dbfs {} is above full scale", a.level_dbfs));
     }
-    let profile = profile_by_name(&a.profile)?;
+    let profile = profile_by_name(FastRate::default_rate(), &a.profile)?;
     let payload = std::fs::read(&a.input).map_err(|e| format!("{}: {e}", a.input.display()))?;
     let filename = a.filename.clone().unwrap_or_else(|| {
         a.input
@@ -115,7 +115,7 @@ pub fn run(a: TxArgs) -> CliResult {
             .unwrap_or_default()
     });
     let req = TxRequest {
-        profile,
+        profile: *profile,
         payload,
         link: LinkTxOptions {
             phy: TxOptions {

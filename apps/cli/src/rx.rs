@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::{ArgGroup, Args};
-use v5_phy::{Profile, PROFILES};
+use v5_phy::{FastRate, Profile};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig, RxEngine, RxEvent};
 use v5_worker_base::{EventSink, SharedWavSink, WavSink};
 
@@ -57,12 +57,13 @@ pub struct RxArgs {
 
 pub fn run(a: RxArgs) -> CliResult {
     std::fs::create_dir_all(&a.out).map_err(|e| format!("{}: {e}", a.out.display()))?;
-    let profiles: Vec<Profile> = if a.profiles.is_empty() {
-        PROFILES.to_vec()
+    let rate = FastRate::default_rate();
+    let profiles: Vec<&'static Profile> = if a.profiles.is_empty() {
+        rate.profiles().iter().collect()
     } else {
         a.profiles
             .iter()
-            .map(|n| profile_by_name(n))
+            .map(|n| profile_by_name(rate, n))
             .collect::<CliResult<_>>()?
     };
     let cfg = RxConfig {
@@ -220,7 +221,10 @@ fn describe(ev: &RxEvent) -> Option<String> {
             profile_index,
             at_s,
         } => {
-            let p = Profile::by_index(*profile_index).map_or("?", |p| p.name);
+            let p = FastRate::default_rate()
+                .profiles()
+                .get(*profile_index as usize)
+                .map_or("?", |p| p.name);
             format!("[{at_s:8.2}] session {session_id:08x} {p}: {file_size} bytes, K={k}")
         }
         RxEvent::Progress {

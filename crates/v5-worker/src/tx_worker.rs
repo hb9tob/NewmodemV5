@@ -172,7 +172,7 @@ pub fn spawn_tx_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use v5_phy::PROFILES;
+    use v5_phy::default_profiles;
 
     fn request(profile: Profile, len: usize) -> TxRequest {
         TxRequest {
@@ -189,7 +189,11 @@ mod tests {
     /// The arithmetic plan matches the rendered burst.
     #[test]
     fn plan_matches_render() {
-        for p in [PROFILES[0], PROFILES[3], PROFILES[7]] {
+        for p in [
+            default_profiles()[0],
+            default_profiles()[3],
+            default_profiles()[7],
+        ] {
             let req = request(p, 3000);
             let plan = tx_plan(&p, 3000, "a.bin", "HB9TOB", req.link.size).unwrap();
             let burst = render(&req).unwrap();
@@ -223,7 +227,7 @@ mod tests {
 
     #[test]
     fn link_errors_are_reported() {
-        let mut req = request(PROFILES[3], 10);
+        let mut req = request(default_profiles()[3], 10);
         req.link.callsign = "WAY-TOO-LONG-CALL".into();
         assert_eq!(render(&req).unwrap_err(), LinkError::Envelope);
     }

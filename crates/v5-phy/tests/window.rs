@@ -14,7 +14,7 @@ use common::{
     random_burst, random_content, s7, transmit, true_esn0_db, Channel, Run, Scenario,
     BURST_BASE_ESI, BURST_SESSION, FS, S1, S4, S9,
 };
-use v5_phy::profile::{Profile, PROFILES};
+use v5_phy::profile::{default_profiles, Profile, FAST_RATES};
 use v5_phy::rx::window::{CwKind, CwSlot, KnownSf, Prior, SfResult, WindowDecoder, WindowResult};
 
 fn decoder() -> &'static WindowDecoder {
@@ -90,8 +90,19 @@ fn score(p: &Profile, run: &Run, res: &WindowResult, snr_truth: &[f64]) -> Score
 }
 
 fn run_case(p: &Profile, sc: &Scenario, snr_db: f64, n_sf: usize, seed: u64) -> Score {
+    run_case_with(decoder(), p, sc, snr_db, n_sf, seed)
+}
+
+fn run_case_with(
+    dec: &WindowDecoder,
+    p: &Profile,
+    sc: &Scenario,
+    snr_db: f64,
+    n_sf: usize,
+    seed: u64,
+) -> Score {
     let run = transmit(p, sc, snr_db, n_sf, seed);
-    let res = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[]);
+    let res = dec.decode(&run.cap.audio, 0, &Prior::default(), &[]);
     let truth: Vec<f64> = (0..n_sf).map(|s| true_esn0_db(p, &run, s)).collect();
     let s = score(p, &run, &res, &truth);
     println!(
@@ -124,14 +135,14 @@ fn run_case(p: &Profile, sc: &Scenario, snr_db: f64, n_sf: usize, seed: u64) -> 
 #[test]
 fn every_profile_every_scenario() {
     let drifts = [105.0, -105.0, 200.0, -200.0];
-    let cases: Vec<(usize, Scenario)> = (0..PROFILES.len())
+    let cases: Vec<(usize, Scenario)> = (0..default_profiles().len())
         .flat_map(|i| [S1, S4, s7(drifts[i % 4]), S9].map(|sc| (i, sc)))
         .collect();
     let scores = common::parallel(&cases, 8, |&(i, sc)| {
-        run_case(&PROFILES[i], &sc, 20.0, 1, 500 + i as u64)
+        run_case(&default_profiles()[i], &sc, 20.0, 1, 500 + i as u64)
     });
     for (&(i, sc), s) in cases.iter().zip(scores) {
-        let p = &PROFILES[i];
+        let p = &default_profiles()[i];
         {
             assert_eq!(s.sf_found, 1, "{} {}", p.name, sc.name);
             assert_eq!(s.false_sf, 0, "{} {}", p.name, sc.name);
@@ -149,11 +160,55 @@ fn every_profile_every_scenario() {
     }
 }
 
+/// HIGH and HIGH++ at every fast rate of spec section 2.1 (clean channel,
+/// 20 dB), each received by a decoder built for that rate: every SF,
+/// CTRL and codeword decoded. A decoder at another fast rate decodes
+/// nothing of it (the rate is not signalled on air).
+#[test]
+fn every_fast_rate_decodes_at_its_own_rate_only() {
+    let cases: Vec<(usize, usize)> = (0..FAST_RATES.len())
+        .flat_map(|r| [3, 7].map(|i| (r, i)))
+        .collect();
+    let scores = common::parallel(&cases, 8, |&(r, i)| {
+        let f = &FAST_RATES[r];
+        let other = &FAST_RATES[(r + 3) % FAST_RATES.len()];
+        let p = &f.profiles()[i];
+        let own = run_case_with(
+            &WindowDecoder::new(f.profiles()),
+            p,
+            &S1,
+            20.0,
+            1,
+            700 + i as u64,
+        );
+        let wrong_rate = run_case_with(
+            &WindowDecoder::new(other.profiles()),
+            p,
+            &S1,
+            20.0,
+            1,
+            700 + i as u64,
+        );
+        (own, wrong_rate)
+    });
+    for (&(r, i), (own, wrong_rate)) in cases.iter().zip(scores) {
+        let p = &FAST_RATES[r].profiles()[i];
+        let at = format!("{} at {:.2} Bd", p.name, p.symbol_rate());
+        assert_eq!((own.sf_found, own.ctrl_ok, own.wrong), (1, 1, 0), "{at}");
+        assert_eq!(own.cw_ok, own.cw_sent, "{at}");
+        assert_eq!(
+            (wrong_rate.cw_ok, wrong_rate.wrong),
+            (0, 0),
+            "{at}, other-rate decoder"
+        );
+    }
+}
+
 /// Two SFs (the second without META) of the densest profile at the
 /// largest clock offset.
 #[test]
 fn two_superframes_high_pp_200_ppm() {
-    let p = &PROFILES[7];
+    let p = &default_profiles()[7];
     let s = run_case(p, &s7(-200.0), 22.0, 2, 900);
     assert_eq!((s.sf_found, s.ctrl_ok, s.wrong), (2, 2, 0));
     assert_eq!(s.cw_ok, s.cw_sent);
@@ -163,7 +218,7 @@ fn two_superframes_high_pp_200_ppm() {
 /// the SF fully inside decodes.
 #[test]
 fn window_edges_give_partial_superframes() {
-    let p = &PROFILES[3];
+    let p = &default_profiles()[3];
     let run = transmit(p, &S1, 20.0, 2, 77);
     let l_sf = |s: usize| (run.burst.superframes[s].map.len() * p.sps) as f64;
     let (t0, t1) = (run.cap.sf_starts[0], run.cap.sf_starts[1]);
@@ -233,7 +288,7 @@ fn noise_gives_nothing() {
 fn lost_ctrl_meta_found_by_trial() {
     use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
     use v5_phy::profile::{CTRL_SYMS, CTRL_SYNC_SYMS};
-    let p = &PROFILES[3];
+    let p = &default_profiles()[3];
     let mut burst = random_burst(p, 1, 41);
     let (packets, meta) = random_content(p, 1, 41);
     let sf0 = burst.superframes[0].start;
@@ -285,7 +340,7 @@ fn known_from(sf: &SfResult, keep: impl Fn(CwSlot) -> bool) -> KnownSf {
 /// decode, with their ESI.
 #[test]
 fn known_codewords_are_skipped() {
-    let p = &PROFILES[3];
+    let p = &default_profiles()[3];
     let run = transmit(p, &S1, 20.0, 1, 91);
     let first = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[]);
     let sf = &first.sfs[0];
@@ -332,7 +387,7 @@ fn known_grid_when_ctrl_and_meta_lost() {
     use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
     use v5_phy::profile::{CTRL_SYMS, CTRL_SYNC_SYMS};
     use v5_phy::superframe::SymbolKind;
-    let p = &PROFILES[3];
+    let p = &default_profiles()[3];
     let mut burst = random_burst(p, 1, 43);
     let (packets, _) = random_content(p, 1, 43);
     let sf0 = &burst.superframes[0];
@@ -388,8 +443,8 @@ fn known_grid_when_ctrl_and_meta_lost() {
 #[test]
 fn grid_prior_accepts_a_weaker_peak() {
     use v5_phy::rx::acquire::{Acquirer, ExpectedStart, DETECTION_K, PRIOR_K};
-    let p = &PROFILES[0];
-    let acq = Acquirer::new(std::slice::from_ref(p));
+    let p = &default_profiles()[0];
+    let acq = Acquirer::new([p]);
     let mut found = false;
     for step in 0..40 {
         let snr = -2.0 - 0.5 * step as f64;
@@ -440,7 +495,7 @@ fn grid_prior_accepts_a_weaker_peak() {
 fn scope_of_a_decoded_superframe() {
     use v5_phy::rx::window::SCOPE_SYMBOLS;
     for (i, drift) in [(3, 105.0), (7, -200.0)] {
-        let p = &PROFILES[i];
+        let p = &default_profiles()[i];
         let run = transmit(p, &s7(drift), 25.0, 1, 1200 + i as u64);
         let res = decoder().decode(&run.cap.audio, 0, &Prior::default(), &[]);
         let sf = res.sfs.iter().find(|s| !s.partial).expect("decoded SF");

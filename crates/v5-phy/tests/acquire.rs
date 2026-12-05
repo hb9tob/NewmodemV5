@@ -11,7 +11,7 @@ mod common;
 use std::sync::OnceLock;
 
 use common::{random_burst, speech_like, Capture, Channel, Gauss, FS};
-use v5_phy::profile::{Profile, PROFILES};
+use v5_phy::profile::{default_profiles, Profile};
 use v5_phy::rx::acquire::{Acquirer, Detection, DETECTION_K};
 
 /// Analysis window and hop (s): every SF (template <= 3.83 s) lies fully
@@ -66,7 +66,7 @@ fn score(p: &Profile, cap: &Capture, dets: &[Detection]) -> Score {
     for &t in &cap.sf_starts {
         let hits: Vec<&Detection> = dets
             .iter()
-            .filter(|d| d.profile_index == p.index && (d.start - t).abs() < sps)
+            .filter(|d| d.profile.index == p.index && (d.start - t).abs() < sps)
             .collect();
         if !hits.is_empty() {
             s.found += 1;
@@ -82,7 +82,7 @@ fn score(p: &Profile, cap: &Capture, dets: &[Detection]) -> Score {
     s.false_alarms = dets
         .iter()
         .filter(|d| {
-            d.profile_index != p.index || cap.sf_starts.iter().all(|&t| (d.start - t).abs() >= sps)
+            d.profile.index != p.index || cap.sf_starts.iter().all(|&t| (d.start - t).abs() >= sps)
         })
         .count();
     s
@@ -115,7 +115,7 @@ fn run_case(p: &Profile, n_sf: usize, ch: Channel, prefix: &[f32]) -> (Score, us
 /// pilots per second), no false alarm (lead-in, META, EOT included).
 #[test]
 fn all_profiles_found_with_timing_and_sfo() {
-    for (i, p) in PROFILES.iter().enumerate() {
+    for (i, p) in default_profiles().iter().enumerate() {
         let ch = Channel {
             hops: 1,
             snr_db: 15.0,
@@ -128,7 +128,7 @@ fn all_profiles_found_with_timing_and_sfo() {
         assert_eq!(s.found, 2, "{}", p.name);
         assert_eq!(s.false_alarms, 0, "{}", p.name);
         assert!(s.max_timing_sym < 0.125, "{}", p.name);
-        let tol = if p.symbol_rate == 1500 { 2.0 } else { 5.0 };
+        let tol = if p.sps <= 32 { 2.0 } else { 5.0 };
         assert!(s.max_sfo_err < tol, "{}: sfo err {}", p.name, s.max_sfo_err);
         assert!(ctrl_ok > 0, "{}: no CTRL decoded", p.name);
     }
@@ -138,7 +138,7 @@ fn all_profiles_found_with_timing_and_sfo() {
 /// with META per burst).
 #[test]
 fn sfo_range_1500_bd() {
-    let p = &PROFILES[3];
+    let p = &default_profiles()[3];
     for (k, &d) in [-200.0, -105.0, -50.0, 0.0, 50.0, 105.0, 200.0]
         .iter()
         .enumerate()

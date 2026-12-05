@@ -15,7 +15,7 @@ use v5_link::{prepare_burst, BurstSize, LinkTxOptions};
 use v5_phy::modulate::{modulate_symbols, TxOptions};
 use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
 use v5_phy::profile::{CTRL_SYMS, CTRL_SYNC_SYMS};
-use v5_phy::{build_burst, Profile, PROFILES};
+use v5_phy::{build_burst, default_profiles, Profile};
 use v5_worker::{spawn_rx_worker, AudioRing, EndReason, RxConfig, RxEngine, RxEvent};
 use v5_worker_base::RecordingSink;
 
@@ -105,7 +105,7 @@ fn check_file(ev: &[RxEvent], content: &[u8]) {
 /// entry latency within lead-in + L_SF(META) + the extra-window margin.
 #[test]
 fn file_through_the_worker() {
-    let p = &PROFILES[3];
+    let p = &default_profiles()[3];
     let ch = Channel {
         snr_db: 20.0,
         drift_ppm: -105.0,
@@ -210,7 +210,7 @@ fn file_through_the_worker() {
 /// their codewords ESIs from SF 0 / SF 3; none is reported twice.
 #[test]
 fn grid_assist_recovers_ctrl_less_superframes() {
-    let p = &PROFILES[7];
+    let p = &default_profiles()[7];
     let ch = Channel {
         snr_db: 25.0,
         drift_ppm: 50.0,
@@ -246,7 +246,7 @@ fn check_file_bytes(ev: &[RxEvent], n: usize) {
 /// file, events through the sink.
 #[test]
 fn worker_thread_delivers_events() {
-    let p = &PROFILES[5];
+    let p = &default_profiles()[5];
     let ch = Channel {
         snr_db: 20.0,
         drift_ppm: 0.0,

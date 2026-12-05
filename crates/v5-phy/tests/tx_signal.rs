@@ -1,5 +1,5 @@
-//! Properties of the transmitted signal: occupied bandwidth of the 1500 Bd
-//! profiles and a PAPR report per profile (CTRL blocks vs codeword region).
+//! Properties of the transmitted signal: occupied bandwidth of the profiles
+//! at sps <= 32 for every fast rate, and a PAPR report per profile (CTRL blocks vs codeword region).
 //!
 //! Run `cargo test -p v5-phy --test tx_signal -- --nocapture` to see the
 //! PAPR table.
@@ -12,7 +12,7 @@ use v5_phy::burst::{build_burst, Burst, BurstContent};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use v5_phy::pn::Xorshift64Star;
-use v5_phy::profile::{Profile, CTRL_SYMS, PROFILES, RRC_SPAN_SYM};
+use v5_phy::profile::{default_profiles, Profile, CTRL_SYMS, FAST_RATES, RRC_SPAN_SYM};
 
 /// A burst of `n_sf` superframes carrying pseudo-random packets.
 fn random_burst(p: &Profile, n_sf: usize) -> Burst {
@@ -33,9 +33,17 @@ fn random_burst(p: &Profile, n_sf: usize) -> Burst {
 }
 
 #[test]
-fn spectrum_1500_bd_profiles_inside_500_2300_hz() {
+fn spectrum_inside_the_nominal_band_at_every_fast_rate() {
     let mut planner = FftPlanner::<f32>::new();
-    for p in PROFILES.iter().filter(|p| p.symbol_rate == 1500) {
+    // Band of spec section 2.1: centre +- (1 + beta) Rs / 2, i.e. 500-2300 Hz
+    // at 1500 Bd and 300-2700 Hz at the 2000 Bd default.
+    for p in FAST_RATES
+        .iter()
+        .flat_map(|f| f.profiles().iter())
+        .filter(|p| p.sps <= 32)
+    {
+        let half = (1.0 + p.beta) * p.symbol_rate() / 2.0;
+        let (lo, hi) = (p.centre_hz - half, p.centre_hz + half);
         let samples = modulate_symbols(p, &random_burst(p, 2).symbols, &TxOptions::default());
         let n = samples.len().next_power_of_two();
         let mut buf: Vec<Complex32> = samples.iter().map(|&x| Complex32::new(x, 0.0)).collect();
@@ -47,12 +55,17 @@ fn spectrum_1500_bd_profiles_inside_500_2300_hz() {
             let pw = x.norm_sqr() as f64;
             total += pw;
             let f = k as f64 * hz_per_bin;
-            if (500.0..=2300.0).contains(&f) {
+            if (lo..=hi).contains(&f) {
                 inside += pw;
             }
         }
         let frac = inside / total;
-        println!("{:8} power in 500-2300 Hz: {:.4} %", p.name, 100.0 * frac);
+        println!(
+            "{:8} {:7.2} Bd, power in {lo:.0}-{hi:.0} Hz: {:.4} %",
+            p.name,
+            p.symbol_rate(),
+            100.0 * frac
+        );
         assert!(
             frac >= 0.99,
             "{}: only {:.3} % in band",
@@ -87,7 +100,7 @@ fn papr_report() {
     println!(
         "profile  | CTRL blocks | codewords | lead-in | burst | pilot/CTRL sym power vs data mean"
     );
-    for p in &PROFILES {
+    for p in default_profiles() {
         let burst = random_burst(p, 2);
         let bb = baseband(p, &burst.symbols);
         let off = symbol0_sample(p);

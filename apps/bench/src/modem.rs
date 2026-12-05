@@ -9,7 +9,7 @@ use std::time::Instant;
 use v5_link::{prepare_burst, BurstSize, LinkTxOptions};
 use v5_phy::ctrl::FLAG_META;
 use v5_phy::modulate::{modulate_symbols, TxOptions};
-use v5_phy::{build_burst, Profile, PROFILES};
+use v5_phy::{build_burst, default_profiles, Profile};
 
 use crate::pacing::{Outcome, RxInput};
 use crate::scenario::{OracleSettings, V5Settings};
@@ -170,7 +170,7 @@ pub struct V5 {
 
 impl V5 {
     pub fn new(profile_name: &str, cfg: V5Settings) -> BenchResult<Self> {
-        let profile = PROFILES
+        let profile = default_profiles()
             .iter()
             .find(|p| p.name == profile_name)
             .ok_or_else(|| format!("unknown V5 profile {profile_name}"))?;

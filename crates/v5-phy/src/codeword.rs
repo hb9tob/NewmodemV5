@@ -74,7 +74,7 @@ impl CwEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::PROFILES;
+    use crate::profile::default_profiles;
     use v5_dsp::interleaver::{apply_permutation_f32, deinterleave_table};
     use v5_dsp::ldpc::decoder::LdpcDecoder;
     use v5_dsp::scrambler::descramble;
@@ -94,7 +94,7 @@ mod tests {
 
     #[test]
     fn data_codeword_round_trip_every_profile() {
-        for p in &PROFILES {
+        for p in default_profiles() {
             let enc = CwEncoder::data(p);
             assert_eq!(enc.k_bytes(), p.k_bytes());
             let payload: Vec<u8> = (0..p.k_bytes())
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn scrambler_breaks_constant_payloads() {
         // An all-zero payload must not give a constant symbol stream.
-        let p = &PROFILES[2];
+        let p = &default_profiles()[2];
         let syms = CwEncoder::data(p).encode(&vec![0u8; p.k_bytes()]);
         let first = syms[0];
         assert!(syms.iter().any(|&s| (s - first).norm() > 1e-6));

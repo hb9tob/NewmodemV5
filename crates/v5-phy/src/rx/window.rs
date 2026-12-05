@@ -71,7 +71,7 @@ use crate::codeword::CwEncoder;
 use crate::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
 use crate::pn::{ctrl_sync, pilot_sequence};
 use crate::profile::{
-    constellation_of, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N, PROFILES, RRC_SPAN_SYM,
+    constellation_of, default_profiles, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N, RRC_SPAN_SYM,
 };
 use crate::rx::acquire::{Acquirer, Detection, ExpectedStart};
 use crate::superframe::{superframe_map, SymbolKind, SymbolMap};
@@ -107,10 +107,11 @@ pub const RING_MIN_SYMBOLS: usize = 16;
 /// Most DATA symbols of an SF in its [`SfScope`] (evenly spread).
 pub const SCOPE_SYMBOLS: usize = 512;
 
-/// T/2 taps of the equaliser (LS FFE study, results/ls_ffe): 17 at
-/// 1500 Bd, 25 for 64APSK (needed on 2 hops) and the slower profiles.
+/// T/2 taps of the equaliser (LS FFE study, results/ls_ffe): 17 for the
+/// fast profiles (sps <= 32), 25 for 64APSK (needed on 2 hops) and the
+/// slower profiles.
 pub fn ffe_taps(profile: &Profile) -> usize {
-    if profile.symbol_rate == 1500 && profile.constellation != ConstellationType::Apsk64 {
+    if profile.sps <= 32 && profile.constellation != ConstellationType::Apsk64 {
         17
     } else {
         25
@@ -313,7 +314,7 @@ pub fn decode_window(
 ) -> WindowResult {
     static DECODER: OnceLock<WindowDecoder> = OnceLock::new();
     DECODER
-        .get_or_init(|| WindowDecoder::new(&PROFILES))
+        .get_or_init(|| WindowDecoder::new(default_profiles()))
         .decode(samples, t0, prior, known)
 }
 
@@ -352,7 +353,7 @@ struct ProfileRx {
 impl ProfileRx {
     fn new(profile: &'static Profile) -> Self {
         let map_meta = superframe_map(profile, true);
-        let rs = profile.symbol_rate as f64;
+        let rs = profile.symbol_rate();
         let rate_sd = 2.0 * std::f64::consts::PI * CFO_DEADBAND_HZ / rs;
         Self {
             profile,
@@ -541,19 +542,18 @@ fn groups(known: &[(isize, Complex64)]) -> Vec<&[(isize, Complex64)]> {
 
 impl Default for WindowDecoder {
     fn default() -> Self {
-        Self::new(&PROFILES)
+        Self::new(default_profiles())
     }
 }
 
 impl WindowDecoder {
-    /// Decoder for `profiles` (any subset of [`PROFILES`]).
-    pub fn new(profiles: &[Profile]) -> Self {
+    /// Decoder for `profiles` (any subset of one fast rate's profiles,
+    /// [`crate::profile::FastRate::profiles`]).
+    pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
+        let profiles: Vec<&'static Profile> = profiles.into_iter().collect();
         Self {
-            acquirer: Acquirer::new(profiles),
-            profiles: profiles
-                .iter()
-                .map(|p| ProfileRx::new(Profile::by_index(p.index).expect("profile index")))
-                .collect(),
+            acquirer: Acquirer::new(profiles.iter().copied()),
+            profiles: profiles.into_iter().map(ProfileRx::new).collect(),
             meta: CwRx::new(ConstellationType::Qpsk, LdpcRate::R1_2, CwEncoder::meta()),
         }
     }
@@ -586,7 +586,7 @@ impl WindowDecoder {
         for det in &dets {
             let tq = det.symbol_period() / 4.0;
             let k = known.iter().find(|k| {
-                k.profile_index == det.profile_index
+                k.profile_index == det.profile.index
                     && (k.start - (det.start + t0 as f64)).abs() < tq
             });
             if let Some(mut sf) = self.decode_sf(samples, det, k, &mut diag) {
@@ -755,7 +755,7 @@ impl WindowDecoder {
         prev: Option<&KnownSf>,
         diag: &mut WindowDiagnostics,
     ) -> Option<SfResult> {
-        let pr = self.profile_rx(det.profile_index)?;
+        let pr = self.profile_rx(det.profile.index)?;
         let p = pr.profile;
         let partial = |ctrl: Option<CtrlPayload>, has_meta: bool| SfResult {
             profile: p,
@@ -1060,9 +1060,9 @@ mod tests {
 
     #[test]
     fn ffe_taps_follow_the_study() {
-        assert_eq!(ffe_taps(&PROFILES[3]), 17);
-        assert_eq!(ffe_taps(&PROFILES[7]), 25);
-        assert_eq!(ffe_taps(&PROFILES[0]), 25);
+        assert_eq!(ffe_taps(&default_profiles()[3]), 17);
+        assert_eq!(ffe_taps(&default_profiles()[7]), 25);
+        assert_eq!(ffe_taps(&default_profiles()[0]), 25);
     }
 
     #[test]

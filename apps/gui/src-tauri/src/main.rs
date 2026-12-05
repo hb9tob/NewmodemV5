@@ -227,20 +227,20 @@ struct ProfileInfo {
     index: u8,
     name: &'static str,
     constellation: String,
-    symbol_rate: u32,
+    symbol_rate: f64,
     net_bit_rate: f64,
     superframe_s: f64,
 }
 
 #[tauri::command]
 fn list_modem_profiles() -> Vec<ProfileInfo> {
-    v5_phy::PROFILES
+    v5_phy::default_profiles()
         .iter()
         .map(|p| ProfileInfo {
             index: p.index,
             name: p.name,
             constellation: format!("{:?}", p.constellation),
-            symbol_rate: p.symbol_rate,
+            symbol_rate: p.symbol_rate(),
             net_bit_rate: p.net_bit_rate(),
             superframe_s: p.symbols_to_s(p.l_sf()),
         })
