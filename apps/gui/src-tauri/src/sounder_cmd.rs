@@ -8,9 +8,10 @@
 //! probe with no link data. The RX station describes the link as far as it
 //! knows it (every field optional).
 //!
-//! TX level calibration: [`sounding_load_signature`] reads a signature and
-//! proposes the TX level (sweet spot - 2 dB); [`store_tx_level`] stores it
-//! for this station (callsign, TX rig, relay of the settings).
+//! TX level calibration works without internet: the RX analysis proposes
+//! the TX level (sweet spot - 2 dB), the RX operator reads it out over
+//! voice, the TX operator enters the reports and [`store_tx_level`] stores
+//! their median for this station (callsign, TX rig, relay of the settings).
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -325,14 +326,6 @@ pub fn analyze_file(
     Ok(report(sig, &path))
 }
 
-/// Read a signature (e.g. sent back by the RX station) for calibration.
-#[tauri::command]
-pub fn sounding_load_signature(path: String) -> Result<SoundingReport, String> {
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{path} : {e}"))?;
-    let sig = ChannelSignature::from_json(&text).map_err(|e| format!("signature : {e}"))?;
-    Ok(report(sig, Path::new(&path)))
-}
-
 /// Store `tx_level_dbfs` for this station (callsign, TX rig and relay of
 /// the settings). Returns the settings as saved.
 #[tauri::command]
@@ -402,7 +395,6 @@ mod tests {
         let r = analyze_file(&path, normalised_metadata(meta())).unwrap();
         assert!(dir.path().join("signature.json").exists());
         assert_eq!(r.signature.metadata.relay, "hb9mm");
-        let loaded = sounding_load_signature(r.signature_path.clone()).unwrap();
-        assert_eq!(loaded.proposed_tx_level_dbfs, r.proposed_tx_level_dbfs);
+        assert!(r.proposed_tx_level_dbfs.is_some());
     }
 }

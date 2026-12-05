@@ -85,23 +85,6 @@ export async function runSounderAnalyze() {
   }
 }
 
-// A signature sent back by the RX station, to calibrate this TX.
-export async function runSounderLoadSignature() {
-  if (!window.__TAURI__ || !window.__TAURI__.core) return;
-  const path = (document.getElementById("sounder-sig-path")?.value || "").trim();
-  if (!path) {
-    setSounderStatus("sounder-an-status", t("sounder.no_signature"), "err");
-    return;
-  }
-  try {
-    const report = await invoke("sounding_load_signature", { path });
-    showReport(report, "");
-    setSounderStatus("sounder-an-status", t("sounder.signature_loaded"), "ok");
-  } catch (err) {
-    setSounderStatus("sounder-an-status", t("status.error_prefix", { err }), "err");
-  }
-}
-
 function showReport(report, wavPath) {
   const sig = report.signature;
   lastSounderResult = { report, wavPath };
@@ -203,10 +186,6 @@ export async function runSounderCollectorSend() {
     return;
   }
   const withWav = !!(wavChk && wavChk.checked);
-  if (withWav && !lastSounderResult.wavPath) {
-    setStatus(t("sounder.no_wav_for_loaded"), "err");
-    return;
-  }
   if (btn) btn.disabled = true;
   setStatus(t("sounder.sending"));
   try {
@@ -611,7 +590,6 @@ export function setupSounderTab() {
   click("sounder-tx-emit", runSounderTxEmit);
   click("sounder-rx-capture-toggle", runSounderRxCaptureToggle);
   click("sounder-an-run", runSounderAnalyze);
-  click("sounder-sig-load", runSounderLoadSignature);
   click("sd-reco-store", runSounderStoreLevel);
   click("sd-collector-send", runSounderCollectorSend);
 }

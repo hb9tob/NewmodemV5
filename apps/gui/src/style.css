@@ -3064,6 +3064,35 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   gap: 0.25rem;
 }
 
+/* Voice reports (Channel tab, TX column) */
+.cascade-add {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.6rem;
+}
+.cascade-add input[type="text"] {
+  max-width: 8rem;
+  text-transform: uppercase;
+}
+.cascade-add input[type="number"] {
+  width: 5rem;
+}
+.cascade-summary {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  font-size: 0.85rem;
+  flex-wrap: wrap;
+}
+.cascade-summary strong {
+  color: #ffb74d;
+  font-family: ui-monospace, monospace;
+}
+.cascade-summary button:first-of-type {
+  margin-left: auto;
+}
+
 #tx-level-info {
   margin-top: 0.4rem;
 }

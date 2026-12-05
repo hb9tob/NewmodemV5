@@ -1110,3 +1110,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - "Store for my station" stores the proposed level for this station's
   callsign, TX rig and relay (settings), no longer for the signature's.
 - CLI `sound rx`: link arguments optional, `--tx-locator` and `--mode` added.
+- TX level calibration by voice, no internet needed: the "Signature reçue /
+  Charger" file path is gone; a "Rapports reçus (oral)" panel (as in
+  NewModem) takes the callsign and the dBFS level each RX station reads out,
+  shows median and mean, and stores the median for this station.

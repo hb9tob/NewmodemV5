@@ -633,12 +633,34 @@
               </thead>
               <tbody id="station-levels-tbody"></tbody>
             </table>
-            <div class="sounder-row">
-              <label><span data-i18n="channel.level_load_sig">Signature reçue</span>
-                <input type="text" id="sounder-sig-path" data-i18n-placeholder="channel.level_load_sig_placeholder" placeholder="chemin de signature.json renvoyé par la station RX">
-              </label>
-              <button type="button" id="sounder-sig-load" data-i18n="channel.level_load">Charger</button>
+          </fieldset>
+
+          <fieldset>
+            <legend data-i18n="channel.legend_reports">Rapports reçus (oral)</legend>
+            <p class="tx-hint" data-i18n="channel.reports_hint">
+              Niveau TX proposé par chaque station RX après le sondage, dicté
+              en phonie. La médiane devient d'un clic le niveau calibré de ma
+              station : pas de fichier à échanger, pas d'internet.
+            </p>
+            <div class="cascade-add">
+              <input type="text" id="report-call" maxlength="12" placeholder="HB9XYZ">
+              <input type="number" id="report-db" min="-40" max="0" step="0.5" placeholder="-8">
+              <span class="tx-hint">dBFS</span>
+              <button type="button" id="report-add" data-i18n="channel.reports_add">Ajouter</button>
             </div>
+            <table class="cascade-table">
+              <thead>
+                <tr><th data-i18n="channel.level_col_call">Indicatif</th><th>dBFS</th><th></th></tr>
+              </thead>
+              <tbody id="report-tbody"></tbody>
+            </table>
+            <div class="cascade-summary">
+              <span><span data-i18n="channel.reports_median">Médiane :</span> <strong id="report-median">—</strong></span>
+              <span><span data-i18n="channel.reports_mean">Moyenne :</span> <strong id="report-mean">—</strong></span>
+              <button type="button" id="report-apply" disabled data-i18n="channel.reports_apply">Appliquer la médiane à ma station</button>
+              <button type="button" id="report-clear" class="cascade-clear" data-i18n="channel.reports_clear">Vider</button>
+            </div>
+            <div class="channel-status" id="report-status"></div>
           </fieldset>
 
           <fieldset class="sounder-tx">
