@@ -1044,3 +1044,14 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   `apps/gui/src-tauri`, then
   `scripts/fix_appimage_egl.sh target/release/bundle/appimage/<name>.AppImage dist/<ver>/<name>.AppImage`.
   5.0.1: 9 libraries removed, the repacked AppImage replaces the first upload.
+
+## Licence and README (2026-12-05)
+- `LICENSE` (GPL-3.0 text), `NOTICE` and `CONTRIBUTING.md`, same terms as
+  NewModem: GPL-3.0-or-later, the collector AGPL-3.0-or-later, GPLv3 section 7
+  permission for the SDRplay API, DCO. Paths updated to this workspace; the
+  pending-consent section of the previous NOTICE is not carried over (licence
+  of the AppImage script clarified).
+- `README.md`, French and English: V5 replaces NewModem, profiles, changes
+  from NewModem 0.x, the Windows 48 kHz sound-card setting, Linux and Windows
+  builds (SDRplay headers needed for the GUI, AppImage fix, collector secret),
+  licence.
