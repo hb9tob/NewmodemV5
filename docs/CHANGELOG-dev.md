@@ -1104,3 +1104,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   occupied band 299..3331 Hz.
 - N per superframe: HIGH/HIGH56 16, HIGH+/HIGH+56 19, HIGH++ 23.
   Built and pushed without running the tests (user request).
+
+## Trial branch `2666.67`: sps 18, centre 1900 Hz (2026-12-05)
+- From `2526.32`. HIGH and faster now at sps 18 (2666.67 Bd), centre 1900 Hz:
+  occupied band 300..3500 Hz.
+- N per superframe: HIGH/HIGH56 17, HIGH+/HIGH+56 20, HIGH++ 24.
+  Built and pushed without running the tests (user request).
