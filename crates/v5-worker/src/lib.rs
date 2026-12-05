@@ -18,6 +18,7 @@ pub mod events;
 pub mod journal;
 pub mod ring;
 pub mod rx_worker;
+pub mod session_disk;
 pub mod session_store;
 pub mod tracker;
 pub mod tx_worker;

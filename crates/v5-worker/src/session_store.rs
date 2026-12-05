@@ -8,7 +8,14 @@
 //! META gives the 32-bit session_id, which then keys the session: a META
 //! whose session_id differs from the one a tag already carries starts a new
 //! session (the old one ends with `SessionChange`). A session without any
-//! new codeword for [`SESSION_TIMEOUT_S`] of stream time is dropped.
+//! new codeword for [`SESSION_TIMEOUT_S`] of stream time leaves memory.
+//!
+//! With an output directory the store is persistent ([`SessionDisk`]):
+//! once its session_id is known a session is written to disk, and a
+//! session met again (by its META, or by its CTRL tag when exactly one
+//! session on disk carries it) takes back every codeword received before,
+//! however long ago and across restarts. A session already complete gives
+//! its file again.
 //!
 //! Once the file is complete the codeword bytes are dropped; later ESIs
 //! are still counted (surplus shown by the GUI) but not kept.
@@ -25,6 +32,7 @@ use v5_framing::raptorq_codec::try_decode;
 use v5_worker_base::sanitize_filename;
 
 use crate::events::{EndReason, RxEvent};
+use crate::session_disk::{SavedFile, SessionDisk};
 use crate::FS;
 
 /// Stream time without a new codeword after which a session is dropped.
@@ -80,6 +88,16 @@ fn at(now: u64) -> f64 {
     now as f64 / FS
 }
 
+fn meta_event(h: &AppHeader, now: u64) -> RxEvent {
+    RxEvent::MetaRecovered {
+        session_id: h.session_id,
+        file_size: h.file_size,
+        k: u32::from(h.k_symbols),
+        profile_index: h.mode_code,
+        at_s: at(now),
+    }
+}
+
 /// A path in `dir` for `name` that does not exist yet.
 fn free_path(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
@@ -99,13 +117,16 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
 pub struct SessionStore {
     sessions: Vec<Session>,
     out_dir: Option<PathBuf>,
+    disk: Option<SessionDisk>,
 }
 
 impl SessionStore {
-    /// Files are written to `out_dir` (not written when `None`).
+    /// Files are written to `out_dir`, sessions kept in its `sessions/`
+    /// folder (neither when `None`).
     pub fn new(out_dir: Option<PathBuf>) -> Self {
         Self {
             sessions: Vec::new(),
+            disk: out_dir.as_deref().map(SessionDisk::open),
             out_dir,
         }
     }
@@ -114,7 +135,10 @@ impl SessionStore {
         self.sessions.iter().position(|s| s.tag == tag)
     }
 
-    fn get_or_create(&mut self, tag: u16, now: u64, out: &mut Vec<RxEvent>) -> usize {
+    /// The session of `tag`, created if needed. A new session is taken
+    /// back from disk by its tag when `by_tag` (not when a META is about to
+    /// give its session_id).
+    fn get_or_create(&mut self, tag: u16, by_tag: bool, now: u64, out: &mut Vec<RxEvent>) -> usize {
         if let Some(i) = self.find(tag) {
             return i;
         }
@@ -129,7 +153,69 @@ impl SessionStore {
             self.sessions.remove(i);
         }
         self.sessions.push(Session::new(tag, now));
-        self.sessions.len() - 1
+        let i = self.sessions.len() - 1;
+        let restored = by_tag
+            .then(|| self.disk.as_ref()?.find_by_tag(tag))
+            .flatten()
+            .and_then(|id| self.disk.as_ref()?.load(id));
+        if let Some(r) = restored {
+            let h = r.header.clone();
+            out.push(meta_event(&h, now));
+            self.sessions[i].header = Some(h);
+            self.attach(i, now, out);
+        }
+        i
+    }
+
+    /// The session `i` just got its header: take back what the disk holds
+    /// for its session_id, then write what it holds and the disk lacks.
+    fn attach(&mut self, i: usize, now: u64, out: &mut Vec<RxEvent>) {
+        let Some(disk) = &self.disk else {
+            return;
+        };
+        let s = &mut self.sessions[i];
+        let Some(h) = s.header.clone() else {
+            return;
+        };
+        let restored = disk.load(h.session_id);
+        let on_disk: std::collections::HashSet<u32> = restored
+            .as_ref()
+            .map(|r| r.packets.keys().copied().collect())
+            .unwrap_or_default();
+        let new: Vec<(u32, Vec<u8>)> = s
+            .packets
+            .iter()
+            .filter(|(esi, b)| !on_disk.contains(esi) && !b.is_empty())
+            .map(|(&e, b)| (e, b.clone()))
+            .collect();
+        match &restored {
+            Some(r) if r.complete() => {}
+            Some(_) => disk.append(h.session_id, new.iter().map(|(e, b)| (*e, b.as_slice()))),
+            None => {
+                disk.write_meta(&h, None);
+                disk.append(h.session_id, new.iter().map(|(e, b)| (*e, b.as_slice())));
+            }
+        }
+        let Some(r) = restored else {
+            return;
+        };
+        for (esi, bytes) in r.packets {
+            if s.packets.len() < MAX_ESIS {
+                s.packets.entry(esi).or_insert(bytes);
+            }
+        }
+        if let Some(f) = r.file {
+            s.state = State::Complete;
+            s.packets.values_mut().for_each(|v| *v = Vec::new());
+            out.push(RxEvent::FileComplete {
+                session_id: h.session_id,
+                path: f.path,
+                filename: f.filename,
+                callsign: f.callsign,
+                bytes: f.bytes,
+                at_s: at(now),
+            });
+        }
     }
 
     /// State of the session of CTRL tag `tag`.
@@ -160,11 +246,14 @@ impl SessionStore {
         now: u64,
         out: &mut Vec<RxEvent>,
     ) {
-        let i = self.get_or_create(tag, now, out);
+        let i = self.get_or_create(tag, true, now, out);
         let s = &mut self.sessions[i];
         s.last_activity = now;
         if s.packets.contains_key(&esi) || s.packets.len() >= MAX_ESIS {
             return;
+        }
+        if let (Some(disk), Some(h), State::Collecting) = (&self.disk, &s.header, s.state) {
+            disk.append(h.session_id, [(esi, bytes)]);
         }
         // A complete session only counts the ESI.
         let kept = if s.state == State::Collecting {
@@ -202,20 +291,16 @@ impl SessionStore {
                 self.sessions.remove(i);
             }
         }
-        let i = self.get_or_create(tag, now, out);
+        let i = self.get_or_create(tag, false, now, out);
         let s = &mut self.sessions[i];
         s.last_activity = now;
         if s.header.is_some() {
             return;
         }
-        out.push(RxEvent::MetaRecovered {
-            session_id: header.session_id,
-            file_size: header.file_size,
-            k: u32::from(header.k_symbols),
-            profile_index: header.mode_code,
-            at_s: at(now),
-        });
+        out.push(meta_event(&header, now));
         s.header = Some(header);
+        self.attach(i, now, out);
+        let s = &self.sessions[i];
         out.push(RxEvent::Progress {
             session: tag,
             unique_esi: s.unique(),
@@ -310,6 +395,15 @@ impl SessionStore {
             }
             None => String::new(),
         };
+        if let Some(disk) = &self.disk {
+            let file = SavedFile {
+                path: path.clone(),
+                filename: env.filename.clone(),
+                callsign: env.callsign.clone(),
+                bytes: env.content.len(),
+            };
+            disk.write_meta(&h, Some(&file));
+        }
         out.push(RxEvent::FileComplete {
             session_id: h.session_id,
             path,
@@ -398,6 +492,88 @@ mod tests {
             }
         ));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A file sent in two parts, the second long after the first and to a
+    /// new store (application restarted): the blocks add up.
+    #[test]
+    fn a_known_session_adds_to_the_blocks_received_before() {
+        let (h, packets, content) = setup(1000);
+        let k = usize::from(h.k_symbols);
+        let dir = tempfile::tempdir().unwrap();
+        let tag = 0xBEEF;
+        let mut ev = Vec::new();
+        {
+            let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
+            st.add_cw(tag, 0, &packets[0], 12.0, 0, &mut ev);
+            st.add_meta(h.clone(), 0, &mut ev);
+            for (esi, p) in packets.iter().enumerate().take(k / 2).skip(1) {
+                st.add_cw(tag, esi as u32, p, 12.0, 10, &mut ev);
+            }
+            st.expire(10 + 100 * (SESSION_TIMEOUT_S * FS) as u64, &mut ev);
+            assert_eq!(st.state(tag), None, "left memory");
+        }
+        // Second part, META first.
+        let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
+        ev.clear();
+        st.add_meta(h.clone(), 0, &mut ev);
+        assert_eq!(st.unique(tag), (k / 2) as u32, "earlier blocks taken back");
+        for (esi, p) in packets.iter().enumerate().skip(k / 2) {
+            st.add_cw(tag, esi as u32, p, 12.0, 10, &mut ev);
+        }
+        let path = ev.iter().find_map(|e| match e {
+            RxEvent::FileComplete { path, .. } => Some(path.clone()),
+            _ => None,
+        });
+        assert_eq!(std::fs::read(path.expect("complete")).unwrap(), content);
+
+        // Met again, without META this time: the tag finds it on disk and
+        // the file is given again.
+        let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
+        ev.clear();
+        st.add_cw(tag, 5000, &packets[0], 12.0, 0, &mut ev);
+        assert_eq!(st.state(tag), Some(State::Complete));
+        assert!(names(&ev).contains(&"MetaRecovered"));
+        assert!(names(&ev).contains(&"FileComplete"));
+    }
+
+    /// Blocks received by tag only (META missed) are written once the
+    /// META of a later burst names the session.
+    #[test]
+    fn blocks_before_meta_reach_the_disk() {
+        let (h, packets, _) = setup(1000);
+        let dir = tempfile::tempdir().unwrap();
+        let tag = 0xBEEF;
+        let mut ev = Vec::new();
+        {
+            let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
+            for esi in 0..3u32 {
+                st.add_cw(tag, esi, &packets[esi as usize], 12.0, 0, &mut ev);
+            }
+            st.add_meta(h.clone(), 0, &mut ev);
+        }
+        let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
+        st.add_meta(h, 0, &mut ev);
+        assert_eq!(st.unique(tag), 3);
+    }
+
+    /// A META naming another session with the same tag does not take back
+    /// the session on disk.
+    #[test]
+    fn another_session_with_the_same_tag_starts_empty() {
+        let (h, packets, _) = setup(1000);
+        let dir = tempfile::tempdir().unwrap();
+        let mut ev = Vec::new();
+        {
+            let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
+            st.add_meta(h.clone(), 0, &mut ev);
+            st.add_cw(0xBEEF, 1, &packets[1], 12.0, 0, &mut ev);
+        }
+        let mut other = h.clone();
+        other.session_id = 0x1234_BEEF;
+        let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
+        st.add_meta(other, 0, &mut ev);
+        assert_eq!(st.unique(0xBEEF), 0);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 // Sessions tab — the RaptorQ sessions of the running reception, built from
 // the V5 worker events (MetaRecovered, Progress, FileComplete, BurstEnd).
-// The V5 session store keeps no state on disk: the table covers the current
-// run of the application only.
+// The table covers the current run of the application; the session store
+// itself is on disk (<save dir>/sessions/), so a session met again shows
+// every block received before.
 import { t } from "../i18n.js";
 import { escapeHtml } from "../lib/format.js";
 
