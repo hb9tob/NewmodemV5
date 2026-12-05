@@ -6,6 +6,8 @@
 //! exposes an HTML index that globs that directory.
 //!
 //! Modem journals are stored and listed separately, see `journals`.
+//! Session reports (static HTML pages written after an on-air session) are
+//! served from `<sessions_dir>` under `/sessions/` and linked from the index.
 //!
 //! No database: the filesystem IS the source of truth. The admin can
 //! `rm -rf` any folder and the index reflects it immediately.
@@ -67,6 +69,11 @@ struct Cli {
     #[arg(long)]
     journals_dir: Option<PathBuf>,
 
+    /// Session reports root: static `.html` pages, linked from the index.
+    /// Default: `sessions` next to the reports root.
+    #[arg(long)]
+    sessions_dir: Option<PathBuf>,
+
     /// Total storage allowed to the modem journals, in megabytes.
     #[arg(long, default_value_t = 2048)]
     journals_quota_mb: u64,
@@ -82,6 +89,7 @@ struct AppState {
     max_upload_bytes: usize,
     journals_dir: Arc<PathBuf>,
     journals_quota_bytes: u64,
+    sessions_dir: Arc<PathBuf>,
 }
 
 #[tokio::main]
@@ -124,11 +132,19 @@ async fn main() -> anyhow::Result<()> {
     let journal_limit =
         DefaultBodyLimit::max(journals::MAX_JOURNAL_BYTES + MULTIPART_OVERHEAD_BYTES);
 
+    let sessions_dir = cli
+        .sessions_dir
+        .clone()
+        .unwrap_or_else(|| cli.reports_dir.with_file_name("sessions"));
+    fs::create_dir_all(&sessions_dir).await?;
+    info!("sessions dir = {}", sessions_dir.display());
+
     let state = AppState {
         journals_dir: Arc::new(journals_dir),
         journals_quota_bytes: cli.journals_quota_mb * 1024 * 1024,
         reports_dir: Arc::new(cli.reports_dir.clone()),
         max_upload_bytes: cli.max_upload_mb * 1024 * 1024,
+        sessions_dir: Arc::new(sessions_dir.clone()),
     };
 
     let app = Router::new()
@@ -143,6 +159,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/v1/journals", get(journals::list))
         .route("/journals/:date/:folder/:file", get(journals::download))
         .route("/api/v1/health", get(health))
+        .nest_service("/sessions", ServeDir::new(sessions_dir))
         .nest_service(
             "/reports",
             ServeDir::new(cli.reports_dir.clone())
@@ -404,7 +421,46 @@ async fn index_html(State(state): State<AppState>) -> Result<Html<String>, ApiEr
             });
         }
     }
-    Ok(Html(render_index(&entries)))
+    let sessions = list_sessions(&state.sessions_dir).await?;
+    Ok(Html(render_index(&entries, &sessions)))
+}
+
+/// One session report page: its file name and the text of its `<title>`.
+struct SessionPage {
+    file: String,
+    title: Option<String>,
+}
+
+/// Session report pages, newest file name first (names start with the date).
+async fn list_sessions(dir: &Path) -> Result<Vec<SessionPage>, ApiError> {
+    let mut out = Vec::new();
+    let mut files = read_dir_sorted(dir).await?;
+    files.reverse();
+    for f in files {
+        if f.is_dir || !f.name.ends_with(".html") || !is_safe_segment(&f.name) {
+            continue;
+        }
+        let title = match fs::read(dir.join(&f.name)).await {
+            Ok(b) => html_title(&String::from_utf8_lossy(&b[..b.len().min(8192)])),
+            Err(_) => None,
+        };
+        out.push(SessionPage {
+            file: f.name,
+            title,
+        });
+    }
+    Ok(out)
+}
+
+/// Text of the first `<title>` element, whitespace collapsed; `None` when
+/// absent or empty.
+fn html_title(head: &str) -> Option<String> {
+    let lower = head.to_ascii_lowercase();
+    let open = lower.find("<title")?;
+    let start = open + lower[open..].find('>')? + 1;
+    let end = start + lower[start..].find("</title")?;
+    let t = head[start..end].split_whitespace().collect::<Vec<_>>().join(" ");
+    (!t.is_empty()).then_some(t)
 }
 
 struct IndexRow {
@@ -413,11 +469,24 @@ struct IndexRow {
     meta: Option<ReportMeta>,
 }
 
-fn render_index(rows: &[IndexRow]) -> String {
+fn render_index(rows: &[IndexRow], sessions: &[SessionPage]) -> String {
     use html_escape::encode_text as h;
     let mut html = String::new();
     html.push_str(INDEX_HEADER);
     html.push_str("<p><a href=\"/journals\">Modem journals &rarr;</a></p>");
+    if !sessions.is_empty() {
+        html.push_str("<h2>Session reports</h2><ul class=\"sessions\">");
+        for p in sessions {
+            let url = format!("/sessions/{}", p.file);
+            html.push_str(&format!(
+                "<li><a href=\"{}\">{}</a> <code>{}</code></li>",
+                html_escape::encode_double_quoted_attribute(&url),
+                h(p.title.as_deref().unwrap_or(&p.file)),
+                h(&p.file),
+            ));
+        }
+        html.push_str("</ul>");
+    }
     html.push_str(&format!(
         "<p class=\"summary\">{} sounding(s) collected.</p>",
         rows.len()
@@ -489,6 +558,8 @@ code{background:#f3f3f3;padding:.1em .3em;border-radius:3px;font-family:Consolas
 a{color:#2b7fbf;text-decoration:none;}
 a:hover{text-decoration:underline;}
 .empty{color:#999;font-style:italic;}
+h2{color:#2b7fbf;font-size:1.15rem;margin-top:1.5rem;}
+.sessions li{margin:.3rem 0;}
 footer{margin-top:3rem;color:#999;font-size:.85rem;}
 </style></head><body>
 <h1>NewModem - collected channel soundings</h1>
@@ -712,6 +783,27 @@ impl IntoResponse for ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_title_is_read_from_the_head() {
+        let page = "<!DOCTYPE html><html><head><meta charset=utf-8>\n<TITLE>\n  Session du\n 5 décembre </title></head>";
+        assert_eq!(html_title(page).as_deref(), Some("Session du 5 décembre"));
+        assert_eq!(html_title("<html><head></head>"), None);
+        assert_eq!(html_title("<title>  </title>"), None);
+        assert_eq!(html_title("<title>unterminated"), None);
+    }
+
+    #[test]
+    fn index_links_session_pages_escaped() {
+        let s = [SessionPage {
+            file: "session_2026-12-05.html".into(),
+            title: Some("A <b> & C".into()),
+        }];
+        let html = render_index(&[], &s);
+        assert!(html.contains("href=\"/sessions/session_2026-12-05.html\""));
+        assert!(html.contains("A &lt;b&gt; &amp; C"));
+        assert!(!render_index(&[], &[]).contains("Session reports"));
+    }
 
     #[test]
     fn callsign_folder_stays_one_segment_inside_the_root() {

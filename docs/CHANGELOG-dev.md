@@ -1212,3 +1212,12 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   enhancements suspected). HB9HFJ receives 3-9 dB lower than the others.
   A common fade on the relay at 18:06 was closed by a 24-packet top-up
   (persistent RX sessions and TX ESI continuation of 5.0.4 at work).
+
+## Collector: session reports on the front page (2026-12-05)
+- New `--sessions-dir` (default: `sessions` next to `--reports-dir`, i.e.
+  `/var/lib/newmodem-collector/sessions`, already inside the unit's
+  `ReadWritePaths`). Its `.html` files are served under `/sessions/` and
+  listed on `/` under "Session reports", newest file name first, labelled
+  by their `<title>`. Publishing a report is a file copy, no rebuild.
+- Deploy: rebuild and install the collector on the VPS, then copy
+  `docs/session_2026-12-05.html` into the sessions dir.
