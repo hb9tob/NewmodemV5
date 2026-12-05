@@ -84,17 +84,17 @@ use ConstellationType as C;
 use LdpcRate as R;
 
 /// The eight profiles of spec section 2, indexed by `profile_index`.
-/// HIGH and the faster profiles run at 20 samples per symbol (2400 Bd),
-/// centred on 1740 Hz.
+/// HIGH and the faster profiles run at 19 samples per symbol (2526.32 Bd),
+/// centred on 1815 Hz.
 pub const PROFILES: [Profile; 8] = [
     row(0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
     row(1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
     row(2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
-    row(3, "HIGH", C::Apsk16, R::R3_4, 20, 0.20, 32, 2, 1740.0),
-    row(4, "HIGH56", C::Apsk16, R::R5_6, 20, 0.20, 32, 2, 1740.0),
-    row(5, "HIGH+", C::Apsk32, R::R3_4, 20, 0.20, 32, 2, 1740.0),
-    row(6, "HIGH+56", C::Apsk32, R::R5_6, 20, 0.20, 32, 2, 1740.0),
-    row(7, "HIGH++", C::Apsk64, R::R3_4, 20, 0.20, 16, 2, 1740.0),
+    row(3, "HIGH", C::Apsk16, R::R3_4, 19, 0.20, 32, 2, 1815.0),
+    row(4, "HIGH56", C::Apsk16, R::R5_6, 19, 0.20, 32, 2, 1815.0),
+    row(5, "HIGH+", C::Apsk32, R::R3_4, 19, 0.20, 32, 2, 1815.0),
+    row(6, "HIGH+56", C::Apsk32, R::R5_6, 19, 0.20, 32, 2, 1815.0),
+    row(7, "HIGH++", C::Apsk64, R::R3_4, 19, 0.20, 16, 2, 1815.0),
 ];
 
 /// Data constellation of a constellation type with the spec ring ratios,
@@ -240,7 +240,7 @@ mod tests {
     #[test]
     fn symbol_rate_from_sps() {
         let rates: Vec<f64> = PROFILES.iter().map(|p| p.symbol_rate()).collect();
-        let hi = AUDIO_RATE as f64 / 20.0;
+        let hi = AUDIO_RATE as f64 / 19.0;
         assert_eq!(rates, [500.0, 1000.0, 1500.0, hi, hi, hi, hi, hi]);
     }
 
@@ -251,11 +251,11 @@ mod tests {
             (1296, 1, 1424),
             (1224, 3, 3800),
             (816, 7, 5840),
-            (612, 15, 9308),
-            (612, 15, 9308),
-            (510, 18, 9308),
-            (510, 18, 9308),
-            (432, 21, 9200),
+            (612, 16, 9920),
+            (612, 16, 9920),
+            (510, 19, 9818),
+            (510, 19, 9818),
+            (432, 23, 10064),
         ];
         for (p, &(l_cw, n, l_sf)) in PROFILES.iter().zip(&expected) {
             assert_eq!(
