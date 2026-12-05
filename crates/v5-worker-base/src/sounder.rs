@@ -231,11 +231,23 @@ pub const SOUNDER_LEVELS_DBFS: [f32; 11] = [
     -30.0, -27.0, -24.0, -21.0, -18.0, -15.0, -12.0, -9.0, -6.0, -3.0, 0.0,
 ];
 
+/// Top of the frequency analysis (chirp and multitone): well past the
+/// 3 kHz audio channel, to see the roll-off and what lies beyond it.
+pub const SOUNDER_TOP_HZ: f64 = 5000.0;
+
+/// Multitone frequencies: every 300 Hz from 300 to 4800 Hz, then the top.
+/// 17 tones at 0.2 each keep `amp_each * sqrt(N)` below 1 at full scale.
+pub fn multitone_freqs() -> Vec<f64> {
+    let mut f: Vec<f64> = (1..=16).map(|k| 300.0 * k as f64).collect();
+    f.push(SOUNDER_TOP_HZ);
+    f
+}
+
 /// The standard NBFM sounding, the one the CLI and the GUI both send:
 /// a 1500 Hz level sweep first (sweet spot), then each family at every
 /// level of [`SOUNDER_LEVELS_DBFS`]: two-tone IMD3 (1300/1700 Hz, IMD3
-/// bins at 900 and 2100 Hz), linear chirp 200-2600 Hz, 8-tone multitone
-/// 300-2400 Hz, AWGN, and two Golay pairs at 1200 and 600 chip/s on a
+/// bins at 900 and 2100 Hz), linear chirp 200-5000 Hz, 17-tone multitone
+/// 300-5000 Hz, AWGN, and two Golay pairs at 1200 and 600 chip/s on a
 /// 1500 Hz carrier (the pair at two bandwidths separates multipath from
 /// the chain group delay). `ts_unix` stays 0 so the schedule is identical
 /// on both machines; the metadata labels the signature on the RX side.
@@ -255,12 +267,12 @@ pub fn standard_request(metadata: SoundingMetadata) -> SoundingRequest {
         },
         |a| ProbeSpec::ChirpLinear {
             f0_hz: 200.0,
-            f1_hz: 2600.0,
+            f1_hz: SOUNDER_TOP_HZ,
             amplitude: 0.9 * a,
         },
         |a| ProbeSpec::Multitone {
-            freqs_hz: vec![300.0, 600.0, 900.0, 1200.0, 1500.0, 1800.0, 2100.0, 2400.0],
-            amp_each: 0.3 * a,
+            freqs_hz: multitone_freqs(),
+            amp_each: 0.2 * a,
         },
         |a| ProbeSpec::Awgn {
             rms: 0.2 * a,

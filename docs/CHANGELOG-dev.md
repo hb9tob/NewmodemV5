@@ -1114,3 +1114,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   Charger" file path is gone; a "Rapports reçus (oral)" panel (as in
   NewModem) takes the callsign and the dBFS level each RX station reads out,
   shows median and mean, and stores the median for this station.
+- Sounder frequency analysis up to 5 kHz: chirp 200-5000 Hz, multitone
+  every 300 Hz from 300 to 4800 Hz plus 5000 Hz (17 tones at 0.2 each, was
+  8 tones at 0.3 up to 2400 Hz). The -3 dB band takes the upper quartile of
+  the chirp envelope as reference (a large part of the sweep is now in the
+  stop band) and a centred smoothing window (no edge shift). Both stations
+  need this version: the probe changed, its timing did not.
