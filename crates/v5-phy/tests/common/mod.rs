@@ -1,9 +1,9 @@
 //! Test support for TX -> channel -> RX tests of the PHY.
 //!
-//! The channel is a linear stand-in for the `hb9mm` preset of
-//! `study/nbfm_channel_sim.py` (the calibrated GNU Radio simulator used by
-//! the bench): the measured one-hop magnitude response as a linear-phase
-//! FIR (known group delay), applied once per hop (a repeater = 2 hops),
+//! The channel is a linear model of the HB9MM repeater: the end-to-end
+//! magnitude response measured by the sounder, split evenly between two
+//! hops, as a linear-phase FIR (known group delay) applied once per hop
+//! (a repeater = 2 hops reproduces the measurement),
 //! additive noise shaped by the one-hop response at a given output SNR, and an end-to-end clock offset with the simulator's
 //! convention (a landmark at input time t appears at output time
 //! t / (1 - d)). The limiter and the FM discriminator are not modelled; the
@@ -28,29 +28,32 @@ use v5_phy::profile::{Profile, RRC_SPAN_SYM};
 
 pub const FS: f64 = 48_000.0;
 
-/// One-hop magnitude target of the `hb9mm` preset (Hz, dB vs 900 Hz).
-const HB9MM_RESPONSE_DB: [(f64, f64); 22] = [
+/// End-to-end magnitude through HB9MM (Hz, dB vs 1200 Hz): median of the
+/// 11 multitone probes of the sounding of 2026-12-05 13:05 (collector,
+/// HB9TOB_130554_220b1dbf, 300-5000 Hz). Below 300 Hz (CTCSS filter) and
+/// above 5000 Hz the probe has no tone: extrapolated.
+const HB9MM_END_TO_END_DB: [(f64, f64); 22] = [
     (0.0, -60.0),
-    (150.0, -45.0),
-    (250.0, -28.0),
-    (300.0, -18.0),
-    (400.0, -9.0),
-    (500.0, -4.6),
-    (560.0, -3.0),
-    (650.0, -1.6),
-    (800.0, -0.3),
-    (900.0, 0.0),
-    (1200.0, -0.5),
-    (1500.0, -1.2),
-    (1800.0, -2.0),
-    (2000.0, -2.4),
-    (2200.0, -3.0),
-    (2400.0, -5.0),
-    (2600.0, -9.0),
-    (2800.0, -15.0),
-    (3000.0, -22.0),
-    (3500.0, -40.0),
-    (4500.0, -60.0),
+    (150.0, -30.0),
+    (250.0, -11.0),
+    (300.0, -6.8),
+    (600.0, -1.6),
+    (900.0, -0.4),
+    (1200.0, 0.0),
+    (1500.0, -0.1),
+    (1800.0, -0.5),
+    (2100.0, -1.2),
+    (2400.0, -2.3),
+    (2700.0, -3.9),
+    (3000.0, -6.1),
+    (3300.0, -8.9),
+    (3600.0, -12.3),
+    (3900.0, -16.2),
+    (4200.0, -20.2),
+    (4500.0, -24.8),
+    (4800.0, -29.3),
+    (5000.0, -30.0),
+    (6000.0, -45.0),
     (24000.0, -60.0),
 ];
 
@@ -86,7 +89,7 @@ impl Gauss {
 pub fn response_fir() -> Vec<f64> {
     let n = RESPONSE_TAPS;
     let mag = |f: f64| {
-        let t = &HB9MM_RESPONSE_DB;
+        let t = &HB9MM_END_TO_END_DB;
         let i = t.iter().rposition(|&(fi, _)| fi <= f).unwrap_or(0);
         let db = if i + 1 < t.len() {
             let (f0, d0) = t[i];
@@ -95,7 +98,8 @@ pub fn response_fir() -> Vec<f64> {
         } else {
             t[i].1
         };
-        10f64.powf(db / 20.0)
+        // One hop: half of the end-to-end response, in dB.
+        10f64.powf(db / 2.0 / 20.0)
     };
     let mid = (n - 1) as f64 / 2.0;
     let mut h: Vec<f64> = (0..n)
