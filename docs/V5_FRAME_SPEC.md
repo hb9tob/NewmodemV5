@@ -2,51 +2,47 @@
 
 Frozen decisions: no preamble and no sync words; PN pilots carry all of the
 synchronisation; one CTRL block per superframe; centre 1400 Hz for the
-1500 Bd profiles; the FAST and MEGA profiles are dropped. HIGH and the
-faster profiles run at an operator-selected symbol rate (section 2.1).
+1500 Bd profiles; the FAST and MEGA profiles are dropped. Each channel family
+has its own profile table (section 2.1); every profile has a fixed symbol rate.
 
 ## 1. Channel and audio
-- Audio 48 kHz mono. Channel family: FM only in this phase (NBFM via repeater).
+- Audio 48 kHz mono. Channel family: FM (NBFM via repeater). QO-100 and HF
+  get their own profile tables later (section 2.1); out of scope here.
 - Measured end-to-end envelope via HB9MM (4 stations): -3 dB band ~560-2200 Hz,
   SNR 15-30 dB, TX sweet spot -6 to -9 dBFS. Design for that envelope.
 
-## 2. Profiles (data, not switches)
-| name    | const   | LDPC | Rs (Bd) | sps | beta | pilots d/p | centre Hz |
-|---------|---------|------|---------|-----|------|------------|-----------|
-| ULTRA   | QPSK    | 1/2  | 500     | 96  | 0.25 | 16/2       | 1200      |
-| ROBUST  | QPSK    | 1/2  | 1000    | 48  | 0.25 | 32/2       | 1300      |
-| NORMAL  | 8PSK    | 1/2  | 1500    | 32  | 0.20 | 32/2       | 1400      |
-| HIGH    | 16APSK  | 3/4  | fast    | fast| 0.20 | 32/2       | fast      |
-| HIGH56  | 16APSK  | 5/6  | fast    | fast| 0.20 | 32/2       | fast      |
-| HIGH+   | 32APSK  | 3/4  | fast    | fast| 0.20 | 32/2       | fast      |
-| HIGH+56 | 32APSK  | 5/6  | fast    | fast| 0.20 | 32/2       | fast      |
-| HIGH++  | 64APSK  | 3/4  | fast    | fast| 0.20 | 16/2       | fast      |
-profile_index 0..7 in this table order. LDPC: WiMAX N=2304 (Z=96).
-"fast" = the fast rate of section 2.1 (Rs, sps and centre of one row).
+## 2. Profiles of the FM family (data, not switches)
+| idx | name     | const   | LDPC | Rs (Bd) | sps | beta | pilots d/p | centre Hz |
+|-----|----------|---------|------|---------|-----|------|------------|-----------|
+| 0   | ULTRA    | QPSK    | 1/2  | 500     | 96  | 0.25 | 16/2       | 1200      |
+| 1   | ROBUST   | QPSK    | 1/2  | 1000    | 48  | 0.25 | 32/2       | 1300      |
+| 2   | NORMAL   | 8PSK    | 1/2  | 1500    | 32  | 0.20 | 32/2       | 1400      |
+| 3   | HIGH     | 16APSK  | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      |
+| 4   | HIGH56   | 16APSK  | 5/6  | 2000    | 24  | 0.20 | 32/2       | 1500      |
+| 5   | HIGH+    | 32APSK  | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      |
+| 6   | HIGH+56  | 32APSK  | 5/6  | 2000    | 24  | 0.20 | 32/2       | 1500      |
+| 7   | HIGH++   | 64APSK  | 3/4  | 2000    | 24  | 0.20 | 16/2       | 1500      |
+| 8   | TURBO+   | 32APSK  | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      |
+| 9   | TURBO++  | 64APSK  | 3/4  | 2400    | 20  | 0.20 | 16/2       | 1740      |
+| 10  | INSANE+  | 32APSK  | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
+| 11  | INSANE++ | 64APSK  | 3/4  | 2666.67 | 18  | 0.20 | 16/2       | 1900      |
+profile_index = idx (CTRL, 1 byte). LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps.
+Occupied band (centre +- 0.6 Rs): ULTRA 900-1500 Hz, ROBUST 700-1900 Hz,
+NORMAL 500-2300 Hz, HIGH family 300-2700 Hz, TURBO 300-3180 Hz, INSANE
+300-3500 Hz.
 
-### 2.1 Fast rate (operator setting)
-HIGH, HIGH56, HIGH+, HIGH+56 and HIGH++ share one symbol rate, the fast
-rate, chosen by the operator from this table. Rs = 48000 / sps. Default:
-2000 Bd. ULTRA, ROBUST and NORMAL do not depend on it.
-| sps | Rs (Bd) | centre Hz | occupied band Hz (centre +- 0.6 Rs) |
-|-----|---------|-----------|-------------------------------------|
-| 32  | 1500    | 1400      | 500-2300                            |
-| 28  | 1714.29 | 1400      | 371-2429                            |
-| 26  | 1846.15 | 1450      | 342-2558                            |
-| 24  | 2000    | 1500      | 300-2700 (default)                  |
-| 22  | 2181.82 | 1610      | 301-2919                            |
-| 20  | 2400    | 1740      | 300-3180                            |
-| 18  | 2666.67 | 1900      | 300-3500                            |
-- The fast rate is NOT signalled on air (CTRL carries profile_index only).
-  TX and RX must be set to the same fast rate; a receiver searches and
-  decodes only the fast profiles of its own fast rate (plus ULTRA, ROBUST
-  and NORMAL). Frame sequences (section 5) do not depend on the rate.
-- Every quantity derived from Rs (N, L_SF, lead-in length, net rates) uses
-  the Rs of the selected fast rate.
-- Rationale: on-air trials through HB9MM (2026-12-04/05, see
-  docs/symbol_rate_trials.html) lost 1 codeword in 6762 from 1714 to 2667 Bd;
-  the choice is left to the operator until community trials settle it.
-  Above 2000 Bd the band exceeds the envelope of section 1.
+### 2.1 Channel families
+- The channel family (FM; later QO-100 and HF) is a station setting. Each
+  family has its own profile table and its own profile_index numbering.
+- The family is NOT signalled on air: TX and RX must be set to the same
+  family. A receiver searches and decodes only the profiles of its family
+  (the operator may search a subset of them).
+- Only the FM table (section 2) is defined in this phase.
+- Rationale for the rates: on-air trials through HB9MM (2026-12-04/05, see
+  docs/symbol_rate_trials.html and docs/session_2026-12-05.html) lost 1
+  codeword in 6762 from 1714 to 2667 Bd, and HIGH++ at 2666.67 Bd worked
+  well through HB9MM. Above 2000 Bd the band exceeds the envelope of
+  section 1.
 
 APSK ring ratios (DVB-S2 EN 302 307-1 / DVB-S2X EN 302 307-2 layouts, every
 constellation normalised to Es = 1):
@@ -158,7 +154,8 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 - Phase: per pilot-group phase observations, Kalman-RTS smoothing over the SF.
 - Windows are stateless (see CLAUDE.md rule 5). Decoded CWs are deduplicated
   by ESI in the session store.
-- CFO: FM family assumes 0 Hz (deadband 1.5 Hz). QO-100/HF out of scope.
+- CFO: FM family assumes 0 Hz (deadband 1.5 Hz). QO-100/HF out of scope
+  (their tables will state their own CFO handling).
 - Future improvement (noted 2026-12-03, NOT implemented; the rules above
   apply): backward decoding of an SF cut at the start of the reception
   (RX joining a burst in progress, head truncated). Its CTRL is lost, but
@@ -172,22 +169,21 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 
 ## 9. Targets (acceptance)
 - Net bit rates within 2 % of the values computed from this spec
-  (P1 deliverable). Reference without META, from the design study, with
-  the 1500 Bd fast rate: ULTRA 404, ROBUST 909, NORMAL 2071, HIGH 4139,
-  HIGH++ 5866 bit/s.
+  (P1 deliverable). Reference without META, from the design study:
+  ULTRA 404, ROBUST 909, NORMAL 2071 bit/s.
 - On bench scenarios S1-S4: decode success >= the previous NewModem release
   on every scenario.
 - SFO: correct lock over -200..+200 ppm, including -105 ppm (measured OTA).
-- CPU: RX <= 0.5x realtime on Raspberry Pi 4 for HIGH++ at the fastest
-  fast rate.
+- CPU: RX <= 0.5x realtime on Raspberry Pi 5 with every FM profile
+  searched, while receiving INSANE++.
 
-## Appendix A. Derived geometry per profile and fast rate (informative, generated)
+## Appendix A. Derived geometry per profile (informative, generated)
 Generated by `cargo run -p v5-phy --bin v5-profile-table`; do not edit by
 hand (a v5-phy test fails when this table and the code disagree).
 L_CW_META = META codeword (QPSK, LDPC 1/2) with the profile pilot pattern.
 Overhead = share of the symbols of a superframe without META that carry no
-codeword data (CTRL, pilots, group padding). ULTRA, ROBUST and NORMAL are
-listed once; the fast profiles once per fast rate. "META <= 16 s" = long-run rate
+codeword data (CTRL, pilots, group padding). One row per FM profile.
+"META <= 16 s" = long-run rate
 with META in SF 0 and then whenever the next SF would otherwise start more
 than 16 s after the last META SF (lead-in and EOT excluded).
 
