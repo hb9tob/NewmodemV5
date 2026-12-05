@@ -13,6 +13,11 @@ import { logEvent, eventLogBuffer } from "../lib/log.js";
 import { formatBytes, isImageFilename, escapeHtml } from "../lib/format.js";
 import { openLightbox } from "../lib/lightbox.js";
 
+// Session (16-bit CTRL tag) of the file shown in the received-file panel:
+// its Es/N0 follows the transmission's metrics while that session is the
+// one on the RX tab (surplus CWs after the decode included), then stays.
+let fileTag = null;
+
 // FileComplete payload: { session_id, path, filename, callsign, bytes, at_s }.
 export function showCurrentFile(payload) {
   const info = document.getElementById("current-info");
@@ -21,7 +26,10 @@ export function showCurrentFile(payload) {
     `<strong>De :</strong> ${escapeHtml(payload.callsign || "?")} · ` +
     `<strong>Nom :</strong> ${escapeHtml(payload.filename)} · ` +
     `<strong>Taille :</strong> ${formatBytes(payload.bytes)} · ` +
+    `<strong>Es/N0 :</strong> <span id="current-snr">—</span> · ` +
     `<code>${escapeHtml(payload.path)}</code>`;
+  fileTag = payload.session_id & 0xffff;
+  renderFileSnr();
   wrap.innerHTML = "";
   if (isImageFilename(payload.path)) {
     const src = convertFileSrc(payload.path);
@@ -252,15 +260,12 @@ export function noteRxStats(p) {
 }
 
 // ── Metrics of the current transmission (top bar): Es/N0 of the last
-// codeword and its mean over the transmission (cleared when the
-// transmission ends), codewords decoded (cleared when a new one starts).
+// codeword, its mean over the transmission and the codewords decoded. They
+// stay after the transmission ends, for the debrief, and are cleared when
+// the next one starts (first CW / META).
 let txMetrics = { cw: 0, snrLast: null, snrSum: 0, snrN: 0 };
 // Latest worker `Scope` payload (constellation and phase plots).
 let lastScope = null;
-
-function clearSnr() {
-  txMetrics = { ...txMetrics, snrLast: null, snrSum: 0, snrN: 0 };
-}
 
 function startTransmission() {
   txMetrics = { cw: 0, snrLast: null, snrSum: 0, snrN: 0 };
@@ -270,15 +275,30 @@ function startTransmission() {
   drawPhaseScope();
 }
 
+const fmtDb = (v) => (Number.isFinite(v) ? `${v.toFixed(1)} dB` : "—");
+const snrMean = () => (txMetrics.snrN > 0 ? txMetrics.snrSum / txMetrics.snrN : null);
+
 function renderRxMetrics() {
+  renderFileSnr();
   const mini = document.getElementById("v2-progress-text");
   if (!mini) return;
-  const db = (v) => (Number.isFinite(v) ? `${v.toFixed(1)} dB` : "—");
   const ppm = lastStats && Number.isFinite(lastStats.ppm) ? `${lastStats.ppm.toFixed(1)} ppm` : "—";
   mini.textContent = t("topbar.rx_metrics", {
-    last: db(txMetrics.snrLast),
-    mean: db(txMetrics.snrN > 0 ? txMetrics.snrSum / txMetrics.snrN : null),
+    last: fmtDb(txMetrics.snrLast),
+    mean: fmtDb(snrMean()),
     ppm,
+    cw: txMetrics.cw,
+  });
+}
+
+// Es/N0 of the received file: mean over its transmission, last CW and
+// CW count; frozen once another session takes over the RX tab.
+function renderFileSnr() {
+  const el = document.getElementById("current-snr");
+  if (!el || fileTag === null || fileTag !== shownTag || txMetrics.snrN === 0) return;
+  el.textContent = t("rx.file_snr", {
+    mean: fmtDb(snrMean()),
+    last: fmtDb(txMetrics.snrLast),
     cw: txMetrics.cw,
   });
 }
@@ -313,11 +333,6 @@ function armSignalHold() {
 function onSignalLost() {
   signalTimer = null;
   setRxState("idle");
-  // A false detection leaves the last transmission's figures alone.
-  if (!pendingTransmission) {
-    clearSnr();
-    renderRxMetrics();
-  }
   pendingTransmission = false;
 }
 
@@ -339,15 +354,13 @@ export function noteSignalDetected(profile) {
   armSignalHold();
 }
 
-// End of the transmission shown on the RX tab: the Es/N0 is cleared, the
-// codeword count stays until the next transmission.
+// End of the transmission shown on the RX tab: its metrics stay until the
+// next transmission.
 export function noteBurstEnd(p) {
   if (p.session !== shownTag) return;
   stopSignalHold();
   pendingTransmission = false;
   setRxState("idle");
-  clearSnr();
-  renderRxMetrics();
 }
 
 export function noteRxBacklog(p) {

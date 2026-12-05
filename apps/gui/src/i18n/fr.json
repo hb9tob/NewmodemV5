@@ -73,6 +73,7 @@
   "radio.mode": "Mode",
   "radio.ssb_bw": "Bande",
 
+  "rx.file_snr": "moy. {mean} (dernier CW {last}, {cw} CW)",
   "rx.start": "Démarrer",
   "rx.stop": "Arrêter",
   "rx.raw": "⏺ capture brute",

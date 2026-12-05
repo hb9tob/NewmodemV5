@@ -1221,3 +1221,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   by their `<title>`. Publishing a report is a file copy, no rebuild.
 - Deploy: rebuild and install the collector on the VPS, then copy
   `docs/session_2026-12-05.html` into the sessions dir.
+
+## GUI: Es/N0 kept after the transmission (2026-12-05)
+- The top-bar Es/N0 (last CW and mean) is no longer cleared at BurstEnd or
+  when the signal hold runs out: it stays until the next transmission starts
+  (first CW / META), for the debrief after the transmission.
+- The received-file panel shows the Es/N0 of the file's transmission (mean,
+  last CW, CW count). It follows the surplus CWs while that session is on
+  the RX tab, then stays with the file.
