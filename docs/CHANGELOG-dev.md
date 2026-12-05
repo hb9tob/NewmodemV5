@@ -1088,3 +1088,5 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Symbol rate trials report (`docs/symbol_rate_trials.html`) and the on-air
   journals of 2026-12-04 and 05 (`results/ota/`) brought over from the
   trial branches (`2000`, `2666.67`), as spec section 2.1 cites them.
+- README (FR/EN): profile table at the 2000 Bd default, fast rate paragraph
+  (rates, not sent on air, red background, trials report), `profiles --rate`.

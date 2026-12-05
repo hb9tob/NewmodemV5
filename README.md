@@ -20,8 +20,8 @@
 
 Modem audio pour transmettre des fichiers et des images par relais NBFM
 radioamateur. Modem mono-porteuse en diffusion (point-multipoint, sans
-retour ni ARQ) : de **404 bit/s** (ULTRA) à **5,9 kbit/s** net (HIGH++) dans la
-bande audio d'un relais FM. Les fichiers sont protégés par un code fontaine
+retour ni ARQ) : de **404 bit/s** (ULTRA) à **7,9 kbit/s** net (HIGH++ à
+2000 Bd, jusqu'à 10,5 kbit/s à 2666,67 Bd) dans la bande audio d'un relais FM. Les fichiers sont protégés par un code fontaine
 RaptorQ : n'importe quel ensemble suffisant de blocs reçus reconstitue le
 fichier, sans demander de répétition.
 
@@ -46,11 +46,24 @@ de profil « forcé » ni expérimental.
 | ULTRA   | QPSK     | 1/2 | 500  | 1200 | 404 |
 | ROBUST  | QPSK     | 1/2 | 1000 | 1300 | 909 |
 | NORMAL  | 8-PSK    | 1/2 | 1500 | 1400 | 2 071 |
-| HIGH    | 16-APSK  | 3/4 | 1500 | 1400 | 4 139 |
-| HIGH56  | 16-APSK  | 5/6 | 1500 | 1400 | 4 599 |
-| HIGH+   | 32-APSK  | 3/4 | 1500 | 1400 | 4 969 |
-| HIGH+56 | 32-APSK  | 5/6 | 1500 | 1400 | 5 521 |
-| HIGH++  | 64-APSK  | 3/4 | 1500 | 1400 | 5 866 |
+| HIGH    | 16-APSK  | 3/4 | 2000 | 1500 | 5 550 |
+| HIGH56  | 16-APSK  | 5/6 | 2000 | 1500 | 6 167 |
+| HIGH+   | 32-APSK  | 3/4 | 2000 | 1500 | 6 665 |
+| HIGH+56 | 32-APSK  | 5/6 | 2000 | 1500 | 7 406 |
+| HIGH++  | 64-APSK  | 3/4 | 2000 | 1500 | 7 870 |
+
+**Vitesse des profils rapides.** HIGH, HIGH56, HIGH+, HIGH+56 et HIGH++
+partagent une vitesse réglable (Paramètres du GUI, `--rate` de la CLI) :
+1500, 1714,29, 1846,15, **2000 (défaut)**, 2181,82, 2400 ou 2666,67 Bd, le
+centre monte avec la vitesse pour garder le bas de bande vers 300 Hz (jusqu'à
+300 – 3500 Hz à 2666,67 Bd). Le tableau ci-dessus est à 2000 Bd. La vitesse
+**n'est pas transmise** : émetteur et récepteur doivent choisir la même,
+sinon rien n'est décodé. Le GUI affiche la vitesse en haut de chaque onglet et
+passe le fond en **rouge** dès qu'elle n'est pas 2000 Bd. Les essais sur l'air
+(4 et 5 décembre 2026, relais HB9MM) n'ont perdu qu'un bloc sur 6762 de 1714 à
+2667 Bd ([rapport](docs/symbol_rate_trials.html)) : les essais de la
+communauté décideront de la vitesse à retenir ; les journaux envoyés au
+collecteur indiquent la vitesse utilisée.
 
 LDPC WiMAX N=2304, constellations APSK DVB-S2/S2X. Le format de trame est
 spécifié dans [`docs/V5_FRAME_SPEC.md`](docs/V5_FRAME_SPEC.md).
@@ -191,7 +204,7 @@ cargo install tauri-cli --version "^2" --locked
 ```bash
 cargo build --release -p v5-cli
 ./target/release/v5-modem --help
-./target/release/v5-modem profiles
+./target/release/v5-modem profiles --rate 2400
 ```
 
 **GUI** (`v5-modem-gui`) :
@@ -289,8 +302,9 @@ principal — ne puisse refermer le projet unilatéralement.
 
 Audio modem for sending files and pictures through amateur-radio NBFM
 repeaters. Single-carrier broadcast modem (point-to-multipoint, no return
-channel, no ARQ): from **404 bit/s** (ULTRA) to **5.9 kbit/s** net (HIGH++)
-inside the audio passband of an FM repeater. Files are protected by a RaptorQ
+channel, no ARQ): from **404 bit/s** (ULTRA) to **7.9 kbit/s** net (HIGH++ at
+2000 Bd, up to 10.5 kbit/s at 2666.67 Bd) inside the audio passband of an FM
+repeater. Files are protected by a RaptorQ
 fountain code: any large enough set of received blocks rebuilds the file, with
 no repeat request.
 
@@ -315,11 +329,23 @@ experimental profiles any more.
 | ULTRA   | QPSK     | 1/2 | 500  | 1200 | 404 |
 | ROBUST  | QPSK     | 1/2 | 1000 | 1300 | 909 |
 | NORMAL  | 8-PSK    | 1/2 | 1500 | 1400 | 2,071 |
-| HIGH    | 16-APSK  | 3/4 | 1500 | 1400 | 4,139 |
-| HIGH56  | 16-APSK  | 5/6 | 1500 | 1400 | 4,599 |
-| HIGH+   | 32-APSK  | 3/4 | 1500 | 1400 | 4,969 |
-| HIGH+56 | 32-APSK  | 5/6 | 1500 | 1400 | 5,521 |
-| HIGH++  | 64-APSK  | 3/4 | 1500 | 1400 | 5,866 |
+| HIGH    | 16-APSK  | 3/4 | 2000 | 1500 | 5,550 |
+| HIGH56  | 16-APSK  | 5/6 | 2000 | 1500 | 6,167 |
+| HIGH+   | 32-APSK  | 3/4 | 2000 | 1500 | 6,665 |
+| HIGH+56 | 32-APSK  | 5/6 | 2000 | 1500 | 7,406 |
+| HIGH++  | 64-APSK  | 3/4 | 2000 | 1500 | 7,870 |
+
+**Fast profile rate.** HIGH, HIGH56, HIGH+, HIGH+56 and HIGH++ share one
+selectable symbol rate (GUI Settings, CLI `--rate`): 1500, 1714.29, 1846.15,
+**2000 (default)**, 2181.82, 2400 or 2666.67 Bd; the centre rises with the rate
+to keep the low band edge near 300 Hz (up to 300 – 3500 Hz at 2666.67 Bd). The
+table above is at 2000 Bd. The rate is **not sent on air**: sender and receiver
+must choose the same one, otherwise nothing decodes. The GUI shows the rate at
+the top of every tab and turns the background **red** whenever it is not
+2000 Bd. On-air trials (4 and 5 December 2026, HB9MM repeater) lost one block
+in 6762 from 1714 to 2667 Bd ([report](docs/symbol_rate_trials.html)):
+community trials will settle the rate to keep; the journals sent to the
+collector record the rate used.
 
 WiMAX LDPC N=2304, DVB-S2/S2X APSK constellations. The frame format is
 specified in [`docs/V5_FRAME_SPEC.md`](docs/V5_FRAME_SPEC.md).
@@ -456,7 +482,7 @@ cargo install tauri-cli --version "^2" --locked
 ```bash
 cargo build --release -p v5-cli
 ./target/release/v5-modem --help
-./target/release/v5-modem profiles
+./target/release/v5-modem profiles --rate 2400
 ```
 
 **GUI** (`v5-modem-gui`):
