@@ -114,7 +114,7 @@ pub fn sounding_tx_emit(
     }
     let mut slot = state.tx_handle.lock().map_err(|e| e.to_string())?;
     state.exit.ensure_running()?;
-    if slot.is_some() {
+    if !v5_worker_base::tx_slot_free(&mut slot) {
         return Err("TX déjà en cours".into());
     }
     let (audio, schedule) = build_probe_schedule(&standard_request(SoundingMetadata::default()));

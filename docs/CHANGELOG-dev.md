@@ -1120,3 +1120,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   the chirp envelope as reference (a large part of the sweep is now in the
   stop band) and a centred smoothing window (no edge shift). Both stations
   need this version: the probe changed, its timing did not.
+- Fix: after a sounder probe, every TX (probe or file) was refused with
+  "TX déjà en cours": nothing cleared the TX slot, as the sounder events
+  are prefixed and the TX tab's reset never ran. A TX whose thread has
+  ended now frees the slot by itself (`tx_slot_free`), whoever started it.
