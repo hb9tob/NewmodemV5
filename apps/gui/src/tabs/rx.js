@@ -438,6 +438,14 @@ export function noteCwDecoded(p) {
   if (shownK > 0) rebuildBitmap();
 }
 
+// A session met again (session store on disk): the blocks received before
+// fill the grid at once.
+export function noteSessionRestored(p) {
+  followSession(p.session);
+  for (const esi of p.esis) shownEsis.add(esi);
+  if (shownK > 0) rebuildBitmap();
+}
+
 export function noteMetaRecovered(p) {
   const tag = p.session_id & 0xffff;
   followSession(tag);

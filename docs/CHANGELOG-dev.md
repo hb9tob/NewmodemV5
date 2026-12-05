@@ -1188,3 +1188,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   `v5_link::session_id_of`). Sending the same payload again (same content,
   name, callsign and profile) continues from one past its last packet sent,
   never from 0, also after reloading the file or restarting the GUI.
+- RX: a session taken back from disk sends `SessionRestored` (its ESIs) so
+  the block grid of the RX tab shows the blocks received before, not only
+  the RaptorQ counter. Emitted between `MetaRecovered` and `Progress`.

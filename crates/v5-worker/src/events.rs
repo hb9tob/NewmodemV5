@@ -49,6 +49,15 @@ pub enum RxEvent {
         profile_index: u8,
         at_s: f64,
     },
+    /// A session met again took back the blocks received before (session
+    /// store on disk): every ESI it now holds, so the block grid shows them.
+    SessionRestored {
+        /// CTRL tag (low 16 bits of the session_id).
+        session: u16,
+        session_id: u32,
+        esis: Vec<u32>,
+        at_s: f64,
+    },
     /// Unique ESIs collected for a session (`k` once META is known).
     Progress {
         session: u16,
@@ -117,6 +126,7 @@ impl RxEvent {
             RxEvent::SignalDetected { .. } => "SignalDetected",
             RxEvent::CwDecoded { .. } => "CwDecoded",
             RxEvent::MetaRecovered { .. } => "MetaRecovered",
+            RxEvent::SessionRestored { .. } => "SessionRestored",
             RxEvent::Progress { .. } => "Progress",
             RxEvent::FileComplete { .. } => "FileComplete",
             RxEvent::BurstEnd { .. } => "BurstEnd",

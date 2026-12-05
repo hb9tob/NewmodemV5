@@ -19,7 +19,7 @@ import { ensureRadioSettings, radioState, refreshRadioTabVisibility, updateRadio
 import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, loadFastRates, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
-import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
+import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteSessionRestored, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
 import { setupJournal, applyJournalSettingsToUI, offerCrashedJournal } from "./tabs/journal.js";
 import { txState, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
 
@@ -257,6 +257,9 @@ function wireEvents() {
   });
   listen("CwDecoded", (event) => {
     noteCwDecoded(event.payload);
+  });
+  listen("SessionRestored", (event) => {
+    noteSessionRestored(event.payload);
   });
   listen("MetaRecovered", (event) => {
     const p = event.payload;

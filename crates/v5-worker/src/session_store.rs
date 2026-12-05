@@ -199,10 +199,21 @@ impl SessionStore {
         let Some(r) = restored else {
             return;
         };
+        let any = !r.packets.is_empty();
         for (esi, bytes) in r.packets {
             if s.packets.len() < MAX_ESIS {
                 s.packets.entry(esi).or_insert(bytes);
             }
+        }
+        if any {
+            let mut esis: Vec<u32> = s.packets.keys().copied().collect();
+            esis.sort_unstable();
+            out.push(RxEvent::SessionRestored {
+                session: s.tag,
+                session_id: h.session_id,
+                esis,
+                at_s: at(now),
+            });
         }
         if let Some(f) = r.file {
             s.state = State::Complete;
@@ -518,6 +529,20 @@ mod tests {
         ev.clear();
         st.add_meta(h.clone(), 0, &mut ev);
         assert_eq!(st.unique(tag), (k / 2) as u32, "earlier blocks taken back");
+        let restored = ev.iter().find_map(|e| match e {
+            RxEvent::SessionRestored { esis, .. } => Some(esis.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            restored,
+            Some((0..(k / 2) as u32).collect()),
+            "the grid gets them"
+        );
+        assert_eq!(
+            names(&ev),
+            ["MetaRecovered", "SessionRestored", "Progress"],
+            "grid filled before the count"
+        );
         for (esi, p) in packets.iter().enumerate().skip(k / 2) {
             st.add_cw(tag, esi as u32, p, 12.0, 10, &mut ev);
         }

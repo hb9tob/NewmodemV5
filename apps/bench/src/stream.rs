@@ -114,6 +114,7 @@ fn at_s(e: &RxEvent) -> f64 {
         RxEvent::SignalDetected { at_s, .. }
         | RxEvent::CwDecoded { at_s, .. }
         | RxEvent::MetaRecovered { at_s, .. }
+        | RxEvent::SessionRestored { at_s, .. }
         | RxEvent::Progress { at_s, .. }
         | RxEvent::FileComplete { at_s, .. }
         | RxEvent::BurstEnd { at_s, .. }

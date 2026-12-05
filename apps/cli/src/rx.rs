@@ -266,6 +266,15 @@ fn describe(rate: &FastRate, ev: &RxEvent) -> Option<String> {
         RxEvent::Backlog { dropped_ms, at_s } => {
             format!("[{at_s:8.2}] BACKLOG {dropped_ms:.0} ms of audio lost")
         }
+        RxEvent::SessionRestored {
+            session,
+            esis,
+            at_s,
+            ..
+        } => format!(
+            "[{at_s:8.2}] session {session:04x}: {} blocks received before",
+            esis.len()
+        ),
         RxEvent::CwDecoded { .. } | RxEvent::Scope { .. } | RxEvent::Stats { .. } => return None,
     })
 }
