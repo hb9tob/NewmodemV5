@@ -234,12 +234,13 @@ impl Journal {
     }
 
     /// The worker left its loop: whatever is still queued will not be
-    /// decoded.
-    pub fn worker_stopped(&self, run: u32) {
+    /// decoded. `reason` says who stopped it (named by the caller).
+    pub fn worker_stopped(&self, run: u32, reason: &str) {
         let Some(inner) = self.inner.as_ref() else {
             return;
         };
         let mut f = Map::new();
+        f.insert("reason".into(), reason.into());
         if let Some((r, q)) = inner.current_queue() {
             if r == run {
                 f.insert("abandoned_ms".into(), q.into());
@@ -686,10 +687,11 @@ mod tests {
         sink.emit_json("Stats", json!({"window_end": 48_000, "cpu_duty": 0.1}));
         assert_eq!(queue.queue_ms(), 1000.0);
         assert_eq!(gui.events().len(), 1);
-        journal.worker_stopped(run);
+        journal.worker_stopped(run, "button");
         assert!(journal.close(Duration::from_secs(5)));
         let records = read_session(journal.dir().unwrap());
         assert_eq!(of_kind(&records, "run_stop")[0]["abandoned_ms"], 1000.0);
+        assert_eq!(of_kind(&records, "run_stop")[0]["reason"], "button");
         assert_eq!(of_kind(&records, "Stats")[0]["cpu_duty"], 0.1);
         assert!(store::unfinished(root.path()).is_empty());
     }

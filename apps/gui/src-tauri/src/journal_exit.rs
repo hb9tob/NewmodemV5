@@ -20,6 +20,7 @@ use tauri::{AppHandle, CloseRequestApi, Emitter, Manager};
 use v5_worker::journal::store;
 
 use crate::collector_client::{self, SubmitResult};
+use crate::rx_session::StopReason;
 use crate::{modem_journal, release_ptt_sounder, settings, AppState};
 
 /// How long the frontend has to say that it shows the dialog.
@@ -218,7 +219,7 @@ fn teardown(app: &AppHandle) {
         release_ptt_sounder(&state.ptt);
         let session = lock(&state.session).take();
         if let Some(session) = session {
-            session.stop();
+            session.stop(StopReason::Exit);
         }
         lock(&state.radio).take();
         let sounder = lock(&state.sounder_capture).take();

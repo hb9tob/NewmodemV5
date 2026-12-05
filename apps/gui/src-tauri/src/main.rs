@@ -37,7 +37,7 @@ use v5_worker_base::radio::RadioUiCommand;
 use v5_worker_base::{EventSink, SharedWavSink, TxHandle, WavSink};
 
 use ptt::SharedPtt;
-use rx_session::{CaptureSession, Source};
+use rx_session::{CaptureSession, Source, StopReason};
 use settings::Settings;
 use sounder_cmd::SounderCapture;
 
@@ -437,10 +437,10 @@ fn start_capture_from_wav(
 }
 
 #[tauri::command]
-fn stop_capture(state: State<'_, AppState>) -> Result<(), String> {
+fn stop_capture(reason: StopReason, state: State<'_, AppState>) -> Result<(), String> {
     let session = state.session.lock().map_err(|e| e.to_string())?.take();
     if let Some(s) = session {
-        s.stop();
+        s.stop(reason);
     }
     *state.radio.lock().map_err(|e| e.to_string())? = None;
     let recording = state.wav_sink.lock().map_err(|e| e.to_string())?.take();

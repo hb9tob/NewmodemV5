@@ -12,7 +12,7 @@ import { currentSettings } from "../lib/state.js";
 import { logEvent } from "../lib/log.js";
 import { fmtSeconds, txFormatBytes, isImageFilename } from "../lib/format.js";
 import { rxIsRunning } from "../lib/dom.js";
-import { startCapture } from "../lib/capture.js";
+import { startCapture, tryAutoStartCapture } from "../lib/capture.js";
 import { getActiveOverlayPayload } from "./overlays.js";
 import { persistSettings, effectiveTxLevel, stationLevel } from "./settings.js";
 import { setProgressBitmap, drawProgressBlocks, hideFountainStatus } from "./rx.js";
@@ -103,6 +103,13 @@ export function refreshTxLevel() {
     : t("tx.level_default", { db: db.toFixed(1) });
 }
 
+// Red warning in the TX tab while the station is not listening (RX stopped
+// and no TX running), with a button to restart it.
+export function refreshTxRxWarn() {
+  const warn = document.getElementById("tx-rx-warn");
+  if (warn) warn.hidden = txState.txActive || rxIsRunning();
+}
+
 export function refreshTxButtons() {
   const btnTx = document.getElementById("tx-btn-tx");
   const btnStop = document.getElementById("tx-btn-stop");
@@ -110,6 +117,7 @@ export function refreshTxButtons() {
   const moreCountEl = document.getElementById("tx-more-count");
   const btnCompress = document.getElementById("tx-btn-compress");
   const repairPct = document.getElementById("tx-repair-pct");
+  refreshTxRxWarn();
   if (!btnTx) return;
   const hasSource = !!txState.sourceFile;
   const isFile = !!txState.fileMode;
@@ -831,6 +839,8 @@ export function setupTxTab() {
   if (!drop || !fileInput) return;
 
   drop.addEventListener("click", () => fileInput.click());
+  const rxRestart = document.getElementById("tx-rx-restart-btn");
+  if (rxRestart) rxRestart.addEventListener("click", () => startCapture());
   fileInput.addEventListener("change", () => {
     const file = fileInput.files && fileInput.files[0];
     // Clear the value first so picking the same file twice still fires
@@ -1067,7 +1077,7 @@ async function startBurst(moreCount) {
   const fdx = !!currentSettings.full_duplex_enabled;
   if (rxWasActive && !fdx) {
     try {
-      await invoke("stop_capture");
+      await invoke("stop_capture", { reason: "tx" });
     } catch (err) {
       logEvent("tx_pre_stop_error", { message: String(err) });
     }
@@ -1152,13 +1162,17 @@ export async function txStop() {
   }
 }
 
+// After a TX the station listens again: the RX stopped for the TX
+// (half-duplex) is restarted, and so is an RX that was not running.
 export async function maybeRestartRx() {
-  if (!txState.restartRxAfter) return;
+  const restart = txState.restartRxAfter;
   txState.restartRxAfter = false;
+  if (!restart && rxIsRunning()) return;
   // Small delay to let the TX sound card release its handles before
   // opening the RX capture (especially when the same card is used).
   await new Promise((r) => setTimeout(r, 300));
-  await startCapture();
+  if (restart) await startCapture();
+  else await tryAutoStartCapture();
 }
 
 export function updateTxProgressText() {

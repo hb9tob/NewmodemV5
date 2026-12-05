@@ -54,7 +54,7 @@ export async function tryAutoStartCapture() {
 // did, to be handed to resumeRx once the job ends.
 export async function pauseRx() {
   if (!rxIsRunning()) return false;
-  await stopCapture();
+  await stopCapture("sounder");
   return true;
 }
 
@@ -102,10 +102,12 @@ export async function startCaptureFromWav(file) {
   }
 }
 
-export async function stopCapture() {
+// `reason` (who stops the RX) goes to the journal: button, settings, tx,
+// sounder, radio.
+export async function stopCapture(reason) {
   const status = document.getElementById("status");
   try {
-    await invoke("stop_capture");
+    await invoke("stop_capture", { reason });
     status.textContent = t("status.stopped");
     status.style.color = "#9ccc65";
     document.getElementById("btn-stop").disabled = true;
@@ -114,7 +116,7 @@ export async function stopCapture() {
     // RX stopped: tabs refresh the start button / warn-bar / duplex bar /
     // realtime chip / raw-record state.
     emit("capture:stopped");
-    logEvent("stop", null);
+    logEvent("stop", { reason });
   } catch (err) {
     status.textContent = t("status.error_stop", { err });
     status.style.color = "#ef5350";

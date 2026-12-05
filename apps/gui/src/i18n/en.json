@@ -74,6 +74,8 @@
   "radio.ssb_bw": "Band",
 
   "rx.file_snr": "mean {mean} (last CW {last}, {cw} CW)",
+  "rx.stop_confirm": "Stop receiving?\n\nThe RX should normally be stopped only to change a parameter (sound card, de-emphasis, rate…). While it is stopped, you do not hear the other stations.",
+  "tx.rx_stopped_warn": "⚠ Receiving stopped: you do not hear the other stations.",
   "rx.start": "Start",
   "rx.stop": "Stop",
   "rx.raw": "⏺ raw capture",
@@ -121,6 +123,7 @@
   "tx.btn_tx": "TX",
   "tx.btn_more": "TX more",
   "tx.more_tip": "Further blocks to send after the last ones (rounded up to a whole superframe)",
+  "tx.rx_restart_btn": "Restart RX",
   "tx.btn_stop": "Stop",
   "tx.repair_tip": "RaptorQ redundancy added to every burst (K + repair)",
   "tx.repair_unit": "% repair",

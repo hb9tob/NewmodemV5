@@ -74,6 +74,8 @@
   "radio.ssb_bw": "Bande",
 
   "rx.file_snr": "moy. {mean} (dernier CW {last}, {cw} CW)",
+  "rx.stop_confirm": "Arrêter la réception ?\n\nNormalement, le RX ne doit être arrêté que pour modifier un paramètre (carte son, désemphase, débit…). Tant qu'il est arrêté, vous n'entendez pas les autres stations.",
+  "tx.rx_stopped_warn": "⚠ Réception arrêtée : vous n'entendez pas les autres stations.",
   "rx.start": "Démarrer",
   "rx.stop": "Arrêter",
   "rx.raw": "⏺ capture brute",
@@ -121,6 +123,7 @@
   "tx.btn_tx": "TX",
   "tx.btn_more": "TX more",
   "tx.more_tip": "Nombre de blocs supplémentaires à émettre à la suite (arrondi à la superframe complète)",
+  "tx.rx_restart_btn": "Redémarrer le RX",
   "tx.btn_stop": "Stop",
   "tx.repair_tip": "Redondance RaptorQ ajoutée à chaque rafale (K + repair)",
   "tx.repair_unit": "% repair",

@@ -67,6 +67,37 @@ impl CaptureKind {
     }
 }
 
+/// Who stopped the RX, recorded with `run_stop` in the journal.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// The RX tab's stop button (confirmed by the operator).
+    Button,
+    /// The settings tab, to change a parameter of the running RX.
+    Settings,
+    /// Half-duplex modem TX; restarted after it.
+    Tx,
+    /// Sounder probe TX or sound-card capture; restarted after it.
+    Sounder,
+    /// Radio tab: restart of the SDR receiver.
+    Radio,
+    /// Application exit.
+    Exit,
+}
+
+impl StopReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StopReason::Button => "button",
+            StopReason::Settings => "settings",
+            StopReason::Tx => "tx",
+            StopReason::Sounder => "sounder",
+            StopReason::Radio => "radio",
+            StopReason::Exit => "exit",
+        }
+    }
+}
+
 /// A running RX: capture, pump into the ring, RX worker.
 pub struct CaptureSession {
     capture: CaptureKind,
@@ -85,12 +116,12 @@ pub struct CaptureSession {
 impl CaptureSession {
     /// Stop the capture first (closes the chunk channel), then the pump and
     /// the worker (which flushes its sessions).
-    pub fn stop(self) {
+    pub fn stop(self, reason: StopReason) {
         self.capture.stop();
         let _ = self.meter.join();
         self.pump.stop();
         self.worker.stop();
-        self.journal.worker_stopped(self.run);
+        self.journal.worker_stopped(self.run, reason.as_str());
     }
 }
 

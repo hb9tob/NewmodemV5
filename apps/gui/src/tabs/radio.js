@@ -680,7 +680,7 @@ export function closeRadioSdrModal() {
 
 export async function restartRadioCapture() {
   closeRadioSdrModal();
-  await stopCapture();
+  await stopCapture("radio");
   await startCapture();
 }
 

@@ -630,7 +630,7 @@ export function setupSettingsTab() {
     stopRxBtn.addEventListener("click", async () => {
       stopRxBtn.disabled = true;
       try {
-        await stopCapture();
+        await stopCapture("settings");
       } catch (err) {
         logEvent("settings_stop_rx_error", { message: String(err) });
       }

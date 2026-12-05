@@ -373,7 +373,6 @@ export function noteRxRealtimeReset() {
   lastStats = null;
   stopSignalHold();
   pendingTransmission = false;
-  startTransmission();
   lastBacklogMs = 0;
   backlogTotalMs = 0;
   refreshRxRealtimeChip();

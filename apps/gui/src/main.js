@@ -21,7 +21,7 @@ import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setup
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
 import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteSessionRestored, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
 import { setupJournal, applyJournalSettingsToUI, offerCrashedJournal } from "./tabs/journal.js";
-import { txState, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
+import { txState, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, refreshTxRxWarn, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
 
 // ────────────────────────────────────────────────────────── Language
 // The <select id="lang-select"> in the Settings panel persists across
@@ -445,10 +445,12 @@ function setupSdrBusHandlers() {
   onBus("rx:refresh-controls", () => { refreshRxDeviceLabel(); refreshStartButtonFromRx(); });
   onBus("capture:started", () => {
     refreshDuplexTxBar();
+    refreshTxRxWarn();
   });
   onBus("capture:stopped", () => {
     refreshStartButtonFromRx();
     refreshDuplexTxBar();
+    refreshTxRxWarn();
     noteRxRealtimeReset();
     refreshRawRecordingState();
   });
@@ -496,7 +498,11 @@ async function init() {
   }
   wireEvents();
   document.getElementById("btn-start").addEventListener("click", startCapture);
-  document.getElementById("btn-stop").addEventListener("click", stopCapture);
+  // Stopping the RX makes the station deaf: confirmed, and meant only for
+  // changing a parameter.
+  document.getElementById("btn-stop").addEventListener("click", () => {
+    if (confirm(t("rx.stop_confirm"))) stopCapture("button");
+  });
   document.getElementById("btn-raw").addEventListener("click", toggleRawRecording);
   setupWavPlayback();
   window.addEventListener("resize", redrawAll);

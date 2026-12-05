@@ -1396,6 +1396,14 @@ body.compressing-lock .journal-modal {
   align-items: center;
   gap: 0.8rem;
 }
+.tx-rx-warn {
+  background: rgba(239, 83, 80, 0.12);
+  border-color: #ef5350;
+  margin: 0.4rem 0 0 0;
+}
+.tx-rx-warn .settings-warn-text {
+  color: #ff8a80;
+}
 .settings-warn-text {
   flex: 1;
   color: #ffd180;

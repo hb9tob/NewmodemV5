@@ -1238,3 +1238,16 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - The sounder pauses RX only while it uses the audio device: around the
   probe TX (half-duplex) and around a sound-card capture, then restarts it
   (`pauseRx` / `resumeRx` in `lib/capture.js`).
+
+## GUI: the station keeps listening (2026-12-05)
+- The journal's `run_stop` carries a `reason`: `button`, `settings`, `tx`,
+  `sounder`, `radio` or `exit` (`StopReason` in `rx_session.rs`, passed by
+  `stop_capture`; `Journal::worker_stopped` takes it).
+- The RX tab's stop button asks for confirmation: the RX should be stopped
+  only to change a parameter, the station hears nothing meanwhile.
+- After every TX the RX restarts, also when it was not running before the
+  TX (it used to stay off until the RX tab was clicked).
+- The TX tab shows a red warning with a restart button while the RX is
+  stopped and no TX runs.
+- Stopping the RX no longer clears the last transmission's Es/N0, scope
+  and phase plots: they stay until the next transmission.
