@@ -144,25 +144,20 @@ mod tests {
     }
 
     #[test]
-    fn sounding_rx_needs_the_relay() {
-        let args = [
-            "v5-modem",
-            "sound",
-            "rx",
-            "--in",
-            "c.wav",
-            "--out",
-            "d",
-            "--tx-call",
-            "A",
-            "--rx-call",
-            "B",
-            "--tx-rig",
-            "X",
-            "--rx-rig",
-            "Y",
+    fn sounding_rx_link_fields_are_optional() {
+        let bare = ["v5-modem", "sound", "rx", "--in", "c.wav", "--out", "d"];
+        assert!(Cli::try_parse_from(bare).is_ok());
+        let full = [
+            &bare[..],
+            &[
+                "--relay",
+                "HB9MM",
+                "--tx-locator",
+                "JN36LD",
+                "--mode",
+                "NBFM",
+            ],
         ];
-        assert!(Cli::try_parse_from(args).is_err());
-        assert!(Cli::try_parse_from([&args[..], &["--relay", "HB9MM"]].concat()).is_ok());
+        assert!(Cli::try_parse_from(full.concat()).is_ok());
     }
 }

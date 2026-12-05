@@ -193,58 +193,37 @@ pub struct SoundingRequest {
     pub metadata: SoundingMetadata,
 }
 
+/// What the RX operator knows of a sounded link. Every field is free text
+/// and may stay empty: the TX station does not know its receivers, and a
+/// receiver does not necessarily know the sender.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SoundingMetadata {
-    /// Operator callsign of the TX side.
+    /// Callsign of the TX station, if known.
     pub tx_callsign: String,
-    /// Operator callsign of the RX side (may be the same in loopback).
+    /// Callsign of the RX station.
     pub rx_callsign: String,
-    /// Repeater the link went through, or [`SIMPLEX`]. Mandatory: a
-    /// sounding without it cannot be compared with others.
+    /// Repeater or channel the link went through (free text, e.g. a
+    /// repeater callsign, "Simplex", "CTCSS").
     pub relay: String,
-    /// Transceiver of the TX station.
+    /// Transceiver of the TX station, if known.
     pub tx_rig: String,
     /// Transceiver of the RX station.
     pub rx_rig: String,
-    #[serde(default)]
+    /// Maidenhead locator of the TX station, if known.
+    pub tx_locator: String,
+    /// Mode of the link (free text, e.g. "NBFM 5 kHz").
+    pub mode: String,
     pub notes: String,
     pub ts_unix: i64,
 }
-
-/// `relay` value of a direct link without repeater.
-pub const SIMPLEX: &str = "Simplex";
 
 /// Repeaters offered by default in the relay list (the operator edits the
 /// list in the settings).
 pub const DEFAULT_REPEATERS: &[&str] = &["HB9MM"];
 
-/// What is missing from a sounding's metadata before it may be analysed or
-/// submitted.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum MetadataError {
-    #[error("relay missing (a repeater or Simplex)")]
-    Relay,
-    #[error("TX rig missing")]
-    TxRig,
-    #[error("RX rig missing")]
-    RxRig,
-}
-
-impl SoundingMetadata {
-    /// Relay, TX rig and RX rig are mandatory.
-    pub fn validate(&self) -> Result<(), MetadataError> {
-        if self.relay.trim().is_empty() {
-            return Err(MetadataError::Relay);
-        }
-        if self.tx_rig.trim().is_empty() {
-            return Err(MetadataError::TxRig);
-        }
-        if self.rx_rig.trim().is_empty() {
-            return Err(MetadataError::RxRig);
-        }
-        Ok(())
-    }
-}
+/// Suggested `relay` value of a direct link without repeater.
+pub const SIMPLEX: &str = "Simplex";
 
 /// TX levels (dBFS) every probe family is repeated at, so the analyser can
 /// chart the degradation against the TX level and find the sweet spot.
@@ -1285,6 +1264,8 @@ mod tests {
             relay: "HB9MM".into(),
             tx_rig: "FTX-1".into(),
             rx_rig: "IC-705".into(),
+            tx_locator: "JN36LD".into(),
+            mode: "NBFM 5 kHz".into(),
             notes: "test".into(),
             ts_unix: 1_715_700_000,
         }
@@ -1640,29 +1621,10 @@ mod tests {
     }
 
     #[test]
-    fn metadata_requires_relay_and_rigs() {
-        let ok = synthetic_metadata();
-        assert_eq!(ok.validate(), Ok(()));
-        let simplex = SoundingMetadata {
-            relay: SIMPLEX.into(),
-            ..ok.clone()
-        };
-        assert_eq!(simplex.validate(), Ok(()));
-        let no_relay = SoundingMetadata {
-            relay: "  ".into(),
-            ..ok.clone()
-        };
-        assert_eq!(no_relay.validate(), Err(MetadataError::Relay));
-        let no_tx = SoundingMetadata {
-            tx_rig: String::new(),
-            ..ok.clone()
-        };
-        assert_eq!(no_tx.validate(), Err(MetadataError::TxRig));
-        let no_rx = SoundingMetadata {
-            rx_rig: String::new(),
-            ..ok
-        };
-        assert_eq!(no_rx.validate(), Err(MetadataError::RxRig));
+    fn metadata_fields_are_all_optional() {
+        let m: SoundingMetadata = serde_json::from_str(r#"{"ts_unix": 5}"#).unwrap();
+        assert_eq!(m.ts_unix, 5);
+        assert!(m.relay.is_empty() && m.tx_rig.is_empty() && m.tx_locator.is_empty());
     }
 
     #[test]

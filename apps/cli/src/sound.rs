@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use clap::{ArgGroup, Args, Subcommand};
 use v5_worker_base::sounder::{
     analyze_capture, build_probe_schedule, proposed_tx_level_dbfs, standard_request,
-    ChannelSignature, ProbeSchedule, SoundingMetadata, SIMPLEX,
+    ChannelSignature, ProbeSchedule, SoundingMetadata,
 };
 use v5_worker_base::{run_playback, SharedWavSink, WavSink};
 
@@ -31,7 +31,7 @@ pub enum SoundCmd {
     /// on a sound card with --device.
     Tx(SoundTxArgs),
     /// RX station: analyse a capture of the probe (WAV or live sound card).
-    Rx(SoundRxArgs),
+    Rx(Box<SoundRxArgs>),
 }
 
 #[derive(Args, Debug)]
@@ -48,50 +48,53 @@ pub struct SoundTxArgs {
     audio: AudioArgs,
 }
 
-/// The link of a sounding. Relay, TX rig and RX rig are mandatory.
+/// What the RX station knows of the sounded link. Every field is optional:
+/// the TX station does not know its receivers, and the RX station does not
+/// necessarily know the sender.
 #[derive(Args, Debug)]
 pub struct LinkArgs {
-    /// Callsign of the TX station.
-    #[arg(long)]
+    /// Callsign of the TX station, if known.
+    #[arg(long, default_value = "")]
     tx_call: String,
     /// Callsign of the RX station.
-    #[arg(long)]
+    #[arg(long, default_value = "")]
     rx_call: String,
-    /// Repeater of the link (e.g. HB9MM) or "Simplex".
-    #[arg(long)]
+    /// Repeater or channel of the link (e.g. HB9MM, Simplex).
+    #[arg(long, default_value = "")]
     relay: String,
-    /// Transceiver of the TX station.
-    #[arg(long)]
+    /// Transceiver of the TX station, if known.
+    #[arg(long, default_value = "")]
     tx_rig: String,
     /// Transceiver of the RX station.
-    #[arg(long)]
+    #[arg(long, default_value = "")]
     rx_rig: String,
+    /// Maidenhead locator of the TX station, if known.
+    #[arg(long, default_value = "")]
+    tx_locator: String,
+    /// Mode of the link (e.g. "NBFM 5 kHz").
+    #[arg(long, default_value = "")]
+    mode: String,
     /// Free text stored with the signature.
     #[arg(long, default_value = "")]
     notes: String,
 }
 
 impl LinkArgs {
-    fn metadata(&self) -> CliResult<SoundingMetadata> {
-        let relay = if self.relay.trim().eq_ignore_ascii_case(SIMPLEX) {
-            SIMPLEX.to_string()
-        } else {
-            self.relay.trim().to_uppercase()
-        };
-        let m = SoundingMetadata {
+    fn metadata(&self) -> SoundingMetadata {
+        SoundingMetadata {
             tx_callsign: self.tx_call.trim().to_uppercase(),
             rx_callsign: self.rx_call.trim().to_uppercase(),
-            relay,
+            relay: self.relay.trim().to_string(),
             tx_rig: self.tx_rig.trim().to_string(),
             rx_rig: self.rx_rig.trim().to_string(),
-            notes: self.notes.clone(),
+            tx_locator: self.tx_locator.trim().to_string(),
+            mode: self.mode.trim().to_string(),
+            notes: self.notes.trim().to_string(),
             ts_unix: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs() as i64)
                 .unwrap_or(0),
-        };
-        m.validate().map_err(|e| e.to_string())?;
-        Ok(m)
+        }
     }
 }
 
@@ -122,7 +125,7 @@ pub struct SoundRxArgs {
 pub fn run(cmd: SoundCmd) -> CliResult {
     match cmd {
         SoundCmd::Tx(a) => tx(a),
-        SoundCmd::Rx(a) => rx(a),
+        SoundCmd::Rx(a) => rx(*a),
     }
 }
 
@@ -183,7 +186,7 @@ fn tx(a: SoundTxArgs) -> CliResult {
 }
 
 fn rx(a: SoundRxArgs) -> CliResult {
-    let metadata = a.link.metadata()?;
+    let metadata = a.link.metadata();
     mkdir(&a.out)?;
     let schedule: ProbeSchedule = match &a.schedule {
         Some(p) => {
@@ -239,9 +242,20 @@ fn record(dev: &str, seconds: f64, a: &SoundRxArgs) -> CliResult<Vec<f32>> {
 fn summary(sig: &ChannelSignature) -> String {
     let d = &sig.derived;
     let m = &sig.metadata;
+    let known = |v: &str| {
+        if v.is_empty() {
+            "?".to_string()
+        } else {
+            v.to_string()
+        }
+    };
     let mut s = format!(
         "link       {} -> {} via {} (TX {}, RX {})\n",
-        m.tx_callsign, m.rx_callsign, m.relay, m.tx_rig, m.rx_rig
+        known(&m.tx_callsign),
+        known(&m.rx_callsign),
+        known(&m.relay),
+        known(&m.tx_rig),
+        known(&m.rx_rig)
     );
     s += &format!("SNR        {:.1} dB\n", d.snr_est_db);
     s += &format!(
