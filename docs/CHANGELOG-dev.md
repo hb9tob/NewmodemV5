@@ -1070,3 +1070,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   the 23:15 session at 2000 Bd through the La Praz relay (MMDVM, 8 kHz
   audio, slow squelch; `2315/`): files complete, HIGH++ loses 7 and 6
   codewords, all in the first superframe of its bursts.
+
+## Trial branch `2086.96`: sps 23, centre 1550 Hz (2026-12-05)
+- From `2000`. HIGH and faster now at sps 23 (2086.96 Bd), centre 1550 Hz:
+  occupied band 298..2802 Hz. First odd sps: RRC span 12 keeps an integer
+  pulse centre, the RX T/2 grid (11.5 samples) is Farrow-interpolated.
+- N per superframe: HIGH/HIGH56 13, HIGH+/HIGH+56 16, HIGH++ 19.
+  docs/V5_FRAME_SPEC.md unchanged; same 4 spec/band tests fail.
