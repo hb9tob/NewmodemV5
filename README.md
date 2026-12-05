@@ -51,19 +51,18 @@ de profil « forcé » ni expérimental.
 | HIGH+   | 32-APSK  | 3/4 | 2000 | 1500 | 6 665 |
 | HIGH+56 | 32-APSK  | 5/6 | 2000 | 1500 | 7 406 |
 | HIGH++  | 64-APSK  | 3/4 | 2000 | 1500 | 7 870 |
+| TURBO+  | 32-APSK  | 3/4 | 2400 | 1740 | 8 020 |
+| TURBO++ | 64-APSK  | 3/4 | 2400 | 1740 | 9 466 |
+| INSANE+ | 32-APSK  | 3/4 | 2666,67 | 1900 | 8 923 |
+| INSANE++| 64-APSK  | 3/4 | 2666,67 | 1900 | 10 537 |
 
-**Vitesse des profils rapides.** HIGH, HIGH56, HIGH+, HIGH+56 et HIGH++
-partagent une vitesse réglable (Paramètres du GUI, `--rate` de la CLI) :
-1500, 1714,29, 1846,15, **2000 (défaut)**, 2181,82, 2400 ou 2666,67 Bd, le
-centre monte avec la vitesse pour garder le bas de bande vers 300 Hz (jusqu'à
-300 – 3500 Hz à 2666,67 Bd). Le tableau ci-dessus est à 2000 Bd. La vitesse
-**n'est pas transmise** : émetteur et récepteur doivent choisir la même,
-sinon rien n'est décodé. Le GUI affiche la vitesse en haut de chaque onglet et
-passe le fond en **rouge** dès qu'elle n'est pas 2000 Bd. Les essais sur l'air
-(4 et 5 décembre 2026, relais HB9MM) n'ont perdu qu'un bloc sur 6762 de 1714 à
-2667 Bd ([rapport](docs/symbol_rate_trials.html)) : les essais de la
-communauté décideront de la vitesse à retenir ; les journaux envoyés au
-collecteur indiquent la vitesse utilisée.
+**Vitesses fixes.** Chaque profil a sa vitesse : la famille HIGH à 2000 Bd,
+TURBO à 2400 Bd (bande 300 – 3180 Hz) et INSANE à 2666,67 Bd (300 – 3500 Hz).
+Ces profils sont faits pour le FM : sur le relais HB9MM, les essais des 4 et
+5 décembre 2026 n'ont perdu qu'un bloc sur 6762 de 1714 à 2667 Bd
+([rapport](docs/symbol_rate_trials.html)). Le récepteur cherche tous les
+profils cochés dans les Paramètres (tous par défaut) ; décocher ceux qu'on
+n'utilise pas allège le calcul sur un Raspberry Pi.
 
 LDPC WiMAX N=2304, constellations APSK DVB-S2/S2X. Le format de trame est
 spécifié dans [`docs/V5_FRAME_SPEC.md`](docs/V5_FRAME_SPEC.md).
@@ -204,7 +203,7 @@ cargo install tauri-cli --version "^2" --locked
 ```bash
 cargo build --release -p v5-cli
 ./target/release/v5-modem --help
-./target/release/v5-modem profiles --rate 2400
+./target/release/v5-modem profiles
 ```
 
 **GUI** (`v5-modem-gui`) :
@@ -334,18 +333,18 @@ experimental profiles any more.
 | HIGH+   | 32-APSK  | 3/4 | 2000 | 1500 | 6,665 |
 | HIGH+56 | 32-APSK  | 5/6 | 2000 | 1500 | 7,406 |
 | HIGH++  | 64-APSK  | 3/4 | 2000 | 1500 | 7,870 |
+| TURBO+  | 32-APSK  | 3/4 | 2400 | 1740 | 8,020 |
+| TURBO++ | 64-APSK  | 3/4 | 2400 | 1740 | 9,466 |
+| INSANE+ | 32-APSK  | 3/4 | 2666.67 | 1900 | 8,923 |
+| INSANE++| 64-APSK  | 3/4 | 2666.67 | 1900 | 10,537 |
 
-**Fast profile rate.** HIGH, HIGH56, HIGH+, HIGH+56 and HIGH++ share one
-selectable symbol rate (GUI Settings, CLI `--rate`): 1500, 1714.29, 1846.15,
-**2000 (default)**, 2181.82, 2400 or 2666.67 Bd; the centre rises with the rate
-to keep the low band edge near 300 Hz (up to 300 – 3500 Hz at 2666.67 Bd). The
-table above is at 2000 Bd. The rate is **not sent on air**: sender and receiver
-must choose the same one, otherwise nothing decodes. The GUI shows the rate at
-the top of every tab and turns the background **red** whenever it is not
-2000 Bd. On-air trials (4 and 5 December 2026, HB9MM repeater) lost one block
-in 6762 from 1714 to 2667 Bd ([report](docs/symbol_rate_trials.html)):
-community trials will settle the rate to keep; the journals sent to the
-collector record the rate used.
+**Fixed rates.** Every profile has its own rate: the HIGH family at 2000 Bd,
+TURBO at 2400 Bd (band 300 – 3180 Hz) and INSANE at 2666.67 Bd
+(300 – 3500 Hz). These profiles target FM: through the HB9MM repeater, the
+trials of 4 and 5 December 2026 lost one block in 6762 from 1714 to 2667 Bd
+([report](docs/symbol_rate_trials.html)). The receiver searches every profile
+ticked in the Settings (all by default); unticking the unused ones lightens
+the load on a Raspberry Pi.
 
 WiMAX LDPC N=2304, DVB-S2/S2X APSK constellations. The frame format is
 specified in [`docs/V5_FRAME_SPEC.md`](docs/V5_FRAME_SPEC.md).
@@ -482,7 +481,7 @@ cargo install tauri-cli --version "^2" --locked
 ```bash
 cargo build --release -p v5-cli
 ./target/release/v5-modem --help
-./target/release/v5-modem profiles --rate 2400
+./target/release/v5-modem profiles
 ```
 
 **GUI** (`v5-modem-gui`):

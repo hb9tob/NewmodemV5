@@ -1251,3 +1251,30 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   stopped and no TX runs.
 - Stopping the RX no longer clears the last transmission's Es/N0, scope
   and phase plots: they stay until the next transmission.
+
+## FM profile table with fixed rates (branch feat/fm-fixed-rates, 2026-12-05)
+- Spec sections 2 and 2.1 (user decision): the operator fast rate is gone.
+  HIGH, HIGH56, HIGH+, HIGH+56, HIGH++ at 2000 Bd; new TURBO+ / TURBO++ at
+  2400 Bd (centre 1740 Hz) and INSANE+ / INSANE++ at 2666.67 Bd (centre
+  1900 Hz), profile_index 8..11. Each channel family has its own table,
+  not signalled on air; only FM is defined. CPU target on the Pi 5.
+- v5-phy: one table of 12 profiles (`default_profiles`, `profile_by_name`)
+  replaces `FastRate` / `FAST_RATES`; appendix A regenerated.
+- CLI: `--rate` removed. GUI: fast-rate setting, top-bar rate chip and red
+  background removed; the journal no longer records `fast_sps`.
+- Not compatible with 5.0.x above 2000 Bd: a 5.0.x station at 2666.67 Bd
+  sends HIGH++ with index 7, read here as HIGH++ at 2000 Bd.
+- Test channel: the repeater model of `v5-phy/tests/common` was the old
+  `hb9mm` preset (end-to-end -3 dB band 560-2200 Hz) applied once per hop,
+  i.e. counted twice: -9 dB at 2400 Hz and -43 dB at 3000 Hz over two hops.
+  Replaced by the sounder measurement through HB9MM (2026-12-05 13:05,
+  11 multitone probes, 300-5000 Hz: -2.3 dB at 2400 Hz, -6.1 dB at
+  3000 Hz, -12.3 dB at 3600 Hz), half per hop. On it every profile,
+  TURBO and INSANE included, decodes every codeword on S1, S4, S7, S9 at
+  20 dB. The Python simulator preset (`study/nbfm_channel_sim.py`, used by
+  the bench) still has the old response.
+- CPU (Ryzen, idle, 60 s of noise): acquisition 19.7 ms per window with
+  8 profiles, 32.1 ms with 12; one core 36.8 vs 65.4 ms. Pi 5 projection
+  from its journals (8 profiles at 2666.67 Bd: 248 ms idle, 359 ms
+  receiving per 1 s hop): 12 profiles ~0.35 idle, ~0.46 receiving (sound
+  card), ~0.55 with RTL-SDR (3 cores). Not measured on the Pi 5 yet.
