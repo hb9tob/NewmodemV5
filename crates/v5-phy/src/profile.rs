@@ -2,9 +2,10 @@
 //! (sections 4 and 7): codeword length with pilots, codewords per
 //! superframe, superframe length and net bit rate.
 //!
-//! [`FastRate::profiles`] gives the only profile lists of the workspace, one
-//! per fast rate (spec section 2.1). Profiles are data,
-//! not switches: every consumer reads the fields, none matches on a name.
+//! [`default_profiles`] is the only profile list of the workspace: the FM
+//! family table of spec section 2 (section 2.1: one table per channel
+//! family, FM only so far). Profiles are data, not switches: every consumer
+//! reads the fields, none matches on a name.
 
 use v5_dsp::constellation::{
     apsk16_dvbs2, apsk32_dvbs2, apsk64_dvbs2x, psk8_gray, qpsk_gray, Constellation,
@@ -40,7 +41,7 @@ pub const RRC_SPAN_SYM: usize = v5_dsp::types::RRC_SPAN_SYM;
 /// One row of the profile table.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
-    /// `profile_index` carried in CTRL (0..7, table order).
+    /// `profile_index` carried in CTRL (table order).
     pub index: u8,
     pub name: &'static str,
     pub constellation: ConstellationType,
@@ -84,98 +85,33 @@ const fn row(
 use ConstellationType as C;
 use LdpcRate as R;
 
-/// One row of the fast-rate table (spec section 2.1): the symbol rate and
-/// centre frequency shared by HIGH and the faster profiles.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FastRate {
-    /// Samples per symbol at 48 kHz (`Rs = 48000 / sps`).
-    pub sps: usize,
-    /// Passband centre frequency (Hz).
-    pub centre_hz: f64,
-}
-
-const fn fast(sps: usize, centre_hz: f64) -> FastRate {
-    FastRate { sps, centre_hz }
-}
-
-/// The fast rates of spec section 2.1, slowest first.
-pub const FAST_RATES: [FastRate; 7] = [
-    fast(32, 1400.0),
-    fast(28, 1400.0),
-    fast(26, 1450.0),
-    fast(24, 1500.0),
-    fast(22, 1610.0),
-    fast(20, 1740.0),
-    fast(18, 1900.0),
+/// The FM family table of spec section 2, indexed by `profile_index`.
+static FM_PROFILES: [Profile; 12] = [
+    row(0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
+    row(1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
+    row(2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
+    row(3, "HIGH", C::Apsk16, R::R3_4, 24, 0.20, 32, 2, 1500.0),
+    row(4, "HIGH56", C::Apsk16, R::R5_6, 24, 0.20, 32, 2, 1500.0),
+    row(5, "HIGH+", C::Apsk32, R::R3_4, 24, 0.20, 32, 2, 1500.0),
+    row(6, "HIGH+56", C::Apsk32, R::R5_6, 24, 0.20, 32, 2, 1500.0),
+    row(7, "HIGH++", C::Apsk64, R::R3_4, 24, 0.20, 16, 2, 1500.0),
+    row(8, "TURBO+", C::Apsk32, R::R3_4, 20, 0.20, 32, 2, 1740.0),
+    row(9, "TURBO++", C::Apsk64, R::R3_4, 20, 0.20, 16, 2, 1740.0),
+    row(10, "INSANE+", C::Apsk32, R::R3_4, 18, 0.20, 32, 2, 1900.0),
+    row(11, "INSANE++", C::Apsk64, R::R3_4, 18, 0.20, 16, 2, 1900.0),
 ];
 
-/// sps of the default fast rate (2000 Bd).
-pub const DEFAULT_FAST_SPS: usize = 24;
-
-/// The eight profiles of spec section 2 at fast rate `f`, indexed by
+/// The profiles of the FM family (spec section 2), indexed by
 /// `profile_index`.
-const fn profile_set(f: FastRate) -> [Profile; 8] {
-    let (s, c) = (f.sps, f.centre_hz);
-    [
-        row(0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
-        row(1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
-        row(2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
-        row(3, "HIGH", C::Apsk16, R::R3_4, s, 0.20, 32, 2, c),
-        row(4, "HIGH56", C::Apsk16, R::R5_6, s, 0.20, 32, 2, c),
-        row(5, "HIGH+", C::Apsk32, R::R3_4, s, 0.20, 32, 2, c),
-        row(6, "HIGH+56", C::Apsk32, R::R5_6, s, 0.20, 32, 2, c),
-        row(7, "HIGH++", C::Apsk64, R::R3_4, s, 0.20, 16, 2, c),
-    ]
+pub fn default_profiles() -> &'static [Profile; 12] {
+    &FM_PROFILES
 }
 
-/// The profile table for every fast rate, in [`FAST_RATES`] order. These
-/// are the only profile lists of the workspace.
-static PROFILE_SETS: [[Profile; 8]; 7] = [
-    profile_set(FAST_RATES[0]),
-    profile_set(FAST_RATES[1]),
-    profile_set(FAST_RATES[2]),
-    profile_set(FAST_RATES[3]),
-    profile_set(FAST_RATES[4]),
-    profile_set(FAST_RATES[5]),
-    profile_set(FAST_RATES[6]),
-];
-
-impl FastRate {
-    /// The fast rate with `sps`, if spec section 2.1 has one.
-    pub fn by_sps(sps: usize) -> Option<&'static FastRate> {
-        FAST_RATES.iter().find(|f| f.sps == sps)
-    }
-
-    /// The default fast rate (2000 Bd).
-    pub fn default_rate() -> &'static FastRate {
-        Self::by_sps(DEFAULT_FAST_SPS).expect("default fast rate in the table")
-    }
-
-    /// Symbol rate (Bd): `48000 / sps`.
-    pub fn symbol_rate(&self) -> f64 {
-        AUDIO_RATE as f64 / self.sps as f64
-    }
-
-    /// The eight profiles at this fast rate, indexed by `profile_index`.
-    pub fn profiles(&self) -> &'static [Profile; 8] {
-        let i = FAST_RATES
-            .iter()
-            .position(|f| f.sps == self.sps)
-            .expect("fast rate from the table");
-        &PROFILE_SETS[i]
-    }
-
-    /// The profile named `name` (case-insensitive) at this fast rate.
-    pub fn profile_by_name(&self, name: &str) -> Option<&'static Profile> {
-        self.profiles()
-            .iter()
-            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
-    }
-}
-
-/// The profiles at the default fast rate.
-pub fn default_profiles() -> &'static [Profile; 8] {
-    FastRate::default_rate().profiles()
+/// The profile named `name` (case-insensitive).
+pub fn profile_by_name(name: &str) -> Option<&'static Profile> {
+    FM_PROFILES
+        .iter()
+        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
 }
 
 /// Data constellation of a constellation type with the spec ring ratios,
@@ -304,57 +240,32 @@ mod tests {
     use super::*;
     use std::f64::consts::PI;
 
-    /// Every profile of every fast rate.
     fn all_profiles() -> impl Iterator<Item = &'static Profile> {
-        FAST_RATES.iter().flat_map(|f| f.profiles().iter())
+        default_profiles().iter()
     }
 
     #[test]
     fn indices_follow_table_order() {
-        for f in &FAST_RATES {
-            for (i, p) in f.profiles().iter().enumerate() {
-                assert_eq!(p.index as usize, i);
-            }
+        for (i, p) in default_profiles().iter().enumerate() {
+            assert_eq!(p.index as usize, i);
         }
     }
 
     #[test]
-    fn fast_rate_applies_to_high_and_faster_only() {
-        let base = FAST_RATES[0].profiles();
-        for f in &FAST_RATES {
-            for (p, b) in f.profiles().iter().zip(base) {
-                if p.index < 3 {
-                    assert_eq!(p, b);
-                } else {
-                    assert_eq!((p.sps, p.centre_hz), (f.sps, f.centre_hz), "{}", p.name);
-                    assert_eq!(
-                        (p.name, p.constellation, p.ldpc_rate),
-                        (b.name, b.constellation, b.ldpc_rate)
-                    );
-                }
-            }
+    fn names_are_unique_and_found() {
+        for p in all_profiles() {
+            assert_eq!(profile_by_name(&p.name.to_lowercase()), Some(p));
         }
-    }
-
-    #[test]
-    fn fast_rate_table_of_spec_2_1() {
-        let sps: Vec<usize> = FAST_RATES.iter().map(|f| f.sps).collect();
-        assert_eq!(sps, [32, 28, 26, 24, 22, 20, 18]);
-        assert_eq!(FastRate::default_rate().symbol_rate(), 2000.0);
-        assert!(FastRate::by_sps(30).is_none());
-        // Low band edge (centre - 0.6 Rs) stays at or above 300 Hz.
-        for f in &FAST_RATES {
-            let low = f.centre_hz - 0.6 * f.symbol_rate();
-            assert!((299.0..=500.0).contains(&low), "sps {}: {low}", f.sps);
-        }
+        assert!(profile_by_name("FAST").is_none());
     }
 
     #[test]
     fn symbol_rate_from_sps() {
-        let rates: Vec<f64> = default_profiles().iter().map(|p| p.symbol_rate()).collect();
+        let rates: Vec<f64> = all_profiles().map(|p| p.symbol_rate()).collect();
+        let r = 48000.0 / 18.0;
         assert_eq!(
             rates,
-            [500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2000.0]
+            [500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, r, r]
         );
         for p in all_profiles() {
             assert_eq!(
@@ -367,20 +278,18 @@ mod tests {
     }
 
     #[test]
+    fn band_stays_above_300_hz() {
+        // Low band edge (centre - 0.6 Rs), spec section 2.
+        for p in all_profiles() {
+            let low = p.centre_hz - 0.6 * p.symbol_rate();
+            assert!((299.0..=1000.0).contains(&low), "{}: {low}", p.name);
+        }
+    }
+
+    #[test]
     fn geometry_from_spec_formulas() {
-        // (L_CW, N, L_SF) computed by hand from spec sections 2 and 4, at
-        // 1500 Bd and at the 2000 Bd default.
-        let at_1500 = [
-            (1296, 1, 1424),
-            (1224, 3, 3800),
-            (816, 7, 5840),
-            (612, 9, 5636),
-            (612, 9, 5636),
-            (510, 11, 5738),
-            (510, 11, 5738),
-            (432, 13, 5744),
-        ];
-        let at_2000 = [
+        // (L_CW, N, L_SF) computed by hand from spec sections 2 and 4.
+        let expected = [
             (1296, 1, 1424),
             (1224, 3, 3800),
             (816, 7, 5840),
@@ -389,20 +298,13 @@ mod tests {
             (510, 15, 7778),
             (510, 15, 7778),
             (432, 18, 7904),
+            (510, 18, 9308),
+            (432, 21, 9200),
+            (510, 20, 10328),
+            (432, 24, 10496),
         ];
-        for (set, expected) in [
-            (FAST_RATES[0].profiles(), at_1500),
-            (default_profiles(), at_2000),
-        ] {
-            for (p, &(l_cw, n, l_sf)) in set.iter().zip(&expected) {
-                assert_eq!(
-                    (p.l_cw(), p.n_cw(), p.l_sf()),
-                    (l_cw, n, l_sf),
-                    "{} at {} Bd",
-                    p.name,
-                    p.symbol_rate()
-                );
-            }
+        for (p, &(l_cw, n, l_sf)) in all_profiles().zip(&expected) {
+            assert_eq!((p.l_cw(), p.n_cw(), p.l_sf()), (l_cw, n, l_sf), "{}", p.name);
         }
     }
 

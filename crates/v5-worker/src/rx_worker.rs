@@ -63,8 +63,8 @@ const DUTY_ALPHA: f64 = 0.3;
 
 #[derive(Clone, Debug)]
 pub struct RxConfig {
-    /// Profiles searched: a subset of one fast rate's profiles
-    /// (`FastRate::profiles`, spec section 2.1).
+    /// Profiles searched: a subset of the FM table (`default_profiles`,
+    /// spec section 2).
     pub profiles: Vec<&'static Profile>,
     /// Where reassembled files go (`None`: not written).
     pub out_dir: Option<PathBuf>,

@@ -322,8 +322,8 @@ fn median_positive(v: impl Iterator<Item = f32>) -> (f64, usize) {
 }
 
 impl Acquirer {
-    /// Precompute templates for `profiles` (any subset of one fast rate's
-    /// profiles, [`crate::profile::FastRate::profiles`]).
+    /// Precompute templates for `profiles` (any subset of
+    /// [`crate::profile::default_profiles`]).
     pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
         let (profiles, templates): (Vec<ProfileAcq>, Vec<Vec<f32>>) =
             profiles.into_iter().map(ProfileAcq::new).unzip();
@@ -700,7 +700,6 @@ fn weighted_line_fit(pts: &[(f64, f64, f64)]) -> (f64, f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::FAST_RATES;
 
     #[test]
     fn line_fit_recovers_line() {
@@ -730,7 +729,7 @@ mod tests {
     fn bands_fit_the_audio_channel() {
         // 400-2400 Hz at 1500 Bd; at the fastest rate (300-3500 Hz nominal)
         // the margin still keeps the band above 200 Hz and below 3600 Hz.
-        for p in FAST_RATES.iter().flat_map(|f| f.profiles().iter()) {
+        for p in default_profiles() {
             let (lo, hi) = correlation_band(p);
             assert!(
                 lo > 200.0 && hi < 3600.0,

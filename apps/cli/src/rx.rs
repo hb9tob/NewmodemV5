@@ -10,12 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::{ArgGroup, Args};
-use v5_phy::{FastRate, Profile};
+use v5_phy::{default_profiles, Profile};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig, RxEngine, RxEvent};
 use v5_worker_base::{EventSink, SharedWavSink, WavSink};
 
 use crate::common::{
-    bd, interrupt_flag, profile_by_name, read_wav, AudioArgs, CliResult, RateArgs, FS,
+    interrupt_flag, profile_by_name, read_wav, AudioArgs, CliResult, FS,
 };
 
 /// Chunk the WAV input is fed in (ms), as a sound card would deliver it.
@@ -54,21 +54,17 @@ pub struct RxArgs {
     #[arg(long)]
     json: bool,
     #[command(flatten)]
-    rate: RateArgs,
-    #[command(flatten)]
     audio: AudioArgs,
 }
 
 pub fn run(a: RxArgs) -> CliResult {
     std::fs::create_dir_all(&a.out).map_err(|e| format!("{}: {e}", a.out.display()))?;
-    let rate = a.rate.rate;
-    eprintln!("fast rate {} Bd", bd(rate.symbol_rate()));
     let profiles: Vec<&'static Profile> = if a.profiles.is_empty() {
-        rate.profiles().iter().collect()
+        default_profiles().iter().collect()
     } else {
         a.profiles
             .iter()
-            .map(|n| profile_by_name(rate, n))
+            .map(|n| profile_by_name(n))
             .collect::<CliResult<_>>()?
     };
     let cfg = RxConfig {
@@ -82,7 +78,6 @@ pub fn run(a: RxArgs) -> CliResult {
         .open(&log_path)
         .map_err(|e| format!("{}: {e}", log_path.display()))?;
     let console = Arc::new(RxConsole {
-        rate,
         json: a.json,
         log: Mutex::new(BufWriter::new(log)),
         files: Mutex::new(0),
@@ -166,8 +161,6 @@ pub fn run(a: RxArgs) -> CliResult {
 
 /// Prints the RX events and appends them to events.jsonl.
 struct RxConsole {
-    /// Fast rate of the receiver: the profile names of CTRL indices.
-    rate: &'static FastRate,
     json: bool,
     log: Mutex<BufWriter<File>>,
     files: Mutex<u32>,
@@ -200,7 +193,7 @@ impl EventSink for RxConsole {
             return;
         }
         match ev {
-            RxEvent::Progress { .. } => *self.progress.lock().unwrap() = describe(self.rate, &ev),
+            RxEvent::Progress { .. } => *self.progress.lock().unwrap() = describe(&ev),
             RxEvent::Stats { .. } => {
                 if let Some(p) = self.progress.lock().unwrap().take() {
                     println!("{p}");
@@ -210,7 +203,7 @@ impl EventSink for RxConsole {
                 if let Some(p) = self.progress.lock().unwrap().take() {
                     println!("{p}");
                 }
-                if let Some(text) = describe(self.rate, &ev) {
+                if let Some(text) = describe(&ev) {
                     println!("{text}");
                 }
             }
@@ -219,7 +212,7 @@ impl EventSink for RxConsole {
 }
 
 /// One line per event worth reading; `None` for the per-window ones.
-fn describe(rate: &FastRate, ev: &RxEvent) -> Option<String> {
+fn describe(ev: &RxEvent) -> Option<String> {
     Some(match ev {
         RxEvent::SignalDetected { profile, at_s } => format!("[{at_s:8.2}] signal {profile}"),
         RxEvent::MetaRecovered {
@@ -229,8 +222,7 @@ fn describe(rate: &FastRate, ev: &RxEvent) -> Option<String> {
             profile_index,
             at_s,
         } => {
-            let p = rate
-                .profiles()
+            let p = default_profiles()
                 .get(*profile_index as usize)
                 .map_or("?", |p| p.name);
             format!("[{at_s:8.2}] session {session_id:08x} {p}: {file_size} bytes, K={k}")

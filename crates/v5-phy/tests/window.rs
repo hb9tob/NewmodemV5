@@ -14,7 +14,7 @@ use common::{
     random_burst, random_content, s7, transmit, true_esn0_db, Channel, Run, Scenario,
     BURST_BASE_ESI, BURST_SESSION, FS, S1, S4, S9,
 };
-use v5_phy::profile::{default_profiles, Profile, FAST_RATES};
+use v5_phy::profile::{default_profiles, Profile};
 use v5_phy::rx::window::{CwKind, CwSlot, KnownSf, Prior, SfResult, WindowDecoder, WindowResult};
 
 fn decoder() -> &'static WindowDecoder {
@@ -160,47 +160,27 @@ fn every_profile_every_scenario() {
     }
 }
 
-/// HIGH and HIGH++ at every fast rate of spec section 2.1 (clean channel,
-/// 20 dB), each received by a decoder built for that rate: every SF,
-/// CTRL and codeword decoded. A decoder at another fast rate decodes
-/// nothing of it (the rate is not signalled on air).
+/// TURBO and INSANE (2400 and 2666.67 Bd, clean channel, 20 dB): a decoder
+/// searching every profile but the one sent decodes nothing of it and never
+/// takes it for another profile (the rate is not signalled on air; HIGH+ and
+/// HIGH++ share its constellations at 2000 Bd).
 #[test]
-fn every_fast_rate_decodes_at_its_own_rate_only() {
-    let cases: Vec<(usize, usize)> = (0..FAST_RATES.len())
-        .flat_map(|r| [3, 7].map(|i| (r, i)))
-        .collect();
-    let scores = common::parallel(&cases, 8, |&(r, i)| {
-        let f = &FAST_RATES[r];
-        let other = &FAST_RATES[(r + 3) % FAST_RATES.len()];
-        let p = &f.profiles()[i];
-        let own = run_case_with(
-            &WindowDecoder::new(f.profiles()),
-            p,
+fn a_profile_not_searched_is_never_decoded_as_another() {
+    let cases: Vec<usize> = (8..default_profiles().len()).collect();
+    let scores = common::parallel(&cases, 8, |&i| {
+        let others = default_profiles().iter().filter(|p| p.index as usize != i);
+        run_case_with(
+            &WindowDecoder::new(others),
+            &default_profiles()[i],
             &S1,
             20.0,
             1,
             700 + i as u64,
-        );
-        let wrong_rate = run_case_with(
-            &WindowDecoder::new(other.profiles()),
-            p,
-            &S1,
-            20.0,
-            1,
-            700 + i as u64,
-        );
-        (own, wrong_rate)
+        )
     });
-    for (&(r, i), (own, wrong_rate)) in cases.iter().zip(scores) {
-        let p = &FAST_RATES[r].profiles()[i];
-        let at = format!("{} at {:.2} Bd", p.name, p.symbol_rate());
-        assert_eq!((own.sf_found, own.ctrl_ok, own.wrong), (1, 1, 0), "{at}");
-        assert_eq!(own.cw_ok, own.cw_sent, "{at}");
-        assert_eq!(
-            (wrong_rate.cw_ok, wrong_rate.wrong),
-            (0, 0),
-            "{at}, other-rate decoder"
-        );
+    for (&i, s) in cases.iter().zip(scores) {
+        let name = default_profiles()[i].name;
+        assert_eq!((s.cw_ok, s.wrong), (0, 0), "{name}");
     }
 }
 

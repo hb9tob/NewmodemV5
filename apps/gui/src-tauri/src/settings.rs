@@ -6,7 +6,6 @@ use sdr_core::{GainSetting, ManualGainValue, SdrConfig};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use v5_phy::profile::{FastRate, DEFAULT_FAST_SPS};
 use v5_worker_base::sounder::{DEFAULT_REPEATERS, SIMPLEX};
 
 /// Application folder name under the OS config / data directories.
@@ -105,9 +104,6 @@ pub struct Settings {
     /// Profiles the receiver searches (names from the profile table);
     /// empty = all of them.
     pub rx_profiles: Vec<String>,
-    /// Fast rate of HIGH and the faster profiles (spec section 2.1), as
-    /// samples per symbol. Not sent on air: TX and RX stations must agree.
-    pub fast_sps: usize,
     /// TX no longer stops RX before transmitting (RX and TX on separate
     /// devices).
     pub full_duplex_enabled: bool,
@@ -158,7 +154,6 @@ impl Default for Settings {
             tx_history_max: 100,
             tx_save_wav: false,
             rx_profiles: Vec::new(),
-            fast_sps: DEFAULT_FAST_SPS,
             full_duplex_enabled: false,
             overlays: default_overlay_slots(),
             active_overlay: 0,
@@ -255,12 +250,6 @@ pub struct BackendSettings {
 }
 
 impl Settings {
-    /// The fast rate of `fast_sps`; the default one when the stored value
-    /// is not in the table.
-    pub fn fast_rate(&self) -> &'static FastRate {
-        FastRate::by_sps(self.fast_sps).unwrap_or_else(FastRate::default_rate)
-    }
-
     /// Build the [`SdrConfig`] to hand to a particular backend: the stored
     /// config for `backend_id` if any, else [`default_sdr_config_for`]; the
     /// `device_id` is overwritten with the live composite parse.

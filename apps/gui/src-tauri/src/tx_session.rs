@@ -23,12 +23,9 @@ use v5_worker_base::{archive_payload, build_tx_wav_path, EventSink};
 use crate::tx_encode::{compress_avif, compress_zstd, CompressOpts};
 use crate::{modem_journal, settings, AppState, TauriEventSink};
 
-/// Profile `name` at the fast rate of the settings.
+/// Profile `name` (spec section 2).
 pub fn profile_by_name(name: &str) -> Result<&'static Profile, String> {
-    settings::load()
-        .fast_rate()
-        .profile_by_name(name)
-        .ok_or_else(|| format!("profil inconnu : {name}"))
+    v5_phy::profile_by_name(name).ok_or_else(|| format!("profil inconnu : {name}"))
 }
 
 /// MIME tag of a prepared payload, from its extension.

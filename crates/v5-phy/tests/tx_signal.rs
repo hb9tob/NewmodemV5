@@ -1,5 +1,5 @@
 //! Properties of the transmitted signal: occupied bandwidth of the profiles
-//! at sps <= 32 for every fast rate, and a PAPR report per profile (CTRL blocks vs codeword region).
+//! at sps <= 32 for every profile, and a PAPR report per profile (CTRL blocks vs codeword region).
 //!
 //! Run `cargo test -p v5-phy --test tx_signal -- --nocapture` to see the
 //! PAPR table.
@@ -12,7 +12,7 @@ use v5_phy::burst::{build_burst, Burst, BurstContent};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use v5_phy::pn::Xorshift64Star;
-use v5_phy::profile::{default_profiles, Profile, CTRL_SYMS, FAST_RATES, RRC_SPAN_SYM};
+use v5_phy::profile::{default_profiles, Profile, CTRL_SYMS, RRC_SPAN_SYM};
 
 /// A burst of `n_sf` superframes carrying pseudo-random packets.
 fn random_burst(p: &Profile, n_sf: usize) -> Burst {
@@ -33,15 +33,11 @@ fn random_burst(p: &Profile, n_sf: usize) -> Burst {
 }
 
 #[test]
-fn spectrum_inside_the_nominal_band_at_every_fast_rate() {
+fn spectrum_inside_the_nominal_band_of_every_profile() {
     let mut planner = FftPlanner::<f32>::new();
-    // Band of spec section 2.1: centre +- (1 + beta) Rs / 2, i.e. 500-2300 Hz
-    // at 1500 Bd and 300-2700 Hz at the 2000 Bd default.
-    for p in FAST_RATES
-        .iter()
-        .flat_map(|f| f.profiles().iter())
-        .filter(|p| p.sps <= 32)
-    {
+    // Band of spec section 2: centre +- (1 + beta) Rs / 2, e.g. 500-2300 Hz
+    // at 1500 Bd, 300-2700 Hz at 2000 Bd and 300-3500 Hz at 2666.67 Bd.
+    for p in default_profiles().iter().filter(|p| p.sps <= 32) {
         let half = (1.0 + p.beta) * p.symbol_rate() / 2.0;
         let (lo, hi) = (p.centre_hz - half, p.centre_hz + half);
         let samples = modulate_symbols(p, &random_burst(p, 2).symbols, &TxOptions::default());

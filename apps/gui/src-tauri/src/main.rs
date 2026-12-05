@@ -232,43 +232,10 @@ struct ProfileInfo {
     superframe_s: f64,
 }
 
-/// One row of the fast-rate table (spec section 2.1).
-#[derive(serde::Serialize)]
-struct FastRateInfo {
-    sps: usize,
-    symbol_rate: f64,
-    centre_hz: f64,
-    /// Occupied band, centre +- (1 + beta) Rs / 2 (Hz).
-    band_lo_hz: f64,
-    band_hi_hz: f64,
-    is_default: bool,
-}
-
-#[tauri::command]
-fn list_fast_rates() -> Vec<FastRateInfo> {
-    v5_phy::FAST_RATES
-        .iter()
-        .map(|f| {
-            let beta = f.profiles()[3].beta;
-            let half = (1.0 + beta) * f.symbol_rate() / 2.0;
-            FastRateInfo {
-                sps: f.sps,
-                symbol_rate: f.symbol_rate(),
-                centre_hz: f.centre_hz,
-                band_lo_hz: f.centre_hz - half,
-                band_hi_hz: f.centre_hz + half,
-                is_default: f.sps == v5_phy::profile::DEFAULT_FAST_SPS,
-            }
-        })
-        .collect()
-}
-
-/// The profile table at the fast rate of the settings.
+/// The profile table (spec section 2).
 #[tauri::command]
 fn list_modem_profiles() -> Vec<ProfileInfo> {
-    settings::load()
-        .fast_rate()
-        .profiles()
+    v5_phy::default_profiles()
         .iter()
         .map(|p| ProfileInfo {
             index: p.index,
@@ -838,7 +805,6 @@ fn main() {
             get_backend_library_status,
             get_sdr_device_capabilities,
             list_modem_profiles,
-            list_fast_rates,
             get_app_version,
             list_serial_ports,
             ptt_status,

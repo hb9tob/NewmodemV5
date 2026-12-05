@@ -23,7 +23,7 @@ pub mod superframe;
 
 pub use burst::{build_burst, Burst, BurstContent};
 pub use modulate::TxOptions;
-pub use profile::{default_profiles, FastRate, Profile, FAST_RATES};
+pub use profile::{default_profiles, profile_by_name, Profile};
 
 /// Build one burst (lead-in, superframes, EOT) and modulate it to 48 kHz
 /// real samples at the TX level of `opts`.

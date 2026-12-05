@@ -3,12 +3,6 @@
 
   "topbar.save_dir": "Save folder",
   "topbar.rt": "RT",
-  "topbar.rate_tip": "Symbol rate of HIGH and the faster profiles (Settings). Not sent on air: the other station must use the same.",
-  "topbar.rate_trial_tip": "Rate other than the default (2000 Bd): the other station must use exactly the same.",
-  "settings.legend_fast_rate": "Fast profile rate",
-  "settings.fast_rate_hint": "Symbol rate of HIGH, HIGH56, HIGH+, HIGH+56 and HIGH++. It is not sent on air: the other station must choose the same, otherwise nothing decodes. 2000 Bd by default; any other rate turns the background red. ULTRA, ROBUST and NORMAL do not change.",
-  "settings.fast_rate_option": "{rate} Bd — band {lo}–{hi} Hz",
-  "settings.fast_rate_default": "{rate} Bd (default) — band {lo}–{hi} Hz",
   "topbar.rt_tip": "RX real-time load (share of compute time per window) — green = healthy, orange = loaded, red = overload and audio lost",
   "topbar.rx_metrics": "Es/N0 {last} (avg {mean}) · {ppm} · CW {cw}",
   "topbar.v2_state": "idle",
@@ -74,7 +68,7 @@
   "radio.ssb_bw": "Band",
 
   "rx.file_snr": "mean {mean} (last CW {last}, {cw} CW)",
-  "rx.stop_confirm": "Stop receiving?\n\nThe RX should normally be stopped only to change a parameter (sound card, de-emphasis, rate…). While it is stopped, you do not hear the other stations.",
+  "rx.stop_confirm": "Stop receiving?\n\nThe RX should normally be stopped only to change a parameter (sound card, de-emphasis, profiles searched…). While it is stopped, you do not hear the other stations.",
   "tx.rx_stopped_warn": "⚠ Receiving stopped: you do not hear the other stations.",
   "rx.start": "Start",
   "rx.stop": "Stop",

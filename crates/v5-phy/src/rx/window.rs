@@ -547,8 +547,8 @@ impl Default for WindowDecoder {
 }
 
 impl WindowDecoder {
-    /// Decoder for `profiles` (any subset of one fast rate's profiles,
-    /// [`crate::profile::FastRate::profiles`]).
+    /// Decoder for `profiles` (any subset of
+    /// [`crate::profile::default_profiles`]).
     pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
         let profiles: Vec<&'static Profile> = profiles.into_iter().collect();
         Self {

@@ -60,8 +60,6 @@ pub fn open(app: &AppHandle, cfg: &Settings) -> Journal {
 fn journal_settings(cfg: &Settings) -> Map<String, Value> {
     let Value::Object(map) = serde_json::json!({
         "rx_profiles": cfg.rx_profiles.iter().map(|p| sanitize::text(p)).collect::<Vec<_>>(),
-        "fast_sps": cfg.fast_rate().sps,
-        "fast_rate_bd": cfg.fast_rate().symbol_rate(),
         "full_duplex": cfg.full_duplex_enabled,
         "audio_backend": sanitize::text(&cfg.audio_backend),
         "tx_mode": sanitize::text(&cfg.tx_mode),

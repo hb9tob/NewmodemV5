@@ -6,17 +6,11 @@
 use std::fmt::Write;
 
 use crate::burst::net_bit_rate_with_meta;
-use crate::profile::{Profile, FAST_RATES};
+use crate::profile::{default_profiles, Profile};
 
-/// Reference net bit rates without META of spec section 9 (bit/s), at the
-/// 1500 Bd fast rate.
-pub const SPEC_REFERENCE_RATES: [(&str, f64); 5] = [
-    ("ULTRA", 404.0),
-    ("ROBUST", 909.0),
-    ("NORMAL", 2071.0),
-    ("HIGH", 4139.0),
-    ("HIGH++", 5866.0),
-];
+/// Reference net bit rates without META of spec section 9 (bit/s).
+pub const SPEC_REFERENCE_RATES: [(&str, f64); 3] =
+    [("ULTRA", 404.0), ("ROBUST", 909.0), ("NORMAL", 2071.0)];
 
 /// Maximum relative deviation from the section 9 references.
 pub const REFERENCE_TOLERANCE: f64 = 0.02;
@@ -29,16 +23,6 @@ pub fn spec_reference_rate(profile: &Profile) -> Option<f64> {
         .map(|&(_, r)| r)
 }
 
-/// Every row of the appendix: ULTRA, ROBUST and NORMAL once, then the fast
-/// profiles once per fast rate.
-fn appendix_rows() -> impl Iterator<Item = &'static Profile> {
-    let slow = FAST_RATES[0].profiles().iter().filter(|p| p.index < 3);
-    let fast = FAST_RATES
-        .iter()
-        .flat_map(|f| f.profiles().iter().filter(|p| p.index >= 3));
-    slow.chain(fast)
-}
-
 /// The appendix table, in Markdown.
 pub fn profile_table_markdown() -> String {
     let mut s = String::new();
@@ -47,10 +31,9 @@ pub fn profile_table_markdown() -> String {
          | overhead % | net bit/s, no META | net bit/s, META <= 16 s | sec. 9 ref | deviation |\n",
     );
     s.push_str("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n");
-    for p in appendix_rows() {
+    for p in default_profiles() {
         let rate = p.net_bit_rate();
-        let at_1500 = p.sps == FAST_RATES[0].sps || p.index < 3;
-        let (reference, deviation) = match spec_reference_rate(p).filter(|_| at_1500) {
+        let (reference, deviation) = match spec_reference_rate(p) {
             Some(r) => (
                 format!("{r:.0}"),
                 format!("{:+.2} %", 100.0 * (rate - r) / r),
@@ -82,15 +65,12 @@ pub fn profile_table_markdown() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::profile_by_name;
 
     #[test]
     fn net_rates_within_two_percent_of_section_9() {
         for (name, r) in SPEC_REFERENCE_RATES {
-            let p = FAST_RATES[0]
-                .profiles()
-                .iter()
-                .find(|p| p.name == name)
-                .expect(name);
+            let p = profile_by_name(name).expect(name);
             let dev = (p.net_bit_rate() - r).abs() / r;
             assert!(
                 dev <= REFERENCE_TOLERANCE,
