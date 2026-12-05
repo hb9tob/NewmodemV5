@@ -1110,3 +1110,13 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   occupied band 300..3500 Hz.
 - N per superframe: HIGH/HIGH56 17, HIGH+/HIGH+56 20, HIGH++ 24.
   Built and pushed without running the tests (user request).
+
+## Symbol rate trials, December 5 (sps 23 down to 18) on air (2026-12-05)
+- Six sessions through HB9MM, HIGH++ and HIGH+56 at 2086.96, 2181.82,
+  2285.71, 2400, 2526.32 and 2666.67 Bd: every file complete, one codeword
+  lost in 4 071 (HIGH++ at 2666.67 Bd, second superframe). Median SNR 20-22.5
+  dB with no trend as the band grows to 300..3500 Hz. Series stopped at
+  2666.67 Bd without reaching the breaking point.
+- RX and sender journals archived under `results/ota/2026-12-05/`;
+  `docs/symbol_rate_trials.html` extended (throughput up to 2666.67 Bd, SNR
+  per rate, every burst, geometry, sessions).
