@@ -1090,3 +1090,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   trial branches (`2000`, `2666.67`), as spec section 2.1 cites them.
 - README (FR/EN): profile table at the 2000 Bd default, fast rate paragraph
   (rates, not sent on air, red background, trials report), `profiles --rate`.
+
+## Version 5.0.2 (2026-12-05)
+- `v5-modem-gui` and `v5-modem` CLI at 5.0.2: fast rate of spec section 2.1
+  (HIGH and faster at 1500..2666.67 Bd, default 2000 Bd, selectable, red
+  GUI background off default). Not on-air compatible with 5.0.1 for HIGH
+  and faster unless both run 1500 Bd. Release build (fat LTO) of the
+  Windows installer.

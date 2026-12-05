@@ -1,6 +1,6 @@
 [package]
 name = "v5-cli"
-version = "5.0.1"
+version = "5.0.2"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true

@@ -5975,7 +5975,7 @@ dependencies = [
 
 [[package]]
 name = "v5-cli"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "clap",
  "ctrlc",
@@ -6012,7 +6012,7 @@ dependencies = [
 
 [[package]]
 name = "v5-gui"
-version = "5.0.1"
+version = "5.0.2"
 dependencies = [
  "ab_glyph",
  "dirs 5.0.1",
