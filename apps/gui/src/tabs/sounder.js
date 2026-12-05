@@ -1,8 +1,9 @@
 // Sounder (Channel tab) — emit the standard probe, capture and analyse the RX
 // side, plot the response (SVG), propose the TX level (sweet spot − 2 dB) and
-// store it for the station, POST the signature to the collector. The link
-// metadata (relay, rigs, callsigns) comes from the form in channel.js; the
-// backend validates it (relay, TX rig and RX rig mandatory).
+// store it for this station, POST the signature to the collector. The TX
+// side sends the probe with no link data (it does not know its receivers);
+// the RX side adds what its operator knows of the link (channel.js, every
+// field optional).
 import { invoke, openExternalUrl } from "../lib/ipc.js";
 import { t } from "../i18n.js";
 import { currentSettings, setSettings } from "../lib/state.js";
@@ -38,7 +39,7 @@ export async function runSounderTxEmit() {
   }
   setSounderStatus("sounder-tx-status", t("sounder.preparing"));
   try {
-    const res = await invoke("sounding_tx_emit", { metadata: readLinkMetadata(), txDevice });
+    const res = await invoke("sounding_tx_emit", { txDevice });
     setSounderStatus("sounder-tx-status", t("sounder.emitting_s", { s: res.duration_s.toFixed(0) }));
   } catch (err) {
     restoreEmitButton();
@@ -171,7 +172,6 @@ export async function runSounderStoreLevel() {
     : (sig.derived ? sig.derived.sweet_spot_dbfs : null);
   try {
     const saved = await invoke("store_tx_level", {
-      metadata: sig.metadata,
       txLevelDbfs: report.proposed_tx_level_dbfs,
       sweetSpotDbfs: Number.isFinite(sweet) ? sweet : null,
     });

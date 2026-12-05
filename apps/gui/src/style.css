@@ -3064,23 +3064,6 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   gap: 0.25rem;
 }
 
-/* Sounded-link form and station fields */
-.sounder-meta-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
-  gap: 0.5rem 0.8rem;
-}
-
-.sounder-meta-grid label {
-  display: flex;
-  flex-direction: column;
-  gap: 0.2rem;
-}
-
-.sounder-link {
-  margin-bottom: 0.8rem;
-}
-
 #tx-level-info {
   margin-top: 0.4rem;
 }

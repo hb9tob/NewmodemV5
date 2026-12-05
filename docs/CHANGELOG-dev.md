@@ -1097,3 +1097,16 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   GUI background off default). Not on-air compatible with 5.0.1 for HIGH
   and faster unless both run 1500 Bd. Release build (fat LTO) of the
   Windows installer.
+
+## Sounder: NewModem logic (2026-12-05)
+- The TX station does not know its receivers: "Emit" sends the standard
+  probe with no link data (no form, no check). The shared "Liaison sondée"
+  form is gone.
+- The RX column carries the link as far as its operator knows it, laid out
+  as in NewModem: TX callsign, TX locator, TX and RX equipment, relay (free
+  text, repeaters of the settings offered), mode, notes. Every field is
+  optional (`SoundingMetadata` gains `tx_locator` and `mode`, loses
+  `validate`); the collector gets null for an unknown field.
+- "Store for my station" stores the proposed level for this station's
+  callsign, TX rig and relay (settings), no longer for the signature's.
+- CLI `sound rx`: link arguments optional, `--tx-locator` and `--mode` added.

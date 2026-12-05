@@ -15,7 +15,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hmac::{Hmac, Mac};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use v5_worker_base::sounder::MetadataError;
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -221,12 +220,6 @@ pub struct SubmitSoundingArgs {
     /// `Settings.locator`.
     #[serde(default)]
     pub locator: Option<String>,
-    /// Remote-TX-station Maidenhead grid as dictated by phonie from
-    /// the far end. Optional. Sent as a `tx_locator` field in the
-    /// metadata JSON — the server doesn't parse it today but stores
-    /// the whole file verbatim, so future indexers can pick it up.
-    #[serde(default)]
-    pub tx_locator: Option<String>,
     /// Sounder family (`fm`).
     #[serde(default)]
     pub profile: Option<String>,
@@ -261,27 +254,18 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
         return Err("signature vide (re-lancer l'analyse)".into());
     }
 
-    // Relay and rigs come from the signature itself, validated when the
-    // capture was analysed: what is submitted is what was measured.
+    // The link fields come from the signature itself: what is submitted is
+    // what was measured. Each may be unknown (null).
     let signature = v5_worker_base::sounder::ChannelSignature::from_json(&args.signature_json)
         .map_err(|e| format!("signature illisible : {e}"))?;
     let link = &signature.metadata;
-    link.validate().map_err(|e| match e {
-        MetadataError::Relay => "relais manquant (un relais ou Simplex)".to_string(),
-        MetadataError::TxRig => "rig TX manquant".to_string(),
-        MetadataError::RxRig => "rig RX manquant".to_string(),
-    })?;
+    let known = |v: &str| Some(v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let locator = args
         .locator
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let tx_locator = args
-        .tx_locator
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
@@ -299,12 +283,14 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
     let metadata = serde_json::json!({
         "callsign": callsign,
         "locator": locator,
-        "tx_locator": tx_locator,
+        "tx_callsign": known(&link.tx_callsign),
+        "tx_locator": known(&link.tx_locator),
         "profile": profile,
-        "relay": link.relay.trim(),
-        "tx_rig": link.tx_rig.trim(),
-        "rx_rig": link.rx_rig.trim(),
-        "notes": notes,
+        "relay": known(&link.relay),
+        "tx_rig": known(&link.tx_rig),
+        "rx_rig": known(&link.rx_rig),
+        "mode": known(&link.mode),
+        "notes": notes.or(Some(link.notes.trim())).filter(|s| !s.is_empty()),
         "gui_version": env!("CARGO_PKG_VERSION"),
         "timestamp": ts,
         "source": "sounding",

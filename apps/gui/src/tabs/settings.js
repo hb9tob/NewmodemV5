@@ -291,7 +291,7 @@ export function relayChoices() {
   return [...(currentSettings.repeaters || []), "Simplex"];
 }
 
-// Fill a relay <select> (Settings, sounder form) with the repeaters then
+// Fill the relay <select> of the settings with the repeaters then
 // Simplex, an empty "choose" entry first so the choice is never implicit.
 export function fillRelaySelect(sel, value) {
   if (!sel) return;

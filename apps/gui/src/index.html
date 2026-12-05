@@ -610,47 +610,6 @@
       </div>
     </section>
     <section id="tab-channel" class="tab-panel channel-layout">
-      <fieldset class="sounder-link">
-        <legend data-i18n="channel.link_legend">Liaison sondée</legend>
-        <p class="tx-hint" data-i18n="channel.link_hint">
-          Relais, rig TX et rig RX sont obligatoires : un sondage sans eux ne
-          peut pas être comparé aux autres et le collecteur le refuse.
-        </p>
-        <div class="sounder-row sounder-meta-grid">
-          <label><span data-i18n="channel.link_tx_call">Indicatif TX</span>
-            <input type="text" id="sounder-tx-call" maxlength="12" placeholder="HB9XYZ">
-          </label>
-          <label><span data-i18n="channel.link_rx_call">Indicatif RX</span>
-            <input type="text" id="sounder-rx-call" maxlength="12" placeholder="HB9XYZ">
-          </label>
-          <label><span data-i18n="channel.link_relay">Relais *</span>
-            <select id="sounder-relay"></select>
-          </label>
-          <label><span data-i18n="channel.link_tx_rig">Rig TX *</span>
-            <input type="text" id="sounder-tx-rig" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_tx_model_placeholder" placeholder="ex: FT-991A, IC-705, perso…">
-          </label>
-          <label><span data-i18n="channel.link_rx_rig">Rig RX *</span>
-            <input type="text" id="sounder-rx-rig" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_rx_model_placeholder" placeholder="ex: FTX-1, SDRplay, perso…">
-          </label>
-          <label class="sounder-notes"><span data-i18n="channel.link_notes">Notes</span>
-            <input type="text" id="sounder-notes" maxlength="200">
-          </label>
-        </div>
-        <datalist id="sounder-rig-models">
-          <option value="FT-991A"></option>
-          <option value="FT-817"></option>
-          <option value="FT-818"></option>
-          <option value="FTX-1"></option>
-          <option value="FT-710"></option>
-          <option value="IC-705"></option>
-          <option value="IC-7300"></option>
-          <option value="IC-9700"></option>
-          <option value="TS-2000"></option>
-          <option value="Pluto SDR"></option>
-          <option value="SDRplay"></option>
-          <option value="RTL-SDR"></option>
-        </datalist>
-      </fieldset>
       <div class="channel-form">
         <div class="channel-col channel-tx">
           <h3 class="channel-col-title" data-i18n="channel.tx_title">Émission (TX)</h3>
@@ -702,10 +661,107 @@
           <fieldset class="sounder-rx">
             <legend data-i18n="channel.sounder_rx_legend">Sondeur — capture + analyse RX</legend>
             <p class="tx-hint" data-i18n-html="channel.sounder_rx_hint_html">
-              Renseignez la liaison, cliquez <strong>Démarrer la capture</strong>,
-              demandez au TX d'émettre la séquence, puis cliquez
-              <strong>Arrêter</strong> : l'analyse part seule.
+              Renseignez ce que vous savez de la liaison (tout est facultatif),
+              cliquez <strong>Démarrer la capture</strong>, demandez au TX
+              d'émettre la séquence, puis cliquez <strong>Arrêter</strong> :
+              l'analyse part seule.
             </p>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.sounder_tx_call">Indicatif TX</span>
+                <input type="text" id="sounder-rx-tx-call" maxlength="12" placeholder="HB9XYZ">
+              </label>
+              <label><span data-i18n="channel.sounder_tx_locator">Locator TX (dicté par l'OM émetteur)</span>
+                <input type="text" id="sounder-rx-tx-locator" maxlength="8" data-i18n-placeholder="channel.sounder_tx_locator_placeholder" placeholder="ex: JN36ld">
+              </label>
+            </div>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.sounder_tx_model">Équipement TX</span>
+                <input type="text" id="sounder-rx-tx-model" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_tx_model_placeholder" placeholder="ex: FT-991A, IC-705, perso…">
+              </label>
+              <label><span data-i18n="channel.sounder_rx_model">Équipement RX</span>
+                <input type="text" id="sounder-rx-rx-model" list="sounder-rig-models" data-i18n-placeholder="channel.sounder_rx_model_placeholder" placeholder="ex: FTX-1, SDRplay, perso…">
+              </label>
+            </div>
+            <datalist id="sounder-rig-models">
+              <option value="Yaesu FTX-1"></option>
+              <option value="Yaesu FT-991A"></option>
+              <option value="Yaesu FT-857D"></option>
+              <option value="Yaesu FT-817ND"></option>
+              <option value="Yaesu FT-818ND"></option>
+              <option value="Yaesu FTM-300D"></option>
+              <option value="Yaesu FTM-400DR"></option>
+              <option value="Yaesu FT-450D"></option>
+              <option value="Yaesu FT-710"></option>
+              <option value="Yaesu FT-891"></option>
+              <option value="Yaesu FT-DX10"></option>
+              <option value="Yaesu FT-DX101"></option>
+              <option value="Yaesu FT-2DR"></option>
+              <option value="Yaesu FT-5DR"></option>
+              <option value="Icom IC-705"></option>
+              <option value="Icom IC-7300"></option>
+              <option value="Icom IC-7610"></option>
+              <option value="Icom IC-7100"></option>
+              <option value="Icom IC-9700"></option>
+              <option value="Icom IC-R8600"></option>
+              <option value="Icom IC-V86"></option>
+              <option value="Icom ID-52"></option>
+              <option value="Icom IC-2730"></option>
+              <option value="Icom IC-5100"></option>
+              <option value="Kenwood TS-590S"></option>
+              <option value="Kenwood TS-590SG"></option>
+              <option value="Kenwood TS-890S"></option>
+              <option value="Kenwood TS-2000"></option>
+              <option value="Kenwood TM-V71E"></option>
+              <option value="Kenwood TM-D710"></option>
+              <option value="Kenwood TH-D74"></option>
+              <option value="Kenwood TH-D75"></option>
+              <option value="Elecraft K3S"></option>
+              <option value="Elecraft K4"></option>
+              <option value="Elecraft KX2"></option>
+              <option value="Elecraft KX3"></option>
+              <option value="Xiegu G90"></option>
+              <option value="Xiegu X6100"></option>
+              <option value="Xiegu G106"></option>
+              <option value="Anytone AT-D878UV"></option>
+              <option value="ADALM-Pluto SDR"></option>
+              <option value="HackRF One"></option>
+              <option value="SDRplay RSP1A"></option>
+              <option value="SDRplay RSP1B"></option>
+              <option value="SDRplay RSPdx"></option>
+              <option value="SDRplay RSPduo"></option>
+              <option value="Airspy HF+ Discovery"></option>
+              <option value="Airspy R2"></option>
+              <option value="Airspy Mini"></option>
+              <option value="RTL-SDR v3"></option>
+              <option value="RTL-SDR Blog v4"></option>
+              <option value="LimeSDR USB"></option>
+              <option value="LimeSDR Mini"></option>
+              <option value="QO-100 LNB direct"></option>
+              <option value="Carte son uniquement"></option>
+            </datalist>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.sounder_relay">Relais</span>
+                <input type="text" id="sounder-rx-relay" list="sounder-relay-list" data-i18n-placeholder="channel.sounder_relay_placeholder" placeholder="ex: HB9MM, Simplex, CTCSS…">
+              </label>
+              <label><span data-i18n="channel.sounder_mode">Mode</span>
+                <input type="text" id="sounder-rx-mode" list="sounder-mode-list" value="NBFM 5 kHz" data-i18n-placeholder="channel.sounder_mode_placeholder" placeholder="NBFM / SSB / AM / numérique…">
+              </label>
+            </div>
+            <datalist id="sounder-relay-list"></datalist>
+            <datalist id="sounder-mode-list">
+              <option value="NBFM 5 kHz"></option>
+              <option value="NBFM 2.5 kHz"></option>
+              <option value="FM large"></option>
+              <option value="SSB USB"></option>
+              <option value="SSB LSB"></option>
+              <option value="AM"></option>
+              <option value="Numérique (DV/DMR/C4FM)"></option>
+            </datalist>
+            <div class="sounder-row">
+              <label><span data-i18n="channel.sounder_notes">Notes</span>
+                <input type="text" id="sounder-rx-notes" maxlength="200">
+              </label>
+            </div>
             <div class="sounder-row sounder-row-actions">
               <button type="button" id="sounder-rx-capture-toggle" data-i18n="channel.sounder_capture_start">⏺ Démarrer la capture</button>
               <button type="button" id="sounder-an-run" disabled data-i18n="channel.sounder_analyse">Analyser la capture</button>
@@ -728,7 +784,7 @@
           <span class="sd-reco-label" id="sd-reco-station">—</span>
           <span id="sd-reco-level" class="sd-reco-value">—</span>
           <span class="sd-reco-unit">dBFS</span>
-          <button type="button" id="sd-reco-store" disabled data-i18n="channel.sounder_reco_store">Enregistrer pour la station</button>
+          <button type="button" id="sd-reco-store" disabled data-i18n="channel.sounder_reco_store">Enregistrer pour ma station</button>
         </div>
         <p class="sd-reco-hint" id="sd-reco-hint">—</p>
         <h4 data-i18n="channel.sounder_verdict_title">Verdict</h4>
