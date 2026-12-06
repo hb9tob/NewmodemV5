@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session simplex HB9HIT – HB9TOB du 6 décembre</title>
+<style>
+/* VOICE an on-air session report, read like a lab note
+   PICTURE SNR per second for each file at both HB9TOB receivers; the sounder's level and passband curves
+   COLOUR the project's report palette (docs/*.html), one colour per receiver
+   LAYOUT finding + key figures, SNR panels, sounder, what to change, logbook */
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f7f5,#15171a);--card:light-dark(#fff,#1e2126);--ink:light-dark(#1d1f23,#e8e9eb);--muted:light-dark(#62666d,#9aa0a8);
+--line:light-dark(#e3e3df,#2f343b);--grid:light-dark(#ececea,#2a2e34);
+--ryz:light-dark(#e07a1f,#f0a050);--lin:light-dark(#257de0,#5aa2f0);--acc:light-dark(#1f8a4c,#5fd08f);
+--ok:light-dark(#1f8a4c,#5fd08f);--bad:light-dark(#c62828,#ff7070);--warn-bg:light-dark(#fff4e5,#3a2c1a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:0 auto;padding:36px max(16px,3vw) 72px}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px clamp(16px,2.5vw,26px);margin-top:24px}
+h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:16px;margin:4px 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px;max-width:90ch}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-top:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .v{font-size:clamp(26px,3vw,32px);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .l{color:var(--muted);font-size:13.5px}
+.kpi.hot{background:var(--warn-bg);border-color:transparent}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:4px 0 8px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+.panel h3{font-size:14px;margin:0}
+.panel p{margin:0 0 4px;color:var(--muted);font-size:13px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:8px 32px}
+svg{width:100%;height:auto;display:block}
+svg text{font:12px system-ui,sans-serif;fill:var(--muted)}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:6px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}.dim{color:var(--muted)}
+code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:13px}th,td{padding:5px 4px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Simplex HB9HIT → HB9TOB : 4 fichiers sur 4 reçus à 21–26 dB, INSANE++ à 7,8 kbit/s utiles</h1>
+<p class="lead">Session du dimanche 6 décembre 2026, 20:38–21:12 (heure suisse), en direct sans relais, NewModem V5 5.1.0 (HB9HIT et le Ryzen de HB9TOB) et 5.0.4 (portable Linux de HB9TOB). Seule la plage où les deux stations étaient actives est prise en compte. HB9HIT émet avec un Icom IC-9700 ; HB9TOB reçoit sur deux PC : le Ryzen (FT-991A) et un portable Linux. Sources : les trois journaux déposés sur le collecteur et le sondage de 20:55.</p>
+</header>
+
+<div class="kpis">
+ <div class="kpi"><div class="v">4 / 4</div><div class="l">fichiers HB9HIT décodés par le Ryzen (208 ko au total)</div></div>
+ <div class="kpi"><div class="v">21–26 dB</div><div class="l">SNR médian au Ryzen, selon le fichier</div></div>
+ <div class="kpi"><div class="v">7,8 kbit/s</div><div class="l">débit utile en INSANE++ (29 ko en 29,7 s)</div></div>
+ <div class="kpi hot"><div class="v">−7 dB</div><div class="l">le portable Linux sous le Ryzen à −10 dBFS : son antenne est mauvaise</div></div>
+</div>
+
+<section>
+<h2>Le signal est stable d'un bout à l'autre de chaque fichier</h2>
+<p class="sub">SNR mesuré à chaque fenêtre d'analyse (une par seconde environ), abscisse en secondes depuis le début de l'émission. Les fenêtres de fin de salve, à moitié dans le bruit, sont retirées. Le portable Linux n'était pas encore sur la bonne fréquence au premier fichier.</p>
+<div class="legend"><span><i style="background:var(--ryz)"></i>Ryzen (FT-991A)</span><span><i style="background:var(--lin)"></i>portable Linux</span><span><i style="background:var(--muted);height:1px;border-top:1px dashed var(--muted)"></i>fichier complet</span></div>
+<div class="panels" id="panels"></div>
+<p class="sub" style="margin-top:12px">Pas de fading visible : le SNR varie de moins d'1 dB pendant chaque fichier. Les écarts viennent du niveau d'émission et de l'antenne du portable Linux, pas du canal.</p>
+</section>
+
+<section>
+<h2>Le sondage confirme le réglage : −10 dBFS est au point optimal</h2>
+<p class="sub">Sondage HB9HIT (IC-9700) → HB9TOB (FT-991A) de 20:55, déposé sur le collecteur.</p>
+<div class="two">
+ <div><h3>SNR selon le niveau d'émission</h3><svg id="lvl" viewBox="0 0 460 260" role="img" aria-label="SNR selon le niveau d'émission"></svg>
+ <p class="sub">Le SNR monte de 7 à 20 dB entre −30 et −15 dBFS, puis plafonne à 21–22,5 dB. Point optimal (sweet spot) : −9 dBFS ; compression de 1 dB (P1dB) : −3 dBFS. L'IMD3 passe de −38,7 dBc au point optimal à −16,6 dBc à 0 dBFS.</p></div>
+ <div><h3>Réponse en fréquence</h3><svg id="frq" viewBox="0 0 460 260" role="img" aria-label="Gain selon la fréquence"></svg>
+ <p class="sub">Bande à −3 dB : 360–2490 Hz. −8,5 dB à 3000 Hz, puis une falaise : −30 dB à 3300 Hz (filtre du FM bande étroite). Retard de groupe jusqu'à 5,4 ms ; écho le plus fort à −27 dBc.</p></div>
+</div>
+</section>
+
+<section>
+<h2>Ce que la session montre</h2>
+<ol>
+<li><b>Le lien simplex fonctionne au niveau le plus rapide.</b> INSANE++ passe à 20–23 dB au Ryzen avec 10 % de réparation, terminé 2 s avant la fin de l'émission. Débit utile 7,6–7,9 kbit/s en INSANE+ / INSANE++, contre 5,5 kbit/s en TURBO+ avec 30 % de réparation.</li>
+<li><b>30 % de réparation, c'est trop à ce SNR.</b> Le premier fichier (TURBO+) était complet à 59,5 s sur 78 s : 252 paquets suffisaient sur 342 émis, un quart de l'émission ne servait à rien. Avec 10 %, il a fallu 3 à 7 % de paquets en plus de k : la marge est juste mais suffisante.</li>
+<li><b>Monter à −6 dBFS n'apporte rien au Ryzen.</b> Même fichier INSANE++ : 23,3 dB à −10 dBFS, 20,8 dB à −6 dBFS. Le sondage place le point optimal à −9 dBFS. Garder −9 à −10 dBFS chez HB9HIT.</li>
+<li><b>Le portable Linux reçoit 6–7 dB plus bas que le Ryzen à −10 dBFS</b> (15,8 et 16,5 dB contre 22,6 et 23,3 dB), mais à égalité à −6 dBFS (20,5 contre 20,8 dB) : il lui faut un signal plus fort. Cause confirmée par HB9TOB : l'antenne de cette chaîne de réception est mauvaise. À 16,5 dB, il a perdu 20 paquets sur 168 en INSANE++ et n'a fini qu'à 29,5 s sur 29,7 s. Les mesures du Ryzen sont celles qui décrivent le lien.</li>
+<li><b>Une seule direction a été testée.</b> HB9TOB n'a pas envoyé de fichier à HB9HIT dans cette plage. Le journal de HB9HIT ne montre que des fausses détections (sans métadonnées). À faire la prochaine fois : HB9TOB → HB9HIT.</li>
+<li><b>Horloges audio :</b> −44 ppm mesurés au Ryzen, −29 ppm au portable Linux, stables pendant toute la session. Les deux cartes son de réception diffèrent de 15 ppm ; le modem les compense sans problème.</li>
+</ol>
+</section>
+
+<section>
+<h2>Journal des émissions</h2>
+<p class="sub">Toutes émises par HB9HIT, qualité AVIF 40. Délai = du début de l'émission à la récupération des métadonnées. Complet = du début de l'émission au fichier décodé. Paquets = paquets uniques reçus au décodage / k nécessaires.</p>
+<div class="scroll"><table id="log"></table></div>
+</section>
+
+<section>
+<h2>Sources</h2>
+<ul class="sub">
+<li>Journaux du collecteur <code>2026-12-06/HB9HIT_201104_067e04af</code>, <code>HB9TOB_201221_5a7c53e6</code> (Ryzen, Windows) et <code>HB9TOB_201227_633791fd</code> (portable Linux).</li>
+<li>Sondage <code>2026-12-06/HB9TOB_195510_7d95efbf</code> (HB9HIT IC-9700 → HB9TOB FT-991A).</li>
+<li>Les heures du journal (UTC) sont converties en heure suisse (UTC+1). Avant 20:38, HB9HIT émettait seul : ces émissions sont exclues.</li>
+</ul>
+</section>
+</main>
+<script>
+const D={"series": [{"TOB-W": [[7.0, 25.9], [10.9, 25.9], [14.8, 26.1], [19.2, 25.9], [23.3, 25.8], [27.0, 25.8], [31.3, 25.7], [35.2, 26.0], [39.1, 26.0], [43.5, 25.9], [47.4, 25.9], [51.3, 25.6], [55.6, 26.0], [59.5, 26.0], [63.4, 25.7], [67.8, 26.0], [71.7, 25.8], [75.5, 25.9], [79.9, 26.1], [87.9, -5.2]], "TOB-L": [[65.6, 13.6], [69.5, 13.0], [73.4, 13.2], [77.8, 13.4]]}, {"TOB-W": [[7.0, 22.8], [10.9, 22.4], [14.7, 22.7], [18.6, 22.6], [22.9, 22.5], [26.8, 22.7], [30.7, 22.5], [34.6, 22.2], [38.9, 22.8], [42.8, 22.5], [46.6, 22.3], [50.5, 22.6], [54.9, 22.7], [58.7, 22.6], [62.6, 22.2], [66.5, 22.5], [70.8, 22.7], [74.7, 22.8], [78.5, 22.9], [82.4, 22.3], [86.7, 22.5], [90.6, 22.4], [94.5, 22.5], [98.3, 23.0], [102.7, 23.0], [109.9, -4.3]], "TOB-L": [[4.8, 16.2], [8.6, 16.1], [12.6, 15.4], [12.7, 15.4], [13.7, 15.4], [14.7, 15.4], [16.7, 15.6], [16.9, 15.6], [17.7, 15.6], [18.6, 15.6], [20.7, 15.5], [24.6, 16.2], [28.5, 15.7], [28.7, 15.7], [29.6, 15.7], [30.6, 15.7], [32.7, 15.8], [36.7, 15.8], [40.6, 15.9], [44.5, 16.6], [48.3, 16.6], [52.7, 16.1], [56.5, 16.5], [60.4, 16.0], [64.2, 15.5], [68.7, 16.0], [72.5, 16.0], [76.3, 16.4], [80.7, 15.6], [84.5, 16.3], [88.5, 15.8], [92.3, 16.6], [96.1, 16.3], [100.6, 15.6]]}, {"TOB-W": [[7.0, 23.3], [11.0, 23.3], [14.9, 23.4], [19.4, 23.1], [23.3, 23.4], [27.2, 23.3], [31.6, 23.5]], "TOB-L": [[4.9, 16.1], [5.1, 16.1], [6.1, 16.1], [7.1, 16.1], [8.9, 16.8], [12.8, 16.5], [13.1, 16.5], [14.1, 16.5], [15.2, 16.5], [17.1, 16.0], [17.3, 16.0], [18.2, 16.0], [19.2, 16.0], [21.1, 16.8], [21.2, 16.8], [22.1, 16.8], [23.1, 16.8], [25.1, 16.8], [25.2, 16.8], [26.2, 16.8], [27.1, 16.8], [29.5, 15.8], [30.1, 15.8], [31.1, 15.8]]}, {"TOB-W": [[7.0, 21.3], [11.0, 20.8], [14.9, 20.8], [19.3, 21.0], [23.3, 20.7], [27.5, 20.8], [31.6, 21.0], [39.6, -8.1]], "TOB-L": [[4.8, 18.9], [9.3, 20.9], [12.7, 20.4], [17.1, 20.5], [21.3, 20.7], [25.0, 20.1], [29.4, 20.7]]}], "snr_lvl": [[-30, 7.430299], [-27, 10.525823], [-24, 12.678253], [-21, 15.16349], [-18, 17.492783], [-15, 20.16658], [-12, 20.809423], [-9, 21.871834], [-6, 22.002563], [-3, 22.152563], [0, 22.51818]], "amam": [[-30, -47.414207], [-27, -44.42917], [-24, -41.408485], [-21, -38.398567], [-18, -35.404247], [-15, -32.26776], [-12, -29.216787], [-9, -26.12994], [-6, -23.036272], [-3, -21.844828], [0, -21.858753]], "gain": [[300, -16.345867], [600, -2.0830688], [900, -0.10038376], [1200, 0], [1500, -1.0575447], [1800, -1.6015053], [2100, -2.6390877], [2400, -4.190159], [2700, -6.143978], [3000, -8.474796], [3300, -30.222324], [3600, -47.174213], [3900, -53.69865], [4200, -49.409298], [4500, -55.001347], [4800, -54.336575], [5000, -43.808193]]};
+const T=[
+ {t:"20:57:35",mode:"TURBO+",lvl:-10,rep:30,blk:342,kb:53.9,dur:78.0,w:{det:7.0,done:59.5,esi:252,k:250,snr:25.9},l:null},
+ {t:"21:02:14",mode:"INSANE+",lvl:-10,rep:10,blk:500,kb:96.2,dur:100.8,w:{det:7.0,done:94.5,esi:460,k:446,snr:22.6},l:{det:4.8,done:92.3,esi:457,k:446,snr:15.8}},
+ {t:"21:07:37",mode:"INSANE++",lvl:-10,rep:10,blk:168,kb:28.9,dur:29.7,w:{det:7.0,done:27.2,esi:144,k:135,snr:23.3},l:{det:4.9,done:29.5,esi:148,k:135,snr:16.5}},
+ {t:"21:09:46",mode:"INSANE++",lvl:-6,rep:10,blk:168,kb:29.3,dur:29.7,w:{det:7.0,done:27.5,esi:144,k:136,snr:20.8},l:{det:4.8,done:25.0,esi:144,k:136,snr:20.5}}];
+const NS="http://www.w3.org/2000/svg";
+const el=(n,a,p)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e};
+const txt=(p,x,y,s,a={})=>{const t=el("text",Object.assign({x,y},a),p);t.textContent=s;return t};
+function frame(svg,W,H,m,xd,yd,xt,yt,xl,yl){
+ const X=v=>m.l+(v-xd[0])/(xd[1]-xd[0])*(W-m.l-m.r),Y=v=>H-m.b-(v-yd[0])/(yd[1]-yd[0])*(H-m.t-m.b);
+ for(const v of yt){el("line",{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:"var(--grid)"},svg);txt(svg,m.l-6,Y(v)+4,v,{"text-anchor":"end"})}
+ for(const v of xt)txt(svg,X(v),H-m.b+16,v,{"text-anchor":"middle"});
+ if(xl)txt(svg,W-m.r,H-4,xl,{"text-anchor":"end"});if(yl)txt(svg,m.l,m.t-6,yl);
+ return [X,Y]}
+const path=(pts,X,Y)=>pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+","+Y(p[1]).toFixed(1)).join("");
+// SNR panels
+const P=document.getElementById("panels");
+T.forEach((f,i)=>{
+ const d=document.createElement("div");d.className="panel";
+ d.innerHTML=`<h3>${f.t} · ${f.mode} · ${f.lvl} dBFS</h3><p>${f.kb} ko, ${f.dur} s, réparation ${f.rep} %</p>`;
+ const svg=el("svg",{viewBox:"0 0 300 170",role:"img","aria-label":`SNR fichier ${f.t}`},d);P.appendChild(d);
+ const xm=Math.ceil((f.dur+8)/20)*20,step=xm>60?40:10;
+ const xt=[];for(let v=0;v<=xm;v+=step)xt.push(v);
+ const [X,Y]=frame(svg,300,170,{l:30,r:16,t:16,b:22},[0,xm],[10,30],xt,[10,15,20,25,30],null,"dB");
+ el("rect",{x:X(0),y:16,width:X(f.dur)-X(0),height:170-16-22,fill:"var(--grid)",opacity:.5},svg);
+ for(const [k,c,r] of [["TOB-W","var(--ryz)",f.w],["TOB-L","var(--lin)",f.l]]){
+  const pts=D.series[i][k].filter(p=>p[1]>5);if(!pts.length||!r)continue;
+  el("path",{d:path(pts,X,Y),fill:"none",stroke:c,"stroke-width":2.2},svg);
+  if(r.done!=null){el("line",{x1:X(r.done),x2:X(r.done),y1:16,y2:148,stroke:c,"stroke-dasharray":"3 3"},svg)}
+ }
+});
+// sounder: SNR vs level
+{const svg=document.getElementById("lvl");
+ const [X,Y]=frame(svg,460,260,{l:36,r:12,t:20,b:30},[-30,0],[5,25],[-30,-24,-18,-12,-6,0],[5,10,15,20,25],"dBFS","SNR dB");
+ for(const [v,lab,ly] of [[-10,"−10",32],[-6,"−6",48],[-3,"P1dB",32]]){el("line",{x1:X(v),x2:X(v),y1:20,y2:230,stroke:v==-3?"var(--bad)":"var(--muted)","stroke-dasharray":"3 3"},svg);txt(svg,X(v)+3,ly,lab)}
+ el("path",{d:path(D.snr_lvl,X,Y),fill:"none",stroke:"var(--acc)","stroke-width":2.4},svg);
+ for(const p of D.snr_lvl)el("circle",{cx:X(p[0]),cy:Y(p[1]),r:3,fill:"var(--acc)"},svg)}
+// sounder: frequency response
+{const svg=document.getElementById("frq");
+ const g=D.gain.filter(p=>p[0]<=4200);
+ const [X,Y]=frame(svg,460,260,{l:36,r:12,t:20,b:30},[300,4200],[-50,5],[300,1200,2100,3000],[0,-10,-20,-30,-40,-50],"Hz","gain dB");
+ el("rect",{x:X(360),y:20,width:X(2490)-X(360),height:210,fill:"var(--grid)",opacity:.6},svg);
+ txt(svg,X(1400),Y(-46),"bande −3 dB",{"text-anchor":"middle"});
+ el("path",{d:path(g,X,Y),fill:"none",stroke:"var(--acc)","stroke-width":2.4},svg);
+ for(const p of g)el("circle",{cx:X(p[0]),cy:Y(p[1]),r:3,fill:"var(--acc)"},svg)}
+// logbook
+{const t=document.getElementById("log");
+ const cell=r=>r?`<td class="n">${r.snr} dB</td><td class="n">${r.det} s</td><td class="n ok">${r.done} s</td><td class="n">${r.esi}/${r.k}</td>`:`<td colspan="4" class="dim">pas encore sur la fréquence</td>`;
+ t.innerHTML=`<tr><th rowspan="2">Heure</th><th rowspan="2">Mode</th><th class="n" rowspan="2">Niveau</th><th class="n" rowspan="2">Répar.</th><th class="n" rowspan="2">Taille</th><th class="n" rowspan="2">Durée</th><th class="n" rowspan="2">Débit utile</th><th colspan="4">Ryzen (FT-991A)</th><th colspan="4">Portable Linux</th></tr>
+ <tr><th class="n">SNR</th><th class="n">Délai</th><th class="n">Complet</th><th class="n">Paquets</th><th class="n">SNR</th><th class="n">Délai</th><th class="n">Complet</th><th class="n">Paquets</th></tr>`+
+ T.map(f=>`<tr><td class="c">${f.t}</td><td>${f.mode}</td><td class="n">${f.lvl} dBFS</td><td class="n">${f.rep} %</td><td class="n">${f.kb} ko</td><td class="n">${f.dur} s</td><td class="n">${(f.kb*8/f.dur).toFixed(1).replace(".",",")} kbit/s</td>${cell(f.w)}${cell(f.l)}</tr>`).join("")}
+</script>
+</body>
+</html>

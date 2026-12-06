@@ -1278,6 +1278,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   from its journals (8 profiles at 2666.67 Bd: 248 ms idle, 359 ms
   receiving per 1 s hop): 12 profiles ~0.35 idle, ~0.46 receiving (sound
   card), ~0.55 with RTL-SDR (3 cores). Not measured on the Pi 5 yet.
+
 ## GUI touch-ups (2026-12-06)
 - TX: the 100 KB image limit is gone; an image is limited by its estimated
   duration instead, 5 min by default, set in Settings ("Limite
@@ -1287,3 +1288,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   refresh it.
 - Radio tab: a frequency entered on the kiosk keypad tunes at once (the
   field's change event tunes; no need to press Tune).
+
+## Session report 2026-12-06 (simplex HB9HIT -> HB9TOB)
+- `docs/session_2026-12-06.html`: 20:38-21:12, only the span where both
+  stations were active. 4/4 files decoded on the Ryzen at 21-26 dB;
+  INSANE++ with 10 % repair at 7.8 kbit/s useful; the sounder puts the
+  sweet spot at -9 dBFS (data sent at -10). The Linux receiver sits ~7 dB
+  below the Ryzen at -10 dBFS (poor antenna). One direction only.
+- Deploy: copy it into `/var/lib/newmodem-collector/sessions/` on the VPS.
