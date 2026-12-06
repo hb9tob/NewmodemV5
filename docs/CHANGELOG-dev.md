@@ -1328,3 +1328,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   sweet spot at -9 dBFS (data sent at -10). The Linux receiver sits ~7 dB
   below the Ryzen at -10 dBFS (poor antenna). One direction only.
 - Deploy: copy it into `/var/lib/newmodem-collector/sessions/` on the VPS.
+
+## GUI: sounder link fields checked before analysis (2026-12-06)
+- The collector rejects a sounding without relay, TX rig or RX rig
+  (`check_link_fields`), and the signature freezes them at analysis: a
+  missing rig was only reported at upload (400 `'tx_rig' missing`), after
+  which filling the field did not help without re-analysing.
+- `runSounderAnalyze` now refuses to analyse while one of the three is
+  empty and names the missing fields (`sounder.link_missing`).

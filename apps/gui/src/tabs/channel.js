@@ -34,6 +34,17 @@ export function readLinkMetadata() {
   };
 }
 
+// The link fields the collector requires for a sounding, as i18n keys of
+// their labels, for the ones left empty. The signature freezes them at
+// analysis time, so they are checked before analysing.
+export function missingLinkFields(m) {
+  return [
+    ["relay", "channel.sounder_relay"],
+    ["tx_rig", "channel.sounder_tx_model"],
+    ["rx_rig", "channel.sounder_rx_model"],
+  ].filter(([k]) => !(m[k] || "").trim()).map(([, label]) => label);
+}
+
 // Offer the repeaters of the settings and Simplex, then the generic kinds.
 function fillRelayList() {
   const list = document.getElementById("sounder-relay-list");

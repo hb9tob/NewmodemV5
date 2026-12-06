@@ -413,6 +413,7 @@
   "sounder.signature_written": "signature.json written next to the WAV ({n} measurements)",
   "sounder.pick_rx_card": "Pick an RX card in Settings",
   "sounder.capture_in_progress": "capture running — transmit on the TX side, then click to stop",
+  "sounder.link_missing": "fill in before analysing (required by the collector): {fields}",
   "sounder.analyzing": "analysing…",
   "sounder.capture_analyzing": "capture {s} s — analysing…",
   "sounder.signature_written_path": "{n} measurements · signature: {path}",
