@@ -1287,3 +1287,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   refresh it.
 - Radio tab: a frequency entered on the kiosk keypad tunes at once (the
   field's change event tunes; no need to press Tune).
+
+## RX: zstd files saved decompressed (2026-12-06)
+- A non-image file is sent zstd-compressed (mime ZSTD) but the receiver
+  saved the compressed bytes under the original name. The session store now
+  decompresses it (at most 256 MiB) and saves it without a `.zst` suffix; a
+  payload that does not decompress is saved as received with `.zst` added.

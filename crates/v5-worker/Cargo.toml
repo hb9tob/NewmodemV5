@@ -18,6 +18,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # Journal bundles (gzip, readable with stock tools).
 flate2 = "1"
+# Files sent with mime ZSTD are decompressed before they are saved.
+zstd = "0.13"
 
 # Thread / process CPU time for the journal.
 [target.'cfg(unix)'.dependencies]

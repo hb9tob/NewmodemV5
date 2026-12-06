@@ -17,6 +17,9 @@
 //! however long ago and across restarts. A session already complete gives
 //! its file again.
 //!
+//! A file sent zstd-compressed (mime ZSTD) is decompressed before it is
+//! saved, under its name without a `.zst` suffix.
+//!
 //! Once the file is complete the codeword bytes are dropped; later ESIs
 //! are still counted (surplus shown by the GUI) but not kept.
 //!
@@ -26,7 +29,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use v5_framing::app_header::AppHeader;
+use std::io::Read;
+
+use v5_framing::app_header::{mime, AppHeader};
 use v5_framing::payload_envelope::PayloadEnvelope;
 use v5_framing::raptorq_codec::try_decode;
 use v5_worker_base::sanitize_filename;
@@ -99,6 +104,35 @@ fn meta_event(h: &AppHeader, now: u64) -> RxEvent {
 }
 
 /// A path in `dir` for `name` that does not exist yet.
+/// Largest size a zstd payload may expand to (guards against a bomb).
+const MAX_UNZSTD_BYTES: u64 = 256 << 20;
+
+/// Name and bytes of the file to save. A zstd payload is decompressed and
+/// loses a `.zst` suffix; one that does not decompress is kept as received
+/// with `.zst` appended, to be decompressed by hand.
+fn file_to_save(mime_type: u8, filename: String, content: Vec<u8>) -> (String, Vec<u8>) {
+    if mime_type != mime::ZSTD {
+        return (filename, content);
+    }
+    let unzstd = || -> Option<Vec<u8>> {
+        let dec = zstd::stream::Decoder::new(content.as_slice()).ok()?;
+        let mut out = Vec::new();
+        dec.take(MAX_UNZSTD_BYTES + 1).read_to_end(&mut out).ok()?;
+        (out.len() as u64 <= MAX_UNZSTD_BYTES).then_some(out)
+    };
+    match unzstd() {
+        Some(out) => {
+            let name = match filename.strip_suffix(".zst") {
+                Some(base) if !base.is_empty() => base.to_string(),
+                _ => filename,
+            };
+            (name, out)
+        }
+        None if filename.ends_with(".zst") => (filename, content),
+        None => (format!("{filename}.zst"), content),
+    }
+}
+
 fn free_path(dir: &Path, name: &str) -> PathBuf {
     let p = dir.join(name);
     if !p.exists() {
@@ -396,10 +430,11 @@ impl SessionStore {
         // The file is complete: the codeword bytes are no longer needed,
         // the ESIs stay to count the surplus.
         s.packets.values_mut().for_each(|v| *v = Vec::new());
+        let (filename, content) = file_to_save(h.mime_type, env.filename, env.content);
         let path = match &self.out_dir {
             Some(dir) => {
-                let p = free_path(dir, &sanitize_filename(&env.filename));
-                match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&p, &env.content)) {
+                let p = free_path(dir, &sanitize_filename(&filename));
+                match std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&p, &content)) {
                     Ok(()) => p.display().to_string(),
                     Err(_) => String::new(),
                 }
@@ -409,18 +444,18 @@ impl SessionStore {
         if let Some(disk) = &self.disk {
             let file = SavedFile {
                 path: path.clone(),
-                filename: env.filename.clone(),
+                filename: filename.clone(),
                 callsign: env.callsign.clone(),
-                bytes: env.content.len(),
+                bytes: content.len(),
             };
             disk.write_meta(&h, Some(&file));
         }
         out.push(RxEvent::FileComplete {
             session_id: h.session_id,
             path,
-            filename: env.filename,
+            filename,
             callsign: env.callsign,
-            bytes: env.content.len(),
+            bytes: content.len(),
             at_s: at(now),
         });
     }
@@ -450,6 +485,22 @@ mod tests {
         };
         let _ = encode_meta_payload(&h, 144);
         (h, packets, content)
+    }
+
+    #[test]
+    fn a_zstd_file_is_saved_decompressed() {
+        let text = b"hello hello hello hello hello".repeat(40);
+        let packed = zstd::encode_all(text.as_slice(), 19).unwrap();
+        let (name, bytes) = file_to_save(mime::ZSTD, "notes.txt".into(), packed.clone());
+        assert_eq!((name.as_str(), bytes.as_slice()), ("notes.txt", text.as_slice()));
+        let (name, _) = file_to_save(mime::ZSTD, "notes.txt.zst".into(), packed);
+        assert_eq!(name, "notes.txt");
+        // Not zstd after all: kept as received, marked .zst.
+        let (name, bytes) = file_to_save(mime::ZSTD, "x.bin".into(), b"plain".to_vec());
+        assert_eq!((name.as_str(), bytes.as_slice()), ("x.bin.zst", &b"plain"[..]));
+        // Other mime types are saved as received.
+        let (name, bytes) = file_to_save(mime::BINARY, "a.zst".into(), b"z".to_vec());
+        assert_eq!((name.as_str(), bytes.as_slice()), ("a.zst", &b"z"[..]));
     }
 
     fn names(ev: &[RxEvent]) -> Vec<&'static str> {
