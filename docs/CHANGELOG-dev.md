@@ -1293,3 +1293,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   saved the compressed bytes under the original name. The session store now
   decompresses it (at most 256 MiB) and saves it without a `.zst` suffix; a
   payload that does not decompress is saved as received with `.zst` added.
+
+## RX: received HTML pages open in the browser (2026-12-06)
+- A received `.html` / `.htm` file opens in the default browser (new
+  command `open_received_html`, limited to files under the save
+  directory); other non-image files are still revealed in their folder.

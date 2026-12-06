@@ -417,6 +417,32 @@ fn stop_capture(reason: StopReason, state: State<'_, AppState>) -> Result<(), St
     Ok(())
 }
 
+/// Open a received HTML page in the default browser. Only a `.html` /
+/// `.htm` file under the save directory is opened.
+#[tauri::command]
+fn open_received_html(
+    app: AppHandle,
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    let file = PathBuf::from(&path).canonicalize().map_err(|e| e.to_string())?;
+    if !file.starts_with(&dir) || !is_html(&file) {
+        return Err(format!("{path} : pas une page HTML reçue"));
+    }
+    app.opener()
+        .open_path(file.to_string_lossy(), None::<&str>)
+        .map_err(|e| e.to_string())
+}
+
+fn is_html(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+}
+
 #[tauri::command]
 fn start_raw_recording(state: State<'_, AppState>) -> Result<String, String> {
     let mut slot = state.wav_sink.lock().map_err(|e| e.to_string())?;
@@ -816,6 +842,7 @@ fn main() {
             stop_capture,
             get_save_dir,
             set_save_dir,
+            open_received_html,
             start_raw_recording,
             stop_raw_recording,
             is_raw_recording,

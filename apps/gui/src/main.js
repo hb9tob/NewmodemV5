@@ -279,8 +279,14 @@ function wireEvents() {
     });
     logEvent("FileComplete", p);
     showCurrentFile(p);
-    // Reveal-in-folder only for non-image files: images are previewed.
-    if (!isImageFilename(p.path)) revealReceivedFile(p.path);
+    // Images are previewed; an HTML page opens in the browser; any other
+    // file is revealed in its folder.
+    if (/\.html?$/i.test(p.path || "")) {
+      invoke("open_received_html", { path: p.path })
+        .catch((err) => { console.error("open_received_html", err); revealReceivedFile(p.path); });
+    } else if (!isImageFilename(p.path)) {
+      revealReceivedFile(p.path);
+    }
     refreshHistory().catch(() => {});
   });
   listen("BurstEnd", (event) => {
