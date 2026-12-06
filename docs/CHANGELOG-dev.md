@@ -1312,3 +1312,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   shown again (was black after the "360°" button or a tab switch until
   moved). The TX preview gets a "360°" button that opens the compressed
   image, as it will be received.
+
+## Version 5.1.0 (2026-12-06)
+- `v5-modem-gui` and `v5-modem` CLI at 5.1.0: FM profile table with fixed
+  rates (12 profiles, TURBO and INSANE), station kept listening, Es/N0 kept
+  after the transmission, image limit by duration, zstd files saved
+  decompressed, Radio tab and keypad fixes on the Pi, and the GUI
+  additions of 2026-12-06. Not compatible with 5.0.x above 2000 Bd.
