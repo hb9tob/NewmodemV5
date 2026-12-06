@@ -2,8 +2,8 @@
 // side, plot the response (SVG), propose the TX level (sweet spot − 2 dB) and
 // store it for this station, POST the signature to the collector. The TX
 // side sends the probe with no link data (it does not know its receivers);
-// the RX side adds what its operator knows of the link (channel.js, every
-// field optional).
+// the RX side adds what its operator knows of the link (channel.js): the
+// relay and both rigs are required before analysing, the rest is optional.
 import { invoke, openExternalUrl } from "../lib/ipc.js";
 import { t } from "../i18n.js";
 import { currentSettings, setSettings } from "../lib/state.js";
@@ -11,7 +11,7 @@ import { getSelectedBackendId } from "../lib/dom.js";
 import { now, fmtNumOrDash } from "../lib/format.js";
 import { emit } from "../lib/bus.js";
 import { pauseRx, resumeRx } from "../lib/capture.js";
-import { readLinkMetadata } from "./channel.js";
+import { readLinkMetadata, missingLinkFields } from "./channel.js";
 import { renderStationLevels } from "./settings.js";
 
 export function setSounderStatus(id, text, level) {
@@ -85,11 +85,18 @@ export async function runSounderAnalyze() {
     setSounderStatus("sounder-an-status", t("sounder.no_capture"), "err");
     return;
   }
+  const metadata = readLinkMetadata();
+  const missing = missingLinkFields(metadata);
+  if (missing.length) {
+    const fields = missing.map((k) => t(k)).join(", ");
+    setSounderStatus("sounder-an-status", t("sounder.link_missing", { fields }), "err");
+    return;
+  }
   setSounderStatus("sounder-an-status", t("sounder.analyzing"));
   try {
     const report = await invoke("sounding_analyze", {
       captureWav: capture,
-      metadata: readLinkMetadata(),
+      metadata,
     });
     showReport(report, capture);
     setSounderStatus("sounder-an-status", `OK ${now()}`, "ok");
