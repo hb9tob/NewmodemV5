@@ -407,6 +407,7 @@ main {
   animation: rec-pulse 1.2s ease-in-out infinite;
 }
 .rx-image-wrap {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -3103,4 +3104,53 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
 
 #tx-level-info {
   margin-top: 0.4rem;
+}
+
+/* 360-degree viewer (lib/pano.js): in the RX panel and full screen. */
+.pano-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.pano-canvas:active {
+  cursor: grabbing;
+}
+.pano-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 6;
+  padding: 4px 10px;
+  background: rgba(0, 0, 0, 0.65);
+  border: 1px solid #5a5a5a;
+  border-radius: 3px;
+  color: #e0e0e0;
+  font-weight: bold;
+  cursor: pointer;
+}
+.pano-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: #000;
+}
+.pano-close {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  z-index: 101;
+  width: 48px;
+  height: 48px;
+  font-size: 1.4rem;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid #5a5a5a;
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+}
+.pano-overlay .image-lightbox-hint {
+  z-index: 101;
 }

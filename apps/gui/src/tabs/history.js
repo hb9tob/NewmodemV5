@@ -5,7 +5,7 @@ import { invoke, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
 import { logEvent } from "../lib/log.js";
 import { formatTimestamp, formatBytes } from "../lib/format.js";
-import { openLightbox } from "../lib/lightbox.js";
+import { openImage } from "../lib/pano.js";
 import { emit } from "../lib/bus.js";
 
 export function setupHistoryTab() {
@@ -53,12 +53,7 @@ export function renderHistoryColumn(items, kind) {
       const img = document.createElement("img");
       img.alt = item.filename;
       img.src = convertFileSrc(previewPath);
-      img.addEventListener("dblclick", () =>
-        openLightbox(convertFileSrc(previewPath), item.filename),
-      );
-      thumb.addEventListener("click", () =>
-        openLightbox(convertFileSrc(previewPath), item.filename),
-      );
+      thumb.addEventListener("click", () => openImage(previewPath, item.filename));
       thumb.appendChild(img);
     } else {
       const icon = document.createElement("div");

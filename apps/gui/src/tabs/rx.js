@@ -11,7 +11,7 @@ import { t } from "../i18n.js";
 import { currentSettings, modemProfiles } from "../lib/state.js";
 import { logEvent, eventLogBuffer } from "../lib/log.js";
 import { formatBytes, isImageFilename, escapeHtml } from "../lib/format.js";
-import { openLightbox } from "../lib/lightbox.js";
+import { mountPanorama, unmountPanorama, openImage } from "../lib/pano.js";
 
 // Session (16-bit CTRL tag) of the file shown in the received-file panel:
 // its Es/N0 follows the transmission's metrics while that session is the
@@ -30,6 +30,7 @@ export function showCurrentFile(payload) {
     `<code>${escapeHtml(payload.path)}</code>`;
   fileTag = payload.session_id & 0xffff;
   renderFileSnr();
+  unmountPanorama();
   wrap.innerHTML = "";
   if (isImageFilename(payload.path)) {
     const src = convertFileSrc(payload.path);
@@ -37,9 +38,25 @@ export function showCurrentFile(payload) {
     img.src = src;
     img.alt = payload.filename;
     img.dataset.src = src;
-    img.addEventListener("dblclick", () => openLightbox(src, payload.filename));
+    img.addEventListener("dblclick", () => openImage(payload.path, payload.filename));
     wrap.appendChild(img);
+    // A 2:1 photo is a 360-degree one: turn the panel into a live view.
+    showPanorama(wrap, img, payload.path, payload.filename);
   }
+}
+
+async function showPanorama(wrap, img, path, filename) {
+  if (!(await mountPanorama(wrap, path)) || !img.isConnected) return;
+  img.remove();
+  const badge = document.createElement("button");
+  badge.type = "button";
+  badge.className = "pano-badge";
+  badge.textContent = t("pano.badge");
+  badge.title = t("pano.fullscreen");
+  badge.addEventListener("click", () => openImage(path, filename));
+  wrap.appendChild(badge);
+  const info = document.getElementById("current-info");
+  if (info) info.insertAdjacentHTML("beforeend", ` · <strong>${escapeHtml(t("pano.badge"))}</strong>`);
 }
 
 export async function revealReceivedFile(savedPath) {

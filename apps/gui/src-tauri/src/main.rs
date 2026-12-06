@@ -426,15 +426,38 @@ fn open_received_html(
     state: State<'_, AppState>,
 ) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
-    let dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
-    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
-    let file = PathBuf::from(&path).canonicalize().map_err(|e| e.to_string())?;
-    if !file.starts_with(&dir) || !is_html(&file) {
+    let file = saved_file(&state, &path)?;
+    if !is_html(&file) {
         return Err(format!("{path} : pas une page HTML reçue"));
     }
     app.opener()
         .open_path(file.to_string_lossy(), None::<&str>)
         .map_err(|e| e.to_string())
+}
+
+/// Bytes of a file under the save directory, for the page to use without
+/// a cross-origin URL (the 360-degree viewer uploads them to WebGL).
+#[tauri::command]
+fn read_saved_file(path: String, state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+    const MAX_BYTES: u64 = 64 << 20;
+    let file = saved_file(&state, &path)?;
+    let len = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
+    if len > MAX_BYTES {
+        return Err(format!("{path} : fichier trop gros"));
+    }
+    std::fs::read(&file).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+/// `path` resolved, if it lies under the save directory.
+fn saved_file(state: &AppState, path: &str) -> Result<PathBuf, String> {
+    let dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    let file = PathBuf::from(path).canonicalize().map_err(|e| e.to_string())?;
+    if file.starts_with(&dir) {
+        Ok(file)
+    } else {
+        Err(format!("{path} : hors du dossier de réception"))
+    }
 }
 
 fn is_html(path: &std::path::Path) -> bool {
@@ -843,6 +866,7 @@ fn main() {
             get_save_dir,
             set_save_dir,
             open_received_html,
+            read_saved_file,
             start_raw_recording,
             stop_raw_recording,
             is_raw_recording,

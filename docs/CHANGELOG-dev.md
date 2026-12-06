@@ -1298,3 +1298,12 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - A received `.html` / `.htm` file opens in the default browser (new
   command `open_received_html`, limited to files under the save
   directory); other non-image files are still revealed in their folder.
+
+## RX: 360-degree photos (2026-12-06)
+- A received 2:1 image (equirectangular) is shown as a 360-degree view in
+  the RX panel: drag to look around, wheel or pinch to zoom; the "360°"
+  button opens it full screen (also from History). WebGL viewer in
+  `lib/pano.js`, no library, same on Windows, Linux and the Pi; without
+  WebGL the flat image stays. The bytes come through the new command
+  `read_saved_file` (files under the save directory, at most 64 MiB),
+  since WebGL refuses an asset-protocol image.
