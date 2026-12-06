@@ -340,7 +340,17 @@ async function openImageOnce(path, alt) {
   const hint = document.createElement("div");
   hint.className = "image-lightbox-hint";
   hint.textContent = t("pano.hint");
-  overlay.append(hint, close);
+  // On-screen zoom: the Pi's touch screen has no wheel, keyboard or pinch.
+  const zoomBar = document.createElement("div");
+  zoomBar.className = "zoom-buttons";
+  for (const [label, factor] of [["+", 1 / 1.25], ["−", 1.25]]) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.textContent = label;
+    btn.addEventListener("click", () => full?.zoom(factor));
+    zoomBar.appendChild(btn);
+  }
+  overlay.append(hint, close, zoomBar);
   document.body.appendChild(overlay);
   try {
     full = new PanoView(overlay, img);

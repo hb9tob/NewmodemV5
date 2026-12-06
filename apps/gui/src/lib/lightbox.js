@@ -188,6 +188,25 @@ export function setupLightbox() {
     if (ev.target === view) closeLightbox();
   });
   view.addEventListener("dblclick", closeLightbox);
+  // Touch screen controls: a press on them must not drag, and two quick
+  // presses must not read as the double-click that closes.
+  const center = () => [window.innerWidth / 2, window.innerHeight / 2];
+  const controls = [
+    ["image-lightbox-close", () => closeLightbox()],
+    ["image-lightbox-zoom-in", () => zoomLightboxBy(1.25, ...center())],
+    ["image-lightbox-zoom-out", () => zoomLightboxBy(1 / 1.25, ...center())],
+  ];
+  for (const [id, action] of controls) {
+    const btn = document.getElementById(id);
+    if (!btn) continue;
+    for (const type of ["mousedown", "dblclick"]) {
+      btn.addEventListener(type, (ev) => ev.stopPropagation());
+    }
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      action();
+    });
+  }
   window.addEventListener("keydown", (ev) => {
     if (view.hidden) return;
     const cx = window.innerWidth / 2;

@@ -1350,3 +1350,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   `MESA_GLES_VERSION_OVERRIDE=3.2` on Linux aarch64 when unset (process
   setting of the web view, like `WEBKIT_DISABLE_DMABUF_RENDERER`); WebGL
   uses only ES 3.0 features. Checked: textures 1024-4096 px draw correctly.
+- The Pi's touch screen gives no wheel, keyboard or pinch: the 360-degree
+  view and the image lightbox get on-screen + / − buttons; the lightbox
+  also gets a ✕ (a zoomed image covering the screen left no background to
+  tap). The buttons swallow mousedown and dblclick so they neither drag
+  nor close the lightbox.

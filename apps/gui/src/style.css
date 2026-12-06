@@ -3154,6 +3154,27 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
 .pano-overlay .image-lightbox-hint {
   z-index: 101;
 }
+/* On-screen zoom for touch screens (no wheel, keyboard or pinch on the Pi). */
+.zoom-buttons {
+  position: fixed;
+  right: 10px;
+  bottom: 10px;
+  z-index: 101;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.zoom-buttons button {
+  width: 56px;
+  height: 56px;
+  font-size: 1.8rem;
+  line-height: 1;
+  background: rgba(0, 0, 0, 0.6);
+  border: 1px solid #5a5a5a;
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+}
 /* TX preview: left of the reset button. */
 .tx-pano-badge {
   right: 44px;
