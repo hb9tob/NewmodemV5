@@ -100,6 +100,8 @@ pub struct Settings {
     /// AVIF encoder speed.
     pub tx_speed: u32,
     pub tx_history_max: u32,
+    /// Longest image transmission allowed, in minutes (estimated duration).
+    pub tx_image_max_min: u32,
     pub tx_save_wav: bool,
     /// Profiles the receiver searches (names from the profile table);
     /// empty = all of them.
@@ -152,6 +154,7 @@ impl Default for Settings {
             tx_free_h: 600,
             tx_speed: 6,
             tx_history_max: 100,
+            tx_image_max_min: 5,
             tx_save_wav: false,
             rx_profiles: Vec::new(),
             full_duplex_enabled: false,

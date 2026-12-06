@@ -1278,3 +1278,12 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   from its journals (8 profiles at 2666.67 Bd: 248 ms idle, 359 ms
   receiving per 1 s hop): 12 profiles ~0.35 idle, ~0.46 receiving (sound
   card), ~0.55 with RTL-SDR (3 cores). Not measured on the Pi 5 yet.
+## GUI touch-ups (2026-12-06)
+- TX: the 100 KB image limit is gone; an image is limited by its estimated
+  duration instead, 5 min by default, set in Settings ("Limite
+  d'émission", 1-60 min, `tx_image_max_min`). Files keep 10 min.
+- Radio tab: shown again when an SDR appears after start-up (backend
+  enabled or device plugged in); the device reload and every RX start
+  refresh it.
+- Radio tab: a frequency entered on the kiosk keypad tunes at once (the
+  field's change event tunes; no need to press Tune).

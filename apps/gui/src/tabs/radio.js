@@ -311,11 +311,11 @@ export async function setupRadioTab() {
     const v = parseFloat(document.getElementById("radio-freq-input").value);
     if (isFinite(v)) tuneRadioTo(v * 1e6);
   });
-  document.getElementById("radio-freq-input")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      const v = parseFloat(e.target.value);
-      if (isFinite(v)) tuneRadioTo(v * 1e6);
-    }
+  // A committed entry tunes at once: Enter, leaving the field, or OK on
+  // the kiosk touch keypad (which fires "change"), no need to press Tune.
+  document.getElementById("radio-freq-input")?.addEventListener("change", (e) => {
+    const v = parseFloat(e.target.value);
+    if (isFinite(v)) tuneRadioTo(v * 1e6);
   });
   // Step buttons (digital fine-tune in the common case).
   for (const b of document.querySelectorAll(".radio-step")) {

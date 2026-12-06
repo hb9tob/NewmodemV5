@@ -83,15 +83,17 @@ export function clearTxSessionRef() {
 
 export let _compressChain = Promise.resolve();
 
-export const TX_HARD_BYTES = 100 * 1024;
-
-export const TX_HARD_SECONDS = 5 * 60;
-
 export const TX_WARN_SECONDS = 2 * 60;
 
 export const TX_FILE_HARD_SECONDS = 10 * 60;
 
 export const TX_FILE_WARN_SECONDS = 5 * 60;
+
+// Longest image transmission, set in the Settings tab (minutes).
+export function txImageMaxMinutes() {
+  const v = Number(currentSettings.tx_image_max_min);
+  return Number.isFinite(v) && v >= 1 ? v : 5;
+}
 
 // TX level line: level of the next burst and where it comes from.
 export function refreshTxLevel() {
@@ -139,12 +141,11 @@ export function refreshTxButtons() {
     );
   }
 
-  // Limites : image = 100 ko + 5 min ; fichier = 10 min (taille libre).
-  const bytes = txState.compressedBytes || 0;
+  // Limits: image = duration set in Settings; file = 10 min. No size limit.
   const dur = est ? est.duration_s : 0;
-  const hardSeconds = isFile ? TX_FILE_HARD_SECONDS : TX_HARD_SECONDS;
+  const limMin = isFile ? TX_FILE_HARD_SECONDS / 60 : txImageMaxMinutes();
+  const hardSeconds = limMin * 60;
   const warnSeconds = isFile ? TX_FILE_WARN_SECONDS : TX_WARN_SECONDS;
-  const tooBig = !isFile && bytes > TX_HARD_BYTES;
   const tooLong = dur > hardSeconds;
   const warn = dur > warnSeconds && !tooLong;
 
@@ -152,7 +153,6 @@ export function refreshTxButtons() {
     && hasCompressed
     && !txState.compressing
     && !txState.txActive
-    && !tooBig
     && !tooLong;
   btnTx.disabled = !canTx;
   const hasPriorTx =
@@ -167,11 +167,7 @@ export function refreshTxButtons() {
   if (txState.txActive) {
     btnTx.textContent = t("tx.btn_running");
     btnTx.title = t("status.tx_in_progress");
-  } else if (tooBig) {
-    btnTx.textContent = t("tx.btn_too_big");
-    btnTx.title = t("status.tx_oversize_kio", { size: (bytes / 1024).toFixed(1) });
   } else if (tooLong) {
-    const limMin = isFile ? 10 : 5;
     btnTx.textContent = t("tx.btn_too_long", { limit: limMin });
     btnTx.title = t("status.tx_oversize_time", { dur: fmtSeconds(dur), limit: limMin });
   } else if (warn) {
