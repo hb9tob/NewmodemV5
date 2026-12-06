@@ -1340,3 +1340,13 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 ## Version 5.1.1 (2026-12-06)
 - `v5-modem-gui` and `v5-modem` CLI at 5.1.1: the sounder checks the link
   fields (relay, TX rig, RX rig) before the analysis.
+
+## GUI: 360-degree view and zoom on the Pi (2026-12-06)
+- The 360-degree view stayed blank on the Pi 5: WebKitGTK 2.52 asks for an
+  OpenGL ES 3.2 context for WebGL, Mesa's V3D (25.0.7) reports 3.1 and
+  refuses it (`EGL_BAD_MATCH`); the page still gets a WebGL context that
+  draws nothing (a red clear reads back 0,0,0,0). Chromium on the same Pi
+  and Mesa's software GL draw it. The GUI now sets
+  `MESA_GLES_VERSION_OVERRIDE=3.2` on Linux aarch64 when unset (process
+  setting of the web view, like `WEBKIT_DISABLE_DMABUF_RENDERER`); WebGL
+  uses only ES 3.0 features. Checked: textures 1024-4096 px draw correctly.

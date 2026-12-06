@@ -801,6 +801,15 @@ fn main() {
             std::env::set_var("GDK_BACKEND", "x11");
         }
     }
+    // WebKitGTK asks for an OpenGL ES 3.2 context for WebGL; the Pi 5's V3D
+    // reports 3.1, the context is refused and every WebGL canvas (the
+    // 360-degree viewer) stays blank. WebGL needs only ES 3.0 features.
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        if std::env::var_os("MESA_GLES_VERSION_OVERRIDE").is_none() {
+            std::env::set_var("MESA_GLES_VERSION_OVERRIDE", "3.2");
+        }
+    }
 
     let save_dir = default_save_dir();
     let _ = std::fs::create_dir_all(&save_dir);
