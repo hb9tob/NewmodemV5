@@ -446,6 +446,7 @@ function setupSdrBusHandlers() {
   onBus("tx:refresh-estimate", () => { refreshTxEstimate(); refreshTxLevel(); });
   onBus("rx:refresh-controls", () => { refreshRxDeviceLabel(); refreshStartButtonFromRx(); });
   onBus("capture:started", () => {
+    refreshRadioTabVisibility();
     refreshDuplexTxBar();
     refreshTxRxWarn();
   });

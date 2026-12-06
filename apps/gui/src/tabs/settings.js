@@ -139,6 +139,9 @@ export async function loadDevices() {
     status.textContent =
       `${rxDevices.length} RX (${n48} @48k) · ${txDevices.length} TX${backendTags.join("")}`;
     emit("rx:refresh-controls");
+    // The selection may now be an SDR that was missing before (backend
+    // enabled or device plugged in after start-up): show the Radio tab.
+    emit("rx-device:changed");
     // First render uses family caps (cache is empty); fetch the
     // per-device caps for whatever the persisted RX/TX devices are
     // and re-render once they land. Cheap when the selection is a
