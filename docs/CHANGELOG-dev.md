@@ -1251,3 +1251,13 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   stopped and no TX runs.
 - Stopping the RX no longer clears the last transmission's Es/N0, scope
   and phase plots: they stay until the next transmission.
+
+## GUI touch-ups (2026-12-06)
+- TX: the 100 KB image limit is gone; an image is limited by its estimated
+  duration instead, 5 min by default, set in Settings ("Limite
+  d'émission", 1-60 min, `tx_image_max_min`). Files keep 10 min.
+- Radio tab: shown again when an SDR appears after start-up (backend
+  enabled or device plugged in); the device reload and every RX start
+  refresh it.
+- Radio tab: a frequency entered on the kiosk keypad tunes at once (the
+  field's change event tunes; no need to press Tune).
