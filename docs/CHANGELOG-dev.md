@@ -1336,3 +1336,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   which filling the field did not help without re-analysing.
 - `runSounderAnalyze` now refuses to analyse while one of the three is
   empty and names the missing fields (`sounder.link_missing`).
+
+## Version 5.1.1 (2026-12-06)
+- `v5-modem-gui` and `v5-modem` CLI at 5.1.1: the sounder checks the link
+  fields (relay, TX rig, RX rig) before the analysis.
