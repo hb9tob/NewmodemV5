@@ -110,7 +110,7 @@ async function loadSettings() {
       tx_quality: 10, tx_repair_pct: 30,
       tx_mode: "HIGH", tx_resize: "800x600",
       tx_free_w: 800, tx_free_h: 600,
-      tx_speed: 6, tx_history_max: 100, rx_profiles: [], fast_sps: 24,
+      tx_speed: 6, tx_history_max: 100, tx_image_max_min: 5, rx_profiles: [], fast_sps: 24,
       overlays: makeDefaultOverlays(), active_overlay: 0,
     });
   }
@@ -130,6 +130,8 @@ async function loadSettings() {
   applyJournalSettingsToUI();
   const histMax = document.getElementById("tx-history-max-input");
   if (histMax) histMax.value = String(currentSettings.tx_history_max ?? 100);
+  const imgMax = document.getElementById("tx-image-max-input");
+  if (imgMax) imgMax.value = String(currentSettings.tx_image_max_min ?? 5);
   const preemph = document.getElementById("tx-preemphasis-enabled");
   if (preemph) preemph.checked = !!currentSettings.tx_preemphasis_enabled;
   const saveWav = document.getElementById("tx-save-wav-enabled");

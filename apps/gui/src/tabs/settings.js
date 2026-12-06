@@ -473,6 +473,11 @@ export async function persistSettings() {
     const v = parseInt(histMax.value, 10);
     if (Number.isFinite(v) && v >= 10) currentSettings.tx_history_max = v;
   }
+  const imgMax = document.getElementById("tx-image-max-input");
+  if (imgMax) {
+    const v = parseInt(imgMax.value, 10);
+    if (Number.isFinite(v) && v >= 1 && v <= 60) currentSettings.tx_image_max_min = v;
+  }
   const preemph = document.getElementById("tx-preemphasis-enabled");
   if (preemph) currentSettings.tx_preemphasis_enabled = !!preemph.checked;
   const saveWav = document.getElementById("tx-save-wav-enabled");
@@ -683,6 +688,13 @@ export function setupSettingsTab() {
   if (histMax) {
     histMax.addEventListener("change", persistSettings);
     histMax.addEventListener("blur", persistSettings);
+  }
+  const imgMax = document.getElementById("tx-image-max-input");
+  if (imgMax) {
+    imgMax.addEventListener("change", async () => {
+      await persistSettings();
+      emit("tx:refresh-estimate");
+    });
   }
   const fdxEnabled = document.getElementById("full-duplex-enabled");
   if (fdxEnabled) {
