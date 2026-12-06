@@ -12,6 +12,10 @@ const FOV_MIN = (30 * Math.PI) / 180;
 const FOV_MAX = (110 * Math.PI) / 180;
 const FOV_START = (80 * Math.PI) / 180;
 const PITCH_MAX = (89 * Math.PI) / 180;
+// Slow turn shown until the operator touches the view: one turn a minute,
+// drawn at most 25 times a second (cheap on the Pi).
+const SPIN_RAD_S = (2 * Math.PI) / 60;
+const SPIN_FRAME_MS = 40;
 
 const VERTEX = `
 attribute vec2 pos;
@@ -79,14 +83,17 @@ function compile(gl, type, src) {
 }
 
 /// Interactive view of one equirectangular image inside `host` (a canvas
-/// fills it). `destroy()` frees the WebGL context.
+/// fills it). It turns slowly until the first drag, zoom or key.
+/// `destroy()` frees the WebGL context.
 class PanoView {
   constructor(host, img) {
     this.host = host;
     this.canvas = document.createElement("canvas");
     this.canvas.className = "pano-canvas";
     host.appendChild(this.canvas);
-    const gl = this.canvas.getContext("webgl", { antialias: false });
+    // preserveDrawingBuffer: the last frame stays shown when the panel is
+    // hidden and shown again, or the window goes full screen.
+    const gl = this.canvas.getContext("webgl", { antialias: false, preserveDrawingBuffer: true });
     if (!gl) throw new Error("WebGL indisponible");
     this.gl = gl;
     const prog = gl.createProgram();
@@ -132,16 +139,29 @@ class PanoView {
     this.pointers = new Map();
     this.pinch = 0;
     this.frame = null;
+    this.spinning = true;
+    this.lastTick = null;
+    this.lastDraw = 0;
     this.bindInput();
     this.resizeObs = new ResizeObserver(() => this.draw());
     this.resizeObs.observe(host);
+    // Redraw when the panel comes back into view (tab switch).
+    this.visObs = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) this.draw();
+    });
+    this.visObs.observe(this.canvas);
     this.draw();
+  }
+
+  stopSpin() {
+    this.spinning = false;
   }
 
   bindInput() {
     const c = this.canvas;
     c.style.touchAction = "none";
     c.addEventListener("pointerdown", (e) => {
+      this.stopSpin();
       c.setPointerCapture(e.pointerId);
       this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       this.pinch = this.pinchDistance();
@@ -184,40 +204,59 @@ class PanoView {
   }
 
   turn(dYaw, dPitch) {
+    this.stopSpin();
     this.yaw += dYaw;
     this.pitch = Math.max(-PITCH_MAX, Math.min(PITCH_MAX, this.pitch + dPitch));
     this.draw();
   }
 
   zoom(factor) {
+    this.stopSpin();
     this.fov = Math.max(FOV_MIN, Math.min(FOV_MAX, this.fov * factor));
     this.draw();
   }
 
+  /// Schedule a frame. While spinning, frames keep coming.
   draw() {
     if (this.frame !== null || !this.gl) return;
-    this.frame = requestAnimationFrame(() => {
-      this.frame = null;
-      const gl = this.gl;
-      if (!gl) return;
-      const dpr = window.devicePixelRatio || 1;
-      const w = Math.max(1, Math.floor(this.host.clientWidth * dpr));
-      const h = Math.max(1, Math.floor(this.host.clientHeight * dpr));
-      if (this.canvas.width !== w || this.canvas.height !== h) {
-        this.canvas.width = w;
-        this.canvas.height = h;
-      }
-      gl.viewport(0, 0, w, h);
-      gl.uniform2f(this.u.res, w, h);
-      gl.uniform1f(this.u.yaw, this.yaw);
-      gl.uniform1f(this.u.pitch, this.pitch);
-      gl.uniform1f(this.u.fov, this.fov);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    });
+    this.frame = requestAnimationFrame((ts) => this.tick(ts));
+  }
+
+  tick(ts) {
+    this.frame = null;
+    if (!this.gl) return;
+    if (this.spinning) {
+      if (this.lastTick !== null) this.yaw += (SPIN_RAD_S * (ts - this.lastTick)) / 1000;
+      this.lastTick = ts;
+      this.frame = requestAnimationFrame((t2) => this.tick(t2));
+      if (ts - this.lastDraw < SPIN_FRAME_MS) return;
+    }
+    this.lastDraw = ts;
+    this.render();
+  }
+
+  render() {
+    const gl = this.gl;
+    // Hidden panel (other tab): keep the canvas and its last frame.
+    if (this.host.clientWidth === 0 || this.host.clientHeight === 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.floor(this.host.clientWidth * dpr);
+    const h = Math.floor(this.host.clientHeight * dpr);
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
+    gl.viewport(0, 0, w, h);
+    gl.uniform2f(this.u.res, w, h);
+    gl.uniform1f(this.u.yaw, this.yaw);
+    gl.uniform1f(this.u.pitch, this.pitch);
+    gl.uniform1f(this.u.fov, this.fov);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
   destroy() {
     this.resizeObs.disconnect();
+    this.visObs.disconnect();
     if (this.frame !== null) cancelAnimationFrame(this.frame);
     this.gl.getExtension("WEBGL_lose_context")?.loseContext();
     this.gl = null;

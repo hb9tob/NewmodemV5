@@ -1307,3 +1307,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   WebGL the flat image stays. The bytes come through the new command
   `read_saved_file` (files under the save directory, at most 64 MiB),
   since WebGL refuses an asset-protocol image.
+- 360-degree view: turns slowly (one turn a minute, 25 frames/s at most)
+  until the first drag, zoom or key; keeps its last frame and redraws when
+  shown again (was black after the "360°" button or a tab switch until
+  moved). The TX preview gets a "360°" button that opens the compressed
+  image, as it will be received.

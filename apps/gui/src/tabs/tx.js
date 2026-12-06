@@ -16,6 +16,16 @@ import { startCapture, tryAutoStartCapture } from "../lib/capture.js";
 import { getActiveOverlayPayload } from "./overlays.js";
 import { persistSettings, effectiveTxLevel, stationLevel } from "./settings.js";
 import { setProgressBitmap, drawProgressBlocks, hideFountainStatus } from "./rx.js";
+import { isEquirect, openImage } from "../lib/pano.js";
+
+// "360°" button of the preview: the compressed image as it will be
+// received, when it is a 2:1 (360-degree) photo; null hides it.
+function setTxPano(path) {
+  const btn = document.getElementById("tx-preview-360");
+  if (!btn) return;
+  btn.hidden = !path;
+  btn.dataset.path = path || "";
+}
 
 export const txState = {
   sourceFile: null,
@@ -407,6 +417,7 @@ export async function _runTxCompressImpl() {
       txState.compressedBytes = result.byte_len;
       txState.compressedUrl = null;
       txState.compressDirty = false;
+      setTxPano(null);
       logEvent("tx_compress_done", {
         mode: "zstd",
         source_len: result.source_len,
@@ -420,6 +431,7 @@ export async function _runTxCompressImpl() {
       }
       const dims = txTargetDims();
       if (!dims) return;
+      setTxPano(null);
       logEvent("tx_compress_start", {
         mode: "avif",
         resize: txState.resize,
@@ -455,6 +467,7 @@ export async function _runTxCompressImpl() {
       const url = `${convertFileSrc(result.preview_path)}?v=${Date.now()}`;
       txState.compressedUrl = url;
       txState.compressDirty = false;
+      setTxPano(isEquirect(result.actual_w, result.actual_h) ? result.preview_path : null);
       const previewImg = document.getElementById("tx-preview-img");
       if (previewImg) {
         // Explicitly evict the previous decoded image from WebKit's image
@@ -863,7 +876,13 @@ export function setupTxTab() {
 
   document.getElementById("tx-preview-reset").addEventListener("click", (ev) => {
     ev.stopPropagation();
+    setTxPano(null);
     resetTxFile();
+  });
+  document.getElementById("tx-preview-360")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const path = ev.currentTarget.dataset.path;
+    if (path) openImage(path, txState.sourceFile ? txState.sourceFile.name : "");
   });
 
   document.getElementById("tx-mode").addEventListener("change", (ev) => {

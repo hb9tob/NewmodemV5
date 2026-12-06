@@ -3154,3 +3154,7 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
 .pano-overlay .image-lightbox-hint {
   z-index: 101;
 }
+/* TX preview: left of the reset button. */
+.tx-pano-badge {
+  right: 44px;
+}
