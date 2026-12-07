@@ -1355,3 +1355,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   also gets a ✕ (a zoomed image covering the screen left no background to
   tap). The buttons swallow mousedown and dblclick so they neither drag
   nor close the lightbox.
+
+## Portable Windows zip (2026-12-07)
+- `scripts/make-portable.ps1`: builds the GUI (`cargo tauri build
+  --no-bundle`) and the CLI, then stages `dist/portable/newmodem-v5-portable-
+  <version>.zip` with `v5-modem-gui.exe`, `v5-modem.exe`, `rtlsdr.dll`, the
+  `portable.txt` marker and `apps/gui/portable/README-portable.txt`. The
+  version defaults to `tauri.conf.json`. With the marker, settings, received
+  files, journals and overlays stay under `<exe_dir>/data/`.
