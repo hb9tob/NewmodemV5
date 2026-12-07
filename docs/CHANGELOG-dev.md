@@ -1392,3 +1392,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   it. HB3YNJ arrives at ~10 dB at all six receivers: 1 file in 5 tries,
   decoded by 2. Nothing decoded from HB9DBB. HB9SHF's first four TX had the
   PTT box unchecked. Pi 5 at 33 % realtime median with all 12 profiles.
+
+## Design note: forwarding through the repeater (2026-12-07)
+- `docs/DESIGN_via_relay.md`: idea only, not scheduled. A station hearing
+  the originator directly forwards the same session (same profile, fresh
+  ESIs) through the repeater; receivers merge both sources. Open points:
+  ESI range, identification of the forwarder (voice/CW vs a spec change),
+  manual before automatic.
