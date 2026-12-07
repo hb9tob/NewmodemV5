@@ -1382,3 +1382,13 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   25 dB HB9HFJ hears from itself in full duplex is likely direct coupling,
   not a reference. No sounding this session.
 - Deploy: copy it into `/var/lib/newmodem-collector/sessions/` on the VPS.
+
+## Session report 2026-12-07 evening (HB9MM, 7 stations)
+- `docs/session_2026-12-07-soir.html`: 21:00-22:11, 5.1.1 everywhere;
+  journals of HB9MBP, HB9SHF, HB9TVS and three HB9TOB receivers (Ryzen,
+  Linux laptop, Pi 5 + RTL-SDR). INSANE++ 200 kB complete in 160 s at four
+  receivers (10.1 kbit/s useful). HB9SHF loses the signal twice ~60 s into
+  a long burst with its RX running (no stop logged); repair top-ups saved
+  it. HB3YNJ arrives at ~10 dB at all six receivers: 1 file in 5 tries,
+  decoded by 2. Nothing decoded from HB9DBB. HB9SHF's first four TX had the
+  PTT box unchecked. Pi 5 at 33 % realtime median with all 12 profiles.

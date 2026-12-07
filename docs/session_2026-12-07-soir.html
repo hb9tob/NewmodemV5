@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session du 7 décembre au soir par HB9MM</title>
+<style>
+/* VOICE an on-air session report, read like a lab note
+   PICTURE who heard whom: a timeline of transmissions, a sender x receiver SNR table, and the two drop-outs at HB9SHF
+   COLOUR the project's report palette (docs/*.html); green / orange / red only for the file outcome
+   LAYOUT finding + key figures, timeline, SNR table, drop-outs, what to change, logbook */
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f7f5,#15171a);--card:light-dark(#fff,#1e2126);--ink:light-dark(#1d1f23,#e8e9eb);--muted:light-dark(#62666d,#9aa0a8);
+--line:light-dark(#e3e3df,#2f343b);--grid:light-dark(#ececea,#2a2e34);
+--shf:light-dark(#e07a1f,#f0a050);--ref:light-dark(#257de0,#5aa2f0);--ref2:light-dark(#7a52c7,#a98be8);
+--ok:light-dark(#1f8a4c,#5fd08f);--part:light-dark(#c77700,#f0b040);--bad:light-dark(#c62828,#ff7070);
+--ok-bg:light-dark(#e3f4ea,#1d3527);--part-bg:light-dark(#fff1d6,#3a2f18);--bad-bg:light-dark(#fde4e4,#3b1f21);--warn-bg:light-dark(#fff4e5,#3a2c1a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:0 auto;padding:36px max(16px,3vw) 72px}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:80ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px clamp(16px,2.5vw,26px);margin-top:24px}
+h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:15px;margin:4px 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px;max-width:92ch}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-top:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .v{font-size:clamp(26px,3vw,32px);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .l{color:var(--muted);font-size:13.5px}
+.kpi.hot{background:var(--warn-bg);border-color:transparent}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:4px 0 8px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{width:14px;height:10px;border-radius:2px;display:inline-block}
+.legend i.l{height:3px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:8px 32px}
+svg{width:100%;height:auto;display:block}
+svg text{font:12px system-ui,sans-serif;fill:var(--muted)}
+svg text.ink{fill:var(--ink);font-weight:600}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:6px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c{white-space:nowrap;font-variant-numeric:tabular-nums}
+td.m{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;border-left:2px solid var(--card)}
+td.m small{display:block;font-size:11.5px;color:var(--muted)}
+td.ok{background:var(--ok-bg)}td.part{background:var(--part-bg)}td.bad{background:var(--bad-bg)}td.na{color:var(--muted)}
+.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}.dim{color:var(--muted)}
+code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:13px}th,td{padding:5px 4px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Session par HB9MM, 7 décembre au soir : 200 ko en INSANE++ à 10 kbit/s utiles ; HB3YNJ et HB9DBB n'arrivent pas assez fort</h1>
+<p class="lead">Lundi 7 décembre 2026, 21:00–22:11 (heure suisse), relais HB9MM, NewModem V5 5.1.1 partout. Journaux de HB9MBP, HB9SHF, HB9TVS et de trois récepteurs de HB9TOB : le Ryzen (Windows, celui qui émet), un portable Linux et un Raspberry Pi 5 avec une clé RTL-SDR. HB3YNJ et HB9DBB ont émis sans déposer de journal : on ne les voit que par ce que les autres ont reçu. Aucun sondage n'a été déposé.</p>
+</header>
+
+<div class="kpis">
+ <div class="kpi"><div class="v">10,1 kbit/s</div><div class="l">utiles : 200 ko en INSANE++ complets en 160 s chez 4 récepteurs</div></div>
+ <div class="kpi"><div class="v">18–27 dB</div><div class="l">entre HB9MBP, HB9SHF, HB9TOB et HB9TVS : toutes leurs images passent</div></div>
+ <div class="kpi hot"><div class="v">≈ 10 dB</div><div class="l">HB3YNJ chez les 6 récepteurs : 1 image sur 5 essais, reçue par 2 sur 6</div></div>
+ <div class="kpi hot"><div class="v">0</div><div class="l">trace de HB9DBB : aucun en-tête décodé nulle part</div></div>
+</div>
+
+<section>
+<h2>Qui a émis quoi, et combien de récepteurs ont eu le fichier</h2>
+<p class="sub">Une barre par émission, de sa durée réelle. Couleur : fichier complet chez tous les récepteurs qui ont un journal (vert), chez une partie (orange), chez aucun (rouge). Les compléments (blocs de réparation envoyés après coup pour la même image) sont reliés à leur image.</p>
+<div class="legend"><span><i style="background:var(--ok)"></i>complet partout</span><span><i style="background:var(--part)"></i>complet chez une partie</span><span><i style="background:var(--bad)"></i>reçu par personne</span><span><i style="background:var(--muted);opacity:.45"></i>complément</span></div>
+<svg id="tl" viewBox="0 0 1100 250" role="img" aria-label="Chronologie des émissions par station"></svg>
+</section>
+
+<section>
+<h2>SNR reçu, par émetteur et par récepteur</h2>
+<p class="sub">SNR médian pendant l'émission ; en dessous, le temps jusqu'au fichier complet depuis le début de l'émission, ou les paquets reçus / nécessaires. Comparer dans une même ligne : la mesure de SNR dépend un peu du profil. HB9TOB-W est le poste qui émet pour HB9TOB.</p>
+<div class="scroll"><table id="mx"></table></div>
+<p class="sub" style="margin-top:12px">Dans chaque ligne de HB9MBP, HB9SHF, HB9TOB et HB9TVS, les récepteurs sont à quelques dB les uns des autres, et HB9SHF est presque toujours le plus bas (2 à 5 dB sous les autres). Pour HB3YNJ, au contraire, les six récepteurs lisent tous ≈ 10 dB : la limite est du côté de son signal, pas des récepteurs.</p>
+</section>
+
+<section>
+<h2>HB9SHF perd deux fois le signal au milieu d'une longue image</h2>
+<p class="sub">SNR à chaque fenêtre d'analyse chez HB9SHF et chez deux autres récepteurs, abscisse en secondes depuis le début de l'émission. Zone grise : durée de l'émission.</p>
+<div class="legend"><span><i class="l" style="background:var(--shf)"></i>HB9SHF</span><span><i class="l" style="background:var(--ref)"></i>HB9TVS</span><span><i class="l" style="background:var(--ref2)"></i>HB9TOB portable Linux</span></div>
+<div class="two">
+ <div><h3>21:11:36 · HB9MBP · TURBO+ · 61,7 ko</h3><svg id="d1" viewBox="0 0 460 230" role="img" aria-label="SNR chez HB9SHF pendant l'image TURBO+ de HB9MBP"></svg></div>
+ <div><h3>21:22:49 · HB9TOB · INSANE++ · 200,7 ko</h3><svg id="d2" viewBox="0 0 460 230" role="img" aria-label="SNR chez HB9SHF pendant l'image INSANE++ de HB9TOB"></svg></div>
+</div>
+<p class="sub" style="margin-top:12px">Les deux fois, le SNR de HB9SHF baisse pendant une minute (de 22,9 à 15,4 dB, puis de 19,7 à 10,3 dB) et le signal disparaît vers 60 s, alors que les autres récepteurs ne voient rien. Le modem de HB9SHF tournait : aucun arrêt n'est journalisé (le bouton Stop l'est), et l'analyse a continué chaque seconde. Ce n'est pas une limite du modem : à 21:29, HB9SHF a reçu sans perte un complément de 103 s (600 paquets sur 600). La cause est à chercher du côté de sa radio ou de sa carte son.</p>
+</section>
+
+<section>
+<h2>Ce que la session montre</h2>
+<ol>
+<li><b>Entre HB9MBP, HB9SHF, HB9TOB et HB9TVS, les profils rapides passent.</b> 18 à 27 dB partout ; l'image INSANE++ de 200 ko a été complète en 160 s sur 177 s chez HB9MBP, HB9TVS et les deux récepteurs de HB9TOB : 10,1 kbit/s utiles avec 10 % de réparation. TURBO+ (61,7 ko de HB9MBP) : 7,4 kbit/s utiles.</li>
+<li><b>Les compléments ont sauvé HB9SHF.</b> Après ses deux décrochages, les 36 blocs ajoutés par HB9MBP et les 600 blocs ajoutés par HB9TOB lui ont donné les deux fichiers. Le troisième complément de HB9TOB (21:34, 408 blocs) n'a servi à aucun récepteur qui a déposé un journal.</li>
+<li><b>HB3YNJ arrive à ≈ 10 dB chez tout le monde.</b> Même image de 49 ko essayée en INSANE+, TURBO+ et HIGH+ (21:42–21:46) : 0 à 11 paquets sur 228. Le dernier essai TURBO+ (21:53, puis 170 s à partir de 21:55) est passé chez HB9TOB-W et HB9TVS seulement, grâce à des pointes à 14 dB. Les profils rapides ont échoué partout entre 8 et 11 dB ; cet après-midi, HIGH+ passait à 14 dB et NORMAL à 12 dB. À ce niveau, NORMAL ou ROBUST sont le bon choix. Comme tous les récepteurs lisent la même valeur, c'est le signal de HB3YNJ à l'entrée du relais (ou son niveau de modulation) qu'il faut améliorer.</li>
+<li><b>HB9DBB : rien.</b> Aucun récepteur n'a décodé ne serait-ce que l'en-tête d'une de ses émissions. Les seules détections inexpliquées (21:39 et 21:59) sont au niveau du bruit (−5 à −7 dB) avec des profils différents d'une station à l'autre : ce sont de fausses détections. Un journal et un sondage de HB9DBB diraient si son signal atteint le relais.</li>
+<li><b>Les quatre premiers essais de HB9SHF (21:16–21:19) ne sont jamais sortis du relais :</b> la case PTT n'était pas cochée. Le cinquième, à 21:20, a été reçu par tous à 21–24 dB.</li>
+<li><b>HB9SHF reçoit 2 à 5 dB sous les autres</b> et a décroché deux fois au milieu d'une longue émission (voir ci-dessus). Les images courtes, elles, sont toutes passées.</li>
+<li><b>Le Raspberry Pi 5 avec RTL-SDR tient la charge :</b> 33 % du temps réel en médiane (47 % au maximum) en cherchant les 12 profils, sous le budget de 50 %. Il a eu toutes les images sauf la TURBO+ de HB9MBP : il ne l'a accrochée qu'au bout de 30 s (6 à 7 s ailleurs) et le complément de 36 blocs ne suffisait pas (252 paquets sur 287). La cause de ce retard n'apparaît pas dans le journal.</li>
+<li><b>Le sondeur a servi</b> chez HB9MBP, HB9SHF, HB9TOB et HB9TVS, mais aucun sondage n'a été déposé sur le collecteur.</li>
+</ol>
+</section>
+
+<section>
+<h2>Journal des émissions</h2>
+<p class="sub">Heures en heure suisse. Blocs = blocs émis ; k = blocs nécessaires. Complets = récepteurs (avec journal) qui ont eu le fichier.</p>
+<div class="scroll"><table id="log"></table></div>
+</section>
+
+<section>
+<h2>Sources</h2>
+<ul class="sub">
+<li>Journaux du collecteur <code>2026-12-07/HB9MBP_211405_70fd0b80</code>, <code>HB9SHF_211147_6055b5b0</code>, <code>HB9TVS_211056_fb54b2d0</code>, <code>HB9TOB_211140_db048b77</code> (Ryzen, Windows), <code>HB9TOB_211146_ac532719</code> (portable Linux) et <code>HB9TOB_211153_ecc62dd5</code> (Raspberry Pi 5, RTL-SDR).</li>
+<li><code>HB9TOB_200004_7afdea91</code> couvre la nuit du 6 au 7 décembre : il n'est pas utilisé ici.</li>
+<li>HB3YNJ est identifié par l'indicatif du fichier décodé à 21:58 ; les essais précédents portent la même image (49 ko, k = 228) et lui sont attribués d'après les opérateurs. HB9DBB a émis d'après les opérateurs ; aucun journal ne le montre.</li>
+<li>Les heures du journal (UTC) sont converties en heure suisse (UTC+1).</li>
+</ul>
+</section>
+</main>
+<script>
+const S={"mbp":{"SHF":[[6.4,22.9],[10.3,22.6],[14.2,22.4],[18.5,22.3],[22.4,22.4],[26.3,22.3],[30.7,22.7],[35.1,22.4],[42.8,22.0],[46.7,21.2],[51.1,20.3],[55.0,19.9],[59.4,18.5],[62.7,15.4],[74.4,-12.7],[78.4,-12.6]],"TOBL":[[6.2,22.4],[10.1,22.2],[13.9,22.3],[18.3,21.8],[22.2,21.9],[26.1,23.3],[30.5,22.2],[34.4,22.4],[38.2,23.3],[42.6,22.5],[46.5,22.9],[50.4,21.8],[54.8,22.0],[58.6,21.7],[62.5,21.3],[66.9,21.4],[70.8,22.3],[74.7,21.9]],"TVS":[[6.7,24.9],[10.5,24.5],[14.4,24.0],[18.8,24.5],[26.6,24.7],[31.0,24.4],[34.8,24.9],[38.7,24.5],[47.0,24.8],[50.9,24.6],[55.2,24.4],[59.1,24.6],[63.0,22.8],[67.4,24.5],[75.1,24.4]]},"tob":{"SHF":[[4.5,19.7],[8.9,19.6],[12.9,19.4],[16.8,19.9],[21.1,19.1],[25.1,18.9],[29.1,19.2],[33.1,18.7],[37.1,19.0],[41.4,18.6],[49.8,18.5],[53.7,18.7],[58.1,16.9],[62.1,10.3],[74.1,-10.6]],"TOBL":[[4.3,22.1],[8.3,21.2],[12.2,21.9],[16.6,22.1],[20.5,20.9],[24.4,24.2],[28.9,22.6],[32.8,24.5],[36.8,24.6],[41.2,24.4],[45.1,24.8],[49.1,20.5],[53.4,23.6],[57.4,21.3],[61.4,22.0],[65.8,24.3],[69.7,22.0],[73.7,24.6],[78.1,24.2],[82.0,24.9],[86.0,22.6],[90.4,24.5],[94.3,22.0],[98.3,24.8],[102.7,23.6],[106.6,23.8],[110.5,24.8],[115.0,20.5],[118.9,21.6],[122.8,22.3],[127.3,21.1],[131.2,21.5],[135.1,20.7],[139.6,21.7],[143.4,20.6],[147.4,21.5],[151.8,21.3],[155.8,20.7],[159.7,24.9],[164.1,20.4],[168.1,21.6],[172.0,22.8],[176.4,20.6]],"TVS":[[4.8,24.1],[8.7,23.9],[17.1,23.8],[24.9,23.9],[29.4,23.8],[33.3,24.0],[37.2,23.9],[41.7,23.8],[54.0,23.2],[57.9,20.7],[61.8,23.7],[66.3,23.9],[70.2,23.7],[78.5,23.9],[82.5,24.0],[86.4,23.9],[90.8,24.1],[94.8,24.0],[98.7,23.9],[103.1,24.2],[107.1,23.6],[111.0,23.7],[115.4,23.9],[119.4,23.8],[123.3,23.9],[127.7,24.0],[135.5,24.1],[140.0,24.0],[152.3,24.1],[156.2,23.9],[168.5,24.0],[172.5,23.9],[176.9,23.7]]}};
+const RX=["MBP","SHF","TOBW","TOBL","TOBP","TVS"];
+const RXN={MBP:"HB9MBP",SHF:"HB9SHF",TOBW:"HB9TOB-W",TOBL:"HB9TOB portable",TOBP:"HB9TOB Pi 5",TVS:"HB9TVS"};
+// one row per image; c = receptions {snr, done s, or esi/k}
+const ROWS=[
+ {t:"21:11:36",src:"HB9MBP",own:"MBP",mode:"TURBO+",kb:61.7,k:287,c:{SHF:{snr:22.4,done:188.2,note:"après complément"},TOBW:{snr:26.6,done:68.0},TOBL:{snr:22.2,done:66.9},TOBP:{snr:20.1,esi:252},TVS:{snr:24.5,done:67.4}}},
+ {t:"21:20:07",src:"HB9SHF",own:"SHF",mode:"HIGH+",kb:4.4,k:21,c:{MBP:{snr:24.4,done:9.4},TOBW:{snr:23.2,done:10.9},TOBL:{snr:22.0,done:9.8},TOBP:{snr:21.0,done:9.8},TVS:{snr:23.4,done:10.2}}},
+ {t:"21:22:49",src:"HB9TOB",own:"TOBW",mode:"INSANE++",kb:200.7,k:930,c:{MBP:{snr:22.9,done:159.5},SHF:{snr:18.7,done:484.8,note:"après complément"},TOBL:{snr:22.2,done:159.7},TOBP:{snr:21.4,done:159.7},TVS:{snr:23.9,done:160.2}}},
+ {t:"21:42–21:46",src:"HB3YNJ",mode:"3 essais",kb:49.2,k:228,c:{MBP:{snr:10.8,esi:11},SHF:{snr:9.9,esi:3},TOBW:{snr:10.7,esi:7},TOBL:{snr:10.6,esi:2},TOBP:{snr:9.3,esi:0},TVS:{snr:10.7,esi:3}}},
+ {t:"21:47:51",src:"HB9TOB",own:"TOBW",mode:"INSANE++",kb:9.3,k:44,c:{MBP:{snr:22.8,done:7.8},SHF:{snr:19.7,done:8.3},TOBL:{snr:21.6,done:8.1},TOBP:{snr:20.2,done:8.1},TVS:{snr:23.8,done:8.5}}},
+ {t:"21:49:50",src:"HB9TVS",own:"TVS",mode:"HIGH+",kb:11.5,k:54,c:{MBP:{snr:21.4,done:17.7},SHF:{snr:17.6,done:18.3},TOBW:{snr:21.4,done:19.3},TOBL:{snr:20.5,done:18.1},TOBP:{snr:18.7,done:18.1}}},
+ {t:"21:53 / 21:55",src:"HB3YNJ",mode:"TURBO+",kb:49.2,k:228,c:{MBP:{snr:11.0,esi:142},SHF:{snr:11.0,esi:101},TOBW:{snr:11.7,done:143,from:"21:55:38"},TOBL:{snr:11.0,esi:115},TOBP:{snr:11.1,esi:117},TVS:{snr:11.7,done:147,from:"21:55:38"}}},
+ {t:"22:05:43",src:"HB9TOB",own:"TOBW",mode:"HIGH+ (zstd)",kb:6.5,k:31,c:{MBP:{snr:25.8,done:11.7},SHF:{snr:22.5,done:12.2},TOBL:{snr:24.3,done:12.0},TOBP:{snr:24.3,done:12.0},TVS:{snr:27.6,done:12.4}}}];
+// every transmission for the timeline: start (s after 21:00), duration, lane, outcome, label
+const sec=h=>{const [a,b,c]=h.split(":").map(Number);return (a-21)*3600+b*60+c};
+const TX=[
+ {s:"21:11:36",d:73.6,src:"HB9MBP",o:"part"},{s:"21:14:38",d:9.0,src:"HB9MBP",o:"add",l:"TURBO+ 61,7 ko + complément"},
+ {s:"21:16:48",d:12.4,src:"HB9SHF",o:"bad"},{s:"21:17:04",d:12.4,src:"HB9SHF",o:"bad"},{s:"21:18:29",d:9.0,src:"HB9SHF",o:"bad"},{s:"21:18:55",d:9.0,src:"HB9SHF",o:"bad"},
+ {s:"21:20:07",d:9.2,src:"HB9SHF",o:"ok",l:"4 essais sans PTT, puis HIGH+ 4,4 ko"},
+ {s:"21:22:49",d:177.2,src:"HB9TOB",o:"part"},{s:"21:29:15",d:103.5,src:"HB9TOB",o:"add"},{s:"21:34:27",d:70.6,src:"HB9TOB",o:"add",l:"200 ko + 2 compl."},
+ {s:"21:42:05",d:60,src:"HB3YNJ",o:"bad"},{s:"21:43:05",d:130,src:"HB3YNJ",o:"bad"},{s:"21:45:49",d:74,src:"HB3YNJ",o:"bad",l:"49 ko ×3"},
+ {s:"21:47:51",d:9.0,src:"HB9TOB",o:"ok"},{s:"21:49:50",d:21.4,src:"HB9TVS",o:"ok",l:"HIGH+ 11,5 ko"},
+ {s:"21:53:11",d:73,src:"HB3YNJ",o:"bad"},{s:"21:55:38",d:170,src:"HB3YNJ",o:"part",l:"TURBO+ 2/6"},
+ {s:"22:05:43",d:13.0,src:"HB9TOB",o:"ok",l:"HIGH+ zstd"}];
+const LANES=["HB9MBP","HB9SHF","HB9TOB","HB9TVS","HB3YNJ","HB9DBB"];
+const NS="http://www.w3.org/2000/svg";
+const el=(n,a,p)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e};
+const txt=(p,x,y,s,a={})=>{const t=el("text",Object.assign({x,y},a),p);t.textContent=s;return t};
+const fr=v=>String(v).replace(".",",");
+const COL={ok:"var(--ok)",part:"var(--part)",bad:"var(--bad)",add:"var(--muted)"};
+// timeline
+{const svg=document.getElementById("tl"),L=90,R=1090,X=s=>L+(s-600)/(4500-600)*(R-L);
+ for(let m=10;m<=70;m+=5){const s=m*60,x=X(s);el("line",{x1:x,x2:x,y1:10,y2:222,stroke:"var(--grid)"},svg);
+  txt(svg,x,240,`${21+Math.floor(m/60)}:${String(m%60).padStart(2,"0")}`,{"text-anchor":"middle"})}
+ LANES.forEach((n,i)=>{const y=18+i*34;txt(svg,0,y+16,n,{class:"ink"});
+  el("line",{x1:L,x2:R,y1:y+11,y2:y+11,stroke:"var(--line)"},svg);
+  if(n==="HB9DBB")txt(svg,L+8,y+15,"a émis, rien décodé nulle part");});
+ for(const t of TX){const i=LANES.indexOf(t.src),y=18+i*34,x=X(sec(t.s));
+  const r=el("rect",{x,y:y+2,width:Math.max(3,X(sec(t.s)+t.d)-x),height:18,rx:3,fill:COL[t.o],opacity:t.o==="add"?.45:1},svg);
+  el("title",{},r).textContent=`${t.s} ${t.src} ${t.l??""}`;
+  if(t.l)txt(svg,X(sec(t.s)+t.d)+5,y+15,t.l)}}
+// matrix
+{const t=document.getElementById("mx");
+ t.innerHTML=`<tr><th>Heure</th><th>Émetteur</th><th>Mode</th><th class="n">Taille</th>${RX.map(r=>`<th class="n" style="text-align:center">${RXN[r]}</th>`).join("")}</tr>`+
+ ROWS.map(w=>`<tr><td class="c">${w.t}</td><td>${w.src}</td><td>${w.mode}</td><td class="n">${fr(w.kb)} ko</td>`+RX.map(r=>{
+  if(r===w.own)return `<td class="m na">émet</td>`;const c=w.c[r];if(!c)return `<td class="m na">—</td>`;
+  const cls=c.done!=null?(c.note?"part":"ok"):"bad";
+  const sub=c.done!=null?`${c.done} s${c.note?" ("+c.note+")":""}${c.from?" après "+c.from:""}`:`${c.esi}/${w.k} paquets`;
+  return `<td class="m ${cls}">${fr(c.snr.toFixed(1))} dB<small>${fr(sub)}</small></td>`}).join("")+`</tr>`).join("")}
+// drop-out charts
+function drop(id,key,dur,xm){const svg=document.getElementById(id),W=460,H=230,m={l:34,r:12,t:18,b:28};
+ const X=v=>m.l+v/xm*(W-m.l-m.r),Y=v=>H-m.b-(v-0)/30*(H-m.t-m.b);
+ for(const v of [0,10,20,30]){el("line",{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:"var(--grid)"},svg);txt(svg,m.l-6,Y(v)+4,v,{"text-anchor":"end"})}
+ for(let v=0;v<=xm;v+=xm>100?40:20)txt(svg,X(v),H-m.b+16,v,{"text-anchor":"middle"});
+ txt(svg,m.l,m.t-6,"SNR dB");txt(svg,W-m.r,H-2,"s",{"text-anchor":"end"});
+ el("rect",{x:X(0),y:m.t,width:X(dur)-X(0),height:H-m.t-m.b,fill:"var(--grid)",opacity:.5},svg);
+ for(const [k,c] of [["TOBL","var(--ref2)"],["TVS","var(--ref)"],["SHF","var(--shf)"]]){
+  const p=S[key][k].filter(q=>q[1]>0);
+  el("path",{d:p.map((q,i)=>(i?"L":"M")+X(q[0]).toFixed(1)+","+Y(q[1]).toFixed(1)).join(""),fill:"none",stroke:c,"stroke-width":k==="SHF"?2.6:1.8},svg);
+  if(k==="SHF"){const q=p[p.length-1];el("circle",{cx:X(q[0]),cy:Y(q[1]),r:4,fill:c},svg);txt(svg,X(q[0])+7,Y(q[1])+4,"signal perdu",{class:"ink"})}}}
+drop("d1","mbp",73.6,90);drop("d2","tob",177.2,190);
+// logbook
+{const t=document.getElementById("log");
+ const L=[
+  ["21:11:36","HB9MBP","TURBO+","61,7 ko","73,4 s","324 / 287","3 / 5 (HB9SHF ensuite, pas le Pi)"],
+  ["21:14:38","HB9MBP","complément","","8,8 s","36","HB9SHF complet ; le Pi reste à 252 / 287"],
+  ["21:16:48–21:18:55","HB9SHF","HIGH, HIGH+","4,4 ko","4 × 9–12 s","36 / 30","0 : PTT non coché, rien n'est sorti"],
+  ["21:20:07","HB9SHF","HIGH+","4,4 ko","8,9 s","30 / 21","5 / 5"],
+  ["21:22:49","HB9TOB","INSANE++","200,7 ko","177 s","1032 / 930","4 / 5 en 160 s (HB9SHF décroche à 62 s)"],
+  ["21:29:15","HB9TOB","complément","","103,3 s","600","HB9SHF complet à 21:30:54"],
+  ["21:34:27","HB9TOB","complément","","70,3 s","408","aucun récepteur avec journal n'en avait besoin"],
+  ["21:42:05","HB3YNJ","INSANE+","49,2 ko","≈ 60 s","? / 228","0 / 6 (0 à 4 paquets, ≈ 10 dB)"],
+  ["21:43:05","HB3YNJ","TURBO+","49,2 ko","≈ 2 min","? / 228","0 / 6 (0 paquet, ≈ 8,5 dB)"],
+  ["21:45:49","HB3YNJ","HIGH+","49,2 ko","≈ 1 min","? / 228","0 / 6 (0 à 11 paquets, 5–11 dB)"],
+  ["21:47:51","HB9TOB","INSANE++","9,3 ko","8,9 s","48 / 44","5 / 5 en 8 s"],
+  ["21:49:50","HB9TVS","HIGH+","11,5 ko","21,2 s","75 / 54","5 / 5 en 18–19 s"],
+  ["21:53:11","HB3YNJ","TURBO+","49,2 ko","≈ 70 s","? / 228","0 paquet nulle part (≈ 11 dB)"],
+  ["21:55:38","HB3YNJ","TURBO+ (suite)","","≈ 170 s","? / 228","2 / 6 (HB9TOB-W 21:58:01, HB9TVS 21:58:05)"],
+  ["22:05:43","HB9TOB","HIGH+ (zstd)","6,5 ko","12,8 s","45 / 31","5 / 5 en 12 s"],
+  ["—","HB9DBB","?","","","","aucun en-tête décodé nulle part"]];
+ t.innerHTML=`<tr><th>Heure</th><th>Émetteur</th><th>Mode</th><th class="n">Taille</th><th class="n">Durée</th><th class="n">Blocs / k</th><th>Complets</th></tr>`+
+ L.map(r=>`<tr><td class="c">${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td class="n">${r[3]}</td><td class="n">${r[4]}</td><td class="n">${r[5]}</td><td>${r[6]}</td></tr>`).join("")}
+</script>
+</body>
+</html>
