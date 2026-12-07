@@ -1377,7 +1377,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   -8 dBFS. HB9HFJ -> HB9MBP: HIGH and HIGH+ complete at 14-15 dB, no
   packet lost (30 % repair is too much). HB9MBP -> HB9HFJ: only NORMAL
   passes (12 dB); HIGH+ fails at 8-9 dB. Same profile, the HB9MBP ->
-  HB9HFJ path is 6 dB below the reverse; HB9HFJ hears itself at 25 dB
-  through the relay, so HB9MBP's uplink to the relay is the weak link.
-  No sounding this session.
+  HB9HFJ path is 6 dB below the reverse and unstable: HB9MBP enters the
+  relay very well, HB9HFJ's reception is the weak link (operators). The
+  25 dB HB9HFJ hears from itself in full duplex is likely direct coupling,
+  not a reference. No sounding this session.
 - Deploy: copy it into `/var/lib/newmodem-collector/sessions/` on the VPS.

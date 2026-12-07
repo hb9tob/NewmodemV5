@@ -53,28 +53,28 @@ code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anyw
 <body>
 <main>
 <header>
-<h1>HB9MBP ↔ HB9HFJ par HB9MM : HB9HFJ passe en HIGH+ à 14 dB, HB9MBP seulement en NORMAL</h1>
-<p class="lead">Session du lundi 7 décembre 2026, 14:00–14:28 (heure suisse), par le relais HB9MM, NewModem V5 5.1.1 aux deux stations, niveau d'émission −8 dBFS des deux côtés. HB9MBP a envoyé 4 images, HB9HFJ 3. HB9HFJ travaille en full duplex : il reçoit ses propres émissions à la sortie du relais. Sources : les deux journaux déposés sur le collecteur ; aucun sondage n'a été fait.</p>
+<h1>HB9MBP ↔ HB9HFJ par HB9MM : HIGH+ passe vers HB9MBP à 14 dB ; vers HB9HFJ, sa réception limite à NORMAL</h1>
+<p class="lead">Session du lundi 7 décembre 2026, 14:00–14:28 (heure suisse), par le relais HB9MM, NewModem V5 5.1.1 aux deux stations, niveau d'émission −8 dBFS des deux côtés. HB9MBP a envoyé 4 images, HB9HFJ 3. HB9HFJ travaille en full duplex. D'après les opérateurs, HB9MBP entre très bien sur le relais et c'est la réception de HB9HFJ qui pose problème. Sources : les deux journaux déposés sur le collecteur ; aucun sondage n'a été fait.</p>
 </header>
 
 <div class="kpis">
  <div class="kpi"><div class="v">2 / 2</div><div class="l">images HB9HFJ → HB9MBP complètes (HIGH et HIGH+, 14–15 dB)</div></div>
  <div class="kpi hot"><div class="v">1 / 4</div><div class="l">images HB9MBP → HB9HFJ complètes : seul NORMAL passe</div></div>
  <div class="kpi"><div class="v">−6 dB</div><div class="l">HB9MBP → HB9HFJ par rapport au sens inverse, au même profil</div></div>
- <div class="kpi"><div class="v">25 dB</div><div class="l">HB9HFJ s'entend lui-même par le relais : le relais n'est pas en cause</div></div>
+ <div class="kpi"><div class="v">5,6–11,3 dB</div><div class="l">HB9MBP chez HB9HFJ en HIGH+ : signal faible et instable</div></div>
 </div>
 
 <section>
-<h2>Le maillon faible est la station HB9MBP, surtout à l'émission</h2>
+<h2>La réception de HB9HFJ coûte environ 6 dB</h2>
 <p class="sub">SNR médian par chemin, au même profil (barre : médiane ; trait : minimum–maximum). La mesure de SNR dépend du profil : NORMAL lit environ 3,5 dB plus haut que HIGH+ sur le même chemin. On compare donc chaque profil séparément.</p>
 <div class="two">
- <svg id="paths" viewBox="0 0 520 250" role="img" aria-label="SNR médian par chemin et par profil"></svg>
+ <svg id="paths" viewBox="0 0 520 198" role="img" aria-label="SNR médian par chemin et par profil"></svg>
  <div>
- <p class="sub" style="margin:0 0 8px">En FM, le bruit d'un relais s'additionne : le bruit capté à l'entrée du relais est réémis, et le récepteur ajoute le sien.</p>
  <ul class="sub" style="margin:0">
- <li><b>HB9HFJ → relais → HB9HFJ : 25 dB.</b> L'entrée du relais côté HB9HFJ et la sortie du relais vers HB9HFJ sont bonnes.</li>
- <li><b>HB9HFJ → relais → HB9MBP : 14 dB.</b> L'entrée du relais est la même que ci-dessus : les 11 dB de moins viennent de la réception chez HB9MBP.</li>
- <li><b>HB9MBP → relais → HB9HFJ : 8,5 dB</b>, et instable (de 5,6 à 11,3 dB). La réception chez HB9HFJ est bonne : c'est le signal de HB9MBP à l'entrée du relais qui est faible.</li>
+ <li><b>HB9HFJ → HB9MBP : 14 dB en HIGH+, 18,6 dB en NORMAL</b>, stable à ±0,5 dB.</li>
+ <li><b>HB9MBP → HB9HFJ : 8,5 dB en HIGH+, 12,2 dB en NORMAL</b>, avec 5 à 6 dB de variation d'une fenêtre à l'autre.</li>
+ <li>HB9MBP entre très bien sur le relais : les 6 dB d'écart et l'instabilité viennent de la réception du relais chez HB9HFJ (antenne, emplacement ou niveau audio de réception).</li>
+ <li>HB9HFJ s'entend lui-même à 25–28 dB pendant ses émissions. Vu sa réception, ce signal ne passe probablement pas par le relais : un couplage direct entre son émetteur et son récepteur, ou dans l'interface son, est plus probable. Il ne sert donc pas de référence.</li>
  </ul>
  </div>
 </div>
@@ -83,18 +83,18 @@ code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anyw
 <section>
 <h2>Chaque émission, vue par le récepteur</h2>
 <p class="sub">SNR mesuré à chaque fenêtre d'analyse, abscisse en secondes depuis le début de l'émission. Zone grise : durée de l'émission. Trait pointillé : fichier complet.</p>
-<div class="legend"><span><i style="background:var(--hfj)"></i>reçu par HB9HFJ</span><span><i style="background:var(--mbp)"></i>reçu par HB9MBP</span><span><i style="background:var(--hfj);opacity:.45"></i>HB9HFJ s'entend lui-même</span></div>
+<div class="legend"><span><i style="background:var(--hfj)"></i>reçu par HB9HFJ</span><span><i style="background:var(--mbp)"></i>reçu par HB9MBP</span><span><i style="background:var(--hfj);opacity:.45"></i>HB9HFJ s'entend lui-même (sans doute pas par le relais)</span></div>
 <div class="panels" id="panels"></div>
-<p class="sub" style="margin-top:12px">Le signal de HB9HFJ est stable à ±0,5 dB chez HB9MBP. Celui de HB9MBP varie de 5 à 6 dB d'une fenêtre à l'autre chez HB9HFJ : c'est le comportement d'un signal faible à l'entrée du relais.</p>
+<p class="sub" style="margin-top:12px">Le signal de HB9HFJ est stable à ±0,5 dB chez HB9MBP. Celui de HB9MBP varie de 5 à 6 dB d'une fenêtre à l'autre chez HB9HFJ : c'est le comportement d'un récepteur qui capte le relais à la limite.</p>
 </section>
 
 <section>
 <h2>Ce que la session montre</h2>
 <ol>
 <li><b>HB9HFJ → HB9MBP fonctionne en HIGH+.</b> À 14 dB, HB9MBP a reçu tous les paquets (132/132 en HIGH, 120/120 en HIGH+). Les deux images ont été complètes 7 s environ avant la fin de l'émission. HIGH+ donne 4,5 kbit/s utiles.</li>
-<li><b>HB9MBP → HB9HFJ ne passe qu'en NORMAL.</b> Les deux HIGH+, à 8–9 dB, n'ont donné que 0 et 7 paquets. NORMAL (8-PSK à 1500 Bd) est passé à 12 dB : 125 paquets sur 126, complet à 69 s sur 76 s. La marge est faible : une fenêtre est descendue à 9,3 dB.</li>
+<li><b>HB9MBP → HB9HFJ ne passe qu'en NORMAL, à cause de la réception de HB9HFJ.</b> Les deux HIGH+, à 8–9 dB, n'ont donné que 0 et 7 paquets. NORMAL (8-PSK à 1500 Bd) est passé à 12 dB : 125 paquets sur 126, complet à 69 s sur 76 s. La marge est faible : une fenêtre est descendue à 9,3 dB.</li>
 <li><b>La première image de HB9MBP (HIGH++, 58 ko) n'a pas été vue en entier.</b> Le programme de HB9HFJ a démarré 46 s après le début de l'émission. Même reçue en entier, elle n'aurait pas passé : HIGH++ demande nettement plus que les 11 dB mesurés.</li>
-<li><b>À faire chez HB9MBP :</b> améliorer le signal vers HB9MM (puissance, antenne, position), ou vérifier que le niveau audio donne bien toute l'excursion. Un <b>sondage HB9MBP → HB9HFJ</b> séparerait ces deux causes : il mesure la réponse et le SNR selon le niveau. En attendant, HB9MBP émet en NORMAL, ou en ROBUST pour plus de marge.</li>
+<li><b>À faire chez HB9HFJ :</b> améliorer la réception du relais (antenne, emplacement) et vérifier le niveau audio de réception vers le PC. Un <b>sondage HB9MBP → HB9HFJ</b> mesurerait le gain obtenu. En attendant, HB9MBP émet vers HB9HFJ en NORMAL, ou en ROBUST pour plus de marge.</li>
 <li><b>30 % de réparation chez HB9HFJ, c'est trop vers HB9MBP.</b> Aucun paquet perdu à 14 dB : les images étaient complètes après 102 et 88 paquets sur 132 et 120. 10 % suffisent dans ce sens. HB9MBP émettait déjà avec 10 %.</li>
 <li><b>Fausses détections chez HB9MBP :</b> 21 détections sans métadonnées en 33 minutes, toutes dans le bruit (−5 à −10 dB). Elles n'ont rien coûté : la charge du processeur est restée à 18 % en médiane (41 % au maximum) sur un processeur portable 4 cœurs, avec les 12 profils cherchés.</li>
 <li><b>Horloges audio :</b> écart de quelques ppm seulement entre les deux cartes son (−1 à −2 ppm mesurés chez HB9MBP, +0,4 à +6 ppm chez HB9HFJ).</li>
@@ -112,7 +112,7 @@ code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anyw
 <ul class="sub">
 <li>Journaux du collecteur <code>2026-12-07/HB9MBP_132751_632478b6</code> (13:54–14:28, PC portable Windows 4 cœurs) et <code>2026-12-07/HB9HFJ_132811_4ad2b972</code> (14:05–14:28, PC Windows 32 cœurs, full duplex).</li>
 <li>Les heures du journal (UTC) sont converties en heure suisse (UTC+1). Avant 14:05, HB9MBP écoutait seul : seules de fausses détections figurent dans cette plage.</li>
-<li>Pas de sondage déposé pour cette session : les causes chez HB9MBP (signal RF ou niveau audio) restent à départager.</li>
+<li>Pas de sondage déposé pour cette session. Les causes (bonne entrée de HB9MBP sur le relais, réception difficile chez HB9HFJ) sont celles indiquées par les opérateurs.</li>
 </ul>
 </section>
 </main>
@@ -141,15 +141,13 @@ const path=(pts,X,Y)=>pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+","+Y(p[1]).
 // path comparison
 {const svg=document.getElementById("paths");
  const rows=[
-  {g:"HIGH+",l:"HB9HFJ → HB9HFJ",c:"var(--hfj)",o:.45,m:24.9,lo:24.4,hi:26.1},
   {g:"HIGH+",l:"HB9HFJ → HB9MBP",c:"var(--mbp)",o:1,m:14.1,lo:13.7,hi:14.5},
   {g:"HIGH+",l:"HB9MBP → HB9HFJ",c:"var(--hfj)",o:1,m:8.5,lo:5.6,hi:11.3},
-  {g:"NORMAL",l:"HB9HFJ → HB9HFJ",c:"var(--hfj)",o:.45,m:28.2,lo:27.8,hi:28.3},
   {g:"NORMAL",l:"HB9HFJ → HB9MBP",c:"var(--mbp)",o:1,m:18.6,lo:17.7,hi:19.0},
   {g:"NORMAL",l:"HB9MBP → HB9HFJ",c:"var(--hfj)",o:1,m:12.2,lo:9.3,hi:15.0}];
  const L=150,R=500,X=v=>L+v/30*(R-L);
- for(const v of [0,10,20,30]){el("line",{x1:X(v),x2:X(v),y1:14,y2:222,stroke:"var(--grid)"},svg);txt(svg,X(v),238,v,{"text-anchor":"middle"})}
- txt(svg,R,250,"SNR dB",{"text-anchor":"end"});
+ for(const v of [0,10,20,30]){el("line",{x1:X(v),x2:X(v),y1:14,y2:166,stroke:"var(--grid)"},svg);txt(svg,X(v),182,v,{"text-anchor":"middle"})}
+ txt(svg,R,196,"SNR dB",{"text-anchor":"end"});
  let y=22,last=null;
  rows.forEach(r=>{
   if(r.g!==last){if(last)y+=12;txt(svg,0,y+4,r.g,{class:"ink"});y+=16;last=r.g}
