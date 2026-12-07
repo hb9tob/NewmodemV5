@@ -1371,3 +1371,13 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   antivirus, WebView2), 48 kHz sound card, Linux `.deb` / AppImage,
   Raspberry Pi arm64 `.deb`, updates. Linked from the top of README.md,
   whose latest-release line now reads 5.1.1.
+
+## Session report 2026-12-07 (HB9MBP <-> HB9HFJ via HB9MM)
+- `docs/session_2026-12-07.html`: 14:00-14:28, 5.1.1 at both stations,
+  -8 dBFS. HB9HFJ -> HB9MBP: HIGH and HIGH+ complete at 14-15 dB, no
+  packet lost (30 % repair is too much). HB9MBP -> HB9HFJ: only NORMAL
+  passes (12 dB); HIGH+ fails at 8-9 dB. Same profile, the HB9MBP ->
+  HB9HFJ path is 6 dB below the reverse; HB9HFJ hears itself at 25 dB
+  through the relay, so HB9MBP's uplink to the relay is the weak link.
+  No sounding this session.
+- Deploy: copy it into `/var/lib/newmodem-collector/sessions/` on the VPS.

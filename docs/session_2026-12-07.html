@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Session HB9MBP – HB9HFJ par HB9MM du 7 décembre</title>
+<style>
+/* VOICE an on-air session report, read like a lab note
+   PICTURE SNR per analysis window for every transmission at the receiving station; one bar chart compares the three paths
+   COLOUR the project's report palette (docs/*.html), one colour per receiving station
+   LAYOUT finding + key figures, path comparison, SNR panels, what to change, logbook */
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f7f5,#15171a);--card:light-dark(#fff,#1e2126);--ink:light-dark(#1d1f23,#e8e9eb);--muted:light-dark(#62666d,#9aa0a8);
+--line:light-dark(#e3e3df,#2f343b);--grid:light-dark(#ececea,#2a2e34);
+--mbp:light-dark(#e07a1f,#f0a050);--hfj:light-dark(#257de0,#5aa2f0);--acc:light-dark(#1f8a4c,#5fd08f);
+--ok:light-dark(#1f8a4c,#5fd08f);--bad:light-dark(#c62828,#ff7070);--warn-bg:light-dark(#fff4e5,#3a2c1a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:0 auto;padding:36px max(16px,3vw) 72px}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:76ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px clamp(16px,2.5vw,26px);margin-top:24px}
+h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:16px;margin:4px 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px;max-width:90ch}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin-top:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .v{font-size:clamp(26px,3vw,32px);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .l{color:var(--muted);font-size:13.5px}
+.kpi.hot{background:var(--warn-bg);border-color:transparent}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin:4px 0 8px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{width:14px;height:3px;border-radius:2px;display:inline-block}
+.panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+.panel h3{font-size:14px;margin:0}
+.panel p{margin:0 0 4px;color:var(--muted);font-size:13px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:8px 32px;align-items:center}
+svg{width:100%;height:auto;display:block}
+svg text{font:12px system-ui,sans-serif;fill:var(--muted)}
+svg text.ink{fill:var(--ink);font-weight:600}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:6px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c{white-space:nowrap;font-variant-numeric:tabular-nums}
+.ok{color:var(--ok);font-weight:600}.bad{color:var(--bad);font-weight:600}.dim{color:var(--muted)}
+code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere}
+@media(max-width:600px){table{font-size:13px}th,td{padding:5px 4px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>HB9MBP ↔ HB9HFJ par HB9MM : HB9HFJ passe en HIGH+ à 14 dB, HB9MBP seulement en NORMAL</h1>
+<p class="lead">Session du lundi 7 décembre 2026, 14:00–14:28 (heure suisse), par le relais HB9MM, NewModem V5 5.1.1 aux deux stations, niveau d'émission −8 dBFS des deux côtés. HB9MBP a envoyé 4 images, HB9HFJ 3. HB9HFJ travaille en full duplex : il reçoit ses propres émissions à la sortie du relais. Sources : les deux journaux déposés sur le collecteur ; aucun sondage n'a été fait.</p>
+</header>
+
+<div class="kpis">
+ <div class="kpi"><div class="v">2 / 2</div><div class="l">images HB9HFJ → HB9MBP complètes (HIGH et HIGH+, 14–15 dB)</div></div>
+ <div class="kpi hot"><div class="v">1 / 4</div><div class="l">images HB9MBP → HB9HFJ complètes : seul NORMAL passe</div></div>
+ <div class="kpi"><div class="v">−6 dB</div><div class="l">HB9MBP → HB9HFJ par rapport au sens inverse, au même profil</div></div>
+ <div class="kpi"><div class="v">25 dB</div><div class="l">HB9HFJ s'entend lui-même par le relais : le relais n'est pas en cause</div></div>
+</div>
+
+<section>
+<h2>Le maillon faible est la station HB9MBP, surtout à l'émission</h2>
+<p class="sub">SNR médian par chemin, au même profil (barre : médiane ; trait : minimum–maximum). La mesure de SNR dépend du profil : NORMAL lit environ 3,5 dB plus haut que HIGH+ sur le même chemin. On compare donc chaque profil séparément.</p>
+<div class="two">
+ <svg id="paths" viewBox="0 0 520 250" role="img" aria-label="SNR médian par chemin et par profil"></svg>
+ <div>
+ <p class="sub" style="margin:0 0 8px">En FM, le bruit d'un relais s'additionne : le bruit capté à l'entrée du relais est réémis, et le récepteur ajoute le sien.</p>
+ <ul class="sub" style="margin:0">
+ <li><b>HB9HFJ → relais → HB9HFJ : 25 dB.</b> L'entrée du relais côté HB9HFJ et la sortie du relais vers HB9HFJ sont bonnes.</li>
+ <li><b>HB9HFJ → relais → HB9MBP : 14 dB.</b> L'entrée du relais est la même que ci-dessus : les 11 dB de moins viennent de la réception chez HB9MBP.</li>
+ <li><b>HB9MBP → relais → HB9HFJ : 8,5 dB</b>, et instable (de 5,6 à 11,3 dB). La réception chez HB9HFJ est bonne : c'est le signal de HB9MBP à l'entrée du relais qui est faible.</li>
+ </ul>
+ </div>
+</div>
+</section>
+
+<section>
+<h2>Chaque émission, vue par le récepteur</h2>
+<p class="sub">SNR mesuré à chaque fenêtre d'analyse, abscisse en secondes depuis le début de l'émission. Zone grise : durée de l'émission. Trait pointillé : fichier complet.</p>
+<div class="legend"><span><i style="background:var(--hfj)"></i>reçu par HB9HFJ</span><span><i style="background:var(--mbp)"></i>reçu par HB9MBP</span><span><i style="background:var(--hfj);opacity:.45"></i>HB9HFJ s'entend lui-même</span></div>
+<div class="panels" id="panels"></div>
+<p class="sub" style="margin-top:12px">Le signal de HB9HFJ est stable à ±0,5 dB chez HB9MBP. Celui de HB9MBP varie de 5 à 6 dB d'une fenêtre à l'autre chez HB9HFJ : c'est le comportement d'un signal faible à l'entrée du relais.</p>
+</section>
+
+<section>
+<h2>Ce que la session montre</h2>
+<ol>
+<li><b>HB9HFJ → HB9MBP fonctionne en HIGH+.</b> À 14 dB, HB9MBP a reçu tous les paquets (132/132 en HIGH, 120/120 en HIGH+). Les deux images ont été complètes 7 s environ avant la fin de l'émission. HIGH+ donne 4,5 kbit/s utiles.</li>
+<li><b>HB9MBP → HB9HFJ ne passe qu'en NORMAL.</b> Les deux HIGH+, à 8–9 dB, n'ont donné que 0 et 7 paquets. NORMAL (8-PSK à 1500 Bd) est passé à 12 dB : 125 paquets sur 126, complet à 69 s sur 76 s. La marge est faible : une fenêtre est descendue à 9,3 dB.</li>
+<li><b>La première image de HB9MBP (HIGH++, 58 ko) n'a pas été vue en entier.</b> Le programme de HB9HFJ a démarré 46 s après le début de l'émission. Même reçue en entier, elle n'aurait pas passé : HIGH++ demande nettement plus que les 11 dB mesurés.</li>
+<li><b>À faire chez HB9MBP :</b> améliorer le signal vers HB9MM (puissance, antenne, position), ou vérifier que le niveau audio donne bien toute l'excursion. Un <b>sondage HB9MBP → HB9HFJ</b> séparerait ces deux causes : il mesure la réponse et le SNR selon le niveau. En attendant, HB9MBP émet en NORMAL, ou en ROBUST pour plus de marge.</li>
+<li><b>30 % de réparation chez HB9HFJ, c'est trop vers HB9MBP.</b> Aucun paquet perdu à 14 dB : les images étaient complètes après 102 et 88 paquets sur 132 et 120. 10 % suffisent dans ce sens. HB9MBP émettait déjà avec 10 %.</li>
+<li><b>Fausses détections chez HB9MBP :</b> 21 détections sans métadonnées en 33 minutes, toutes dans le bruit (−5 à −10 dB). Elles n'ont rien coûté : la charge du processeur est restée à 18 % en médiane (41 % au maximum) sur un processeur portable 4 cœurs, avec les 12 profils cherchés.</li>
+<li><b>Horloges audio :</b> écart de quelques ppm seulement entre les deux cartes son (−1 à −2 ppm mesurés chez HB9MBP, +0,4 à +6 ppm chez HB9HFJ).</li>
+</ol>
+</section>
+
+<section>
+<h2>Journal des émissions</h2>
+<p class="sub">Heures en heure suisse. Délai = du début de l'émission à la récupération des métadonnées. Complet = du début de l'émission au fichier décodé. Paquets = paquets uniques reçus / k nécessaires. Débit utile = taille du fichier / durée de l'émission.</p>
+<div class="scroll"><table id="log"></table></div>
+</section>
+
+<section>
+<h2>Sources</h2>
+<ul class="sub">
+<li>Journaux du collecteur <code>2026-12-07/HB9MBP_132751_632478b6</code> (13:54–14:28, PC portable Windows 4 cœurs) et <code>2026-12-07/HB9HFJ_132811_4ad2b972</code> (14:05–14:28, PC Windows 32 cœurs, full duplex).</li>
+<li>Les heures du journal (UTC) sont converties en heure suisse (UTC+1). Avant 14:05, HB9MBP écoutait seul : seules de fausses détections figurent dans cette plage.</li>
+<li>Pas de sondage déposé pour cette session : les causes chez HB9MBP (signal RF ou niveau audio) restent à départager.</li>
+</ul>
+</section>
+</main>
+<script>
+const D=[{"MBP":[],"HFJ":[[56.2,10.7],[59.9,8.9],[64.2,7.5],[68.4,11.0],[72.4,11.2]]},{"MBP":[],"HFJ":[[5.1,8.7],[5.8,7.6],[9.7,10.3],[13.5,10.4],[18.0,6.5],[21.9,8.5],[25.8,8.8],[30.3,10.7],[34.1,11.1],[38.1,7.7],[42.6,7.2]]},{"MBP":[],"HFJ":[[6.2,11.2],[10.1,13.1],[14.0,14.0],[18.7,10.6],[22.6,11.5],[26.5,11.2],[31.2,12.9],[35.1,13.3],[39.0,12.3],[43.7,14.0],[47.6,11.4],[51.5,13.1],[56.2,9.3],[60.1,15.0],[64.0,14.8],[68.7,11.9],[72.6,12.0],[76.5,10.0]]},{"MBP":[[6.3,17.7],[10.2,18.3],[14.1,18.8],[18.8,19.0]],"HFJ":[[6.2,27.8],[10.1,28.3],[14.0,28.2],[18.7,28.3]]},{"MBP":[[5.8,15.5],[9.6,15.1],[13.3,14.8],[17.0,15.0],[21.4,14.3],[25.1,14.0],[28.9,13.9],[32.6,14.2],[36.9,14.7],[44.4,14.5]],"HFJ":[[5.7,24.6],[9.4,26.0],[13.2,25.2],[16.9,25.8],[21.3,25.4],[25.0,24.8],[28.7,25.2],[32.5,26.0],[36.8,24.9],[40.5,24.8],[44.3,30.8]]},{"MBP":[[6.0,14.3],[9.9,14.0],[13.7,13.7],[18.2,14.1],[22.1,13.9],[26.0,13.8],[30.5,14.2],[34.4,14.5]],"HFJ":[[5.8,24.8],[9.7,24.4],[13.6,25.7],[18.1,24.5],[22.0,25.9],[25.9,24.8],[30.4,24.9],[34.3,26.1]]},{"MBP":[],"HFJ":[[5.7,11.2],[9.6,11.3],[13.8,7.1],[18.0,8.2],[21.8,5.6]]}];
+const T=[
+ {t:"14:05:02",src:"MBP",mode:"HIGH++",rep:10,blk:306,kb:57.6,dur:71.6,r:{det:56.2,done:null,esi:0,k:267,snr:10.7,note:"démarré à 46 s"}},
+ {t:"14:08:39",src:"MBP",mode:"HIGH+",rep:10,blk:150,kb:28.7,dur:41.9,r:{det:5.8,done:null,esi:0,k:134,snr:8.7}},
+ {t:"14:11:09",src:"MBP",mode:"NORMAL",rep:10,blk:126,kb:15.9,dur:75.6,r:{det:6.2,done:68.7,esi:125,k:111,snr:12.2}},
+ {t:"14:15:02",src:"HFJ",mode:"NORMAL",rep:30,blk:203,kb:22.0,dur:121.6,stop:18.1,r:{det:6.3,done:null,esi:28,k:153,snr:18.6,note:"arrêté après 18 s"},self:28.2},
+ {t:"14:15:54",src:"HFJ",mode:"HIGH",rep:30,blk:132,kb:22.0,dur:43.5,r:{det:5.8,done:36.9,esi:132,k:102,snr:14.6},self:25.2},
+ {t:"14:20:40",src:"HFJ",mode:"HIGH+",rep:30,blk:120,kb:18.9,dur:33.5,r:{det:6.0,done:26.0,esi:120,k:88,snr:14.1},self:24.9},
+ {t:"14:26:13",src:"MBP",mode:"HIGH+",rep:10,blk:75,kb:14.1,dur:21.2,r:{det:5.7,done:null,esi:7,k:66,snr:8.2}}];
+const NAME={MBP:"HB9MBP",HFJ:"HB9HFJ"},OTHER={MBP:"HFJ",HFJ:"MBP"},COL={MBP:"var(--mbp)",HFJ:"var(--hfj)"};
+const NS="http://www.w3.org/2000/svg";
+const el=(n,a,p)=>{const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);p&&p.appendChild(e);return e};
+const txt=(p,x,y,s,a={})=>{const t=el("text",Object.assign({x,y},a),p);t.textContent=s;return t};
+const fr=v=>String(v).replace(".",",");
+function frame(svg,W,H,m,xd,yd,xt,yt,xl,yl){
+ const X=v=>m.l+(v-xd[0])/(xd[1]-xd[0])*(W-m.l-m.r),Y=v=>H-m.b-(v-yd[0])/(yd[1]-yd[0])*(H-m.t-m.b);
+ for(const v of yt){el("line",{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:"var(--grid)"},svg);txt(svg,m.l-6,Y(v)+4,v,{"text-anchor":"end"})}
+ for(const v of xt)txt(svg,X(v),H-m.b+16,v,{"text-anchor":"middle"});
+ if(xl)txt(svg,W-m.r,H-4,xl,{"text-anchor":"end"});if(yl)txt(svg,m.l,m.t-6,yl);
+ return [X,Y]}
+const path=(pts,X,Y)=>pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+","+Y(p[1]).toFixed(1)).join("");
+// path comparison
+{const svg=document.getElementById("paths");
+ const rows=[
+  {g:"HIGH+",l:"HB9HFJ → HB9HFJ",c:"var(--hfj)",o:.45,m:24.9,lo:24.4,hi:26.1},
+  {g:"HIGH+",l:"HB9HFJ → HB9MBP",c:"var(--mbp)",o:1,m:14.1,lo:13.7,hi:14.5},
+  {g:"HIGH+",l:"HB9MBP → HB9HFJ",c:"var(--hfj)",o:1,m:8.5,lo:5.6,hi:11.3},
+  {g:"NORMAL",l:"HB9HFJ → HB9HFJ",c:"var(--hfj)",o:.45,m:28.2,lo:27.8,hi:28.3},
+  {g:"NORMAL",l:"HB9HFJ → HB9MBP",c:"var(--mbp)",o:1,m:18.6,lo:17.7,hi:19.0},
+  {g:"NORMAL",l:"HB9MBP → HB9HFJ",c:"var(--hfj)",o:1,m:12.2,lo:9.3,hi:15.0}];
+ const L=150,R=500,X=v=>L+v/30*(R-L);
+ for(const v of [0,10,20,30]){el("line",{x1:X(v),x2:X(v),y1:14,y2:222,stroke:"var(--grid)"},svg);txt(svg,X(v),238,v,{"text-anchor":"middle"})}
+ txt(svg,R,250,"SNR dB",{"text-anchor":"end"});
+ let y=22,last=null;
+ rows.forEach(r=>{
+  if(r.g!==last){if(last)y+=12;txt(svg,0,y+4,r.g,{class:"ink"});y+=16;last=r.g}
+  txt(svg,8,y+12,r.l);
+  el("rect",{x:X(0),y:y,width:X(r.m)-X(0),height:16,rx:3,fill:r.c,opacity:r.o},svg);
+  el("line",{x1:X(r.lo),x2:X(r.hi),y1:y+8,y2:y+8,stroke:"var(--ink)","stroke-width":1.5},svg);
+  txt(svg,X(Math.max(r.m,r.hi))+6,y+12,fr(r.m),{class:"ink"});
+  y+=24});}
+// SNR panels
+const P=document.getElementById("panels");
+T.forEach((f,i)=>{
+ const rx=OTHER[f.src],d=document.createElement("div");d.className="panel";
+ const ok=f.r.done!=null;
+ d.innerHTML=`<h3>${f.t} · ${NAME[f.src]} → ${NAME[rx]} · ${f.mode}</h3><p>${fr(f.kb)} ko, ${fr(f.stop??f.dur)} s, réparation ${f.rep} % · <span class="${ok?"ok":"bad"}">${ok?"complet":(f.stop?"arrêté":"échec")}</span></p>`;
+ const svg=el("svg",{viewBox:"0 0 300 170",role:"img","aria-label":`SNR émission ${f.t}`},d);P.appendChild(d);
+ const span=(f.stop??f.dur)+8,xm=Math.ceil(span/20)*20,step=xm>60?40:(xm>40?20:10);
+ const xt=[];for(let v=0;v<=xm;v+=step)xt.push(v);
+ const [X,Y]=frame(svg,300,170,{l:30,r:16,t:16,b:22},[0,xm],[0,30],xt,[0,10,20,30],null,"dB");
+ el("rect",{x:X(0),y:16,width:X(f.stop??f.dur)-X(0),height:170-16-22,fill:"var(--grid)",opacity:.5},svg);
+ if(f.src==="HFJ"&&D[i].HFJ.length)el("path",{d:path(D[i].HFJ,X,Y),fill:"none",stroke:"var(--hfj)","stroke-width":2.2,opacity:.45},svg);
+ const pts=D[i][rx];
+ if(pts.length){el("path",{d:path(pts,X,Y),fill:"none",stroke:COL[rx],"stroke-width":2.2},svg);
+  for(const p of pts)el("circle",{cx:X(p[0]),cy:Y(p[1]),r:2.2,fill:COL[rx]},svg)}
+ if(ok)el("line",{x1:X(f.r.done),x2:X(f.r.done),y1:16,y2:148,stroke:COL[rx],"stroke-dasharray":"3 3"},svg);
+});
+// logbook
+{const t=document.getElementById("log");
+ t.innerHTML=`<tr><th>Heure</th><th>Sens</th><th>Mode</th><th class="n">Répar.</th><th class="n">Taille</th><th class="n">Durée</th><th class="n">Débit utile</th><th class="n">SNR reçu</th><th class="n">Délai</th><th class="n">Complet</th><th class="n">Paquets</th><th class="n">HB9HFJ s'entend</th></tr>`+
+ T.map(f=>{const r=f.r,dur=f.stop??f.dur;
+  const done=r.done!=null?`<td class="n ok">${fr(r.done)} s</td>`:`<td class="n bad">${r.note??"non"}</td>`;
+  const rate=r.done!=null?`${fr((f.kb*8/f.dur).toFixed(1))} kbit/s`:"—";
+  return `<tr><td class="c">${f.t}</td><td>${NAME[f.src]} → ${NAME[OTHER[f.src]]}</td><td>${f.mode}</td><td class="n">${f.rep} %</td><td class="n">${fr(f.kb)} ko</td><td class="n">${fr(dur)} s${f.stop?` / ${fr(f.dur)}`:""}</td><td class="n">${rate}</td><td class="n">${fr(r.snr)} dB</td><td class="n">${fr(r.det)} s</td>${done}<td class="n">${r.esi}/${r.k}</td><td class="n">${f.self!=null?fr(f.self)+" dB":"—"}</td></tr>`}).join("")}
+</script>
+</body>
+</html>
