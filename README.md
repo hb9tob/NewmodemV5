@@ -8,9 +8,12 @@
 > NewModem (0.x releases) is no longer developed; V5 is its successor. The two
 > **do not interoperate**: both stations need V5.
 >
-> ℹ️ Dernière version publiée / latest release: **5.0.1** —
+> ℹ️ Dernière version publiée / latest release: **5.1.1** —
 > [Releases](https://github.com/hb9tob/NewmodemV5/releases/latest)
-> (Windows `.exe`, Linux `.deb` et AppImage).
+> (Windows `.exe` et zip portable, Linux `.deb` et AppImage, Raspberry Pi `.deb`).
+>
+> 📖 **Installation pas à pas (débutants) : [INSTALL.md](INSTALL.md)**
+> — step-by-step install guide (French).
 
 [Français](#français) — [English](#english)
 

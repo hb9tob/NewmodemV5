@@ -1363,3 +1363,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   `portable.txt` marker and `apps/gui/portable/README-portable.txt`. The
   version defaults to `tauri.conf.json`. With the marker, settings, received
   files, journals and overlays stay under `<exe_dir>/data/`.
+
+## Beginner install guide (2026-12-07)
+- `INSTALL.md` (French, for end users): download page, Windows installer
+  (browser warning, SmartScreen "Exécuter quand même"), portable zip
+  (unblock before extracting), troubleshooting (Smart App Control,
+  antivirus, WebView2), 48 kHz sound card, Linux `.deb` / AppImage,
+  Raspberry Pi arm64 `.deb`, updates. Linked from the top of README.md,
+  whose latest-release line now reads 5.1.1.
