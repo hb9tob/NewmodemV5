@@ -129,8 +129,9 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or_else(|| cli.reports_dir.with_file_name("journals"));
     fs::create_dir_all(&journals_dir).await?;
     info!("journals dir = {}", journals_dir.display());
-    let journal_limit =
-        DefaultBodyLimit::max(journals::MAX_JOURNAL_BYTES + MULTIPART_OVERHEAD_BYTES);
+    let journal_limit = DefaultBodyLimit::max(
+        journals::MAX_JOURNAL_BYTES + journals::MAX_AUDIO_BYTES + MULTIPART_OVERHEAD_BYTES,
+    );
 
     let sessions_dir = cli
         .sessions_dir

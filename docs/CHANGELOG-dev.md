@@ -1414,3 +1414,13 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Test `signal_cut_mid_burst_is_reported` (HIGH++, 25 dB, audio silenced
   in the middle of SF 2): one event naming the end of SF 1, raised 7 s
   after it; `file_through_the_worker` asserts none on a whole burst.
+
+## Collector: audio recording with a journal (2026-12-08)
+- `POST /api/v1/journal` takes an optional `audio` field (FLAC, magic
+  `fLaC`, at most 16 MB), inside the signature: body hash = sha256(metadata
+  || journal || audio). Without it the hash is unchanged, so released
+  clients keep working. Stored as `audio.flac` next to the journal, counted
+  in the quota, served at `/journals/<date>/<folder>/audio.flac`
+  (`audio/flac`, attachment), listed as `audio_url`/`audio_bytes` in
+  `/api/v1/journals` and as a column of the journals page.
+- Needs a redeploy of the VPS before a client sends audio.

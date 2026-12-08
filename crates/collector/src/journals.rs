@@ -2,8 +2,10 @@
 //!
 //! Stored apart from the soundings:
 //! `<journals_dir>/<YYYY-MM-DD>/<callsign>_<HHMMSS>_<hash>/` holding
-//! `metadata.json` and `journal.jsonl.gz`. The metadata is written last:
-//! a journal is listed once it parses, hence never half written.
+//! `metadata.json`, `journal.jsonl.gz` and, when the client recorded one,
+//! `audio.flac` (the received audio around an unexpected loss of signal).
+//! The metadata is written last: a journal is listed once it parses, hence
+//! never half written.
 //!
 //! The gzip is never decompressed here: it is untrusted, and the HMAC
 //! secret ships inside every client binary. Everything the index shows
@@ -29,9 +31,13 @@ use crate::{
 
 /// Largest accepted gzip; the GUI bundles at most this much.
 pub const MAX_JOURNAL_BYTES: usize = 20 * 1024 * 1024;
+/// Largest accepted audio recording (45 s of 48 kHz FLAC is ~4 MB).
+pub const MAX_AUDIO_BYTES: usize = 16 * 1024 * 1024;
 const MAX_METADATA_BYTES: usize = 16 * 1024;
 const FILE_NAME: &str = "journal.jsonl.gz";
+const AUDIO_NAME: &str = "audio.flac";
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+const FLAC_MAGIC: &[u8; 4] = b"fLaC";
 
 /// What the index shows. Computed by the client, hence only indicative.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -61,7 +67,7 @@ pub async fn submit(
 ) -> Result<Json<SubmitResponse>, ApiError> {
     let (signature, client_ts) = signed_timestamp(&headers)?;
 
-    let (mut callsign, mut metadata, mut journal) = (None, None, None);
+    let (mut callsign, mut metadata, mut journal, mut audio) = (None, None, None, None);
     while let Some(field) = multipart
         .next_field()
         .await
@@ -82,6 +88,8 @@ pub async fn submit(
             "metadata" => return Err(ApiError::bad("metadata too large")),
             "journal" if data.len() <= MAX_JOURNAL_BYTES => journal = Some(data),
             "journal" => return Err(ApiError::bad("journal too large")),
+            "audio" if data.len() <= MAX_AUDIO_BYTES => audio = Some(data),
+            "audio" => return Err(ApiError::bad("audio too large")),
             _ => {}
         }
     }
@@ -97,6 +105,9 @@ pub async fn submit(
         let mut h = Sha256::new();
         h.update(&metadata);
         h.update(&journal);
+        if let Some(a) = &audio {
+            h.update(a);
+        }
         h.finalize()
     };
     verify_signature(&callsign, client_ts, &body_hash, &signature)?;
@@ -104,13 +115,16 @@ pub async fn submit(
     if !journal.starts_with(&GZIP_MAGIC) {
         return Err(ApiError::bad("journal is not gzip"));
     }
+    if audio.as_ref().is_some_and(|a| !a.starts_with(FLAC_MAGIC)) {
+        return Err(ApiError::bad("audio is not FLAC"));
+    }
     let meta: JournalMeta = serde_json::from_slice(&metadata)
         .map_err(|e| ApiError::bad(format!("metadata.json parse: {e}")))?;
     if meta.callsign.trim().to_uppercase() != callsign {
         return Err(ApiError::bad("callsign field mismatches metadata.json"));
     }
 
-    let incoming = (metadata.len() + journal.len()) as u64;
+    let incoming = (metadata.len() + journal.len() + audio.as_ref().map_or(0, |a| a.len())) as u64;
     if stored_bytes(&state).await? + incoming > state.journals_quota_bytes {
         return Err(ApiError::server(
             "journal storage full, contact the operator",
@@ -130,8 +144,14 @@ pub async fn submit(
         .await
         .map_err(|e| ApiError::server(format!("mkdir journal: {e}")))?;
     write_file(&dir, FILE_NAME, &journal).await?;
+    if let Some(a) = &audio {
+        write_file(&dir, AUDIO_NAME, a).await?;
+    }
     write_file(&dir, "metadata.json", &metadata).await?;
-    info!("stored journal callsign={callsign} folder={date}/{folder}");
+    info!(
+        "stored journal callsign={callsign} folder={date}/{folder} audio={}",
+        audio.is_some()
+    );
 
     Ok(Json(SubmitResponse {
         ok: true,
@@ -167,7 +187,7 @@ async fn stored_bytes(state: &AppState) -> Result<u64, ApiError> {
     let mut total = 0;
     for (date, folder) in stored(state).await? {
         let dir = state.journals_dir.join(date).join(folder);
-        for name in ["metadata.json", FILE_NAME] {
+        for name in ["metadata.json", FILE_NAME, AUDIO_NAME] {
             if let Ok(m) = fs::metadata(dir.join(name)).await {
                 total += m.len();
             }
@@ -177,7 +197,11 @@ async fn stored_bytes(state: &AppState) -> Result<u64, ApiError> {
 }
 
 fn download_url(date: &str, folder: &str) -> String {
-    format!("/journals/{date}/{folder}/{FILE_NAME}")
+    file_url(date, folder, FILE_NAME)
+}
+
+fn file_url(date: &str, folder: &str, name: &str) -> String {
+    format!("/journals/{date}/{folder}/{name}")
 }
 
 /// One journal as listed by `GET /api/v1/journals`.
@@ -188,6 +212,11 @@ struct Listed {
     /// Size of the gzip, for the downloader to check.
     bytes: u64,
     url: String,
+    /// The audio recording, when the client sent one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    audio_bytes: Option<u64>,
     #[serde(flatten)]
     meta: JournalMeta,
 }
@@ -211,9 +240,15 @@ async fn complete(state: &AppState) -> Result<Vec<Listed>, ApiError> {
         let Ok(file) = fs::metadata(dir.join(FILE_NAME)).await else {
             continue;
         };
+        let audio_bytes = fs::metadata(dir.join(AUDIO_NAME))
+            .await
+            .ok()
+            .map(|m| m.len());
         out.push(Listed {
             url: download_url(&date, &folder),
             bytes: file.len(),
+            audio_url: audio_bytes.map(|_| file_url(&date, &folder, AUDIO_NAME)),
+            audio_bytes,
             date,
             folder,
             meta,
@@ -237,7 +272,7 @@ pub async fn index(State(state): State<AppState>) -> Result<Html<String>, ApiErr
          Machine-readable list: <a href=\"/api/v1/journals\">/api/v1/journals</a>.</p>\
          <table><thead><tr><th>Date</th><th>Callsign</th><th>Version</th><th>Host</th>\
          <th>Duration</th><th>Max queue</th><th>Incidents</th><th>Notes</th><th>Journal</th>\
-         </tr></thead><tbody>",
+         <th>Audio</th></tr></thead><tbody>",
         entries.len()
     ));
     for entry in &entries {
@@ -253,18 +288,29 @@ fn render_row(entry: &Listed) -> String {
     let or_dash = |v: &Option<String>| text(v.as_deref().unwrap_or("-")).into_owned();
     format!(
         "<tr><td><code>{}</code></td><td><strong>{}</strong>{}</td><td>{}</td><td>{}</td>\
-         <td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">download</a> ({} KiB)</td></tr>",
+         <td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><a href=\"{}\">download</a> ({} KiB)</td>\
+         <td>{}</td></tr>",
         text(&entry.date),
         text(&meta.callsign),
         if meta.crashed { " (crash)" } else { "" },
         or_dash(&meta.gui_version),
         or_dash(&meta.host),
-        meta.duration_s.map_or("-".into(), |s| format!("{:.0} min", s / 60.0)),
-        meta.queue_max_ms.map_or("-".into(), |ms| format!("{ms:.0} ms")),
+        meta.duration_s
+            .map_or("-".into(), |s| format!("{:.0} min", s / 60.0)),
+        meta.queue_max_ms
+            .map_or("-".into(), |ms| format!("{ms:.0} ms")),
         meta.incidents.map_or("-".into(), |n| n.to_string()),
         or_dash(&meta.notes),
         attr(&entry.url),
         entry.bytes.div_ceil(1024),
+        match (&entry.audio_url, entry.audio_bytes) {
+            (Some(url), Some(n)) => format!(
+                "<a href=\"{}\">FLAC</a> ({} KiB)",
+                attr(url),
+                n.div_ceil(1024)
+            ),
+            _ => "-".into(),
+        },
     )
 }
 
@@ -272,21 +318,31 @@ pub async fn download(
     State(state): State<AppState>,
     AxumPath((date, folder, file)): AxumPath<(String, String, String)>,
 ) -> Response {
-    if !is_safe_segment(&date) || !is_safe_segment(&folder) || file != FILE_NAME {
+    let (name, mime, disposition) = match file.as_str() {
+        FILE_NAME => (
+            FILE_NAME,
+            "application/gzip",
+            "attachment; filename=\"journal.jsonl.gz\"",
+        ),
+        AUDIO_NAME => (
+            AUDIO_NAME,
+            "audio/flac",
+            "attachment; filename=\"audio.flac\"",
+        ),
+        _ => return ApiError::bad("invalid path").into_response(),
+    };
+    if !is_safe_segment(&date) || !is_safe_segment(&folder) {
         return ApiError::bad("invalid path").into_response();
     }
-    let path = state.journals_dir.join(&date).join(&folder).join(FILE_NAME);
+    let path = state.journals_dir.join(&date).join(&folder).join(name);
     let Ok(body) = fs::read(&path).await else {
-        return (StatusCode::NOT_FOUND, "no such journal\n").into_response();
+        return (StatusCode::NOT_FOUND, "no such file\n").into_response();
     };
     (
         [
-            (header::CONTENT_TYPE, "application/gzip"),
+            (header::CONTENT_TYPE, mime),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-            (
-                header::CONTENT_DISPOSITION,
-                "attachment; filename=\"journal.jsonl.gz\"",
-            ),
+            (header::CONTENT_DISPOSITION, disposition),
         ],
         body,
     )
@@ -310,10 +366,14 @@ mod tests {
             folder: "x".into(),
             bytes: 1,
             url: download_url("2026-11-22", "X\" onmouseover=\"y"),
+            audio_url: Some(file_url("2026-11-22", "X\"><b>", AUDIO_NAME)),
+            audio_bytes: Some(2048),
             meta,
         });
         assert!(!row.contains("<script>"));
         assert!(!row.contains("<img"));
         assert!(!row.contains("\" onmouseover=\""));
+        assert!(!row.contains("\"><b>"));
+        assert!(row.contains("FLAC</a> (2 KiB)"));
     }
 }
