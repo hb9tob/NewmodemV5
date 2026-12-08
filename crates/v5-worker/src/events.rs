@@ -84,6 +84,17 @@ pub enum RxEvent {
         k: Option<u32>,
         at_s: f64,
     },
+    /// A burst under way stopped: its next superframe was due and no
+    /// window decoded it, while the last one decoded was neither LAST_SF
+    /// nor EOT. Reported once per last-decoded superframe.
+    SignalLost {
+        /// CTRL tag (low 16 bits of the session_id).
+        session: u16,
+        profile: String,
+        /// Stream time (s) of the end of the last superframe decoded.
+        last_end_s: f64,
+        at_s: f64,
+    },
     /// Audio the worker could not keep up with and lost (never silent).
     Backlog { dropped_ms: f64, at_s: f64 },
     /// Display data of the latest SF of the window that decoded (CTRL or
@@ -130,6 +141,7 @@ impl RxEvent {
             RxEvent::Progress { .. } => "Progress",
             RxEvent::FileComplete { .. } => "FileComplete",
             RxEvent::BurstEnd { .. } => "BurstEnd",
+            RxEvent::SignalLost { .. } => "SignalLost",
             RxEvent::Backlog { .. } => "Backlog",
             RxEvent::Scope { .. } => "Scope",
             RxEvent::Stats { .. } => "Stats",

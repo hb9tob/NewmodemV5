@@ -26,6 +26,8 @@ struct Sent {
     content: Vec<u8>,
     n_cw: usize,
     k: u32,
+    /// Stream time (s) of each SF start, plus the EOT start.
+    sf_s: Vec<f64>,
 }
 
 /// One burst of `bytes` pseudo-random bytes after `LEAD_S` of silence;
@@ -49,6 +51,13 @@ fn send(p: &Profile, bytes: usize, ch: &Channel, lose_ctrl: &[usize]) -> Sent {
             burst.symbols[n] = qpsk_symbol(g.next_quarter(), p.r_out());
         }
     }
+    let sf_s = burst
+        .superframes
+        .iter()
+        .map(|sf| sf.start)
+        .chain([burst.eot_starts[0]])
+        .map(|n| LEAD_S + p.symbols_to_s(n))
+        .collect();
     let tx = modulate_symbols(p, &burst.symbols, &TxOptions::default());
     let mut audio = ch.run(&vec![0.0; (LEAD_S * FS) as usize], &tx);
     audio.extend(std::iter::repeat_n(0.0, FS as usize));
@@ -57,6 +66,7 @@ fn send(p: &Profile, bytes: usize, ch: &Channel, lose_ctrl: &[usize]) -> Sent {
         content,
         n_cw: prep.packets.len(),
         k: u32::from(prep.header.k_symbols),
+        sf_s,
     }
 }
 
@@ -203,7 +213,56 @@ fn file_through_the_worker() {
         _ => None,
     });
     assert!((ppm.unwrap() + 105.0).abs() < 2.0, "{ppm:?}");
+    assert!(!ev.iter().any(|e| matches!(e, RxEvent::SignalLost { .. })));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The audio goes silent in the middle of SF 2: one `SignalLost`, naming
+/// the end of SF 1 (the last whole SF), raised within the next SF's length
+/// plus the margin.
+#[test]
+fn signal_cut_mid_burst_is_reported() {
+    let p = &default_profiles()[7];
+    let ch = Channel {
+        snr_db: 25.0,
+        drift_ppm: 30.0,
+        seed: 8,
+        hops: 1,
+    };
+    let mut sent = send(p, 20_000, &ch, &[]);
+    assert!(sent.sf_s.len() > 4, "{} SFs", sent.sf_s.len() - 1);
+    let cut = (sent.sf_s[2] + sent.sf_s[3]) / 2.0;
+    let from = (cut * FS) as usize;
+    sent.audio[from..].fill(0.0);
+    sent.audio
+        .extend(std::iter::repeat_n(0.0, (10.0 * FS) as usize));
+    let ev = stream(RxConfig::default(), &sent.audio);
+    let lost: Vec<(f64, f64)> = ev
+        .iter()
+        .filter_map(|e| match e {
+            RxEvent::SignalLost {
+                profile,
+                last_end_s,
+                at_s,
+                ..
+            } => {
+                assert_eq!(profile, p.name);
+                Some((*last_end_s, *at_s))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lost.len(), 1, "{lost:?}");
+    let (last_end, at) = lost[0];
+    println!("cut at {cut:.2} s, last SF end {last_end:.2} s, reported at {at:.2} s");
+    assert!(
+        (last_end - sent.sf_s[2]).abs() < 0.1,
+        "{last_end} vs {}",
+        sent.sf_s[2]
+    );
+    let next_len = sent.sf_s[3] - sent.sf_s[2];
+    let bound = last_end + next_len + v5_worker::rx_worker::LOST_MARGIN_S + 1.5;
+    assert!(at <= bound, "reported at {at}, bound {bound}");
 }
 
 /// CTRL of SF 1 and SF 2 lost (SF 2 has no META): the grid assist gives

@@ -1399,3 +1399,18 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   ESIs) through the repeater; receivers merge both sources. Open points:
   ESI range, identification of the forwarder (voice/CW vs a spec change),
   manual before automatic.
+
+## RX: `SignalLost` event (2026-12-08)
+- Context: HB9SHF lost the relay twice mid-burst on 2026-12-07 evening,
+  each time at a 2-3 dB dip every other receiver saw at the same second,
+  and got nothing back until the next transmission. To catch the audio of
+  the next occurrence the worker must say when it happens.
+- `Tracker::overdue`: per (profile, tag), the latest SF with a placement;
+  when it is neither LAST_SF nor EOT and the SF after it ended more than
+  `LOST_MARGIN_S` (longest hop + 1 s) before the window end, the burst is
+  overdue. `RxEngine` emits `SignalLost { session, profile, last_end_s,
+  at_s }` once per last-decoded SF; journalled with all four fields; the
+  CLI prints it.
+- Test `signal_cut_mid_burst_is_reported` (HIGH++, 25 dB, audio silenced
+  in the middle of SF 2): one event naming the end of SF 1, raised 7 s
+  after it; `file_through_the_worker` asserts none on a whole burst.

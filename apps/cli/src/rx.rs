@@ -14,9 +14,7 @@ use v5_phy::{default_profiles, Profile};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig, RxEngine, RxEvent};
 use v5_worker_base::{EventSink, SharedWavSink, WavSink};
 
-use crate::common::{
-    interrupt_flag, profile_by_name, read_wav, AudioArgs, CliResult, FS,
-};
+use crate::common::{interrupt_flag, profile_by_name, read_wav, AudioArgs, CliResult, FS};
 
 /// Chunk the WAV input is fed in (ms), as a sound card would deliver it.
 const CHUNK_MS: u32 = 20;
@@ -254,6 +252,14 @@ fn describe(ev: &RxEvent) -> Option<String> {
             "[{at_s:8.2}] end {session:04x} ({reason:?}): {unique_esi}/{} {}",
             k.map_or("?".into(), |k| k.to_string()),
             if *complete { "complete" } else { "incomplete" }
+        ),
+        RxEvent::SignalLost {
+            session,
+            profile,
+            last_end_s,
+            at_s,
+        } => format!(
+            "[{at_s:8.2}] LOST {session:04x} {profile}: last superframe ended at {last_end_s:.2} s"
         ),
         RxEvent::Backlog { dropped_ms, at_s } => {
             format!("[{at_s:8.2}] BACKLOG {dropped_ms:.0} ms of audio lost")

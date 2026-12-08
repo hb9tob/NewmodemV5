@@ -118,6 +118,7 @@ fn at_s(e: &RxEvent) -> f64 {
         | RxEvent::Progress { at_s, .. }
         | RxEvent::FileComplete { at_s, .. }
         | RxEvent::BurstEnd { at_s, .. }
+        | RxEvent::SignalLost { at_s, .. }
         | RxEvent::Backlog { at_s, .. }
         | RxEvent::Scope { at_s, .. }
         | RxEvent::Stats { at_s, .. } => *at_s,

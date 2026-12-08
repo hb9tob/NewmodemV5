@@ -94,6 +94,17 @@ fn placement_of(c: &CtrlPayload) -> Placement {
     }
 }
 
+/// A burst whose next SF did not come ([`Tracker::overdue`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Overdue {
+    pub profile: &'static Profile,
+    pub tag: u16,
+    /// Start (absolute sample) of the last SF decoded.
+    pub start: f64,
+    /// End (absolute sample) of the last SF decoded.
+    pub end: f64,
+}
+
 /// What a window brought.
 #[derive(Default, Debug)]
 pub struct Ingest {
@@ -251,6 +262,44 @@ impl Tracker {
                     start: t.start,
                     has_meta: t.grid?,
                     cws: t.cws.iter().map(|(s, b)| (*s, b.clone())).collect(),
+                })
+            })
+            .collect()
+    }
+
+    /// Bursts under way whose next SF should have been decoded by `now`
+    /// (stream sample) and was not: for each (profile, tag), the latest SF
+    /// with a placement, when it is neither LAST_SF nor EOT and the SF
+    /// after it ended more than `margin` samples before `now`.
+    pub fn overdue(&self, now: u64, margin: f64) -> Vec<Overdue> {
+        let mut latest: Vec<&SfTrack> = Vec::new();
+        for t in &self.tracks {
+            let Some(pl) = t.placement else {
+                continue;
+            };
+            match latest.iter_mut().find(|l| {
+                l.profile.index == t.profile.index && l.placement.is_some_and(|p| p.tag == pl.tag)
+            }) {
+                Some(l) if l.start < t.start => *l = t,
+                Some(_) => {}
+                None => latest.push(t),
+            }
+        }
+        latest
+            .into_iter()
+            .filter_map(|t| {
+                let pl = t.placement?;
+                if pl.last_sf || t.eot {
+                    return None;
+                }
+                let c = pl.counter as i64;
+                let end = t.start + t.len_of(c) as f64 * t.symbol_period();
+                let next_end = end + t.len_of(c + 1) as f64 * t.symbol_period();
+                (now as f64 > next_end + margin).then_some(Overdue {
+                    profile: t.profile,
+                    tag: pl.tag,
+                    start: t.start,
+                    end,
                 })
             })
             .collect()

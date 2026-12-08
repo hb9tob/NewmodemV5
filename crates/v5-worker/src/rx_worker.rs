@@ -56,6 +56,10 @@ pub const TRACK_KEEP_S: f64 = 30.0;
 /// Extra window end beyond the predicted end of a new SF (s): FFE and RRC
 /// margins plus the SFO and timing uncertainty.
 pub const EARLY_MARGIN_S: f64 = 0.1;
+/// Slack after the predicted end of a burst's next SF before it counts as
+/// lost (s): the longest hop plus a second, so every window that could
+/// hold it whole was decoded.
+pub const LOST_MARGIN_S: f64 = HOP_MAX_S + 1.0;
 /// SFs the SFO prior is the median of.
 const SFO_HISTORY: usize = 8;
 /// Smoothing of the duty (weight of the newest window).
@@ -123,6 +127,8 @@ pub struct RxEngine {
     early: Vec<u64>,
     /// Decoder stage times summed over every window.
     times: StageTimes,
+    /// Last SFs (profile index, start) a `SignalLost` was reported after.
+    lost: Vec<(u8, f64)>,
 }
 
 impl RxEngine {
@@ -145,6 +151,7 @@ impl RxEngine {
             done_to: 0,
             early: Vec::new(),
             times: StageTimes::default(),
+            lost: Vec::new(),
         }
     }
 
@@ -278,6 +285,7 @@ impl RxEngine {
         self.tracker.resolve();
         self.deliver(end, out);
         self.store.expire(end, out);
+        self.report_lost(end, out);
         self.tracker
             .prune(end.saturating_sub(samples(TRACK_KEEP_S)));
         self.done_to = end;
@@ -327,6 +335,29 @@ impl RxEngine {
             self.hop_s = (self.hop_s + HOP_STEP_S).min(HOP_MAX_S);
         } else if self.duty < DUTY_LOW && self.hop_s > HOP_S {
             self.hop_s = (self.hop_s - HOP_STEP_S).max(HOP_S);
+        }
+    }
+
+    /// `SignalLost` once for every burst whose next SF is overdue.
+    fn report_lost(&mut self, now: u64, out: &mut Vec<RxEvent>) {
+        let tracks = &self.tracker.tracks;
+        self.lost.retain(|&(p, start)| {
+            tracks
+                .iter()
+                .any(|t| t.profile.index == p && t.start == start)
+        });
+        for o in self.tracker.overdue(now, LOST_MARGIN_S * FS) {
+            let key = (o.profile.index, o.start);
+            if self.lost.contains(&key) {
+                continue;
+            }
+            self.lost.push(key);
+            out.push(RxEvent::SignalLost {
+                session: o.tag,
+                profile: o.profile.name.to_string(),
+                last_end_s: o.end / FS,
+                at_s: now as f64 / FS,
+            });
         }
     }
 

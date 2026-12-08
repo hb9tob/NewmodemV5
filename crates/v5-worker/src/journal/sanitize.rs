@@ -23,6 +23,7 @@ fn allowed_fields(event: &str) -> Option<&'static [&'static str]> {
         "Progress" => &["session", "unique_esi", "k", "at_s"],
         "FileComplete" => &["session_id", "callsign", "bytes", "at_s"],
         "BurstEnd" => &["session", "reason", "complete", "unique_esi", "k", "at_s"],
+        "SignalLost" => &["session", "profile", "last_end_s", "at_s"],
         "Backlog" => &["dropped_ms", "at_s"],
         "Stats" => &[
             "cpu_duty", "snr", "ppm", "wall_ms", "cw_total", "hop_s", "window_s", "at_s",
