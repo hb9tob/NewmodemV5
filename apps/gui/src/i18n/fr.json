@@ -455,5 +455,14 @@
   "journal.unavailable": "Journal indisponible : {err}",
   "journal.no_callsign": "Indicatif absent ou invalide : renseigne-le dans les Paramètres pour pouvoir envoyer.",
   "journal.no_collector": "URL du collecteur vide : envoi désactivé.",
-  "journal.none": "Aucun journal disponible."
+  "journal.none": "Aucun journal disponible.",
+  "loss.title": "Événement inattendu",
+  "loss.message": "Événement inattendu, merci d'envoyer les données pour analyse.",
+  "loss.detail": "La réception s'est interrompue au milieu d'une émission. Le journal de cette session et 45 s de l'audio reçu autour de la coupure seront publiés sur le collecteur.",
+  "loss.ok": "OK",
+  "loss.cancel": "Annuler",
+  "loss.close": "Fermer",
+  "loss.sending": "Envoi en cours…",
+  "loss.sent": "Envoyé, merci : {url}",
+  "loss.failed": "Échec de l'envoi : {err}. L'enregistrement est conservé, réessaie avec OK."
 }

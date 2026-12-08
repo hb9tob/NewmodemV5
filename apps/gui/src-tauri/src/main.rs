@@ -13,6 +13,7 @@
 
 mod collector_client;
 mod journal_exit;
+mod loss_capture;
 mod modem_journal;
 mod overlay;
 mod ptt;
@@ -884,6 +885,7 @@ fn main() {
             journal_exit::journal_exit_ack,
             journal_exit::journal_exit_cancel,
             journal_exit::journal_exit_send,
+            loss_capture::loss_report,
             journal_exit::journal_exit_quit,
             journal_exit::journal_current,
             journal_exit::journal_previous,

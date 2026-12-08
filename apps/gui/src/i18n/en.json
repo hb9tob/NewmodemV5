@@ -455,5 +455,14 @@
   "journal.unavailable": "Journal unavailable: {err}",
   "journal.no_callsign": "Callsign missing or invalid: set it in Settings to be able to send.",
   "journal.no_collector": "Empty collector URL: sending disabled.",
-  "journal.none": "No journal available."
+  "journal.none": "No journal available.",
+  "loss.title": "Unexpected event",
+  "loss.message": "Unexpected event, please send the data for analysis.",
+  "loss.detail": "Reception stopped in the middle of a transmission. This session's journal and 45 s of the received audio around the drop-out will be published on the collector.",
+  "loss.ok": "OK",
+  "loss.cancel": "Cancel",
+  "loss.close": "Close",
+  "loss.sending": "Sending…",
+  "loss.sent": "Sent, thank you: {url}",
+  "loss.failed": "Sending failed: {err}. The recording is kept, try again with OK."
 }

@@ -1149,6 +1149,18 @@
       </div>
     </div>
   </div>
+  <div id="loss-modal" class="journal-modal" role="dialog" aria-modal="true" aria-labelledby="loss-title" hidden>
+    <div class="journal-panel">
+      <h2 id="loss-title" data-i18n="loss.title">Événement inattendu</h2>
+      <p class="journal-warning" data-i18n="loss.message">Événement inattendu, merci d'envoyer les données pour analyse.</p>
+      <p class="journal-summary" data-i18n="loss.detail">La réception s'est interrompue au milieu d'une émission. Le journal de cette session et 45 s de l'audio reçu autour de la coupure seront publiés sur le collecteur.</p>
+      <p id="loss-status" class="journal-status" role="status"></p>
+      <div class="journal-actions">
+        <button type="button" id="loss-cancel" data-i18n="loss.cancel">Annuler</button>
+        <button type="button" id="loss-ok" data-i18n="loss.ok">OK</button>
+      </div>
+    </div>
+  </div>
   <div id="virt-keyboard-modal" class="virt-keyboard-modal" hidden>
     <div class="virt-kb-panel">
       <div class="virt-kb-header">

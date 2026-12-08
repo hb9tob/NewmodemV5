@@ -294,7 +294,7 @@ async fn upload(dir: PathBuf, notes: &str) -> Result<SubmitResult, String> {
         return Err("URL collecteur vide (Paramètres → Collecteur)".into());
     }
     let cfg = settings::load();
-    collector_client::submit_journal(dir, &cfg.callsign, &cfg.collector_url, notes).await
+    collector_client::submit_journal(dir, &cfg.callsign, &cfg.collector_url, notes, None).await
 }
 
 #[tauri::command]

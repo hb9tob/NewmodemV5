@@ -1424,3 +1424,20 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   (`audio/flac`, attachment), listed as `audio_url`/`audio_bytes` in
   `/api/v1/journals` and as a column of the journals page.
 - Needs a redeploy of the VPS before a client sends audio.
+
+## GUI: audio of a loss of signal, sent with the journal (2026-12-08)
+- `loss_capture.rs`: for the callsigns of `STATIONS` (HB9SHF only, at the
+  user's request, to be widened if others meet the problem), a thread
+  between the level meter and the pump keeps 60 s of capture as 16-bit.
+  On `SignalLost` it cuts `[last_end - 15 s, last_end + 30 s)` (45 s),
+  encodes it to FLAC (`flacenc`, 48 kHz mono, lossless), writes
+  `loss-<unix>.flac` in the journal directory, journals `loss_audio
+  {start_s, end_s, bytes}` (stream times, to align with `Stats`) and emits
+  `loss_recorded`. One recording waits for an answer at a time, at most 3
+  per application session.
+- Dialog `loss-modal` ("Événement inattendu, merci d'envoyer les données
+  pour analyse", OK / Annuler): OK sends the current journal with the FLAC
+  (`submit_journal(.., audio)`, signature over metadata || journal ||
+  audio), Annuler deletes the file. A failed send keeps it for OK again.
+- Requires the collector of the previous step: an older collector rejects
+  the signature of a journal sent with audio.

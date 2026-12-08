@@ -46,12 +46,14 @@ fn compute_signature(
     callsign: &str,
     ts: i64,
     metadata_bytes: &[u8],
-    report_bytes: &[u8],
+    body: &[&[u8]],
 ) -> Result<String, String> {
     let body_hash = {
         let mut h = Sha256::new();
         h.update(metadata_bytes);
-        h.update(report_bytes);
+        for part in body {
+            h.update(part);
+        }
         h.finalize()
     };
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
@@ -150,7 +152,7 @@ pub async fn submit(args: SubmitCaptureArgs) -> Result<SubmitResult, String> {
         .as_bytes()
         .to_vec();
 
-    let signature = compute_signature(secret, &callsign, ts, &metadata_bytes, &report_bytes)?;
+    let signature = compute_signature(secret, &callsign, ts, &metadata_bytes, &[&report_bytes])?;
 
     // Read the WAV. tokio::fs so we don't block the runtime on a large
     // file (captures can reach a few MB).
@@ -298,7 +300,7 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
     let metadata_bytes =
         serde_json::to_vec(&metadata).map_err(|e| format!("metadata serialize: {e}"))?;
 
-    let signature_hmac = compute_signature(secret, &callsign, ts, &metadata_bytes, &report_bytes)?;
+    let signature_hmac = compute_signature(secret, &callsign, ts, &metadata_bytes, &[&report_bytes])?;
 
     let mut bytes_uploaded = metadata_bytes.len() + report_bytes.len();
     let mut form = reqwest::multipart::Form::new()
@@ -371,7 +373,8 @@ pub fn checked_callsign(callsign: &str) -> Result<String, String> {
     Ok(callsign)
 }
 
-/// Compress a journal session and publish it on the collector.
+/// Compress a journal session and publish it on the collector, with an
+/// audio recording (FLAC) when given.
 ///
 /// `dir` comes from the journal store, never from the frontend: whatever
 /// is in it becomes public.
@@ -380,6 +383,7 @@ pub async fn submit_journal(
     callsign: &str,
     collector_url: &str,
     notes: &str,
+    audio: Option<Vec<u8>>,
 ) -> Result<SubmitResult, String> {
     let secret = checked_secret()?;
     let callsign = checked_callsign(callsign)?;
@@ -422,9 +426,14 @@ pub async fn submit_journal(
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
-    let signature = compute_signature(secret, &callsign, ts, &metadata_bytes, &bundle.gz)?;
-    let bytes_uploaded = metadata_bytes.len() + bundle.gz.len();
-    let form = reqwest::multipart::Form::new()
+    let mut body: Vec<&[u8]> = vec![&bundle.gz];
+    if let Some(a) = &audio {
+        body.push(a);
+    }
+    let signature = compute_signature(secret, &callsign, ts, &metadata_bytes, &body)?;
+    let bytes_uploaded =
+        metadata_bytes.len() + bundle.gz.len() + audio.as_ref().map_or(0, Vec::len);
+    let mut form = reqwest::multipart::Form::new()
         .text("callsign", callsign.clone())
         .part(
             "metadata",
@@ -440,6 +449,15 @@ pub async fn submit_journal(
                 .mime_str("application/gzip")
                 .map_err(|e| e.to_string())?,
         );
+    if let Some(a) = audio {
+        form = form.part(
+            "audio",
+            reqwest::multipart::Part::bytes(a)
+                .file_name("audio.flac")
+                .mime_str("audio/flac")
+                .map_err(|e| e.to_string())?,
+        );
+    }
 
     post_signed_multipart(&url, &signature, ts, form, bytes_uploaded, JOURNAL_TIMEOUT).await
 }

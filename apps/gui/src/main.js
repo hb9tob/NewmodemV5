@@ -21,6 +21,7 @@ import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setup
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
 import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteSessionRestored, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
 import { setupJournal, applyJournalSettingsToUI, offerCrashedJournal } from "./tabs/journal.js";
+import { setupLoss } from "./tabs/loss.js";
 import { txState, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, refreshTxRxWarn, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
 
 // ────────────────────────────────────────────────────────── Language
@@ -471,6 +472,7 @@ async function init() {
   try { await initI18n(); } catch (err) { console.error("i18n", err); }
   // Before any await that can hang: closing asks this module.
   setupJournal();
+  setupLoss();
   setupSdrBusHandlers();
   setupLangSelect();
   setupKioskMode();

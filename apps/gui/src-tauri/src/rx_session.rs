@@ -25,7 +25,9 @@ use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig};
 use v5_worker_base::radio::{self, RadioSessionHandle, RadioTuner, RadioUiCommand};
 use v5_worker_base::{EventSink, SharedWavSink, WorkerHandle};
 
-use crate::{modem_journal, sdr_registry, settings, AppState, RadioControl, TauriEventSink};
+use crate::{
+    loss_capture, modem_journal, sdr_registry, settings, AppState, RadioControl, TauriEventSink,
+};
 
 /// Ring poll period of the RX worker when no window is ready.
 const RX_POLL: Duration = Duration::from_millis(50);
@@ -106,6 +108,8 @@ pub struct CaptureSession {
     /// Level meter between the capture and the pump; ends when the
     /// capture closes its channel.
     meter: JoinHandle<()>,
+    /// Loss-of-signal recorder after the meter, when the station records.
+    recorder: Option<JoinHandle<()>>,
     journal: Journal,
     run: u32,
     /// Radio-tab session of an SDR source; dropping it stops the session
@@ -119,6 +123,9 @@ impl CaptureSession {
     pub fn stop(self, reason: StopReason) {
         self.capture.stop();
         let _ = self.meter.join();
+        if let Some(recorder) = self.recorder {
+            let _ = recorder.join();
+        }
         self.pump.stop();
         self.worker.stop();
         self.journal.worker_stopped(self.run, reason.as_str());
@@ -307,6 +314,18 @@ pub fn start(
         Arc::new(JournalSink::new(history, state.journal.clone(), Some(run)).with_queue(queue));
 
     let (chunks, meter) = spawn_level_meter(chunks, Arc::clone(&ui));
+    let (chunks, sink, recorder) = if loss_capture::records(&cfg.callsign) {
+        let outlet = loss_capture::Outlet {
+            ui: Arc::clone(&ui),
+            journal: state.journal.clone(),
+            run,
+            fallback_dir: save_dir.clone(),
+        };
+        let (chunks, sink, thread) = loss_capture::spawn(chunks, sink, outlet);
+        (chunks, sink, Some(thread))
+    } else {
+        (chunks, sink, None)
+    };
     let pump = spawn_capture_pump(
         chunks,
         Arc::clone(&ring),
@@ -318,6 +337,7 @@ pub fn start(
         pump,
         worker,
         meter,
+        recorder,
         journal: state.journal.clone(),
         run,
         _radio_session: radio_session,
