@@ -30,7 +30,7 @@ median / 0.55 max during bursts; INSANE+ bursts went over the 0.5 budget
    Margin to set from the timing spread of real bursts (SF arrivals were
    within ~0.5 s of their nominal spacing on 2026-12-09).
 
-Idle load is unchanged in both (every profile must be searched without
+Idle load is unchanged in all three (every profile must be searched without
 signal).
 
 ## Constraints if it is ever done
@@ -42,13 +42,13 @@ signal).
   superframe (the EOT may be lost; through the repeater the next station may
   answer 2-3 s later).
 - A station that starts right after another one, on another profile, loses
-  its head until the release (option 1), up to N s (option 2) or until the next superframe is missed
-  (option 3).
+  its head until the release (option 1), up to N s (option 2) or until
+  the next superframe of the previous burst is missed (option 3).
 - Option 3 needs no timeout of its own: the expected-time check is the
   release. A station that starts right after another one is found at the
   first missed superframe of the previous burst (or at its EOT).
-- Options 1 and 3 are hard cross-window commitments: it needs a change of spec
-  section 8 and of CLAUDE.md rule 5. Option 2 is a hint, closer to the
+- Options 1 and 3 are hard cross-window commitments: they need a change of
+  spec section 8 and of CLAUDE.md rule 5. Option 2 is a hint, closer to the
   current rule, but the spec should still state it.
 
 ## To measure first
