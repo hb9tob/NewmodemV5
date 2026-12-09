@@ -1477,3 +1477,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   (overdrive alone 165/60/0/0, echo alone 37/7/0/0); +9 dB + 20 us -1 dB:
   30/28/25/25 (echo alone 19/17/17/16). HIGH++ +9 dB fails at every SNR,
   with or without echo.
+- S11 +12 / +15 dB (results/bench/2026-12-09-overdrive-high): NORMAL
+  loses nothing at any SNR; HIGH+ fails at every SNR (165/169 lost), as
+  HIGH++ already does from +9 dB (162/165).
