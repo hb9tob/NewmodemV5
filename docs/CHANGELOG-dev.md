@@ -1493,3 +1493,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Receivers searching every profile now search 15 instead of 12
   (acquisition cost per profile, see the per-profile acquisition note).
   Releases before this one do not know profile_index 12-14.
+
+## Version 5.2.0 (2026-12-09)
+- `v5-modem-gui` and `v5-modem` CLI at 5.2.0: FM profiles HIGH8, TURBO8,
+  INSANE8 (8PSK 3/4); audio of a loss of signal sent with the journal
+  (HB9SHF); `SignalLost` event. Earlier releases do not decode the new
+  profiles. Needs the collector with audio support (redeployed first).
