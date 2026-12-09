@@ -1506,3 +1506,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   evening (5.2.0, HB9HFJ / HB9TOB x2, first on-air HIGH8 / TURBO8 / INSANE8:
   11 journaled receptions of 7 8PSK transmissions all complete; INSANE+
   scattered losses 15-55 blocks; no loss on HB9HFJ's local receiver).
+
+## Design note: fewer profiles searched during a confirmed burst (2026-12-09)
+- `docs/DESIGN_profile_focus.md`: possible evolution, not scheduled. Lock
+  on the confirmed profile, or search the others every N-th window, to cut
+  the Pi 5 RX load during bursts (0.46-0.55 measured with 15 profiles and
+  RTL-SDR). Needs a spec / rule 5 decision first.
