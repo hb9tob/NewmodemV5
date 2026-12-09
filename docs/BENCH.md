@@ -81,7 +81,8 @@ every modem. Each case is swept over 10, 15, 20, 25, 30 dB.
 | S8 | carrier dropout of 0.5 / 1 / 2 s at 10 s into the burst |
 | S9 | S4 at -105 ppm |
 | S10 | repeater (2 hops): no echo (reference); RF echo on the uplink, Doppler 0.3 Hz: 10 / 20 / 40 us at -3 dB, 20 us at -1 dB, 20 us at -3 dB with TX level -6 dB |
-| S11 | repeater (2 hops), station TX overdriven by +3 / +6 / +9 dB |
+| S11 | repeater (2 hops), station TX overdriven by +3 / +6 / +9 / +12 / +15 dB |
+| S12 | S11 +3 / +6 / +9 dB combined with an uplink echo of 20 us at -3 or -1 dB (Doppler 0.3 Hz) |
 
 ### Runner and metrics
 

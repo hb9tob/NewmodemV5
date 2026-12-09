@@ -1470,3 +1470,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   15 dB (open). The on-air loss of 2026-12-09 (HB9HFJ, whole superframes
   lost also on a local receiver at very high SNR) is not reproduced by
   the limiter model: HIGH+ +9 dB loses nothing at 25-30 dB.
+- Group S12: TX overdriven +3 / +6 / +9 dB with an uplink echo of 20 us
+  at -3 or -1 dB; S11 extended to +12 / +15 dB. Results
+  (results/bench/2026-12-09-overdrive-echo, blocks lost at 15/20/25/30 dB):
+  NORMAL loses at most 1 block. HIGH+ +9 dB + 20 us -3 dB: 40/32/22/16
+  (overdrive alone 165/60/0/0, echo alone 37/7/0/0); +9 dB + 20 us -1 dB:
+  30/28/25/25 (echo alone 19/17/17/16). HIGH++ +9 dB fails at every SNR,
+  with or without echo.

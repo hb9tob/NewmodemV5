@@ -44,6 +44,7 @@ S8 = "carrier dropout 10 s into the burst"
 S9 = "speech before, repeater, -105 ppm"
 S10 = "RF echo on the uplink, repeater (2 hops), Doppler 0.3 Hz"
 S11 = "station TX overdriven, repeater (2 hops)"
+S12 = "TX overdriven + RF echo on the uplink, repeater (2 hops), Doppler 0.3 Hz"
 
 [[case]]
 id = "S1"
@@ -251,3 +252,67 @@ title = "TX level +9 dB"
 seed = 111
 payload = "p30k"
 sim = { hops = 2, burst-gain-db = 9.0 }
+
+[[case]]
+id = "S11+12dB"
+group = "S11"
+title = "TX level +12 dB"
+seed = 111
+payload = "p30k"
+sim = { hops = 2, burst-gain-db = 12.0 }
+
+[[case]]
+id = "S11+15dB"
+group = "S11"
+title = "TX level +15 dB"
+seed = 111
+payload = "p30k"
+sim = { hops = 2, burst-gain-db = 15.0 }
+
+[[case]]
+id = "S12+3dB-20us-3dB"
+group = "S12"
+title = "TX +3 dB, 20 us -3 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-3:0.3"], burst-gain-db = 3.0 }
+
+[[case]]
+id = "S12+3dB-20us-1dB"
+group = "S12"
+title = "TX +3 dB, 20 us -1 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-1:0.3"], burst-gain-db = 3.0 }
+
+[[case]]
+id = "S12+6dB-20us-3dB"
+group = "S12"
+title = "TX +6 dB, 20 us -3 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-3:0.3"], burst-gain-db = 6.0 }
+
+[[case]]
+id = "S12+6dB-20us-1dB"
+group = "S12"
+title = "TX +6 dB, 20 us -1 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-1:0.3"], burst-gain-db = 6.0 }
+
+[[case]]
+id = "S12+9dB-20us-3dB"
+group = "S12"
+title = "TX +9 dB, 20 us -3 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-3:0.3"], burst-gain-db = 9.0 }
+
+[[case]]
+id = "S12+9dB-20us-1dB"
+group = "S12"
+title = "TX +9 dB, 20 us -1 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-1:0.3"], burst-gain-db = 9.0 }
