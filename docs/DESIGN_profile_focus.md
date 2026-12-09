@@ -20,6 +20,15 @@ median / 0.55 max during bursts; INSANE+ bursts went over the 0.5 budget
 2. **Focus (softer)**: once a burst is confirmed, search its profile every
    window and the other profiles every N-th window (e.g. N = 4). Estimated
    ~0.15-0.2 during a burst; another station is seen at most N s late.
+3. **Expected superframe**: once a burst is confirmed, the start of the
+   next superframe is known (L_SF of the profile, SFO prior). Search only
+   the expected profile while that superframe is due; if it is not found
+   within the expected time plus a small margin, search every profile
+   again. Same gain as the lock while the burst runs normally; a missing
+   superframe (fade, end of burst without EOT, another station) costs at
+   most one superframe plus the margin before the full search resumes.
+   Margin to set from the timing spread of real bursts (SF arrivals were
+   within ~0.5 s of their nominal spacing on 2026-12-09).
 
 Idle load is unchanged in both (every profile must be searched without
 signal).
@@ -33,8 +42,12 @@ signal).
   superframe (the EOT may be lost; through the repeater the next station may
   answer 2-3 s later).
 - A station that starts right after another one, on another profile, loses
-  its head until the release (option 1) or up to N s (option 2).
-- Option 1 is a hard cross-window commitment: it needs a change of spec
+  its head until the release (option 1), up to N s (option 2) or until the next superframe is missed
+  (option 3).
+- Option 3 needs no timeout of its own: the expected-time check is the
+  release. A station that starts right after another one is found at the
+  first missed superframe of the previous burst (or at its EOT).
+- Options 1 and 3 are hard cross-window commitments: it needs a change of spec
   section 8 and of CLAUDE.md rule 5. Option 2 is a hint, closer to the
   current rule, but the spec should still state it.
 
