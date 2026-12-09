@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Essais du 9 décembre par HB9MM : HB9HFJ, matin et soir</title>
+<style>
+/* VOICE an on-air session report, read like a lab note: facts first, then what they show
+   PICTURE the same station (HB9HFJ) losing whole superframes in the morning, nothing in the evening
+   COLOUR the project's report palette (docs/*.html); green / orange / red only for the file outcome
+   LAYOUT finding + key figures, morning, evening, side by side, bench, CPU, what the day shows, sources */
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f7f5,#15171a);--card:light-dark(#fff,#1e2126);--ink:light-dark(#1d1f23,#e8e9eb);--muted:light-dark(#62666d,#9aa0a8);
+--line:light-dark(#e3e3df,#2f343b);
+--ok:light-dark(#1f8a4c,#5fd08f);--part:light-dark(#c77700,#f0b040);--bad:light-dark(#c62828,#ff7070);
+--ok-bg:light-dark(#e3f4ea,#1d3527);--part-bg:light-dark(#fff1d6,#3a2f18);--bad-bg:light-dark(#fde4e4,#3b1f21);--warn-bg:light-dark(#fff4e5,#3a2c1a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:0 auto;padding:36px max(16px,3vw) 72px}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:80ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px clamp(16px,2.5vw,26px);margin-top:24px}
+h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:15px;margin:14px 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px;max-width:92ch}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin-top:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .v{font-size:clamp(26px,3vw,32px);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .l{color:var(--muted);font-size:13.5px}
+.kpi.hot{background:var(--warn-bg);border-color:transparent}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:6px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c{white-space:nowrap;font-variant-numeric:tabular-nums}
+td.m{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;border-left:2px solid var(--card)}
+td.m small{display:block;font-size:11.5px;color:var(--muted)}
+td.ok{background:var(--ok-bg)}td.part{background:var(--part-bg)}td.bad{background:var(--bad-bg)}td.na{color:var(--muted)}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:999px;background:var(--line);color:var(--ink);white-space:nowrap}
+.note{background:var(--warn-bg);border-radius:8px;padding:10px 14px;margin:12px 0 0;font-size:14.5px}
+code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
+footer{color:var(--muted);font-size:13px;margin-top:28px}
+</style>
+</head>
+<body>
+<main>
+<h1>Essais du 9 décembre par HB9MM : HB9HFJ, matin et soir</h1>
+<p class="lead">Deux séances par le relais HB9MM. Le matin (5.1.1 : HB9MBP, HB9TVS, HB9HFJ), HB9HFJ perdait des supertrames entières,
+y compris sur son propre récepteur local. Le soir (5.2.0 : HB9HFJ, HB9TOB avec deux stations), plus aucune perte côté
+HB9HFJ, et premiers essais sur l'air des profils 8PSK HIGH8, TURBO8 et INSANE8. Heures en heure locale (CET).</p>
+
+<div class="kpis">
+  <div class="kpi hot"><div class="v">2 + 3</div><div class="l">supertrames entières perdues par HB9HFJ le matin (émissions #4 et #6), identiques sur son récepteur local et chez HB9TVS</div></div>
+  <div class="kpi"><div class="v">0</div><div class="l">bloc perdu le soir sur le récepteur local de HB9HFJ (4 émissions, 596 blocs)</div></div>
+  <div class="kpi"><div class="v">11 / 11</div><div class="l">réceptions journalisées complètes pour les 7 émissions 8PSK du soir (HIGH8, TURBO8, INSANE8)</div></div>
+  <div class="kpi"><div class="v">24 et 55</div><div class="l">blocs perdus sur 220 par les deux stations HB9TOB pour l'émission INSANE+ de HB9HFJ, pertes réparties</div></div>
+</div>
+
+<section>
+<h2>Matin, 11:00 – 11:45 : HB9HFJ perd des supertrames entières</h2>
+<p class="sub">Journaux 5.1.1 de HB9MBP, HB9TVS et HB9HFJ. Cellule : blocs différents reçus / blocs émis à la fin de la rafale, ou
+reçus / k (blocs source) quand le fichier n'est pas complet. HB9HFJ écoute son émission sur un récepteur réglé sur 145.000
+(fréquence d'entrée du relais), à quelques mètres : sa copie ne passe pas par le relais.</p>
+<div class="scroll"><table>
+<thead><tr><th>#</th><th>Heure</th><th>Émetteur</th><th>Profil</th><th class="n">Fichier</th><th class="n">Blocs / durée</th><th>HB9MBP</th><th>HB9TVS</th><th>HB9HFJ</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class="c">11:11:21</td><td>HB9MBP</td><td>HIGH+</td><td class="n">44 463 o</td><td class="n">240 / 66,4 s</td><td class="m na">émet</td><td class="m na">pas encore lancé</td><td class="m na">pas encore lancé</td></tr>
+<tr><td>2</td><td class="c">11:14:01</td><td>HB9MBP</td><td>HIGH+</td><td class="n">même fichier</td><td class="n">240 / 66,4 s</td><td class="m na">émet</td><td class="m ok">240 / 240</td><td class="m na">pas encore lancé</td></tr>
+<tr><td>3</td><td class="c">11:19:24</td><td>HB9MBP</td><td>HIGH+</td><td class="n">35 814 o</td><td class="n">195 / 54,2 s</td><td class="m na">émet</td><td class="m ok">195 / 195</td><td class="m na">pas encore lancé</td></tr>
+<tr><td>4</td><td class="c">11:23:37</td><td>HB9HFJ</td><td>HIGH+ (répar. 30 %)</td><td class="n">17 086 o</td><td class="n">105 / 29,6 s</td><td class="m bad">71 / 80<small>2 SF perdues</small></td><td class="m bad">73 / 80<small>2 SF perdues</small></td><td class="m bad">75 / 80<small>local, les mêmes 2 SF</small></td></tr>
+<tr><td>5</td><td class="c">11:25:40</td><td>HB9HFJ</td><td>HIGH+ (complément)</td><td class="n">même session</td><td class="n">60 / 17,3 s</td><td class="m ok">complet<small>107 cumulés</small></td><td class="m ok">complet<small>109 cumulés</small></td><td class="m ok">complet<small>local, 0 perte</small></td></tr>
+<tr><td>6</td><td class="c">11:27:12</td><td>HB9HFJ</td><td>HIGH+</td><td class="n">27 488 o</td><td class="n">180 / 49,6 s</td><td class="m bad">29 / 128</td><td class="m part">135 / 180<small>3 SF perdues</small></td><td class="m part">135 / 180<small>local, les mêmes 3 SF</small></td></tr>
+<tr><td>7</td><td class="c">11:31:52</td><td>HB9MBP</td><td>HIGH++</td><td class="n">45 807 o</td><td class="n">234 / 55,1 s</td><td class="m na">émet</td><td class="m ok">234 / 234</td><td class="m ok">234 / 234</td></tr>
+<tr><td>8</td><td class="c">11:35:56</td><td>HB9MBP</td><td>HIGH++</td><td class="n">53 760 o</td><td class="n">288 / 67,7 s</td><td class="m na">émet</td><td class="m ok">288 / 288</td><td class="m ok">288 / 288</td></tr>
+</tbody></table></div>
+<h3>Faits</h3>
+<ul>
+<li>Les pertes de HB9HFJ portent sur des supertrames entières (15 blocs sur 15 ou 0 sur 15) : intervalles de 12,3 s (2 SF) et 7,8 s (1 SF) entre deux arrivées au lieu de 3,9 – 4,5 s.</li>
+<li>Elles sont <strong>identiques</strong> sur le récepteur local de HB9HFJ (trajet de quelques mètres, sans relais) et chez HB9TVS (par le relais).</li>
+<li>Les émissions de HB9MBP ne perdent rien chez HB9TVS ni chez HB9HFJ.</li>
+<li>HB9HFJ règle son niveau d'émission par un potentiomètre analogique sur son interface ; il l'a baissé pendant la séance (après #4). Le modem affiche -8 dBFS sans changement.</li>
+<li>Au relais, l'émission de HB9HFJ sonne métallique ; le squelch ne tombe pas.</li>
+<li>Les 29 / 128 de HB9MBP sur #6 sont propres à HB9MBP (très près du relais, réception excellente) ; HB9MBP a aussi 13 détections sans métadonnées sur la séance.</li>
+</ul>
+</section>
+
+<section>
+<h2>Soir, 21:38 – 22:26 : 8PSK sur l'air, HB9HFJ sans perte locale</h2>
+<p class="sub">Journaux 5.2.0 de HB9HFJ (Windows), HB9TOB Windows (station d'émission) et HB9TOB Linux (récepteur). Le journal de HB9HFJ
+commence à 22:01 : ses réceptions des émissions 1 à 5 de HB9TOB ne sont pas journalisées.</p>
+<div class="scroll"><table>
+<thead><tr><th>#</th><th>Heure</th><th>Émetteur</th><th>Profil</th><th class="n">Fichier</th><th class="n">Blocs / durée</th><th class="n">Débit apparent</th><th>HB9TOB Linux</th><th>HB9TOB Windows</th><th>HB9HFJ</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class="c">21:45:59</td><td>HB9TOB</td><td>HIGH8</td><td class="n">37 231 o</td><td class="n">198 / 86,4 s</td><td class="n">3,4 kbit/s</td><td class="m ok">198 / 198</td><td class="m na">émet</td><td class="m na">non journalisé</td></tr>
+<tr><td>2</td><td class="c">21:48:01</td><td>HB9TOB</td><td>TURBO8</td><td class="n">37 231 o</td><td class="n">198 / 71,3 s</td><td class="n">4,2 kbit/s</td><td class="m ok">198 / 198</td><td class="m na">émet</td><td class="m na">non journalisé</td></tr>
+<tr><td>3</td><td class="c">21:50:14</td><td>HB9TOB</td><td>INSANE8</td><td class="n">37 231 o</td><td class="n">192 / arrêtée à 18,9 s, relancée 21:50:38 (62,0 s)</td><td class="n">—</td><td class="m ok">complet<small>SignalLost à l'arrêt, 248 cumulés</small></td><td class="m na">émet</td><td class="m na">non journalisé</td></tr>
+<tr><td>4</td><td class="c">21:52:30</td><td>HB9TOB</td><td>INSANE8</td><td class="n">43 308 o</td><td class="n">228 / 73,5 s</td><td class="n">4,7 kbit/s</td><td class="m ok">228 / 228</td><td class="m na">émet</td><td class="m na">non journalisé</td></tr>
+<tr><td>5</td><td class="c">21:53:55</td><td>HB9TOB</td><td>TURBO8</td><td class="n">43 308 o</td><td class="n">231 / 83,2 s</td><td class="n">4,2 kbit/s</td><td class="m ok">231 / 231</td><td class="m na">émet</td><td class="m na">non journalisé</td></tr>
+<tr><td>6</td><td class="c">22:03:52</td><td>HB9HFJ</td><td>TURBO8 (répar. 30 %)</td><td class="n">13 376 o</td><td class="n">88 / 31,9 s</td><td class="n">3,4 kbit/s</td><td class="m ok">88 / 88</td><td class="m ok">88 / 88</td><td class="m ok">88 / 88<small>local</small></td></tr>
+<tr><td>7</td><td class="c">22:06:40</td><td>HB9HFJ</td><td>INSANE8</td><td class="n">42 133 o</td><td class="n">216 / 69,8 s</td><td class="n">4,8 kbit/s</td><td class="m ok">212 / 216<small>1 SF à 8 / 12</small></td><td class="m ok">216 / 216</td><td class="m ok">216 / 216<small>local</small></td></tr>
+<tr><td>8</td><td class="c">22:11:00</td><td>HB9HFJ</td><td>TURBO+</td><td class="n">13 320 o</td><td class="n">72 / 17,0 s</td><td class="n">6,3 kbit/s</td><td class="m ok">72 / 72</td><td class="m ok">72 / 72</td><td class="m ok">72 / 72<small>local</small></td></tr>
+<tr><td>9</td><td class="c">22:13:17</td><td>HB9HFJ</td><td>INSANE+</td><td class="n">41 992 o</td><td class="n">220 / 44,5 s</td><td class="n">7,5 kbit/s</td><td class="m bad">165 / 195<small>55 perdus, répartis</small></td><td class="m part">196 / 220<small>24 perdus, répartis</small></td><td class="m ok">220 / 220<small>local</small></td></tr>
+<tr><td>10</td><td class="c">22:17:49</td><td>HB9TOB</td><td>INSANE+</td><td class="n">37 544 o</td><td class="n">200 / 40,6 s</td><td class="n">7,4 kbit/s</td><td class="m ok">200 / 200</td><td class="m na">émet</td><td class="m part">185 / 200<small>15 perdus, répartis</small></td></tr>
+</tbody></table></div>
+<p class="sub" style="margin-top:10px">Débit apparent = taille du fichier / durée d'émission, blocs de réparation compris.</p>
+<h3>Faits</h3>
+<ul>
+<li>Le récepteur local de HB9HFJ reçoit ses 4 émissions sans aucune perte (596 blocs sur 596), dont INSANE+.</li>
+<li>Les 11 réceptions journalisées des 7 émissions 8PSK sont complètes : 4 blocs perdus au total, une partie d'une supertrame d'INSANE8 chez HB9TOB Linux (#7).</li>
+<li>Les pertes d'INSANE+ (#9 et #10) sont réparties sur toutes les supertrames (12 à 19 blocs reçus sur 20), pas par supertrames entières.</li>
+<li>L'émission INSANE8 #3 arrêtée à 18,9 s est signalée par <code>SignalLost</code> chez HB9TOB Linux ; la relance complète le même fichier.</li>
+<li>HB9TOB Windows a 35 détections sans métadonnées sur la séance (ROBUST 9, NORMAL 9, HIGH 5, HIGH56 3, HIGH8 3, autres 6) ; HB9HFJ et HB9TOB Linux en ont 1 chacun.</li>
+</ul>
+</section>
+
+<section>
+<h2>HB9HFJ, matin et soir</h2>
+<p class="sub">Même station, même relais, même ordinateur (32 cœurs), même réglage modem (-8 dBFS).</p>
+<div class="scroll"><table>
+<thead><tr><th></th><th>Matin (5.1.1)</th><th>Soir (5.2.0)</th></tr></thead>
+<tbody>
+<tr><td>Émissions</td><td>3, toutes en HIGH+</td><td>4 : TURBO8, INSANE8, TURBO+, INSANE+</td></tr>
+<tr><td>Récepteur local (145.000, trombone)</td><td class="bad">2 et 3 SF entières perdues (#4, #6)</td><td class="ok">0 perte</td></tr>
+<tr><td>Autres stations</td><td class="bad">mêmes SF perdues que le récepteur local</td><td class="ok">8PSK et TURBO+ complets ; INSANE+ 24 et 55 perdus, répartis</td></tr>
+<tr><td>Motif des pertes</td><td>supertrames entières, identiques partout</td><td>blocs isolés, différents d'une station à l'autre</td></tr>
+<tr><td>Niveau d'émission</td><td>potentiomètre trop haut au début, baissé pendant la séance</td><td>non journalisé (réglage analogique)</td></tr>
+</tbody></table></div>
+<p class="note">Le matin, des pertes identiques sur un récepteur à quelques mètres et sur un récepteur par le relais placent le défaut dans la chaîne
+d'émission de HB9HFJ, avant le trajet radio. Le soir, le récepteur local ne perd plus rien : le défaut d'émission n'est plus présent.
+Les pertes d'INSANE+ du soir ont un autre motif (réparti, différent selon la station) : c'est celui d'une réception au bord de la marge.</p>
+</section>
+
+<section>
+<h2>Ce qu'en dit le banc (simulateur, même après-midi)</h2>
+<p class="sub">Relais simulé (2 tronçons FM), fichier de 30 kB, réparation 10 %, SNR 15 – 30 dB. Blocs perdus au pire sur l'ensemble des cas
+de chaque ligne. Détails : <code>docs/CHANGELOG-dev.md</code>, <code>results/bench/2026-12-09-*</code>.</p>
+<div class="scroll"><table>
+<thead><tr><th>Profil</th><th>Échos montée (20 – 40 µs, -3 / -1 dB)</th><th>Surcharge TX +9 dB</th><th>Surcharge +12 / +15 dB</th><th>+9 dB et écho -1 dB</th></tr></thead>
+<tbody>
+<tr><td>NORMAL (8PSK 1/2)</td><td class="m ok">0</td><td class="m ok">0</td><td class="m ok">0</td><td class="m ok">0</td></tr>
+<tr><td>HIGH8 (8PSK 3/4, 2000 Bd)</td><td class="m ok">1</td><td class="m ok">0</td><td class="m ok">0</td><td class="m ok">2</td></tr>
+<tr><td>TURBO8 (8PSK 3/4, 2400 Bd)</td><td class="m ok">5</td><td class="m ok">0</td><td class="m ok">0</td><td class="m part">13</td></tr>
+<tr><td>INSANE8 (8PSK 3/4, 2667 Bd)</td><td class="m part">échec à 15 dB, sinon ≤ 14</td><td class="m part">échec à 15 dB</td><td class="m part">échec à 15 – 20 dB</td><td class="m bad">échec à tous les SNR</td></tr>
+<tr><td>HIGH+ (32APSK 3/4)</td><td class="m part">jusqu'à 40, plancher 16 à 30 dB</td><td class="m bad">échec sous 25 dB</td><td class="m bad">échec à tous les SNR</td><td class="m bad">échec sous 25 dB, 25 à 30 dB</td></tr>
+</tbody></table></div>
+<p class="note">Le banc ne reproduit pas le cas du matin (supertrames entières perdues à SNR très élevé) : une surcharge simple donne soit rien,
+soit l'échec total. Il justifie en revanche les profils 8PSK, publiés en 5.2.0 le même jour.</p>
+</section>
+
+<section>
+<h2>Charge CPU en réception</h2>
+<p class="sub">Part du temps réel passée à décoder (médiane / p95 / max) et file d'attente audio après remplissage de la première fenêtre.
+Le soir, 15 profils cherchés (5.2.0) au lieu de 12.</p>
+<div class="scroll"><table>
+<thead><tr><th>Station</th><th>Version</th><th>Machine</th><th class="n">CPU médiane / p95 / max</th><th class="n">File moy. / max</th></tr></thead>
+<tbody>
+<tr><td>HB9MBP</td><td>5.1.1</td><td>Windows, Intel 4 cœurs</td><td class="n">0,18 / 0,24 / 0,37</td><td class="n">704 / 1 430 ms</td></tr>
+<tr><td>HB9TVS</td><td>5.1.1</td><td>Windows, Intel 4 cœurs</td><td class="n">0,13 / 0,16 / 0,22</td><td class="n">648 / 1 230 ms</td></tr>
+<tr><td>HB9HFJ matin</td><td>5.1.1</td><td>Windows, AMD 32 cœurs</td><td class="n">0,03 / 0,04 / 0,05</td><td class="n">531 / 1 090 ms</td></tr>
+<tr><td>HB9HFJ soir</td><td>5.2.0</td><td>Windows, AMD 32 cœurs</td><td class="n">0,03 / 0,05 / 0,05</td><td class="n">528 / 1 090 ms</td></tr>
+<tr><td>HB9TOB Windows</td><td>5.2.0</td><td>Windows, AMD 16 cœurs</td><td class="n">0,04 / 0,07 / 0,14</td><td class="n">564 / 1 090 ms</td></tr>
+<tr><td>HB9TOB Linux</td><td>5.2.0</td><td>Linux, Intel i5-1035G4 8 cœurs</td><td class="n">0,07 / 0,09 / 0,12</td><td class="n">565 / 1 160 ms</td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<h2>Ce que la journée montre</h2>
+<ol>
+<li>Le défaut de HB9HFJ du matin était dans son émission : mêmes supertrames perdues sur un récepteur à quelques mètres et par le relais. Le soir, plus aucune perte locale.
+Le banc ne reproduit pas ce motif avec un simple écrêtage ; il reste inexpliqué dans le détail.</li>
+<li>Les profils 8PSK passent sur l'air : 11 réceptions journalisées sur 11 complètes, dans les deux sens HB9TOB ↔ HB9HFJ, à 3,4 – 4,8 kbit/s apparents.</li>
+<li>INSANE+ perd des blocs répartis dans les deux sens le soir (15 à 55 sur 200 – 220) ; avec 10 % de réparation, une station (HB9TOB Linux) n'a pas le fichier.</li>
+<li>Les détections sans métadonnées restent nombreuses sur certaines stations (HB9TOB Windows 35, HB9MBP 13) et rares sur d'autres (0 – 2).</li>
+</ol>
+<p class="note">À faire pour la prochaine séance : enregistrer la copie au trombone de HB9HFJ pendant une émission (pour voir le signal émis),
+journaliser toutes les stations dès le début, et répéter INSANE8 / INSANE+ à fichier égal pour comparer.</p>
+</section>
+
+<section>
+<h2>Sources</h2>
+<ul>
+<li>Collecteur, journaux du 2026-12-09 : <code>HB9MBP_104304_2fc5a20b</code>, <code>HB9TVS_104447_2fbe938c</code>, <code>HB9HFJ_104527_856d24da</code> (matin, 5.1.1) ;
+<code>HB9TOB_212545_16a37641</code> (Windows), <code>HB9TOB_212550_01e4e850</code> (Linux), <code>HB9HFJ_212558_aaaea005</code> (soir, 5.2.0).</li>
+<li>Aucun sondage ni enregistrement audio ce jour-là.</li>
+<li>Banc : groupes S10 – S12 de <code>bench/scenarios.toml</code>, branche d'essai <code>trial/8psk-34</code> pour les profils 8PSK avant leur ajout à la spec.</li>
+</ul>
+</section>
+
+<footer>Rapport généré à partir des journaux du collecteur, 9 décembre 2026.</footer>
+</main>
+</body>
+</html>

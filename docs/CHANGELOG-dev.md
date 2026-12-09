@@ -1499,3 +1499,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   INSANE8 (8PSK 3/4); audio of a loss of signal sent with the journal
   (HB9SHF); `SignalLost` event. Earlier releases do not decode the new
   profiles. Needs the collector with audio support (redeployed first).
+
+## Session report 2026-12-09 (HB9HFJ morning and evening)
+- `docs/session_2026-12-09.html`: morning (5.1.1, HB9MBP / HB9TVS /
+  HB9HFJ, whole superframes lost by HB9HFJ also on its local receiver) and
+  evening (5.2.0, HB9HFJ / HB9TOB x2, first on-air HIGH8 / TURBO8 / INSANE8:
+  11 journaled receptions of 7 8PSK transmissions all complete; INSANE+
+  scattered losses 15-55 blocks; no loss on HB9HFJ's local receiver).
