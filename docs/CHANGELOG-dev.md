@@ -1459,3 +1459,14 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   27.6 dB at 20 us -1 dB; TX level -6 dB: 46.4 / 38.0 / 27.1 / 35.1 dB.
 - `bench/scenarios.toml`: group S10 (2 hops, echo on the uplink, Doppler
   0.3 Hz).
+- Group S10 gains `S10-none` (2 hops, no echo, reference); group S11:
+  station TX overdriven by +3 / +6 / +9 dB (2 hops).
+- Results (30 kB, repair 10 %, SNR 15 / 20 / 25 / 30 dB, fast pacing,
+  results/bench/2026-12-09-echo*, -overdrive): NORMAL decodes every case
+  242/242. HIGH+ keeps a floor at 30 dB with strong echoes (40 us -3 dB
+  164/169, 20 us -1 dB 153/169) and fails at +9 dB below 25 dB (4 and
+  109/169), clean from 25 dB. HIGH++ fails every SNR at +9 dB (3/165) and
+  at 15 dB even without echo (3/165) while 10 us -3 dB gives 106/165 at
+  15 dB (open). The on-air loss of 2026-12-09 (HB9HFJ, whole superframes
+  lost also on a local receiver at very high SNR) is not reproduced by
+  the limiter model: HIGH+ +9 dB loses nothing at 25-30 dB.
