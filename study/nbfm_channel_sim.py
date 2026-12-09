@@ -9,6 +9,7 @@ One hop (a transceiver TX followed by a transceiver RX):
            -> TX limiter (hard clip; the clip level is the peak deviation)
            -> splatter low-pass
            -> FM modulator (+-2.5 kHz at the clip level)       [GNU Radio]
+           -> RF multipath echoes (first hop only)              [numpy]
            -> carrier gate (dropouts) + complex IF noise        [GNU Radio]
            -> IF channel filter                                 [GNU Radio]
            -> FM discriminator                                  [GNU Radio]
@@ -17,7 +18,12 @@ One hop (a transceiver TX followed by a transceiver RX):
            -> audio_out
 
 A repeater is two hops (`--hops 2`): user TX -> repeater RX, repeater TX
--> user RX. Clock drift (TX soundcard vs RX soundcard) is end to end and
+-> user RX. RF multipath (`--multipath`) is applied on the first hop only
+(user TX -> repeater RX, the uplink of a station out of line of sight of
+the repeater): echoes of the FM signal itself, each with a delay (us), a
+level relative to the direct path (dB) and a Doppler (Hz) that rotates
+its phase, so the interference pattern sweeps through the channel.
+Clock drift (TX soundcard vs RX soundcard) is end to end and
 applied once after the last hop.
 
 The channel physics are data: a preset (PRESETS) holds every constant of
@@ -175,8 +181,34 @@ class HopFilters:
         return np.convolve(y, self.rx_fir)[:len(y)]
 
 
-def fm_if_stage(x, p, if_noise, noise_seed, carrier_env=None):
-    """FM modulate, gate, add IF noise, channel-filter, discriminate.
+def apply_multipath(z, echoes, seed):
+    """Add RF echoes to the complex IF signal `z` (direct path unchanged).
+
+    `echoes`: list of (delay_us, rel_db, doppler_hz). Echo k is
+    a_k exp(j (2 pi fd_k t + phi_k)) z(t - tau_k), with a fractional delay
+    applied in the frequency domain and a random start phase phi_k
+    (from `seed`).
+    """
+    if not echoes:
+        return z
+    rng = np.random.RandomState(seed)
+    n = len(z)
+    nfft = 1 << (n - 1).bit_length()
+    spec = np.fft.fft(z, nfft)
+    f = np.fft.fftfreq(nfft, 1.0 / IF_RATE)
+    t = np.arange(n) / IF_RATE
+    out = z.astype(np.complex128)
+    for delay_us, rel_db, doppler_hz in echoes:
+        late = np.fft.ifft(spec * np.exp(-2j * np.pi * f * delay_us * 1e-6))[:n]
+        phi = rng.uniform(0.0, 2 * np.pi)
+        out += (10 ** (rel_db / 20.0)) * np.exp(
+            1j * (2 * np.pi * doppler_hz * t + phi)) * late
+    return out.astype(np.complex64)
+
+
+def fm_if_stage(x, p, if_noise, noise_seed, carrier_env=None, echoes=None):
+    """FM modulate, add echoes, gate, add IF noise, channel-filter,
+    discriminate.
 
     `x` is TX audio after the limiter (|x| <= clip -> peak deviation).
     Returns audio at AUDIO_RATE, scaled back to the input scale.
@@ -185,10 +217,18 @@ def fm_if_stage(x, p, if_noise, noise_seed, carrier_env=None):
     dev = p["fm_dev_hz"]
     x_if = resample_poly(x, IF_INTERP, 1).astype(np.float32)
 
+    tb_mod = gr.top_block("nbfm_mod")
+    mod_sink = blocks.vector_sink_c()
+    tb_mod.connect(blocks.vector_source_f(x_if.tolist(), False),
+                   analog.frequency_modulator_fc(
+                       2 * np.pi * dev / (clip * IF_RATE)),
+                   mod_sink)
+    tb_mod.run()
+    z = apply_multipath(np.array(mod_sink.data(), dtype=np.complex64),
+                        echoes, noise_seed)
+
     tb = gr.top_block("nbfm_hop")
-    src = blocks.vector_source_f(x_if.tolist(), False)
-    mod = analog.frequency_modulator_fc(2 * np.pi * dev / (clip * IF_RATE))
-    tb.connect(src, mod)
+    mod = blocks.vector_source_c(z.tolist(), False)
     tx_out = mod
     if carrier_env is not None:
         env_if = np.repeat(carrier_env.astype(np.float32), IF_INTERP)
@@ -217,9 +257,10 @@ def fm_if_stage(x, p, if_noise, noise_seed, carrier_env=None):
     return resample_poly(y, 1, IF_INTERP)[:len(x)]
 
 
-def fm_hop(x, p, filters, if_noise, noise_seed, carrier_env=None):
+def fm_hop(x, p, filters, if_noise, noise_seed, carrier_env=None,
+           echoes=None):
     tx = filters.tx_audio(x, p["tx_clip"])
-    rx = fm_if_stage(tx, p, if_noise, noise_seed, carrier_env)
+    rx = fm_if_stage(tx, p, if_noise, noise_seed, carrier_env, echoes)
     return filters.rx_audio(rx)
 
 
@@ -245,34 +286,40 @@ def apply_clock_drift(audio, sr, drift_ppm=0.0, thermal_ppm=0.0,
 
 # ------------------------------------------------------------------ link
 
-def run_chain(x, p, filters, hops, if_noise, seed, relevel_ref, env=None):
+def run_chain(x, p, filters, hops, if_noise, seed, relevel_ref, env=None,
+              echoes=None):
     """Cascade `hops` FM hops. Intermediate hops are re-levelled so the
     next transmitter sees the burst at its original RMS (`relevel_ref`
-    = (start, length, rms) of the burst in `x`)."""
+    = (start, length, rms) of the burst in `x`). `echoes` apply to the
+    first hop."""
     a, n, rms = relevel_ref
     for h in range(hops):
         last = h == hops - 1
         x = fm_hop(x, p, filters, if_noise, seed * 16 + h,
-                   env if last else None)
+                   env if last else None, echoes if h == 0 else None)
         if not last:
             seg = x[a:a + n]
             x = x * (rms / max(float(np.sqrt(np.mean(seg ** 2))), 1e-12))
     return x * 10 ** (p["post_gain_db"] / 20.0)
 
 
-def measure_snr_db(segment, p, filters, hops, if_noise, seed):
+def measure_snr_db(segment, p, filters, hops, if_noise, seed, echoes=None):
     """Output SNR of the chain on `segment`: clean vs noisy runs of the
-    same chain; noise = difference. Edges (filter transients) skipped."""
+    same chain (echoes included in both: their distortion is not
+    counted as noise); noise = difference. Edges (filter transients)
+    skipped."""
     ref = (0, len(segment), float(np.sqrt(np.mean(segment ** 2))))
-    clean = run_chain(segment, p, filters, hops, 0.0, seed, ref)
-    noisy = run_chain(segment, p, filters, hops, if_noise, seed, ref)
+    clean = run_chain(segment, p, filters, hops, 0.0, seed, ref, None, echoes)
+    noisy = run_chain(segment, p, filters, hops, if_noise, seed, ref, None,
+                      echoes)
     k = len(segment) // 8
     s = clean[k:-k]
     e = (noisy - clean)[k:-k]
     return 10 * np.log10(np.mean(s ** 2) / max(np.mean(e ** 2), 1e-30))
 
 
-def calibrate_if_noise(burst, snr_db, p, filters, hops, seed, verbose=True):
+def calibrate_if_noise(burst, snr_db, p, filters, hops, seed, verbose=True,
+                       echoes=None):
     """IF noise std giving `snr_db` at the output (bisection in log)."""
     n = min(len(burst), int(SNR_CAL_SEGMENT_S * AUDIO_RATE))
     a = (len(burst) - n) // 2
@@ -280,12 +327,13 @@ def calibrate_if_noise(burst, snr_db, p, filters, hops, seed, verbose=True):
     lo, hi = -5.0, 1.0
     for _ in range(SNR_CAL_ITERS):
         mid = 0.5 * (lo + hi)
-        if measure_snr_db(seg, p, filters, hops, 10 ** mid, seed) > snr_db:
+        if measure_snr_db(seg, p, filters, hops, 10 ** mid, seed,
+                          echoes) > snr_db:
             lo = mid
         else:
             hi = mid
     v = 10 ** (0.5 * (lo + hi))
-    got = measure_snr_db(seg, p, filters, hops, v, seed)
+    got = measure_snr_db(seg, p, filters, hops, v, seed, echoes)
     if verbose:
         print(f"[sim] SNR {snr_db:.1f} dB -> IF noise {v:.5f} "
               f"(measured {got:.2f} dB)")
@@ -297,7 +345,7 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
                   truncate_head_s=0.0, gaps_rel=None, start_delay_s=None,
                   drift_ppm=DRIFT_PPM, thermal_ppm=DRIFT_THERMAL_PPM,
                   thermal_period_s=DRIFT_THERMAL_PERIOD_S, seed=0,
-                  verbose=True):
+                  burst_gain_db=0.0, echoes=None, verbose=True):
     """Run the burst (with optional prefix) through the channel.
 
     `truncate_head_s` is cut from the head of the burst (repeater opening
@@ -305,6 +353,9 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
     the truncated burst; carrier dropouts on the last hop (open-squelch
     noise). Either `if_noise` or `snr_db` sets the noise; `snr_db` is the
     end-to-end output SNR over all hops (calibrated on the burst).
+    `burst_gain_db` scales the burst at the station TX input (TX level,
+    hence deviation below the limiter). `echoes`: RF multipath of the
+    first hop, list of (delay_us, rel_db, doppler_hz).
     Returns (audio_out, info).
     """
     p = PRESETS[preset]
@@ -312,14 +363,14 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
     rng = np.random.RandomState(seed)
     if start_delay_s is None:
         start_delay_s = float(rng.uniform(START_DELAY_MIN_S, START_DELAY_MAX_S))
-    burst = np.asarray(burst, dtype=np.float64)
+    burst = np.asarray(burst, dtype=np.float64) * 10 ** (burst_gain_db / 20.0)
     n_trunc = int(round(truncate_head_s * AUDIO_RATE))
     burst = burst[n_trunc:]
 
     measured_snr = None
     if snr_db is not None:
         if_noise, measured_snr = calibrate_if_noise(
-            burst, snr_db, p, filters, hops, seed, verbose)
+            burst, snr_db, p, filters, hops, seed, verbose, echoes)
     elif if_noise is None:
         if_noise = 0.0
 
@@ -344,7 +395,7 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
 
     rms = float(np.sqrt(np.mean(burst ** 2))) if len(burst) else 1.0
     y = run_chain(x, p, filters, hops, if_noise, seed,
-                  (a_burst, len(burst), rms), env)
+                  (a_burst, len(burst), rms), env, echoes)
     y = apply_clock_drift(y, AUDIO_RATE, drift_ppm, thermal_ppm,
                           thermal_period_s)
 
@@ -366,9 +417,13 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
         "truncate_head_s": n_trunc / AUDIO_RATE,
         "gaps_abs_s": gaps_abs,
         "drift_ppm": drift_ppm,
+        "burst_gain_db": burst_gain_db,
+        "multipath": [list(e) for e in (echoes or [])],
         "out_len_s": len(y) / AUDIO_RATE,
     }
     if verbose:
+        for d, g, fd in echoes or []:
+            print(f"[sim] hop 1 echo {d:g} us, {g:g} dB, Doppler {fd:g} Hz")
         print(f"[sim] {hops} hop(s), preset {preset}, burst at "
               f"{t_burst:.3f} s, {len(y) / AUDIO_RATE:.2f} s out")
     return y, info
@@ -378,6 +433,14 @@ def parse_gap(s):
     """'S@T' -> (T, S): dropout of S seconds at T s from the burst start."""
     dur, at = s.split("@")
     return float(at), float(dur)
+
+
+def parse_echo(s):
+    """'D:G[:F]' -> (D us, G dB, F Hz): echo of the first hop."""
+    v = [float(q) for q in s.split(":")]
+    if len(v) not in (2, 3):
+        raise argparse.ArgumentTypeError(f"bad echo {s!r}, want D:G[:F]")
+    return v[0], v[1], v[2] if len(v) == 3 else 0.0
 
 
 def main():
@@ -402,6 +465,12 @@ def main():
     ap.add_argument("--gap", action="append", default=[], metavar="S@T",
                     help="Carrier dropout of S seconds at T seconds from the "
                          "burst start (T may be negative; repeatable)")
+    ap.add_argument("--multipath", action="append", default=[],
+                    type=parse_echo, metavar="D:G[:F]",
+                    help="RF echo on the first hop: delay D us, level G dB "
+                         "vs the direct path, Doppler F Hz (repeatable)")
+    ap.add_argument("--burst-gain-db", type=float, default=0.0,
+                    help="Gain on the burst at the station TX input (dB)")
     ap.add_argument("--drift-ppm", type=float, default=DRIFT_PPM)
     ap.add_argument("--thermal-ppm", type=float, default=DRIFT_THERMAL_PPM)
     ap.add_argument("--thermal-period", type=float, default=DRIFT_THERMAL_PERIOD_S)
@@ -428,7 +497,8 @@ def main():
         gaps_rel=[parse_gap(g) for g in args.gap],
         start_delay_s=args.start_delay, drift_ppm=args.drift_ppm,
         thermal_ppm=args.thermal_ppm, thermal_period_s=args.thermal_period,
-        seed=args.seed)
+        seed=args.seed, burst_gain_db=args.burst_gain_db,
+        echoes=args.multipath)
     peak = float(np.max(np.abs(y))) if len(y) else 0.0
     print(f"[sim] output peak {20 * np.log10(peak + 1e-12):.1f} dBFS")
     write_wav(args.output_wav, y, AUDIO_RATE)

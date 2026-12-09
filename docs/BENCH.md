@@ -56,7 +56,10 @@ reproduces the envelope measured through the HB9MM repeater, for one hop:
 Flags: `--snr-db` (end-to-end demodulated-audio SNR over all hops,
 calibrated on the burst), `--prefix-wav`, `--hops N`,
 `--truncate-head MS`, `--gap S@T` (S seconds of carrier loss at T s from
-the burst start), `--drift-ppm`, `--start-delay`, `--info-json`
+the burst start), `--multipath D:G[:F]` (RF echo on the first hop, user
+TX -> repeater RX: delay D us, level G dB vs the direct path, Doppler F Hz
+rotating its phase; repeatable), `--burst-gain-db` (station TX level, hence
+deviation below the limiter), `--drift-ppm`, `--start-delay`, `--info-json`
 (landmarks for the bench). Since a preset reproduces one hop, two hops
 are harsher than the measured link.
 
@@ -77,6 +80,7 @@ every modem. Each case is swept over 10, 15, 20, 25, 30 dB.
 | S7 | clock offset +20 / +50 / +105 / -105 / +200 ppm |
 | S8 | carrier dropout of 0.5 / 1 / 2 s at 10 s into the burst |
 | S9 | S4 at -105 ppm |
+| S10 | repeater (2 hops), RF echo on the uplink, Doppler 0.3 Hz: 10 / 20 / 40 us at -3 dB, 20 us at -1 dB, 20 us at -3 dB with TX level -6 dB |
 
 ### Runner and metrics
 

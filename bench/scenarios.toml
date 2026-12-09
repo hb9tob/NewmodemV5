@@ -42,6 +42,7 @@ S6 = "head truncated"
 S7 = "clock offset"
 S8 = "carrier dropout 10 s into the burst"
 S9 = "speech before, repeater, -105 ppm"
+S10 = "RF echo on the uplink, repeater (2 hops), Doppler 0.3 Hz"
 
 [[case]]
 id = "S1"
@@ -177,3 +178,43 @@ title = ""
 seed = 109
 payload = "p30k"
 sim = { prefix-wav = "@speech20", prefix-gain-db = -6.0, prefix-gap = 0.3, hops = 2, drift-ppm = -105.0 }
+
+[[case]]
+id = "S10-10us"
+group = "S10"
+title = "10 us -3 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["10:-3:0.3"] }
+
+[[case]]
+id = "S10-20us"
+group = "S10"
+title = "20 us -3 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-3:0.3"] }
+
+[[case]]
+id = "S10-40us"
+group = "S10"
+title = "40 us -3 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["40:-3:0.3"] }
+
+[[case]]
+id = "S10-20us-1dB"
+group = "S10"
+title = "20 us -1 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-1:0.3"] }
+
+[[case]]
+id = "S10-20us-6dBtx"
+group = "S10"
+title = "20 us -3 dB, TX level -6 dB"
+seed = 110
+payload = "p30k"
+sim = { hops = 2, multipath = ["20:-3:0.3"], burst-gain-db = -6.0 }

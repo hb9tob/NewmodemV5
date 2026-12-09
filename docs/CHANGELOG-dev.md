@@ -1441,3 +1441,21 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   audio), Annuler deletes the file. A failed send keeps it for OK again.
 - Requires the collector of the previous step: an older collector rejects
   the signature of a journal sent with audio.
+
+## Bench: RF multipath on the uplink hop (2026-12-09)
+- On-air report of 2026-12-09 morning: HB9HFJ, out of line of sight of
+  HB9MM, lost the same superframes at every receiver (its own return
+  included) while its direct signal decoded fully; through the repeater
+  its audio sounds metallic, the squelch does not drop.
+- `study/nbfm_channel_sim.py`: `--multipath D:G[:F]` adds echoes of the FM
+  signal on the first hop (user TX -> repeater RX), between modulator and
+  IF noise: delay D us (fractional, frequency domain), level G dB vs the
+  direct path, Doppler F Hz rotating the echo phase (random start phase
+  from the seed). The SNR calibration runs the same echoes in its clean
+  and noisy runs, so the echo distortion is not counted as noise.
+  `--burst-gain-db` scales the burst at the station TX input.
+  Check (1 kHz tone, one hop, worst over echo phases): SINAD 48.7 dB
+  without echo, 43.0 / 32.5 / 22.5 dB with 10 / 20 / 40 us at -3 dB,
+  27.6 dB at 20 us -1 dB; TX level -6 dB: 46.4 / 38.0 / 27.1 / 35.1 dB.
+- `bench/scenarios.toml`: group S10 (2 hops, echo on the uplink, Doppler
+  0.3 Hz).
