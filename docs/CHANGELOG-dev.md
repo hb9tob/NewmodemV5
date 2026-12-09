@@ -1480,3 +1480,16 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - S11 +12 / +15 dB (results/bench/2026-12-09-overdrive-high): NORMAL
   loses nothing at any SNR; HIGH+ fails at every SNR (165/169 lost), as
   HIGH++ already does from +9 dB (162/165).
+
+## Profiles HIGH8, TURBO8, INSANE8: 8PSK 3/4 (2026-12-09)
+- Spec section 2 (user request): FM profiles 12 HIGH8 (2000 Bd, centre
+  1500 Hz), 13 TURBO8 (2400 Bd, 1740 Hz), 14 INSANE8 (2666.67 Bd, 1900 Hz),
+  8PSK Gray, LDPC 3/4, pilots 32/2, beta 0.20; rationale from the bench of
+  2026-12-09 (overdrive and uplink echo, trial branch trial/8psk-34).
+  Appendix A regenerated: net 4163 / 5011 / 5574 bit/s without META.
+- `v5-phy::profile`: three rows, table of 15; geometry and symbol-rate
+  tests extended (the geometry test now checks its length against the
+  table). README tables updated. The GUI lists profiles from the table.
+- Receivers searching every profile now search 15 instead of 12
+  (acquisition cost per profile, see the per-profile acquisition note).
+  Releases before this one do not know profile_index 12-14.

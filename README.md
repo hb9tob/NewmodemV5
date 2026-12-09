@@ -58,6 +58,9 @@ de profil « forcé » ni expérimental.
 | TURBO++ | 64-APSK  | 3/4 | 2400 | 1740 | 9 466 |
 | INSANE+ | 32-APSK  | 3/4 | 2666,67 | 1900 | 8 923 |
 | INSANE++| 64-APSK  | 3/4 | 2666,67 | 1900 | 10 537 |
+| HIGH8   | 8-PSK    | 3/4 | 2000 | 1500 | 4 163 |
+| TURBO8  | 8-PSK    | 3/4 | 2400 | 1740 | 5 011 |
+| INSANE8 | 8-PSK    | 3/4 | 2666,67 | 1900 | 5 574 |
 
 **Vitesses fixes.** Chaque profil a sa vitesse : la famille HIGH à 2000 Bd,
 TURBO à 2400 Bd (bande 300 – 3180 Hz) et INSANE à 2666,67 Bd (300 – 3500 Hz).
@@ -66,6 +69,12 @@ Ces profils sont faits pour le FM : sur le relais HB9MM, les essais des 4 et
 ([rapport](docs/symbol_rate_trials.html)). Le récepteur cherche tous les
 profils cochés dans les Paramètres (tous par défaut) ; décocher ceux qu'on
 n'utilise pas allège le calcul sur un Raspberry Pi.
+
+**Profils 8PSK (HIGH8, TURBO8, INSANE8).** Plus lents que les APSK à la même
+vitesse de symboles, mais bien plus tolérants à un niveau TX trop fort et
+aux échos d'une station hors vue du relais : au banc, HIGH8 et TURBO8 ont
+toujours reçu le fichier là où HIGH+ échouait. INSANE8 demande un bon
+signal (échec à 15 dB).
 
 LDPC WiMAX N=2304, constellations APSK DVB-S2/S2X. Le format de trame est
 spécifié dans [`docs/V5_FRAME_SPEC.md`](docs/V5_FRAME_SPEC.md).
@@ -340,6 +349,9 @@ experimental profiles any more.
 | TURBO++ | 64-APSK  | 3/4 | 2400 | 1740 | 9,466 |
 | INSANE+ | 32-APSK  | 3/4 | 2666.67 | 1900 | 8,923 |
 | INSANE++| 64-APSK  | 3/4 | 2666.67 | 1900 | 10,537 |
+| HIGH8   | 8-PSK    | 3/4 | 2000 | 1500 | 4,163 |
+| TURBO8  | 8-PSK    | 3/4 | 2400 | 1740 | 5,011 |
+| INSANE8 | 8-PSK    | 3/4 | 2666.67 | 1900 | 5,574 |
 
 **Fixed rates.** Every profile has its own rate: the HIGH family at 2000 Bd,
 TURBO at 2400 Bd (band 300 – 3180 Hz) and INSANE at 2666.67 Bd
@@ -348,6 +360,12 @@ trials of 4 and 5 December 2026 lost one block in 6762 from 1714 to 2667 Bd
 ([report](docs/symbol_rate_trials.html)). The receiver searches every profile
 ticked in the Settings (all by default); unticking the unused ones lightens
 the load on a Raspberry Pi.
+
+**8PSK profiles (HIGH8, TURBO8, INSANE8).** Slower than the APSK profiles at
+the same symbol rate, but far more tolerant of an overdriven TX and of the
+echoes of a station out of sight of the repeater: on the bench HIGH8 and
+TURBO8 always received the file where HIGH+ failed. INSANE8 needs a good
+signal (fails at 15 dB).
 
 WiMAX LDPC N=2304, DVB-S2/S2X APSK constellations. The frame format is
 specified in [`docs/V5_FRAME_SPEC.md`](docs/V5_FRAME_SPEC.md).

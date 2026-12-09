@@ -86,7 +86,7 @@ use ConstellationType as C;
 use LdpcRate as R;
 
 /// The FM family table of spec section 2, indexed by `profile_index`.
-static FM_PROFILES: [Profile; 12] = [
+static FM_PROFILES: [Profile; 15] = [
     row(0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
     row(1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
     row(2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
@@ -99,11 +99,14 @@ static FM_PROFILES: [Profile; 12] = [
     row(9, "TURBO++", C::Apsk64, R::R3_4, 20, 0.20, 16, 2, 1740.0),
     row(10, "INSANE+", C::Apsk32, R::R3_4, 18, 0.20, 32, 2, 1900.0),
     row(11, "INSANE++", C::Apsk64, R::R3_4, 18, 0.20, 16, 2, 1900.0),
+    row(12, "HIGH8", C::Psk8, R::R3_4, 24, 0.20, 32, 2, 1500.0),
+    row(13, "TURBO8", C::Psk8, R::R3_4, 20, 0.20, 32, 2, 1740.0),
+    row(14, "INSANE8", C::Psk8, R::R3_4, 18, 0.20, 32, 2, 1900.0),
 ];
 
 /// The profiles of the FM family (spec section 2), indexed by
 /// `profile_index`.
-pub fn default_profiles() -> &'static [Profile; 12] {
+pub fn default_profiles() -> &'static [Profile; 15] {
     &FM_PROFILES
 }
 
@@ -265,7 +268,10 @@ mod tests {
         let r = 48000.0 / 18.0;
         assert_eq!(
             rates,
-            [500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, r, r]
+            [
+                500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, r,
+                r, 2000.0, 2400.0, r
+            ]
         );
         for p in all_profiles() {
             assert_eq!(
@@ -302,7 +308,11 @@ mod tests {
             (432, 21, 9200),
             (510, 20, 10328),
             (432, 24, 10496),
+            (816, 9, 7472),
+            (816, 11, 9104),
+            (816, 12, 9920),
         ];
+        assert_eq!(expected.len(), default_profiles().len());
         for (p, &(l_cw, n, l_sf)) in all_profiles().zip(&expected) {
             assert_eq!((p.l_cw(), p.n_cw(), p.l_sf()), (l_cw, n, l_sf), "{}", p.name);
         }

@@ -26,10 +26,13 @@ has its own profile table (section 2.1); every profile has a fixed symbol rate.
 | 9   | TURBO++  | 64APSK  | 3/4  | 2400    | 20  | 0.20 | 16/2       | 1740      |
 | 10  | INSANE+  | 32APSK  | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
 | 11  | INSANE++ | 64APSK  | 3/4  | 2666.67 | 18  | 0.20 | 16/2       | 1900      |
+| 12  | HIGH8    | 8PSK    | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      |
+| 13  | TURBO8   | 8PSK    | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      |
+| 14  | INSANE8  | 8PSK    | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
 profile_index = idx (CTRL, 1 byte). LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps.
 Occupied band (centre +- 0.6 Rs): ULTRA 900-1500 Hz, ROBUST 700-1900 Hz,
-NORMAL 500-2300 Hz, HIGH family 300-2700 Hz, TURBO 300-3180 Hz, INSANE
-300-3500 Hz.
+NORMAL 500-2300 Hz, HIGH family (HIGH8 included) 300-2700 Hz, TURBO
+(TURBO8 included) 300-3180 Hz, INSANE (INSANE8 included) 300-3500 Hz.
 
 ### 2.1 Channel families
 - The channel family (FM; later QO-100 and HF) is a station setting. Each
@@ -43,6 +46,14 @@ NORMAL 500-2300 Hz, HIGH family 300-2700 Hz, TURBO 300-3180 Hz, INSANE
   codeword in 6762 from 1714 to 2667 Bd, and HIGH++ at 2666.67 Bd worked
   well through HB9MM. Above 2000 Bd the band exceeds the envelope of
   section 1.
+- Rationale for the 8PSK 3/4 profiles (HIGH8, TURBO8, INSANE8): on the
+  bench of 2026-12-09 (repeater, 2 hops, 30 kB, repair 10 %, SNR 15-30
+  dB), a station TX overdriven by up to +15 dB and an RF echo on the
+  uplink (20-40 us, -3 / -1 dB, Doppler 0.3 Hz), alone or combined, cost
+  HIGH8 at most 2 codewords in 158 and TURBO8 at most 13, file always
+  decoded, while HIGH+ failed at every SNR from +12 dB and kept 16-25
+  codewords lost at 30 dB with the -1 dB echo. INSANE8 fails at 15 dB
+  even on the clean link.
 
 APSK ring ratios (DVB-S2 EN 302 307-1 / DVB-S2X EN 302 307-2 layouts, every
 constellation normalised to Es = 1):
@@ -202,4 +213,7 @@ than 16 s after the last META SF (lead-in and EOT excluded).
 | TURBO++ | 2400.00 | 432 | 1296 | 21 | 9200 | 3.833 | 4.373 | 12.35 | 9466.4 | 9144.4 | - | - |
 | INSANE+ | 2666.67 | 510 | 1224 | 20 | 10328 | 3.873 | 4.332 | 10.73 | 8923.3 | 8666.0 | - | - |
 | INSANE++ | 2666.67 | 432 | 1296 | 24 | 10496 | 3.936 | 4.422 | 12.20 | 10536.6 | 10120.1 | - | - |
+| HIGH8 | 2000.00 | 816 | 1224 | 9 | 7472 | 3.736 | 4.348 | 7.49 | 4162.7 | 3999.0 | - | - |
+| TURBO8 | 2400.00 | 816 | 1224 | 11 | 9104 | 3.793 | 4.303 | 7.21 | 5010.9 | 4847.6 | - | - |
+| INSANE8 | 2666.67 | 816 | 1224 | 12 | 9920 | 3.720 | 4.179 | 7.10 | 5574.2 | 5407.4 | - | - |
 <!-- END generated -->
