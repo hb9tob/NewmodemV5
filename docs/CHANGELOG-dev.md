@@ -1532,3 +1532,17 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - `docs/beta_qo100_comparison.html`: beta 0.20 vs 0.15 comparison page
   (waterfalls, power budget at fixed peak, TX spectrum, EVM floor vs span,
   unknowns, recommendation).
+
+## Spec: QO-100 channel family (2026-12-11)
+- `docs/V5_FRAME_SPEC.md` (on request): section 1 lists the FM and QO-100
+  families (QO-100 = linear USB through the NB transponder, <= 2.7 kHz,
+  impairments CFO / LNB phase noise / SFO / AWGN) and defines the QO-100
+  RX audio shift station setting; section 2.1 adds the per-family carrier
+  policy; new section 2.2 with the 7 QO-100 profiles (centre 1450 Hz, beta
+  0.20 up to 1500 Bd and 0.15 at 2000 Bd, HIGH+ to be evaluated on air);
+  section 8 replaces the CFO bullet by a per-family carrier policy (FM
+  unchanged; QO-100 CFO search +-300 Hz, non-coherent detection over
+  M_det sub-blocks, envelope-only timing, fine CFO from the carrier-phase
+  slope minus fc * sfo); section 9 adds the QO-100 lock and Pi 5 CPU
+  targets. RRC span unchanged (span 12 sufficient at beta 0.15, previous
+  study). No code change yet.

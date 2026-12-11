@@ -2,13 +2,24 @@
 
 Frozen decisions: no preamble and no sync words; PN pilots carry all of the
 synchronisation; one CTRL block per superframe; centre 1400 Hz for the
-1500 Bd profiles; the FAST and MEGA profiles are dropped. Each channel family
+FM 1500 Bd profiles; the FAST and MEGA profiles are dropped. Each channel family
 has its own profile table (section 2.1); every profile has a fixed symbol rate.
 
 ## 1. Channel and audio
-- Audio 48 kHz mono. Channel family: FM (NBFM via repeater). QO-100 and HF
-  get their own profile tables later (section 2.1); out of scope here.
-- Measured end-to-end envelope via HB9MM (4 stations): -3 dB band ~560-2200 Hz,
+- Audio 48 kHz mono, real passband, for every channel family. Channel
+  families:
+  - FM: NBFM via repeater.
+  - QO-100: linear SSB (USB) through the QO-100 narrowband transponder,
+    occupied band at most 2.7 kHz. Impairments: carrier offset (uplink
+    frequency error of the other stations, LNB drift), LNB phase noise,
+    SFO of the sound card / SDR clock, AWGN. No Doppler worth modelling.
+  HF gets its own profile table later (section 2.1); out of scope here.
+- QO-100 RX audio shift: a station setting (Hz, default 0), the known
+  offset of the station's receive audio relative to the transmitted audio
+  (e.g. a known LNB offset not corrected in the tuning). A signal sent at
+  audio frequency f is expected at f + shift; the remaining unknown offset
+  is the CFO of section 8.
+- FM: measured end-to-end envelope via HB9MM (4 stations): -3 dB band ~560-2200 Hz,
   SNR 15-30 dB, TX sweet spot -6 to -9 dBFS. Design for that envelope.
 
 ## 2. Profiles of the FM family (data, not switches)
@@ -35,12 +46,14 @@ NORMAL 500-2300 Hz, HIGH family (HIGH8 included) 300-2700 Hz, TURBO
 (TURBO8 included) 300-3180 Hz, INSANE (INSANE8 included) 300-3500 Hz.
 
 ### 2.1 Channel families
-- The channel family (FM; later QO-100 and HF) is a station setting. Each
+- The channel family (FM, QO-100; later HF) is a station setting. Each
   family has its own profile table and its own profile_index numbering.
+  Each family also defines its carrier-offset policy (section 8).
 - The family is NOT signalled on air: TX and RX must be set to the same
   family. A receiver searches and decodes only the profiles of its family
   (the operator may search a subset of them).
-- Only the FM table (section 2) is defined in this phase.
+- The FM table (section 2) and the QO-100 table (section 2.2) are defined
+  in this phase; HF later.
 - Rationale for the rates: on-air trials through HB9MM (2026-12-04/05, see
   docs/symbol_rate_trials.html and docs/session_2026-12-05.html) lost 1
   codeword in 6762 from 1714 to 2667 Bd, and HIGH++ at 2666.67 Bd worked
@@ -63,6 +76,28 @@ constellation normalised to Es = 1):
 | 32APSK | 4+12+16      | 2.84, 5.27                  |
 | 64APSK | 4+12+20+28   | 2.4, 4.3, 7.0               |
 The same ratios apply to the 3/4 and 5/6 variants of a constellation.
+
+### 2.2 Profiles of the QO-100 family (data, not switches)
+| idx | name   | const   | LDPC | Rs (Bd) | sps | beta | pilots d/p | centre Hz |
+|-----|--------|---------|------|---------|-----|------|------------|-----------|
+| 0   | ULTRA  | QPSK    | 1/2  | 500     | 96  | 0.20 | 16/2       | 1450      |
+| 1   | ROBUST | QPSK    | 1/2  | 1000    | 48  | 0.20 | 32/2       | 1450      |
+| 2   | NORMAL | 8PSK    | 1/2  | 1500    | 32  | 0.20 | 32/2       | 1450      |
+| 3   | HIGH8  | 8PSK    | 3/4  | 2000    | 24  | 0.15 | 32/2       | 1450      |
+| 4   | HIGH   | 16APSK  | 3/4  | 2000    | 24  | 0.15 | 32/2       | 1450      |
+| 5   | HIGH56 | 16APSK  | 5/6  | 2000    | 24  | 0.15 | 32/2       | 1450      |
+| 6   | HIGH+  | 32APSK  | 3/4  | 2000    | 24  | 0.15 | 32/2       | 1450      |
+profile_index = idx (CTRL, 1 byte), numbered within the QO-100 family.
+LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps. Sections 3 to 7 apply
+unchanged.
+Occupied band (centre +- Rs(1+beta)/2): ULTRA 1150-1750 Hz, ROBUST
+850-2050 Hz, NORMAL 550-2350 Hz, 2000 Bd profiles 300-2600 Hz, all inside
+the 2.7 kHz of section 1.
+- HIGH+ is in the table to be evaluated on air; the operator may exclude it
+  from the searched subset (section 2.1).
+- Rationale for beta 0.15 at 2000 Bd: AWGN waterfalls identical to beta
+  0.20 within 0.5 dB, 100 Hz less band, +0.35..+0.49 dB passband PAPR
+  (docs/beta_qo100_comparison.html, results/beta_span/).
 
 ## 3. Burst structure
 [LEAD-IN][SF 0][SF 1]...[SF n-1][EOT]
@@ -156,7 +191,9 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 ## 8. Receiver contract (normative behaviour)
 - Detection = FFT cross-correlation of the raw passband against one template
   per profile (CTRL sync + all pilots of one SF, data = 0). Threshold relative
-  to the correlation sidelobe statistics of the same window.
+  to the correlation sidelobe statistics of the same window. The carrier
+  hypotheses at which the correlation is evaluated are set by the family's
+  carrier policy (below).
 - Timing and SFO: correlate >= 4 sub-blocks of the template, fit a line to
   the sub-sample peak positions: intercept = timing, slope = SFO. Search
   range +-200 ppm. No phase unwrapping across SFs.
@@ -165,8 +202,28 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 - Phase: per pilot-group phase observations, Kalman-RTS smoothing over the SF.
 - Windows are stateless (see CLAUDE.md rule 5). Decoded CWs are deduplicated
   by ESI in the session store.
-- CFO: FM family assumes 0 Hz (deadband 1.5 Hz). QO-100/HF out of scope
-  (their tables will state their own CFO handling).
+- Carrier policy, per channel family (section 2.1):
+  - FM: CFO = 0 (deadband 1.5 Hz). The carrier offset is tied to the
+    clock (fc * eps, fc = profile centre, eps = SFO); the carrier phase of
+    the sub-blocks refines the timing.
+  - QO-100: CFO unknown within +-CFO_SEARCH_HZ = 300 Hz around the
+    expected audio centre (centre_hz + the station's RX audio shift,
+    section 1). The carrier is NOT tied to the clock: timing and SFO come
+    from the line fitted to the sub-block envelope peaks only; the carrier
+    phase is not used to refine timing.
+    Detection: coarse CFO from the occupied-band power template (v5-dsp
+    acquisition::cfo); then the template correlation evaluated
+    non-coherently over M_det sub-blocks (sum of |c_m|^2) on a frequency
+    grid around the coarse estimate. M_det and the grid step are chosen so
+    that a residual offset of half a grid step costs <= 1 dB of metric: for
+    a sub-block spanning T_sub seconds the loss is
+    -20 log10 |sinc(df * T_sub)|, hence grid step <= 0.52 / T_sub. FM is
+    the case M_det = 1, grid = the current clock hypotheses.
+    Fine CFO = slope of the sub-block carrier phases (in Hz) minus
+    fc * sfo. The window decoder derotates the window by that CFO.
+  - The Kalman-RTS initial rate uncertainty and rate process noise are
+    family data.
+- A CFO hint may cross windows (rule 5): a hint only, never a commitment.
 - Future improvement (noted 2026-12-03, NOT implemented; the rules above
   apply): backward decoding of an SF cut at the start of the reception
   (RX joining a burst in progress, head truncated). Its CTRL is lost, but
@@ -187,6 +244,11 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 - SFO: correct lock over -200..+200 ppm, including -105 ppm (measured OTA).
 - CPU: RX <= 0.5x realtime on Raspberry Pi 5 with every FM profile
   searched, while receiving INSANE++.
+- QO-100: correct lock with CFO in [-300, +300] Hz around the expected
+  audio centre, CFO drift up to 0.5 Hz/s, phase noise from the QO-100
+  model of the bench, SFO -200..+200 ppm.
+- QO-100 CPU: RX <= 0.5x realtime on Raspberry Pi 5 with all 7 QO-100
+  profiles searched, while receiving HIGH+.
 
 ## Appendix A. Derived geometry per profile (informative, generated)
 Generated by `cargo run -p v5-phy --bin v5-profile-table`; do not edit by
