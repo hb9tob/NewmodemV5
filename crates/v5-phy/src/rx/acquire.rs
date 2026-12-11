@@ -67,7 +67,7 @@ use v5_dsp::types::{Complex64, AUDIO_RATE};
 use crate::ctrl::CtrlPayload;
 use crate::modulate::{shape_symbols, symbol0_sample};
 use crate::pn::{ctrl_sync, pilot_sequence};
-use crate::profile::{default_profiles, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, RRC_SPAN_SYM};
+use crate::profile::{Profile, CTRL_SYMS, CTRL_SYNC_SYMS, RRC_SPAN_SYM};
 use crate::superframe::{superframe_map, SymbolKind};
 
 /// Detection threshold: peak metric over the median sidelobe metric of the
@@ -293,13 +293,6 @@ pub struct Acquirer {
     bank: CorrelationBank,
 }
 
-impl Default for Acquirer {
-    /// All the profiles of spec section 2.
-    fn default() -> Self {
-        Self::new(default_profiles())
-    }
-}
-
 /// Window sample `n`, 0 outside the window.
 fn sample(window: &[f32], n: isize) -> f32 {
     if n >= 0 && (n as usize) < window.len() {
@@ -322,12 +315,19 @@ fn median_positive(v: impl Iterator<Item = f32>) -> (f64, usize) {
 }
 
 impl Acquirer {
-    /// Precompute templates for `profiles` (any subset of
-    /// [`crate::profile::default_profiles`]).
+    /// Precompute templates for `profiles`: any subset of one channel
+    /// family's table (spec section 2.1: a receiver searches only the
+    /// profiles of its family; `profile_index` is resolved in that family).
     pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
         let (profiles, templates): (Vec<ProfileAcq>, Vec<Vec<f32>>) =
             profiles.into_iter().map(ProfileAcq::new).unzip();
         assert!(!profiles.is_empty(), "no profile");
+        assert!(
+            profiles
+                .iter()
+                .all(|pa| pa.profile.family == profiles[0].profile.family),
+            "profiles of more than one channel family"
+        );
         let bands: Vec<BandTemplate> = profiles
             .iter()
             .zip(&templates)
@@ -700,6 +700,7 @@ fn weighted_line_fit(pts: &[(f64, f64, f64)]) -> (f64, f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::family::{FM_FAMILY, QO100_FAMILY};
 
     #[test]
     fn line_fit_recovers_line() {
@@ -712,8 +713,14 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "more than one channel family")]
+    fn families_are_never_mixed() {
+        Acquirer::new([&FM_FAMILY.profiles[0], &QO100_FAMILY.profiles[0]]);
+    }
+
+    #[test]
     fn template_holds_sync_and_pilots_only() {
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let t = template_symbols(p);
             assert_eq!(t.len(), p.l_sf());
             let n_known = t.iter().filter(|s| s.norm() > 0.0).count();
@@ -729,7 +736,7 @@ mod tests {
     fn bands_fit_the_audio_channel() {
         // 400-2400 Hz at 1500 Bd; at the fastest rate (300-3500 Hz nominal)
         // the margin still keeps the band above 200 Hz and below 3600 Hz.
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let (lo, hi) = correlation_band(p);
             assert!(
                 lo > 200.0 && hi < 3600.0,

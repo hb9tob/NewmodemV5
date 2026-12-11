@@ -13,7 +13,8 @@ use v5_phy::TxOptions;
 use v5_worker::{render, spawn_tx_worker, TxOutput, TxRequest};
 
 use crate::common::{
-    interrupt_flag, profile_by_name, write_wav, AudioArgs, CliResult, PttArgs, TxConsole,
+    interrupt_flag, profile_by_name, write_wav, AudioArgs, CliResult, FamilyArgs, PttArgs,
+    TxConsole,
 };
 
 /// Content type carried in the AppHeader.
@@ -59,7 +60,9 @@ impl Mime {
 #[derive(Args, Debug)]
 #[command(group(ArgGroup::new("dest").required(true).args(["out", "device"])))]
 pub struct TxArgs {
-    /// Profile name (see `v5-modem profiles`).
+    #[command(flatten)]
+    family: FamilyArgs,
+    /// Profile name in the family's table (see `v5-modem profiles`).
     #[arg(long, value_name = "P")]
     profile: String,
     /// Peak output level in dBFS (<= 0). See `sound rx` for a proposal.
@@ -106,7 +109,7 @@ pub fn run(a: TxArgs) -> CliResult {
     if a.level_dbfs > 0.0 {
         return Err(format!("--level-dbfs {} is above full scale", a.level_dbfs));
     }
-    let profile = profile_by_name(&a.profile)?;
+    let profile = profile_by_name(a.family.family(), &a.profile)?;
     let payload = std::fs::read(&a.input).map_err(|e| format!("{}: {e}", a.input.display()))?;
     let filename = a.filename.clone().unwrap_or_else(|| {
         a.input

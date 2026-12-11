@@ -9,6 +9,7 @@ description = "NewModem V5 frame format (docs/V5_FRAME_SPEC.md): profiles, pilot
 
 [dependencies]
 v5-dsp = { path = "../v5-dsp" }
+serde = { workspace = true }
 
 [lints]
 workspace = true

@@ -11,8 +11,9 @@ mod common;
 use std::sync::OnceLock;
 
 use common::{random_burst, speech_like, Capture, Channel, Gauss, FS};
-use v5_phy::profile::{default_profiles, Profile};
+use v5_phy::profile::Profile;
 use v5_phy::rx::acquire::{Acquirer, Detection, DETECTION_K};
+use v5_phy::FM_FAMILY;
 
 /// Analysis window and hop (s): every SF (template <= 3.83 s) lies fully
 /// inside at least one window.
@@ -21,7 +22,7 @@ const HOP_S: f64 = 5.0;
 
 fn acquirer() -> &'static Acquirer {
     static A: OnceLock<Acquirer> = OnceLock::new();
-    A.get_or_init(Acquirer::default)
+    A.get_or_init(|| Acquirer::new(FM_FAMILY.profiles))
 }
 
 /// Detections of every window, positions in capture samples.
@@ -115,7 +116,7 @@ fn run_case(p: &Profile, n_sf: usize, ch: Channel, prefix: &[f32]) -> (Score, us
 /// pilots per second), no false alarm (lead-in, META, EOT included).
 #[test]
 fn all_profiles_found_with_timing_and_sfo() {
-    for (i, p) in default_profiles().iter().enumerate() {
+    for (i, p) in FM_FAMILY.profiles.iter().enumerate() {
         let ch = Channel {
             hops: 1,
             snr_db: 15.0,
@@ -138,7 +139,7 @@ fn all_profiles_found_with_timing_and_sfo() {
 /// with META per burst).
 #[test]
 fn sfo_range_1500_bd() {
-    let p = &default_profiles()[3];
+    let p = &FM_FAMILY.profiles[3];
     for (k, &d) in [-200.0, -105.0, -50.0, 0.0, 50.0, 105.0, 200.0]
         .iter()
         .enumerate()

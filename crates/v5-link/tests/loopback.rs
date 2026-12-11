@@ -17,8 +17,9 @@ use v5_framing::raptorq_codec::try_decode;
 use v5_link::{prepare_burst, LinkTxOptions};
 use v5_phy::build_burst;
 use v5_phy::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
-use v5_phy::profile::{constellation_of, default_profiles, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N};
+use v5_phy::profile::{constellation_of, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N};
 use v5_phy::superframe::SymbolKind;
+use v5_phy::FM_FAMILY;
 
 struct HardDecoder {
     ct: ConstellationType,
@@ -65,7 +66,7 @@ fn ctrl_at(symbols: &[Complex64], start: usize, r_out: f64) -> CtrlPayload {
 #[test]
 fn every_profile_round_trips_to_the_payload() {
     let meta_dec = HardDecoder::new(ConstellationType::Qpsk, LdpcRate::R1_2);
-    for p in default_profiles() {
+    for p in FM_FAMILY.profiles {
         let payload: Vec<u8> = (0..4000u32)
             .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8 ^ p.index)
             .collect();

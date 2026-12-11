@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use v5_framing::app_header::decode_meta_payload;
 use v5_phy::rx::window::{CwSlot, Prior, StageTimes, WindowDecoder};
-use v5_phy::{default_profiles, Profile};
+use v5_phy::{ChannelFamily, Profile};
 use v5_worker_base::{EventSink, WorkerHandle};
 
 use crate::events::{EndReason, RxEvent};
@@ -67,23 +67,22 @@ const DUTY_ALPHA: f64 = 0.3;
 
 #[derive(Clone, Debug)]
 pub struct RxConfig {
-    /// Profiles searched: a subset of the FM table (`default_profiles`,
-    /// spec section 2).
+    /// Profiles searched: a subset of the station's channel family table
+    /// (spec section 2.1; never more than one family).
     pub profiles: Vec<&'static Profile>,
     /// Where reassembled files go (`None`: not written).
     pub out_dir: Option<PathBuf>,
 }
 
-impl Default for RxConfig {
-    fn default() -> Self {
+impl RxConfig {
+    /// Every profile of `family`, no output directory.
+    pub fn new(family: &'static ChannelFamily) -> Self {
         Self {
-            profiles: default_profiles().iter().collect(),
+            profiles: family.profiles.iter().collect(),
             out_dir: None,
         }
     }
-}
 
-impl RxConfig {
     /// Longest SF (with META) of the enabled profiles (s).
     pub fn l_max_s(&self) -> f64 {
         self.profiles
@@ -480,10 +479,11 @@ pub fn spawn_rx_worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use v5_phy::FM_FAMILY;
 
     #[test]
     fn every_sf_fits_a_window() {
-        let cfg = RxConfig::default();
+        let cfg = RxConfig::new(&FM_FAMILY);
         for hop in [HOP_S, 1.5, HOP_MAX_S] {
             assert!(cfg.window_s(hop) - hop >= cfg.l_max_s() + WINDOW_MARGIN_S - 1e-9);
         }
@@ -496,7 +496,7 @@ mod tests {
     #[test]
     fn backlog_is_reported() {
         let cfg = RxConfig {
-            profiles: vec![&default_profiles()[7]],
+            profiles: vec![&FM_FAMILY.profiles[7]],
             out_dir: None,
         };
         let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));

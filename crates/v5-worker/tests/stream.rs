@@ -15,7 +15,7 @@ use v5_link::{prepare_burst, BurstSize, LinkTxOptions};
 use v5_phy::modulate::{modulate_symbols, TxOptions};
 use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
 use v5_phy::profile::{CTRL_SYMS, CTRL_SYNC_SYMS};
-use v5_phy::{build_burst, default_profiles, Profile};
+use v5_phy::{build_burst, Profile, FM_FAMILY};
 use v5_worker::{spawn_rx_worker, AudioRing, EndReason, RxConfig, RxEngine, RxEvent};
 use v5_worker_base::RecordingSink;
 
@@ -115,7 +115,7 @@ fn check_file(ev: &[RxEvent], content: &[u8]) {
 /// entry latency within lead-in + L_SF(META) + the extra-window margin.
 #[test]
 fn file_through_the_worker() {
-    let p = &default_profiles()[3];
+    let p = &FM_FAMILY.profiles[3];
     let ch = Channel {
         snr_db: 20.0,
         drift_ppm: -105.0,
@@ -126,7 +126,7 @@ fn file_through_the_worker() {
     let dir = out_dir("file");
     let cfg = RxConfig {
         out_dir: Some(dir.clone()),
-        ..RxConfig::default()
+        ..RxConfig::new(&FM_FAMILY)
     };
     let ev = stream(cfg, &sent.audio);
     check_file(&ev, &sent.content);
@@ -222,7 +222,7 @@ fn file_through_the_worker() {
 /// plus the margin.
 #[test]
 fn signal_cut_mid_burst_is_reported() {
-    let p = &default_profiles()[7];
+    let p = &FM_FAMILY.profiles[7];
     let ch = Channel {
         snr_db: 25.0,
         drift_ppm: 30.0,
@@ -236,7 +236,7 @@ fn signal_cut_mid_burst_is_reported() {
     sent.audio[from..].fill(0.0);
     sent.audio
         .extend(std::iter::repeat_n(0.0, (10.0 * FS) as usize));
-    let ev = stream(RxConfig::default(), &sent.audio);
+    let ev = stream(RxConfig::new(&FM_FAMILY), &sent.audio);
     let lost: Vec<(f64, f64)> = ev
         .iter()
         .filter_map(|e| match e {
@@ -269,7 +269,7 @@ fn signal_cut_mid_burst_is_reported() {
 /// their codewords ESIs from SF 0 / SF 3; none is reported twice.
 #[test]
 fn grid_assist_recovers_ctrl_less_superframes() {
-    let p = &default_profiles()[7];
+    let p = &FM_FAMILY.profiles[7];
     let ch = Channel {
         snr_db: 25.0,
         drift_ppm: 50.0,
@@ -277,7 +277,7 @@ fn grid_assist_recovers_ctrl_less_superframes() {
         hops: 1,
     };
     let sent = send(p, 9000, &ch, &[1, 2]);
-    let ev = stream(RxConfig::default(), &sent.audio);
+    let ev = stream(RxConfig::new(&FM_FAMILY), &sent.audio);
     let all: Vec<u32> = ev
         .iter()
         .filter_map(|e| match e {
@@ -305,7 +305,7 @@ fn check_file_bytes(ev: &[RxEvent], n: usize) {
 /// file, events through the sink.
 #[test]
 fn worker_thread_delivers_events() {
-    let p = &default_profiles()[5];
+    let p = &FM_FAMILY.profiles[5];
     let ch = Channel {
         snr_db: 20.0,
         drift_ppm: 0.0,
@@ -316,7 +316,7 @@ fn worker_thread_delivers_events() {
     let dir = out_dir("thread");
     let cfg = RxConfig {
         out_dir: Some(dir.clone()),
-        ..RxConfig::default()
+        ..RxConfig::new(&FM_FAMILY)
     };
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
     let sink = Arc::new(RecordingSink::new());

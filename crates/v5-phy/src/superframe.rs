@@ -218,8 +218,9 @@ pub fn build_superframe(
 mod tests {
     use super::*;
     use crate::codeword::{CwEncoder, META_BYTES};
+    use crate::family::FM_FAMILY;
     use crate::pn::pilot_symbols;
-    use crate::profile::{default_profiles, CTRL_SYMS};
+    use crate::profile::CTRL_SYMS;
 
     fn ctrl_for(p: &Profile, meta: bool) -> CtrlPayload {
         CtrlPayload {
@@ -233,7 +234,7 @@ mod tests {
 
     #[test]
     fn map_lengths_match_profile_geometry() {
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let m = superframe_map(p, false);
             assert_eq!(m.len(), p.l_sf(), "{}", p.name);
             assert_eq!(superframe_map(p, true).len(), p.l_sf_meta(), "{}", p.name);
@@ -249,7 +250,7 @@ mod tests {
 
     #[test]
     fn pilot_pattern_is_d_then_p() {
-        let p = &default_profiles()[2];
+        let p = &FM_FAMILY.profiles[2];
         let m = superframe_map(p, false);
         let body = &m.kinds[CTRL_SYMS..CTRL_SYMS + p.l_cw()];
         for (n, k) in body.iter().enumerate() {
@@ -260,7 +261,7 @@ mod tests {
 
     #[test]
     fn padding_only_where_bps_does_not_fill_groups() {
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let n_pad = superframe_map(p, false)
                 .positions(|k| matches!(k, SymbolKind::Pad(_)))
                 .len();
@@ -269,8 +270,8 @@ mod tests {
         }
         // 32APSK: 461 data symbols in 15 groups of 32 -> 19 padding symbols.
         assert_eq!(
-            cw_groups(default_profiles()[5].constellation, 32) * 32
-                - default_profiles()[5].cw_data_syms(),
+            cw_groups(FM_FAMILY.profiles[5].constellation, 32) * 32
+                - FM_FAMILY.profiles[5].cw_data_syms(),
             19
         );
     }
@@ -278,7 +279,7 @@ mod tests {
     #[test]
     fn built_superframe_places_every_symbol() {
         let meta_syms = CwEncoder::meta().encode(&[0xA5; META_BYTES]);
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let enc = CwEncoder::data(p);
             for meta in [false, true] {
                 let cws: Vec<Vec<Complex64>> = (0..p.n_cw())
@@ -320,7 +321,7 @@ mod tests {
     #[test]
     fn pilot_template_is_fixed_per_profile() {
         // Same pilots and CTRL sync whatever the payload: the RX template.
-        let p = &default_profiles()[3];
+        let p = &FM_FAMILY.profiles[3];
         let enc = CwEncoder::data(p);
         let build = |fill: u8| {
             let cws: Vec<Vec<Complex64>> = (0..p.n_cw())

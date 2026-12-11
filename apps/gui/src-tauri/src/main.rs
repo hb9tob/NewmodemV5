@@ -233,10 +233,14 @@ struct ProfileInfo {
     superframe_s: f64,
 }
 
-/// The profile table (spec section 2).
+/// The profile table of the station's channel family (settings; spec
+/// sections 2, 2.2).
 #[tauri::command]
 fn list_modem_profiles() -> Vec<ProfileInfo> {
-    v5_phy::default_profiles()
+    settings::load()
+        .channel_family
+        .family()
+        .profiles
         .iter()
         .map(|p| ProfileInfo {
             index: p.index,
@@ -439,21 +443,28 @@ fn open_received_html(
 /// Bytes of a file under the save directory, for the page to use without
 /// a cross-origin URL (the 360-degree viewer uploads them to WebGL).
 #[tauri::command]
-fn read_saved_file(path: String, state: State<'_, AppState>) -> Result<tauri::ipc::Response, String> {
+fn read_saved_file(
+    path: String,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
     const MAX_BYTES: u64 = 64 << 20;
     let file = saved_file(&state, &path)?;
     let len = std::fs::metadata(&file).map_err(|e| e.to_string())?.len();
     if len > MAX_BYTES {
         return Err(format!("{path} : fichier trop gros"));
     }
-    std::fs::read(&file).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+    std::fs::read(&file)
+        .map(tauri::ipc::Response::new)
+        .map_err(|e| e.to_string())
 }
 
 /// `path` resolved, if it lies under the save directory.
 fn saved_file(state: &AppState, path: &str) -> Result<PathBuf, String> {
     let dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     let dir = dir.canonicalize().map_err(|e| e.to_string())?;
-    let file = PathBuf::from(path).canonicalize().map_err(|e| e.to_string())?;
+    let file = PathBuf::from(path)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
     if file.starts_with(&dir) {
         Ok(file)
     } else {

@@ -58,9 +58,10 @@ use v5_dsp::types::Complex64;
 use v5_phy::burst::{build_burst, Burst, BurstContent, SfLayout};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::pn::{ctrl_sync, pilot_sequence, Xorshift64Star};
-use v5_phy::profile::{constellation_of, profile_by_name, Profile, LDPC_N, RRC_SPAN_SYM};
+use v5_phy::profile::{constellation_of, Profile, LDPC_N, RRC_SPAN_SYM};
 use v5_phy::rx::window::{ffe_taps, FFE_RIDGE_REL, LDPC_MAX_ITER, RING_MIN_SYMBOLS};
 use v5_phy::superframe::SymbolKind;
+use v5_phy::FM_FAMILY;
 
 const CENTRE_HZ: f64 = 1450.0;
 const BETAS: [f64; 2] = [0.20, 0.15];
@@ -110,7 +111,7 @@ fn parse_args() -> Args {
 
 /// The FM profile `base` with roll-off `beta` and the study centre.
 fn study_profile(base: &str, beta: f64) -> Profile {
-    let p = profile_by_name(base).expect("base profile");
+    let p = FM_FAMILY.profile_by_name(base).expect("base profile");
     assert_eq!(p.sps, 24);
     Profile {
         beta,

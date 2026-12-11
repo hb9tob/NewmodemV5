@@ -11,8 +11,9 @@ use v5_phy::burst::{build_burst, Burst, BurstContent};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::ctrl::FLAG_META;
 use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
-use v5_phy::profile::{default_profiles, Profile};
+use v5_phy::profile::Profile;
 use v5_phy::superframe::{superframe_map, SymbolKind};
+use v5_phy::FM_FAMILY;
 
 const GUARD: usize = 2;
 const N_SF: usize = 4;
@@ -167,7 +168,7 @@ fn main() {
 
     println!("\n== 1. Current templates");
     println!("profile  | known | PSL clean     | PSL 10 dB     | PSL 0 dB      | PSL -5 dB     | LEAD margin clean");
-    for p in default_profiles() {
+    for p in FM_FAMILY.profiles {
         let t = template(p);
         print!("{:8} | {:5} |", p.name, known_positions(p).len());
         let mut lead = (0.0, 0.0);
@@ -186,11 +187,11 @@ fn main() {
     );
     println!("profile  | current clean | current 0 dB  | 8 seeds clean medians | best-auto clean | best-auto 0 dB");
     for p in [
-        &default_profiles()[0],
-        &default_profiles()[1],
-        &default_profiles()[2],
-        &default_profiles()[5],
-        &default_profiles()[7],
+        &FM_FAMILY.profiles[0],
+        &FM_FAMILY.profiles[1],
+        &FM_FAMILY.profiles[2],
+        &FM_FAMILY.profiles[5],
+        &FM_FAMILY.profiles[7],
     ] {
         let cur = template(p);
         let (c_clean, _) = mc_psl(&mut planner, p, &cur, None);
@@ -231,7 +232,7 @@ fn main() {
     }
 
     println!("\n== 3. Cross-profile (1500 Bd): max |corr(template A, burst B)| / own peak, worst of 10 runs (dB)");
-    let fast: Vec<&Profile> = default_profiles().iter().filter(|p| p.sps <= 32).collect();
+    let fast: Vec<&Profile> = FM_FAMILY.profiles.iter().filter(|p| p.sps <= 32).collect();
     print!("tpl \\ sig |");
     for p in &fast {
         print!(" {:>7} |", p.name);
@@ -264,10 +265,10 @@ fn main() {
     println!("\n== 4. Pilot density sweep (p = 2)");
     println!("profile  |   d | overhead % | net bit/s | known | PSL clean     | PSL 0 dB      | PSL -5 dB");
     for base in [
-        &default_profiles()[0],
-        &default_profiles()[2],
-        &default_profiles()[3],
-        &default_profiles()[7],
+        &FM_FAMILY.profiles[0],
+        &FM_FAMILY.profiles[2],
+        &FM_FAMILY.profiles[3],
+        &FM_FAMILY.profiles[7],
     ] {
         for d in [16usize, 32, 48, 64, 96] {
             let mut p = *base;

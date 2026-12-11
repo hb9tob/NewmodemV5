@@ -65,7 +65,9 @@ pub struct ModemSettings {
 /// Settings of the V5 modem; one bench modem per profile.
 #[derive(Debug, Clone, Deserialize)]
 pub struct V5Settings {
-    /// Profile names (spec section 2), e.g. "HIGH+".
+    /// Channel family of the profiles (`"fm"`, `"qo100"`).
+    pub family: v5_phy::FamilyId,
+    /// Profile names in that family's table, e.g. "HIGH+".
     pub profiles: Vec<String>,
     pub repair_pct: u32,
     pub callsign: String,
@@ -261,6 +263,7 @@ args = ["--duration", "20"]
 A = "group a"
 
 [modem.v5]
+family = "fm"
 profiles = ["NORMAL"]
 repair_pct = 30
 callsign = "BENCH"

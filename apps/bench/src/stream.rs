@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+use v5_phy::ChannelFamily;
 use v5_worker::{AudioRing, RxConfig, RxEngine, RxEvent};
 
 use crate::pacing::{Outcome, RxInput, FS};
@@ -31,8 +32,10 @@ fn to_f32(x: &[i16]) -> Vec<f32> {
     x.iter().map(|&v| f32::from(v) / 32768.0).collect()
 }
 
-/// Run the worker over `input`; files go to `dir`.
+/// Run the worker (every profile of `family` searched) over `input`; files
+/// go to `dir`.
 pub fn run(
+    family: &'static ChannelFamily,
     input: &RxInput,
     payload: &[u8],
     realtime_chunk_ms: Option<u32>,
@@ -43,7 +46,7 @@ pub fn run(
     let _ = std::fs::remove_dir_all(&out_dir);
     let cfg = RxConfig {
         out_dir: Some(out_dir),
-        ..RxConfig::default()
+        ..RxConfig::new(family)
     };
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
     let audio_s = x.len() as f64 / f64::from(FS);

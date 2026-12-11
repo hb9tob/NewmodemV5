@@ -1,0 +1,230 @@
+//! Channel families (spec sections 1, 2.1 and 8): each family is data, a
+//! profile table with its own `profile_index` numbering and a carrier
+//! policy. The family is a station setting, never signalled on air: TX and
+//! RX are given the same family by the layer that owns the station
+//! settings, and every crate below takes it explicitly.
+
+use std::f64::consts::PI;
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+
+use crate::profile::{Profile, FM_PROFILES, QO100_PROFILES};
+
+/// Identifier of a channel family (serialised as `"fm"`, `"qo100"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FamilyId {
+    /// NBFM via repeater (spec section 2).
+    Fm,
+    /// Linear SSB (USB) through the QO-100 narrowband transponder (spec
+    /// section 2.2).
+    Qo100,
+}
+
+impl FamilyId {
+    /// Every family, in display order.
+    pub const ALL: [FamilyId; 2] = [FamilyId::Fm, FamilyId::Qo100];
+
+    /// Serialised name (`"fm"`, `"qo100"`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FamilyId::Fm => "fm",
+            FamilyId::Qo100 => "qo100",
+        }
+    }
+
+    /// The family's data.
+    pub fn family(self) -> &'static ChannelFamily {
+        family(self)
+    }
+}
+
+impl fmt::Display for FamilyId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Unknown family name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownFamily(pub String);
+
+impl fmt::Display for UnknownFamily {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown channel family '{}' (fm, qo100)", self.0)
+    }
+}
+
+impl std::error::Error for UnknownFamily {}
+
+impl FromStr for FamilyId {
+    type Err = UnknownFamily;
+
+    /// `fm` or `qo100` (case-insensitive, `qo-100` accepted).
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "fm" => Ok(FamilyId::Fm),
+            "qo100" | "qo-100" => Ok(FamilyId::Qo100),
+            _ => Err(UnknownFamily(s.to_string())),
+        }
+    }
+}
+
+/// Carrier-offset policy of a family (spec section 8). Physics of the
+/// channel, read by the receiver as data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarrierPolicy {
+    /// CFO searched each side of the expected audio centre (Hz); 0: the
+    /// family has no CFO beyond the deadband.
+    pub cfo_search_hz: f64,
+    /// The carrier offset is tied to the clock (fc * eps) and the carrier
+    /// phase of the sub-blocks refines the timing.
+    pub carrier_tied_to_clock: bool,
+    /// Sub-blocks of the non-coherent detection metric (1: coherent).
+    pub m_det: usize,
+    /// Kalman-RTS initial phase-rate uncertainty (Hz, 1 sigma).
+    pub rate_sd_hz: f64,
+    /// Kalman-RTS phase-rate process noise: white frequency random walk
+    /// (Hz^2 / s, variance growth of the rate per second).
+    pub rate_noise_hz2_per_s: f64,
+}
+
+impl CarrierPolicy {
+    /// Phase-rate process noise as a white phase acceleration (rad^2 / s^3).
+    pub fn phase_q_per_s3(&self) -> f64 {
+        self.rate_noise_hz2_per_s * ((2.0 * PI) * (2.0 * PI))
+    }
+}
+
+/// One channel family: its profile table and its carrier policy.
+#[derive(Debug)]
+pub struct ChannelFamily {
+    pub id: FamilyId,
+    /// Profile table, indexed by `profile_index`.
+    pub profiles: &'static [Profile],
+    pub carrier: CarrierPolicy,
+}
+
+impl ChannelFamily {
+    /// The profile named `name` (case-insensitive) in this family.
+    pub fn profile_by_name(&self, name: &str) -> Option<&'static Profile> {
+        self.profiles
+            .iter()
+            .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// The profile with `profile_index` `index` in this family (CTRL
+    /// resolution, spec section 2.1).
+    pub fn profile(&self, index: u8) -> Option<&'static Profile> {
+        self.profiles.get(index as usize)
+    }
+
+    /// Whether `p` is one of this family's profiles.
+    pub fn contains(&self, p: &Profile) -> bool {
+        p.family == self.id
+    }
+}
+
+/// FM: CFO = 0 (deadband 1.5 Hz), carrier tied to the clock, coherent
+/// detection (spec section 8).
+pub static FM_FAMILY: ChannelFamily = ChannelFamily {
+    id: FamilyId::Fm,
+    profiles: &FM_PROFILES,
+    carrier: CarrierPolicy {
+        cfo_search_hz: 0.0,
+        carrier_tied_to_clock: true,
+        m_det: 1,
+        rate_sd_hz: 1.5,
+        // 10 rad^2 / s^3 of white phase acceleration.
+        rate_noise_hz2_per_s: 10.0 / ((2.0 * PI) * (2.0 * PI)),
+    },
+};
+
+/// QO-100: CFO searched within +-300 Hz, carrier not tied to the clock
+/// (spec section 8). `m_det` and the Kalman values are provisional: the
+/// receiver still runs with CFO = 0 and the FM tracking values; they are
+/// fixed with the QO-100 acquisition.
+pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
+    id: FamilyId::Qo100,
+    profiles: &QO100_PROFILES,
+    carrier: CarrierPolicy {
+        cfo_search_hz: 300.0,
+        carrier_tied_to_clock: false,
+        m_det: 8,
+        rate_sd_hz: 1.5,
+        rate_noise_hz2_per_s: 10.0 / ((2.0 * PI) * (2.0 * PI)),
+    },
+};
+
+/// The family `id`.
+pub fn family(id: FamilyId) -> &'static ChannelFamily {
+    match id {
+        FamilyId::Fm => &FM_FAMILY,
+        FamilyId::Qo100 => &QO100_FAMILY,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_round_trip() {
+        for id in FamilyId::ALL {
+            assert_eq!(id.as_str().parse::<FamilyId>(), Ok(id));
+            assert_eq!(family(id).id, id);
+            assert_eq!(
+                serde_json::to_string(&id).unwrap(),
+                format!("\"{}\"", id.as_str())
+            );
+            assert_eq!(
+                serde_json::from_str::<FamilyId>(&format!("\"{id}\"")).unwrap(),
+                id
+            );
+        }
+        assert_eq!("QO-100".parse::<FamilyId>(), Ok(FamilyId::Qo100));
+        assert!("hf".parse::<FamilyId>().is_err());
+    }
+
+    #[test]
+    fn profiles_belong_to_their_family() {
+        for id in FamilyId::ALL {
+            let f = family(id);
+            for (i, p) in f.profiles.iter().enumerate() {
+                assert_eq!(p.family, id, "{}", p.name);
+                assert_eq!(f.profile(i as u8), Some(p));
+                assert!(f.contains(p));
+            }
+            assert!(f.profile(f.profiles.len() as u8).is_none());
+        }
+    }
+
+    #[test]
+    fn names_resolve_within_the_family() {
+        for id in FamilyId::ALL {
+            let f = family(id);
+            for p in f.profiles {
+                assert_eq!(f.profile_by_name(&p.name.to_lowercase()), Some(p));
+            }
+            assert!(f.profile_by_name("FAST").is_none());
+        }
+        // Same name, different index: resolution is per family.
+        assert_eq!(FM_FAMILY.profile_by_name("HIGH8").unwrap().index, 12);
+        assert_eq!(QO100_FAMILY.profile_by_name("HIGH8").unwrap().index, 3);
+        assert!(QO100_FAMILY.profile_by_name("INSANE8").is_none());
+    }
+
+    #[test]
+    fn carrier_policy_from_spec_section_8() {
+        let fm = FM_FAMILY.carrier;
+        assert_eq!(
+            (fm.cfo_search_hz, fm.carrier_tied_to_clock, fm.m_det),
+            (0.0, true, 1)
+        );
+        assert_eq!(fm.phase_q_per_s3(), 10.0);
+        let qo = QO100_FAMILY.carrier;
+        assert_eq!((qo.cfo_search_hz, qo.carrier_tied_to_clock), (300.0, false));
+    }
+}

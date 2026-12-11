@@ -33,7 +33,7 @@ defined in `docs/V5_FRAME_SPEC.md` and implemented only in `v5-phy`.
 | Crate | Owns | Depends on |
 |---|---|---|
 | `v5-dsp` | Generic DSP, no frame knowledge: constellations (QPSK/8PSK/DVB-S2(X) APSK), soft demod, RRC modulator/demodulator, Farrow, streaming polyphase resampler + downmix + matched filter (SFO hint as a ppm rate), ridge-regularised LS-trained T/2 FFE, PLL, WiMAX LDPC (SIMD layered decoder), interleaver, G3RUH scrambler, Golay(24,12), FFT template matched filter and CFO estimation (`acquisition`), channel-sounder probes and analysers. | — |
-| `v5-phy` | The V5 frame, physical layer only: profile table, PN pilots and CTRL sync, CTRL block, codeword encoder, superframe grid (`SymbolMap`), TX burst builder and modulation; stateless RX window decoder (skeleton). Takes codeword payloads + ESIs, never framing types. | `v5-dsp` |
+| `v5-phy` | The V5 frame, physical layer only: channel families (`ChannelFamily`: profile table + carrier policy, FM and QO-100; no global table, the family is passed down from the front end), PN pilots and CTRL sync, CTRL block, codeword encoder, superframe grid (`SymbolMap`), TX burst builder and modulation; stateless RX window decoder (skeleton). Takes codeword payloads + ESIs, never framing types. | `v5-dsp` |
 | `v5-link` | Link layer: payload -> `PayloadEnvelope` -> `AppHeader` + RaptorQ packets -> `v5-phy` burst (`encode_to_samples`). | `v5-phy`, `v5-framing` |
 | `v5-framing` | Frame-agnostic payload framing: payload envelope, `AppHeader`, RaptorQ codec, CRCs. | — |
 | `v5-worker-base` | Worker infrastructure without frame knowledge: event sink, PTT, worker handle, TX playback runtime, WAV tee, channel sounder orchestration. | `v5-dsp`, `v5-framing`, `io-audio`, `sdr-dsp` |

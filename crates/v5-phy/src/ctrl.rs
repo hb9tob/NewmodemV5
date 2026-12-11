@@ -178,7 +178,8 @@ fn golay_decode_bits(bits: &[u8]) -> Result<([u8; CTRL_BYTES], u32), CtrlError> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::{default_profiles, CTRL_SYMS};
+    use crate::family::FM_FAMILY;
+    use crate::profile::CTRL_SYMS;
 
     fn sample() -> CtrlPayload {
         CtrlPayload {
@@ -257,7 +258,7 @@ mod tests {
     fn symbols_at_outer_radius_and_hard_demap_round_trip() {
         let c = sample();
         let qpsk = qpsk_gray();
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let block = c.block_symbols(p);
             assert_eq!(block.len(), CTRL_SYMS);
             assert!(block.iter().all(|s| (s.norm() - p.r_out()).abs() < 1e-12));

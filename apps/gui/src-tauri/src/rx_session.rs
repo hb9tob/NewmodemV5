@@ -19,7 +19,7 @@ use io_audio::cpal_capture::CaptureHandle;
 use sdr_core::{DeviceDescriptor, SdrCaptureHandle, SdrDevice};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
-use v5_phy::{default_profiles, profile_by_name, Profile};
+use v5_phy::{ChannelFamily, Profile};
 use v5_worker::journal::{Journal, JournalSink, RingQueue};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig};
 use v5_worker_base::radio::{self, RadioSessionHandle, RadioTuner, RadioUiCommand};
@@ -132,15 +132,23 @@ impl CaptureSession {
     }
 }
 
-/// Profiles searched by the RX worker: the names in the settings, all of
-/// them when the list is empty. Unknown names are an error, not ignored.
-pub fn rx_profiles(names: &[String]) -> Result<Vec<&'static Profile>, String> {
+/// Profiles searched by the RX worker: the names in the settings, every
+/// profile of `family` when the list is empty. Unknown names are an error,
+/// not ignored.
+pub fn rx_profiles(
+    family: &'static ChannelFamily,
+    names: &[String],
+) -> Result<Vec<&'static Profile>, String> {
     if names.is_empty() {
-        return Ok(default_profiles().iter().collect());
+        return Ok(family.profiles.iter().collect());
     }
     names
         .iter()
-        .map(|n| profile_by_name(n).ok_or_else(|| format!("profil inconnu : {n}")))
+        .map(|n| {
+            family
+                .profile_by_name(n)
+                .ok_or_else(|| format!("profil inconnu : {n}"))
+        })
         .collect()
 }
 
@@ -193,7 +201,10 @@ pub fn start(
     state: &State<'_, AppState>,
 ) -> Result<CaptureSession, String> {
     let cfg = settings::load();
-    let profiles = rx_profiles(&cfg.rx_profiles)?;
+    // The family fixes the profile table: a new family means a new
+    // decoder (templates, acquirer), built here at every RX start.
+    let family = cfg.channel_family.family();
+    let profiles = rx_profiles(family, &cfg.rx_profiles)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     std::fs::create_dir_all(&save_dir).map_err(|e| format!("{}: {e}", save_dir.display()))?;
     let rx_cfg = RxConfig {
@@ -308,8 +319,11 @@ pub fn start(
             .into(),
     );
     let run = state.journal.worker_started(queue.clone(), about);
-    let history: Arc<dyn EventSink> =
-        Arc::new(RxHistorySink::new(Arc::clone(&ui), history_path(&save_dir)));
+    let history: Arc<dyn EventSink> = Arc::new(RxHistorySink::new(
+        Arc::clone(&ui),
+        family,
+        history_path(&save_dir),
+    ));
     let sink: Arc<dyn EventSink> =
         Arc::new(JournalSink::new(history, state.journal.clone(), Some(run)).with_queue(queue));
 
@@ -465,15 +479,18 @@ pub struct RxHistoryRecord {
 /// events unchanged.
 pub struct RxHistorySink {
     inner: Arc<dyn EventSink>,
+    /// Family that resolves the profile_index of the events.
+    family: &'static ChannelFamily,
     path: PathBuf,
     /// session_id -> profile index, from `MetaRecovered`.
     profiles: Mutex<HashMap<u32, u8>>,
 }
 
 impl RxHistorySink {
-    pub fn new(inner: Arc<dyn EventSink>, path: PathBuf) -> Self {
+    pub fn new(inner: Arc<dyn EventSink>, family: &'static ChannelFamily, path: PathBuf) -> Self {
         Self {
             inner,
+            family,
             path,
             profiles: Mutex::new(HashMap::new()),
         }
@@ -488,7 +505,7 @@ impl RxHistorySink {
             .lock()
             .ok()
             .and_then(|m| m.get(&session_id).copied())
-            .and_then(|i| default_profiles().get(i as usize))
+            .and_then(|i| self.family.profile(i))
             .map(|p| p.name.to_string());
         let rec = RxHistoryRecord {
             timestamp: SystemTime::now()
@@ -573,24 +590,34 @@ pub fn forget(save_dir: &Path, path: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    use v5_phy::{FM_FAMILY, QO100_FAMILY};
     use v5_worker_base::RecordingSink;
 
     #[test]
     fn empty_profile_list_means_all() {
-        assert_eq!(rx_profiles(&[]).unwrap().len(), default_profiles().len());
-        let two = rx_profiles(&["insane++".into(), "ROBUST".into()]).unwrap();
+        assert_eq!(
+            rx_profiles(&FM_FAMILY, &[]).unwrap().len(),
+            FM_FAMILY.profiles.len()
+        );
+        assert_eq!(
+            rx_profiles(&QO100_FAMILY, &[]).unwrap().len(),
+            QO100_FAMILY.profiles.len()
+        );
+        let two = rx_profiles(&FM_FAMILY, &["insane++".into(), "ROBUST".into()]).unwrap();
         assert_eq!(
             two.iter().map(|p| p.name).collect::<Vec<_>>(),
             ["INSANE++", "ROBUST"]
         );
-        assert!(rx_profiles(&["TURBO".into()]).is_err());
+        assert!(rx_profiles(&FM_FAMILY, &["TURBO".into()]).is_err());
+        // Names resolve in the station's family only.
+        assert!(rx_profiles(&QO100_FAMILY, &["INSANE++".into()]).is_err());
     }
 
     #[test]
     fn decoded_files_go_to_the_history() {
         let dir = tempfile::tempdir().unwrap();
         let inner = Arc::new(RecordingSink::default());
-        let sink = RxHistorySink::new(inner.clone(), history_path(dir.path()));
+        let sink = RxHistorySink::new(inner.clone(), &FM_FAMILY, history_path(dir.path()));
         sink.emit_json(
             "MetaRecovered",
             json!({"event":"MetaRecovered","session_id":7,"file_size":10,"k":1,"profile_index":3,"at_s":1.0}),

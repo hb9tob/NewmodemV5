@@ -22,6 +22,9 @@ script = "study/gen_speech_like.py"
 args = ["--duration", "20", "--seed", "1"]
 
 [modem.v5]
+# Channel family of the profiles (the bench channels simulate the NBFM
+# repeater: FM).
+family = "fm"
 profiles = ["HIGH+"]
 repair_pct = 10
 callsign = "BENCH"

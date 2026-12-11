@@ -1,17 +1,19 @@
-//! Profile table (spec section 2) and the geometry derived from it
-//! (sections 4 and 7): codeword length with pilots, codewords per
+//! Profile tables (spec sections 2 and 2.2) and the geometry derived from
+//! them (sections 4 and 7): codeword length with pilots, codewords per
 //! superframe, superframe length and net bit rate.
 //!
-//! [`default_profiles`] is the only profile list of the workspace: the FM
-//! family table of spec section 2 (section 2.1: one table per channel
-//! family, FM only so far). Profiles are data, not switches: every consumer
-//! reads the fields, none matches on a name.
+//! One table per channel family (section 2.1), reached through
+//! [`crate::family::ChannelFamily::profiles`]; there is no global table.
+//! Profiles are data, not switches: every consumer reads the fields, none
+//! matches on a name.
 
 use v5_dsp::constellation::{
     apsk16_dvbs2, apsk32_dvbs2, apsk64_dvbs2x, psk8_gray, qpsk_gray, Constellation,
 };
 use v5_dsp::profile_types::{ConstellationType, LdpcRate};
 use v5_dsp::types::AUDIO_RATE;
+
+use crate::family::FamilyId;
 
 /// LDPC codeword length in bits (WiMAX N = 2304, Z = 96).
 pub const LDPC_N: usize = 2304;
@@ -41,7 +43,9 @@ pub const RRC_SPAN_SYM: usize = v5_dsp::types::RRC_SPAN_SYM;
 /// One row of the profile table.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Profile {
-    /// `profile_index` carried in CTRL (table order).
+    /// Channel family whose table holds this profile.
+    pub family: FamilyId,
+    /// `profile_index` carried in CTRL (table order within the family).
     pub index: u8,
     pub name: &'static str,
     pub constellation: ConstellationType,
@@ -59,6 +63,7 @@ pub struct Profile {
 }
 
 const fn row(
+    family: FamilyId,
     index: u8,
     name: &'static str,
     constellation: ConstellationType,
@@ -70,6 +75,7 @@ const fn row(
     centre_hz: f64,
 ) -> Profile {
     Profile {
+        family,
         index,
         name,
         constellation,
@@ -83,39 +89,82 @@ const fn row(
 }
 
 use ConstellationType as C;
+use FamilyId::{Fm as FM, Qo100 as QO};
 use LdpcRate as R;
 
 /// The FM family table of spec section 2, indexed by `profile_index`.
-static FM_PROFILES: [Profile; 15] = [
-    row(0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
-    row(1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
-    row(2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
-    row(3, "HIGH", C::Apsk16, R::R3_4, 24, 0.20, 32, 2, 1500.0),
-    row(4, "HIGH56", C::Apsk16, R::R5_6, 24, 0.20, 32, 2, 1500.0),
-    row(5, "HIGH+", C::Apsk32, R::R3_4, 24, 0.20, 32, 2, 1500.0),
-    row(6, "HIGH+56", C::Apsk32, R::R5_6, 24, 0.20, 32, 2, 1500.0),
-    row(7, "HIGH++", C::Apsk64, R::R3_4, 24, 0.20, 16, 2, 1500.0),
-    row(8, "TURBO+", C::Apsk32, R::R3_4, 20, 0.20, 32, 2, 1740.0),
-    row(9, "TURBO++", C::Apsk64, R::R3_4, 20, 0.20, 16, 2, 1740.0),
-    row(10, "INSANE+", C::Apsk32, R::R3_4, 18, 0.20, 32, 2, 1900.0),
-    row(11, "INSANE++", C::Apsk64, R::R3_4, 18, 0.20, 16, 2, 1900.0),
-    row(12, "HIGH8", C::Psk8, R::R3_4, 24, 0.20, 32, 2, 1500.0),
-    row(13, "TURBO8", C::Psk8, R::R3_4, 20, 0.20, 32, 2, 1740.0),
-    row(14, "INSANE8", C::Psk8, R::R3_4, 18, 0.20, 32, 2, 1900.0),
+pub(crate) static FM_PROFILES: [Profile; 15] = [
+    row(FM, 0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
+    row(FM, 1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
+    row(FM, 2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
+    row(FM, 3, "HIGH", C::Apsk16, R::R3_4, 24, 0.20, 32, 2, 1500.0),
+    row(FM, 4, "HIGH56", C::Apsk16, R::R5_6, 24, 0.20, 32, 2, 1500.0),
+    row(FM, 5, "HIGH+", C::Apsk32, R::R3_4, 24, 0.20, 32, 2, 1500.0),
+    row(
+        FM,
+        6,
+        "HIGH+56",
+        C::Apsk32,
+        R::R5_6,
+        24,
+        0.20,
+        32,
+        2,
+        1500.0,
+    ),
+    row(FM, 7, "HIGH++", C::Apsk64, R::R3_4, 24, 0.20, 16, 2, 1500.0),
+    row(FM, 8, "TURBO+", C::Apsk32, R::R3_4, 20, 0.20, 32, 2, 1740.0),
+    row(
+        FM,
+        9,
+        "TURBO++",
+        C::Apsk64,
+        R::R3_4,
+        20,
+        0.20,
+        16,
+        2,
+        1740.0,
+    ),
+    row(
+        FM,
+        10,
+        "INSANE+",
+        C::Apsk32,
+        R::R3_4,
+        18,
+        0.20,
+        32,
+        2,
+        1900.0,
+    ),
+    row(
+        FM,
+        11,
+        "INSANE++",
+        C::Apsk64,
+        R::R3_4,
+        18,
+        0.20,
+        16,
+        2,
+        1900.0,
+    ),
+    row(FM, 12, "HIGH8", C::Psk8, R::R3_4, 24, 0.20, 32, 2, 1500.0),
+    row(FM, 13, "TURBO8", C::Psk8, R::R3_4, 20, 0.20, 32, 2, 1740.0),
+    row(FM, 14, "INSANE8", C::Psk8, R::R3_4, 18, 0.20, 32, 2, 1900.0),
 ];
 
-/// The profiles of the FM family (spec section 2), indexed by
-/// `profile_index`.
-pub fn default_profiles() -> &'static [Profile; 15] {
-    &FM_PROFILES
-}
-
-/// The profile named `name` (case-insensitive).
-pub fn profile_by_name(name: &str) -> Option<&'static Profile> {
-    FM_PROFILES
-        .iter()
-        .find(|p| p.name.eq_ignore_ascii_case(name.trim()))
-}
+/// The QO-100 family table of spec section 2.2, indexed by `profile_index`.
+pub(crate) static QO100_PROFILES: [Profile; 7] = [
+    row(QO, 0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.20, 16, 2, 1450.0),
+    row(QO, 1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.20, 32, 2, 1450.0),
+    row(QO, 2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1450.0),
+    row(QO, 3, "HIGH8", C::Psk8, R::R3_4, 24, 0.15, 32, 2, 1450.0),
+    row(QO, 4, "HIGH", C::Apsk16, R::R3_4, 24, 0.15, 32, 2, 1450.0),
+    row(QO, 5, "HIGH56", C::Apsk16, R::R5_6, 24, 0.15, 32, 2, 1450.0),
+    row(QO, 6, "HIGH+", C::Apsk32, R::R3_4, 24, 0.15, 32, 2, 1450.0),
+];
 
 /// Data constellation of a constellation type with the spec ring ratios,
 /// normalised to Es = 1.
@@ -241,38 +290,55 @@ impl Profile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::family::{family, FamilyId, FM_FAMILY, QO100_FAMILY};
     use std::f64::consts::PI;
 
     fn all_profiles() -> impl Iterator<Item = &'static Profile> {
-        default_profiles().iter()
+        FamilyId::ALL
+            .into_iter()
+            .flat_map(|id| family(id).profiles.iter())
     }
 
     #[test]
     fn indices_follow_table_order() {
-        for (i, p) in default_profiles().iter().enumerate() {
-            assert_eq!(p.index as usize, i);
+        for id in FamilyId::ALL {
+            for (i, p) in family(id).profiles.iter().enumerate() {
+                assert_eq!(p.index as usize, i);
+            }
         }
     }
 
     #[test]
-    fn names_are_unique_and_found() {
-        for p in all_profiles() {
-            assert_eq!(profile_by_name(&p.name.to_lowercase()), Some(p));
+    fn names_are_unique_within_a_family() {
+        for id in FamilyId::ALL {
+            let f = family(id);
+            for (i, p) in f.profiles.iter().enumerate() {
+                assert!(
+                    f.profiles[..i].iter().all(|q| q.name != p.name),
+                    "{}",
+                    p.name
+                );
+            }
         }
-        assert!(profile_by_name("FAST").is_none());
     }
 
     #[test]
     fn symbol_rate_from_sps() {
-        let rates: Vec<f64> = all_profiles().map(|p| p.symbol_rate()).collect();
         let r = 48000.0 / 18.0;
+        let fm: Vec<f64> = FM_FAMILY.profiles.iter().map(|p| p.symbol_rate()).collect();
         assert_eq!(
-            rates,
+            fm,
             [
                 500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, r,
                 r, 2000.0, 2400.0, r
             ]
         );
+        let qo: Vec<f64> = QO100_FAMILY
+            .profiles
+            .iter()
+            .map(|p| p.symbol_rate())
+            .collect();
+        assert_eq!(qo, [500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0]);
         for p in all_profiles() {
             assert_eq!(
                 p.sps as f64 * p.symbol_rate(),
@@ -283,47 +349,123 @@ mod tests {
         }
     }
 
+    /// Occupied band centre +- Rs(1+beta)/2 inside the family's allowed
+    /// band: FM 300-3500 Hz (spec section 2, widest INSANE band); QO-100
+    /// at most 2.7 kHz occupied (section 1), from 300 Hz.
     #[test]
-    fn band_stays_above_300_hz() {
-        // Low band edge (centre - 0.6 Rs), spec section 2.
-        for p in all_profiles() {
-            let low = p.centre_hz - 0.6 * p.symbol_rate();
-            assert!((299.0..=1000.0).contains(&low), "{}: {low}", p.name);
+    fn occupied_band_inside_the_family_band() {
+        for id in FamilyId::ALL {
+            let (lo_min, hi_max) = match id {
+                FamilyId::Fm => (300.0, 3500.0),
+                FamilyId::Qo100 => (300.0, 300.0 + 2700.0),
+            };
+            for p in family(id).profiles {
+                let half = p.symbol_rate() * (1.0 + p.beta) / 2.0;
+                let (lo, hi) = (p.centre_hz - half, p.centre_hz + half);
+                assert!(
+                    lo >= lo_min - 1.0 && hi <= hi_max + 1.0,
+                    "{id} {}: {lo}-{hi} Hz",
+                    p.name
+                );
+            }
         }
     }
 
     #[test]
-    fn geometry_from_spec_formulas() {
-        // (L_CW, N, L_SF) computed by hand from spec sections 2 and 4.
+    fn qo100_occupied_bands_from_spec_section_2_2() {
+        // (low, high) Hz, computed by hand from centre 1450 Hz.
         let expected = [
-            (1296, 1, 1424),
-            (1224, 3, 3800),
-            (816, 7, 5840),
-            (612, 12, 7472),
-            (612, 12, 7472),
-            (510, 15, 7778),
-            (510, 15, 7778),
-            (432, 18, 7904),
-            (510, 18, 9308),
-            (432, 21, 9200),
-            (510, 20, 10328),
-            (432, 24, 10496),
-            (816, 9, 7472),
-            (816, 11, 9104),
-            (816, 12, 9920),
+            (1150.0, 1750.0),
+            (850.0, 2050.0),
+            (550.0, 2350.0),
+            (300.0, 2600.0),
+            (300.0, 2600.0),
+            (300.0, 2600.0),
+            (300.0, 2600.0),
         ];
-        assert_eq!(expected.len(), default_profiles().len());
-        for (p, &(l_cw, n, l_sf)) in all_profiles().zip(&expected) {
-            assert_eq!((p.l_cw(), p.n_cw(), p.l_sf()), (l_cw, n, l_sf), "{}", p.name);
+        for (p, &(lo, hi)) in QO100_FAMILY.profiles.iter().zip(&expected) {
+            let half = p.symbol_rate() * (1.0 + p.beta) / 2.0;
+            assert!((p.centre_hz - half - lo).abs() < 1e-9, "{}", p.name);
+            assert!((p.centre_hz + half - hi).abs() < 1e-9, "{}", p.name);
         }
+    }
+
+    /// (L_CW, N, L_SF) per profile, by family.
+    fn check_geometry(profiles: &[Profile], expected: &[(usize, usize, usize)]) {
+        assert_eq!(expected.len(), profiles.len());
+        for (p, &(l_cw, n, l_sf)) in profiles.iter().zip(expected) {
+            assert_eq!(
+                (p.l_cw(), p.n_cw(), p.l_sf()),
+                (l_cw, n, l_sf),
+                "{}",
+                p.name
+            );
+        }
+    }
+
+    #[test]
+    fn fm_geometry_from_spec_formulas() {
+        // (L_CW, N, L_SF) computed by hand from spec sections 2 and 4.
+        check_geometry(
+            FM_FAMILY.profiles,
+            &[
+                (1296, 1, 1424),
+                (1224, 3, 3800),
+                (816, 7, 5840),
+                (612, 12, 7472),
+                (612, 12, 7472),
+                (510, 15, 7778),
+                (510, 15, 7778),
+                (432, 18, 7904),
+                (510, 18, 9308),
+                (432, 21, 9200),
+                (510, 20, 10328),
+                (432, 24, 10496),
+                (816, 9, 7472),
+                (816, 11, 9104),
+                (816, 12, 9920),
+            ],
+        );
+    }
+
+    #[test]
+    fn qo100_geometry_from_spec_formulas() {
+        // By hand from spec sections 2.2 and 4 (N = floor((4 Rs - 128) /
+        // L_CW), L_SF = 128 + N L_CW):
+        // ULTRA  QPSK  1152 data, d/p 16/2: 72 groups * 18 = 1296;
+        //        (2000 - 128) / 1296 = 1.44 -> 1; 128 + 1296 = 1424.
+        // ROBUST QPSK  1152 data, 32/2: 36 * 34 = 1224;
+        //        (4000 - 128) / 1224 = 3.16 -> 3; 128 + 3672 = 3800.
+        // NORMAL 8PSK  768 data: 24 * 34 = 816;
+        //        (6000 - 128) / 816 = 7.20 -> 7; 128 + 5712 = 5840.
+        // HIGH8  8PSK  816; (8000 - 128) / 816 = 9.65 -> 9; 128 + 7344 = 7472.
+        // HIGH, HIGH56 16APSK 576 data: 18 * 34 = 612;
+        //        7872 / 612 = 12.86 -> 12; 128 + 7344 = 7472.
+        // HIGH+  32APSK 461 data: 15 groups * 34 = 510;
+        //        7872 / 510 = 15.44 -> 15; 128 + 7650 = 7778.
+        check_geometry(
+            QO100_FAMILY.profiles,
+            &[
+                (1296, 1, 1424),
+                (1224, 3, 3800),
+                (816, 7, 5840),
+                (816, 9, 7472),
+                (612, 12, 7472),
+                (612, 12, 7472),
+                (510, 15, 7778),
+            ],
+        );
     }
 
     #[test]
     fn k_bytes_per_rate() {
-        let p = default_profiles();
+        let p = FM_FAMILY.profiles;
         assert_eq!(p[0].k_bytes(), 144);
         assert_eq!(p[3].k_bytes(), 216);
         assert_eq!(p[4].k_bytes(), 240);
+        let q = QO100_FAMILY.profiles;
+        assert_eq!(q[3].k_bytes(), 216);
+        assert_eq!(q[5].k_bytes(), 240);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use clap::{Args, ValueEnum};
 use io_audio::AudioBackend;
-use v5_phy::{default_profiles, Profile};
+use v5_phy::{ChannelFamily, FamilyId, Profile};
 use v5_worker_base::ptt::{PttConfig, PttController, SharedPtt};
 use v5_worker_base::EventSink;
 
@@ -87,11 +87,31 @@ impl PttArgs {
     }
 }
 
-/// Profile by name, case-insensitive (spec section 2).
-pub fn profile_by_name(name: &str) -> CliResult<&'static Profile> {
-    v5_phy::profile_by_name(name).ok_or_else(|| {
-        let names: Vec<&str> = default_profiles().iter().map(|p| p.name).collect();
-        format!("unknown profile '{name}' (one of {})", names.join(", "))
+/// Channel family (spec section 2.1): a station setting, the same on TX and
+/// RX, never signalled on air.
+#[derive(Args, Clone, Debug)]
+pub struct FamilyArgs {
+    /// Channel family: fm (NBFM via repeater) or qo100 (QO-100 narrowband
+    /// transponder, USB).
+    #[arg(long, value_name = "F", default_value = "fm")]
+    pub family: FamilyId,
+}
+
+impl FamilyArgs {
+    pub fn family(&self) -> &'static ChannelFamily {
+        self.family.family()
+    }
+}
+
+/// Profile by name in `family`, case-insensitive (spec sections 2, 2.2).
+pub fn profile_by_name(family: &ChannelFamily, name: &str) -> CliResult<&'static Profile> {
+    family.profile_by_name(name).ok_or_else(|| {
+        let names: Vec<&str> = family.profiles.iter().map(|p| p.name).collect();
+        format!(
+            "unknown {} profile '{name}' (one of {})",
+            family.id,
+            names.join(", ")
+        )
     })
 }
 

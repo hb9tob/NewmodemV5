@@ -136,7 +136,7 @@ pub fn lead_in(profile: &Profile) -> Vec<Complex64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profile::default_profiles;
+    use crate::family::FM_FAMILY;
 
     #[test]
     fn golden_raw_outputs_seed_one() {
@@ -193,7 +193,7 @@ mod tests {
     #[test]
     fn seeds_are_non_zero_and_distinct() {
         let mut seen = std::collections::HashSet::new();
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             for tag in [FRAME_TAG, LEAD_IN_TAG, PAD_TAG] {
                 let s = splitmix64(((tag as u64) << 8) | p.index as u64);
                 assert_ne!(s, 0);
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn pilots_are_qpsk_at_outer_radius() {
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let pilots = pilot_symbols(p);
             assert!(!pilots.is_empty());
             for s in &pilots {
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn ctrl_sync_then_pilots_form_one_sequence() {
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let all = pn_qpsk(p, FRAME_TAG, CTRL_SYNC_SYMS + 64, p.r_out());
             assert_eq!(ctrl_sync(p), all[..CTRL_SYNC_SYMS]);
             assert_eq!(pilot_sequence(p, 64), all[CTRL_SYNC_SYMS..]);
@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn pilot_sequence_is_a_prefix_family() {
-        let p = &default_profiles()[3];
+        let p = &FM_FAMILY.profiles[3];
         let long = pilot_sequence(p, 500);
         assert_eq!(&long[..100], &pilot_sequence(p, 100)[..]);
     }

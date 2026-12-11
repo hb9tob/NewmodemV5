@@ -9,7 +9,7 @@ use std::time::Instant;
 use v5_link::{prepare_burst, BurstSize, LinkTxOptions};
 use v5_phy::ctrl::FLAG_META;
 use v5_phy::modulate::{modulate_symbols, TxOptions};
-use v5_phy::{build_burst, default_profiles, Profile};
+use v5_phy::{build_burst, ChannelFamily, Profile};
 
 use crate::pacing::{Outcome, RxInput};
 use crate::scenario::{OracleSettings, V5Settings};
@@ -164,18 +164,22 @@ impl Modem for Oracle {
 /// batch decode is the fast stream over the whole file.
 pub struct V5 {
     id: String,
+    family: &'static ChannelFamily,
     profile: &'static Profile,
     cfg: V5Settings,
 }
 
 impl V5 {
     pub fn new(profile_name: &str, cfg: V5Settings) -> BenchResult<Self> {
-        let profile = default_profiles()
+        let family = cfg.family.family();
+        let profile = family
+            .profiles
             .iter()
             .find(|p| p.name == profile_name)
-            .ok_or_else(|| format!("unknown V5 profile {profile_name}"))?;
+            .ok_or_else(|| format!("unknown V5 {} profile {profile_name}", cfg.family))?;
         Ok(Self {
             id: format!("v5-{}", profile.name),
+            family,
             profile,
             cfg,
         })
@@ -188,7 +192,7 @@ impl Modem for V5 {
     }
 
     fn describe(&self) -> String {
-        let cfg = v5_worker::RxConfig::default();
+        let cfg = v5_worker::RxConfig::new(self.family);
         format!(
             "V5 (this workspace: v5-worker streaming RX, {:.2} s windows / {} s hop,              all profiles searched), profile {}, repair {} %",
             cfg.window_s(v5_worker::rx_worker::HOP_S),
@@ -232,7 +236,7 @@ impl Modem for V5 {
             samples: &x,
             signal_start_s: 0.0,
         };
-        let o = crate::stream::run(&input, &[], None, scratch)?;
+        let o = crate::stream::run(self.family, &input, &[], None, scratch)?;
         let output = std::fs::read_dir(scratch.join("files"))
             .ok()
             .and_then(|mut d| d.next())
@@ -256,6 +260,7 @@ impl Modem for V5 {
         scratch: &Path,
     ) -> Option<BenchResult<Outcome>> {
         Some(crate::stream::run(
+            self.family,
             input,
             payload,
             realtime_chunk_ms,

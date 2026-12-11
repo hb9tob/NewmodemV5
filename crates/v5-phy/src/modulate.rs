@@ -66,12 +66,12 @@ pub fn shape_symbols(profile: &Profile, symbols: &[Complex64]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::family::FM_FAMILY;
     use crate::pn::lead_in;
-    use crate::profile::default_profiles;
 
     #[test]
     fn default_level_is_minus_8_dbfs() {
-        let p = &default_profiles()[2];
+        let p = &FM_FAMILY.profiles[2];
         let out = modulate_symbols(p, &lead_in(p), &TxOptions::default());
         let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
         assert!((20.0 * peak.log10() + 8.0).abs() < 1e-3, "peak {peak}");
@@ -79,7 +79,7 @@ mod tests {
 
     #[test]
     fn level_is_configurable() {
-        let p = &default_profiles()[0];
+        let p = &FM_FAMILY.profiles[0];
         let opts = TxOptions { level_dbfs: -3.0 };
         let out = modulate_symbols(p, &lead_in(p), &opts);
         let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn shape_is_modulate_up_to_scale() {
-        let p = &default_profiles()[3];
+        let p = &FM_FAMILY.profiles[3];
         let syms = lead_in(p);
         let m = modulate_symbols(p, &syms, &TxOptions::default());
         let s = shape_symbols(p, &syms);
@@ -98,7 +98,7 @@ mod tests {
 
     #[test]
     fn output_length() {
-        for p in default_profiles() {
+        for p in FM_FAMILY.profiles {
             let syms = lead_in(p);
             let out = modulate_symbols(p, &syms, &TxOptions::default());
             assert_eq!(

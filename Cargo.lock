@@ -6135,6 +6135,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "rustfft",
+ "serde",
  "serde_json",
  "v5-dsp",
 ]

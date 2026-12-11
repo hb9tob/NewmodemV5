@@ -49,7 +49,6 @@
 //!   demodulated at all. An SF matches when the profile agrees and the
 //!   starts differ by less than a quarter symbol.
 
-use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use v5_dsp::constellation::Constellation;
@@ -69,10 +68,9 @@ use v5_dsp::types::Complex64;
 
 use crate::codeword::CwEncoder;
 use crate::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
+use crate::family::family;
 use crate::pn::{ctrl_sync, pilot_sequence};
-use crate::profile::{
-    constellation_of, default_profiles, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N, RRC_SPAN_SYM,
-};
+use crate::profile::{constellation_of, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N, RRC_SPAN_SYM};
 use crate::rx::acquire::{Acquirer, Detection, ExpectedStart};
 use crate::superframe::{superframe_map, SymbolKind, SymbolMap};
 use v5_dsp::constellation::qpsk_gray;
@@ -88,13 +86,6 @@ pub const LDPC_MAX_ITER: usize = 50;
 
 /// Longest run of known symbols giving one phase/level observation.
 pub const GROUP_MAX: usize = 16;
-
-/// Phase process noise: white phase acceleration (rad^2 / s^3).
-pub const PHASE_Q_PER_S3: f64 = 10.0;
-
-/// Initial phase-rate uncertainty: the FM family's CFO deadband (Hz,
-/// spec section 8).
-pub const CFO_DEADBAND_HZ: f64 = 1.5;
 
 /// Level process noise: white level acceleration (1 / s^3, level 1 =
 /// the gain fitted on the known symbols).
@@ -305,19 +296,6 @@ pub struct WindowResult {
     pub diagnostics: WindowDiagnostics,
 }
 
-/// Decode one window with the shared all-profile decoder.
-pub fn decode_window(
-    samples: &[f32],
-    t0: SampleIndex,
-    prior: &Prior,
-    known: &[KnownSf],
-) -> WindowResult {
-    static DECODER: OnceLock<WindowDecoder> = OnceLock::new();
-    DECODER
-        .get_or_init(|| WindowDecoder::new(default_profiles()))
-        .decode(samples, t0, prior, known)
-}
-
 /// Decoding resources of one codeword kind.
 struct CwRx {
     constellation: Constellation,
@@ -354,7 +332,10 @@ impl ProfileRx {
     fn new(profile: &'static Profile) -> Self {
         let map_meta = superframe_map(profile, true);
         let rs = profile.symbol_rate();
-        let rate_sd = 2.0 * std::f64::consts::PI * CFO_DEADBAND_HZ / rs;
+        // Phase-rate prior and process noise: the family's carrier policy
+        // (spec section 8).
+        let carrier = family(profile.family).carrier;
+        let rate_sd = 2.0 * std::f64::consts::PI * carrier.rate_sd_hz / rs;
         Self {
             profile,
             rrc: rrc_taps(profile.beta, RRC_SPAN_SYM, profile.sps),
@@ -368,7 +349,7 @@ impl ProfileRx {
             map_meta,
             sync: ctrl_sync(profile),
             phase: TrackParams {
-                q: PHASE_Q_PER_S3 / rs.powi(3),
+                q: carrier.phase_q_per_s3() / rs.powi(3),
                 var_value0: 1.0,
                 var_rate0: rate_sd * rate_sd,
             },
@@ -540,15 +521,10 @@ fn groups(known: &[(isize, Complex64)]) -> Vec<&[(isize, Complex64)]> {
     out
 }
 
-impl Default for WindowDecoder {
-    fn default() -> Self {
-        Self::new(default_profiles())
-    }
-}
-
 impl WindowDecoder {
-    /// Decoder for `profiles` (any subset of
-    /// [`crate::profile::default_profiles`]).
+    /// Decoder for `profiles`: any subset of one channel family's table
+    /// (see [`Acquirer::new`]); CTRL `profile_index` is resolved in that
+    /// family.
     pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
         let profiles: Vec<&'static Profile> = profiles.into_iter().collect();
         Self {
@@ -1036,6 +1012,7 @@ impl WindowDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::family::FM_FAMILY;
 
     #[test]
     fn groups_split_runs_and_chunks() {
@@ -1060,9 +1037,9 @@ mod tests {
 
     #[test]
     fn ffe_taps_follow_the_study() {
-        assert_eq!(ffe_taps(&default_profiles()[3]), 17);
-        assert_eq!(ffe_taps(&default_profiles()[7]), 25);
-        assert_eq!(ffe_taps(&default_profiles()[0]), 25);
+        assert_eq!(ffe_taps(&FM_FAMILY.profiles[3]), 17);
+        assert_eq!(ffe_taps(&FM_FAMILY.profiles[7]), 25);
+        assert_eq!(ffe_taps(&FM_FAMILY.profiles[0]), 25);
     }
 
     #[test]

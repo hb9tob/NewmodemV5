@@ -46,9 +46,10 @@ use v5_phy::burst::{build_burst, Burst, BurstContent};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use v5_phy::pn::{qpsk_symbol, Xorshift64Star};
-use v5_phy::profile::{default_profiles, Profile, LDPC_N, RRC_SPAN_SYM};
+use v5_phy::profile::{Profile, LDPC_N, RRC_SPAN_SYM};
 use v5_phy::rx::acquire::Acquirer;
 use v5_phy::superframe::{SymbolKind, SymbolMap};
+use v5_phy::FM_FAMILY;
 
 const FS: f64 = 48_000.0;
 const STUDY_PROFILES: [&str; 4] = ["HIGH++", "HIGH", "ROBUST", "ULTRA"];
@@ -712,7 +713,7 @@ fn bracket(curve: &BTreeMap<i64, Vec<Acc>>, i: usize) -> (Option<i64>, Option<i6
 }
 
 fn run_task(ctx: &Ctx, profile: usize, ch: usize) -> TaskOut {
-    let p = &default_profiles()[profile];
+    let p = &FM_FAMILY.profiles[profile];
     let configs = all_configs();
     let mut coarse = BTreeMap::new();
     for &snr in &COARSE_SNRS {
@@ -807,7 +808,8 @@ fn main() {
     let profiles: Vec<usize> = STUDY_PROFILES
         .iter()
         .map(|n| {
-            default_profiles()
+            FM_FAMILY
+                .profiles
                 .iter()
                 .position(|p| p.name == *n)
                 .unwrap()
@@ -821,12 +823,12 @@ fn main() {
         .flat_map(|&p| [1u32, 2].map(|h| (p, h)))
         .collect();
     let d = parallel(&pairs, jobs, |&(pi, h)| {
-        measure_delay(&args, &default_profiles()[pi], h)
+        measure_delay(&args, &FM_FAMILY.profiles[pi], h)
     });
     let delays: BTreeMap<(u8, u32), f64> = pairs
         .iter()
         .zip(d)
-        .map(|(&(pi, h), v)| ((default_profiles()[pi].index, h), v))
+        .map(|(&(pi, h), v)| ((FM_FAMILY.profiles[pi].index, h), v))
         .collect();
     eprintln!("[ls_ffe] delays {delays:?}");
     let ctx = Ctx {
@@ -856,7 +858,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     );
     for t in outs {
         let (h, s) = CHANNELS[t.ch];
-        let name = default_profiles()[t.profile].name;
+        let name = FM_FAMILY.profiles[t.profile].name;
         for (&k, v) in &t.coarse {
             for (c, a) in configs.iter().zip(v) {
                 writeln!(
@@ -950,7 +952,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
             .iter()
             .map(|((pi, h), d)| format!(
                 "{} {h} hop(s) {d:.1}",
-                default_profiles()[*pi as usize].name
+                FM_FAMILY.profiles[*pi as usize].name
             ))
             .collect::<Vec<_>>()
             .join(", ")
@@ -970,7 +972,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     for &pi in profiles {
         for ch in 0..CHANNELS.len() {
             let t = find(pi, ch);
-            write!(w, "| {} | {} |", default_profiles()[pi].name, ch_label(ch)).unwrap();
+            write!(w, "| {} | {} |", FM_FAMILY.profiles[pi].name, ch_label(ch)).unwrap();
             for &(_, ci) in &t.chosen {
                 write!(w, " {} |", cfg_label(&configs[ci])).unwrap();
             }
@@ -1000,7 +1002,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
                 write!(
                     w,
                     "| {} | {} | {snr} |",
-                    default_profiles()[pi].name,
+                    FM_FAMILY.profiles[pi].name,
                     ch_label(ch)
                 )
                 .unwrap();
@@ -1031,7 +1033,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
                 writeln!(
                     w,
                     "**{} — {} — {}**\n",
-                    default_profiles()[pi].name,
+                    FM_FAMILY.profiles[pi].name,
                     ch_label(ch),
                     m.label()
                 )
@@ -1082,7 +1084,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
                 write!(
                     w,
                     "| {} | {} | {snr} |",
-                    default_profiles()[pi].name,
+                    FM_FAMILY.profiles[pi].name,
                     ch_label(ch)
                 )
                 .unwrap();
@@ -1122,7 +1124,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     for &pi in profiles {
         for ch in 0..CHANNELS.len() {
             let t = find(pi, ch);
-            write!(w, "| {} | {} |", default_profiles()[pi].name, ch_label(ch)).unwrap();
+            write!(w, "| {} | {} |", FM_FAMILY.profiles[pi].name, ch_label(ch)).unwrap();
             for &m in &ms {
                 write!(w, " {} |", fmt_req(req(t, m))).unwrap();
             }
@@ -1183,7 +1185,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
     let mut all_go = true;
     let mut need_ext: Vec<(usize, Option<usize>)> = Vec::new();
     for &pi in profiles {
-        write!(w, "| {} |", default_profiles()[pi].name).unwrap();
+        write!(w, "| {} |", FM_FAMILY.profiles[pi].name).unwrap();
         let mut met = Vec::new();
         for &m in &cand {
             let (ok, a, b) = meets(pi, m);
@@ -1238,12 +1240,12 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
         for (pi, m) in &need_ext {
             match m {
                 Some(m) => {
-                    writeln!(w, "- {}: met with E{m}.", default_profiles()[*pi].name).unwrap()
+                    writeln!(w, "- {}: met with E{m}.", FM_FAMILY.profiles[*pi].name).unwrap()
                 }
                 None => writeln!(
                     w,
                     "- {}: not met even with E{} (largest tested).",
-                    default_profiles()[*pi].name,
+                    FM_FAMILY.profiles[*pi].name,
                     EXT[EXT.len() - 1]
                 )
                 .unwrap(),
@@ -1259,7 +1261,7 @@ fn write_outputs(ctx: &Ctx, profiles: &[usize], outs: &[TaskOut], elapsed: f64) 
             .unwrap();
             writeln!(w, "| profile | L_SF | cost % | net bit/s before | after |").unwrap();
             writeln!(w, "|---|---:|---:|---:|---:|").unwrap();
-            for pr in default_profiles() {
+            for pr in FM_FAMILY.profiles {
                 let l = pr.l_sf() as f64;
                 let cost = m as f64 / (l + m as f64);
                 writeln!(

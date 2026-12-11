@@ -10,11 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clap::{ArgGroup, Args};
-use v5_phy::{default_profiles, Profile};
+use v5_phy::{ChannelFamily, Profile};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig, RxEngine, RxEvent};
 use v5_worker_base::{EventSink, SharedWavSink, WavSink};
 
-use crate::common::{interrupt_flag, profile_by_name, read_wav, AudioArgs, CliResult, FS};
+use crate::common::{
+    interrupt_flag, profile_by_name, read_wav, AudioArgs, CliResult, FamilyArgs, FS,
+};
 
 /// Chunk the WAV input is fed in (ms), as a sound card would deliver it.
 const CHUNK_MS: u32 = 20;
@@ -34,7 +36,10 @@ pub struct RxArgs {
     /// Directory for the received files and events.jsonl.
     #[arg(long, value_name = "DIR")]
     out: PathBuf,
-    /// Profiles searched, comma-separated [default: all].
+    #[command(flatten)]
+    family: FamilyArgs,
+    /// Profiles searched, comma-separated [default: every profile of the
+    /// family].
     #[arg(long, value_name = "LIST", value_delimiter = ',')]
     profiles: Vec<String>,
     /// With --in: feed the WAV at the real-time pace through the threaded
@@ -57,12 +62,13 @@ pub struct RxArgs {
 
 pub fn run(a: RxArgs) -> CliResult {
     std::fs::create_dir_all(&a.out).map_err(|e| format!("{}: {e}", a.out.display()))?;
+    let family = a.family.family();
     let profiles: Vec<&'static Profile> = if a.profiles.is_empty() {
-        default_profiles().iter().collect()
+        family.profiles.iter().collect()
     } else {
         a.profiles
             .iter()
-            .map(|n| profile_by_name(n))
+            .map(|n| profile_by_name(family, n))
             .collect::<CliResult<_>>()?
     };
     let cfg = RxConfig {
@@ -76,6 +82,7 @@ pub fn run(a: RxArgs) -> CliResult {
         .open(&log_path)
         .map_err(|e| format!("{}: {e}", log_path.display()))?;
     let console = Arc::new(RxConsole {
+        family,
         json: a.json,
         log: Mutex::new(BufWriter::new(log)),
         files: Mutex::new(0),
@@ -159,6 +166,8 @@ pub fn run(a: RxArgs) -> CliResult {
 
 /// Prints the RX events and appends them to events.jsonl.
 struct RxConsole {
+    /// Family that resolves the profile_index of the events.
+    family: &'static ChannelFamily,
     json: bool,
     log: Mutex<BufWriter<File>>,
     files: Mutex<u32>,
@@ -191,7 +200,7 @@ impl EventSink for RxConsole {
             return;
         }
         match ev {
-            RxEvent::Progress { .. } => *self.progress.lock().unwrap() = describe(&ev),
+            RxEvent::Progress { .. } => *self.progress.lock().unwrap() = describe(self.family, &ev),
             RxEvent::Stats { .. } => {
                 if let Some(p) = self.progress.lock().unwrap().take() {
                     println!("{p}");
@@ -201,7 +210,7 @@ impl EventSink for RxConsole {
                 if let Some(p) = self.progress.lock().unwrap().take() {
                     println!("{p}");
                 }
-                if let Some(text) = describe(&ev) {
+                if let Some(text) = describe(self.family, &ev) {
                     println!("{text}");
                 }
             }
@@ -210,7 +219,7 @@ impl EventSink for RxConsole {
 }
 
 /// One line per event worth reading; `None` for the per-window ones.
-fn describe(ev: &RxEvent) -> Option<String> {
+fn describe(family: &ChannelFamily, ev: &RxEvent) -> Option<String> {
     Some(match ev {
         RxEvent::SignalDetected { profile, at_s } => format!("[{at_s:8.2}] signal {profile}"),
         RxEvent::MetaRecovered {
@@ -220,9 +229,7 @@ fn describe(ev: &RxEvent) -> Option<String> {
             profile_index,
             at_s,
         } => {
-            let p = default_profiles()
-                .get(*profile_index as usize)
-                .map_or("?", |p| p.name);
+            let p = family.profile(*profile_index).map_or("?", |p| p.name);
             format!("[{at_s:8.2}] session {session_id:08x} {p}: {file_size} bytes, K={k}")
         }
         RxEvent::Progress {

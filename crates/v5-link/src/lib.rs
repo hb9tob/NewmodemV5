@@ -168,11 +168,11 @@ pub fn encode_to_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use v5_phy::default_profiles;
+    use v5_phy::FM_FAMILY;
 
     #[test]
     fn packet_count_fills_superframes_and_covers_repair() {
-        let p = &default_profiles()[2];
+        let p = &FM_FAMILY.profiles[2];
         let prep = prepare_burst(p, &[7u8; 5000], &LinkTxOptions::default()).unwrap();
         let k = prep.header.k_symbols as usize;
         assert_eq!(prep.packets.len() % p.n_cw(), 0);
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn session_id_of_matches_the_burst_header() {
-        let p = &default_profiles()[4];
+        let p = &FM_FAMILY.profiles[4];
         let opts = LinkTxOptions {
             filename: "a.jpg".into(),
             callsign: "HB9TOB".into(),
@@ -203,14 +203,14 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            prepare_burst(&default_profiles()[0], b"x", &opts),
+            prepare_burst(&FM_FAMILY.profiles[0], b"x", &opts),
             Err(LinkError::Envelope)
         );
     }
 
     #[test]
     fn first_esi_offsets_the_packets() {
-        let p = &default_profiles()[3];
+        let p = &FM_FAMILY.profiles[3];
         let a = prepare_burst(p, &[1u8; 3000], &LinkTxOptions::default()).unwrap();
         let opts = LinkTxOptions {
             first_esi: 5,
@@ -225,7 +225,7 @@ mod tests {
     /// continuing the fountain where asked.
     #[test]
     fn packets_size_gives_whole_superframes() {
-        let p = &default_profiles()[3];
+        let p = &FM_FAMILY.profiles[3];
         let n = p.n_cw();
         for count in [1, n as u32, n as u32 + 1] {
             let opts = LinkTxOptions {

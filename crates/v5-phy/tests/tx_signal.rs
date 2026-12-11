@@ -12,7 +12,8 @@ use v5_phy::burst::{build_burst, Burst, BurstContent};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use v5_phy::pn::Xorshift64Star;
-use v5_phy::profile::{default_profiles, Profile, CTRL_SYMS, RRC_SPAN_SYM};
+use v5_phy::profile::{Profile, CTRL_SYMS, RRC_SPAN_SYM};
+use v5_phy::FM_FAMILY;
 
 /// A burst of `n_sf` superframes carrying pseudo-random packets.
 fn random_burst(p: &Profile, n_sf: usize) -> Burst {
@@ -37,7 +38,7 @@ fn spectrum_inside_the_nominal_band_of_every_profile() {
     let mut planner = FftPlanner::<f32>::new();
     // Band of spec section 2: centre +- (1 + beta) Rs / 2, e.g. 500-2300 Hz
     // at 1500 Bd, 300-2700 Hz at 2000 Bd and 300-3500 Hz at 2666.67 Bd.
-    for p in default_profiles().iter().filter(|p| p.sps <= 32) {
+    for p in FM_FAMILY.profiles.iter().filter(|p| p.sps <= 32) {
         let half = (1.0 + p.beta) * p.symbol_rate() / 2.0;
         let (lo, hi) = (p.centre_hz - half, p.centre_hz + half);
         let samples = modulate_symbols(p, &random_burst(p, 2).symbols, &TxOptions::default());
@@ -96,7 +97,7 @@ fn papr_report() {
     println!(
         "profile  | CTRL blocks | codewords | lead-in | burst | pilot/CTRL sym power vs data mean"
     );
-    for p in default_profiles() {
+    for p in FM_FAMILY.profiles {
         let burst = random_burst(p, 2);
         let bb = baseband(p, &burst.symbols);
         let off = symbol0_sample(p);

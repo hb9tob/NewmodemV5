@@ -14,7 +14,8 @@ cargo run --release -p v5-bench -- \
 ```
 
 Modems: one V5 modem per profile of `[modem.v5] profiles` (or
-`--v5-profiles`), ids `v5-<PROFILE>`, plus the oracle when `--oracle-bin`
+`--v5-profiles`), names in the table of `[modem.v5] family` (`"fm"` for
+the NBFM channels of the bench), ids `v5-<PROFILE>`, plus the oracle when `--oracle-bin`
 is given. `--reference-csv` takes the oracle rows of an earlier run's CSV
 (same scenarios and seeds) instead of running the oracle. Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
 `--out DIR` (default `results/bench/<UTC date>/`, not tracked by git),

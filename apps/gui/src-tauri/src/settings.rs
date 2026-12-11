@@ -103,8 +103,11 @@ pub struct Settings {
     /// Longest image transmission allowed, in minutes (estimated duration).
     pub tx_image_max_min: u32,
     pub tx_save_wav: bool,
-    /// Profiles the receiver searches (names from the profile table);
-    /// empty = all of them.
+    /// Channel family of the station (spec section 2.1): selects the profile
+    /// table of TX and RX; never signalled on air.
+    pub channel_family: v5_phy::FamilyId,
+    /// Profiles the receiver searches (names from the family's profile
+    /// table); empty = all of them.
     pub rx_profiles: Vec<String>,
     /// TX no longer stops RX before transmitting (RX and TX on separate
     /// devices).
@@ -156,6 +159,7 @@ impl Default for Settings {
             tx_history_max: 100,
             tx_image_max_min: 5,
             tx_save_wav: false,
+            channel_family: v5_phy::FamilyId::Fm,
             rx_profiles: Vec::new(),
             full_duplex_enabled: false,
             overlays: default_overlay_slots(),

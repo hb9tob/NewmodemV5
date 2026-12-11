@@ -7,6 +7,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use v5_phy::FM_FAMILY;
 use v5_worker::{AudioRing, RxConfig, RxEngine, RxEvent};
 
 fn main() {
@@ -18,7 +19,7 @@ fn main() {
         .samples::<i16>()
         .map(|s| f32::from(s.expect("sample")) / 32768.0)
         .collect();
-    let cfg = RxConfig::default();
+    let cfg = RxConfig::new(&FM_FAMILY);
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
     let mut engine = RxEngine::new(cfg, Arc::clone(&ring));
     let t0 = Instant::now();

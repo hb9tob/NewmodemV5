@@ -36,8 +36,8 @@ enum Cmd {
     Tx(tx::TxArgs),
     /// Receive files from a WAV or a live sound card.
     Rx(rx::RxArgs),
-    /// Print the profile table with net bit rates.
-    Profiles,
+    /// Print the profile table of a channel family with net bit rates.
+    Profiles(profiles::ProfilesArgs),
     /// List the sound cards (input, output) and the serial ports for PTT.
     Devices,
     /// Channel sounder: emit the probe (tx) or analyse a capture (rx).
@@ -50,8 +50,8 @@ fn main() -> ExitCode {
     let res = match cli.cmd {
         Cmd::Tx(a) => tx::run(a),
         Cmd::Rx(a) => rx::run(a),
-        Cmd::Profiles => {
-            profiles::run();
+        Cmd::Profiles(a) => {
+            profiles::run(a);
             Ok(())
         }
         Cmd::Sound(c) => sound::run(c),

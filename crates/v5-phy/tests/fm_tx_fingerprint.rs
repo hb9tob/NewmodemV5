@@ -78,7 +78,7 @@ fn fm_bursts_are_unchanged() {
         ("TURBO8", 0xfcd3118106889e2a, 0xd2e479b4a982e282),
         ("INSANE8", 0xf3e6e53a086bd929, 0x2a9c41c50e6ecf31),
     ];
-    let profiles = v5_phy::default_profiles();
+    let profiles = v5_phy::FM_FAMILY.profiles;
     assert_eq!(profiles.len(), golden.len());
     for (p, &(name, sym, smp)) in profiles.iter().zip(&golden) {
         assert_eq!(p.name, name);
