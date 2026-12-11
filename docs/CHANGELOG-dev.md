@@ -1524,3 +1524,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   the 32APSK 3/4 operating point (14.0 dB); no CER difference vs span 20
   (exact McNemar p >= 0.14 on every waterfall point). No production code or
   spec change; RRC_SPAN_SYM unchanged.
+- Beta 0.20 vs 0.15 (span 12, same study): AWGN waterfalls identical within
+  the 0.5 dB step (OP 9.0 / 11.0-11.5 / 14.0 dB for 8PSK / 16APSK / 32APSK);
+  passband PAPR +0.35..+0.49 dB at beta 0.15, i.e. that much less average
+  power at the same peak-normalised TX level; band 300-2600 Hz instead of
+  250-2650 Hz at centre 1450 Hz.

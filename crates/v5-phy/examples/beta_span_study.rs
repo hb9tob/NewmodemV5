@@ -371,11 +371,24 @@ fn mf_error_split(p: &Profile, tx: &Tx, taps: &[f64]) -> (f64, f64) {
     (db(isi / sig), db(img / sig))
 }
 
-/// EVM floor of the clean burst, and the ISI / image split.
-fn evm_floor(p: &Profile, span: usize, n_cw: usize) -> (Vec<f64>, RingAcc, (f64, f64)) {
+/// Peak-to-average power ratio (dB) of the passband over the superframes
+/// (lead-in and EOT excluded). The TX is peak-normalised: a higher PAPR is
+/// that much less average power at the same TX level.
+fn papr_db(p: &Profile, tx: &Tx) -> f64 {
+    let a = tx.sym0 + tx.burst.superframes[0].start * p.sps;
+    let b = tx.sym0 + tx.burst.eot_starts[0] * p.sps;
+    let x = &tx.pass[a..b];
+    let peak = x.iter().fold(0.0f64, |m, &v| m.max((v as f64).abs()));
+    let ms = x.iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / x.len() as f64;
+    db(peak * peak / ms)
+}
+
+/// EVM floor of the clean burst, the ISI / image split and the PAPR.
+fn evm_floor(p: &Profile, span: usize, n_cw: usize) -> (Vec<f64>, RingAcc, (f64, f64, f64)) {
     let tx = transmit(p, span, n_cw, 0xE7A1);
     let taps = rrc_taps(p.beta, span, p.sps);
-    let split = mf_error_split(p, &tx, &taps);
+    let (isi, img) = mf_error_split(p, &tx, &taps);
+    let split = (isi, img, papr_db(p, &tx));
     let c = constellation_of(p.constellation);
     let (radii, ring_of_point) = c.rings();
     let nr = radii.len();
@@ -582,10 +595,10 @@ fn main() {
     for (ci, c) in CONSTS.iter().enumerate() {
         let steps = ((c.3 - c.2) / SWEEP_STEP_DB).round() as usize;
         for i in 0..=steps {
-            for span in [12, SPAN_REF] {
+            for (beta, span) in [(0.15, 12), (0.15, SPAN_REF), (0.20, 12)] {
                 jobs.push(Job {
                     ci,
-                    beta: 0.15,
+                    beta,
                     span,
                     esn0_db: c.2 + i as f64 * SWEEP_STEP_DB,
                 });
@@ -616,7 +629,7 @@ fn write_outputs(
     args: &Args,
     cpu: &[(usize, f64, f64, usize)],
     floor_jobs: &[(usize, f64, usize)],
-    floors: &[(Vec<f64>, RingAcc, (f64, f64))],
+    floors: &[(Vec<f64>, RingAcc, (f64, f64, f64))],
     jobs: &[Job],
     n_grid: usize,
     results: &[CerOut],
@@ -634,22 +647,22 @@ fn write_outputs(
 
     // EVM floor CSV + ring MER CSV.
     let mut evm_csv = String::from(
-        "const,beta,span,rrc_taps,n_data_sym,evm_mf_db,evm_ffe_db,mf_isi_db,mf_image_db\n",
+        "const,beta,span,rrc_taps,n_data_sym,evm_mf_db,evm_ffe_db,mf_isi_db,mf_image_db,papr_db\n",
     );
     let mut ring_csv = String::from("const,beta,span,ring,radius,n_sym,mer_mf_db,mer_ffe_db\n");
     let mut evm_of = std::collections::HashMap::new();
-    for (&(ci, b, s), (radii, a, (isi, img))) in floor_jobs.iter().zip(floors) {
+    for (&(ci, b, s), (radii, a, (isi, img, papr))) in floor_jobs.iter().zip(floors) {
         let sig: f64 = a.sig.iter().sum();
         let (ef, em) = (a.err_ffe.iter().sum::<f64>(), a.err_mf.iter().sum::<f64>());
         let n: usize = a.n.iter().sum();
         let (evm_mf, evm_ffe) = (db(em / sig), db(ef / sig));
         evm_of.insert(
             (ci, (b * 100.0) as u32, s),
-            (evm_mf, evm_ffe, a.clone(), *isi, *img),
+            (evm_mf, evm_ffe, a.clone(), *isi, *img, *papr),
         );
         let _ = writeln!(
             evm_csv,
-            "{},{b:.2},{s},{},{n},{evm_mf:.2},{evm_ffe:.2},{isi:.2},{img:.2}",
+            "{},{b:.2},{s},{},{n},{evm_mf:.2},{evm_ffe:.2},{isi:.2},{img:.2},{papr:.2}",
             CONSTS[ci].1,
             s * 24 + 1
         );
@@ -753,14 +766,14 @@ fn write_outputs(
         ));
     }
 
-    // Operating points: lowest sweep Es/N0 with CER <= OP_CER (span 20).
-    let op = |ci: usize, span: usize| -> Option<f64> {
+    // Operating points: lowest sweep Es/N0 with CER <= OP_CER.
+    let op = |ci: usize, beta: f64, span: usize| -> Option<f64> {
         let c = CONSTS[ci];
         let steps = ((c.3 - c.2) / SWEEP_STEP_DB).round() as usize;
         (0..=steps)
             .map(|i| c.2 + i as f64 * SWEEP_STEP_DB)
             .find(|&e| {
-                let r = &results[find(ci, 0.15, span, e, true)];
+                let r = &results[find(ci, beta, span, e, true)];
                 let k = r.fails.iter().filter(|&&f| f).count();
                 (k as f64 / r.fails.len() as f64) <= OP_CER
             })
@@ -801,7 +814,7 @@ fn write_outputs(
     let _ = writeln!(md, "| const | beta | span | EVM after MF | of which ISI | of which image | EVM after FFE | MER per ring after FFE (inner -> outer) |");
     let _ = writeln!(md, "|---|---:|---:|---:|---:|---:|---:|---|");
     for &(ci, b, s) in floor_jobs {
-        let (em, ef, a, isi, img) = &evm_of[&(ci, (b * 100.0) as u32, s)];
+        let (em, ef, a, isi, img, _) = &evm_of[&(ci, (b * 100.0) as u32, s)];
         let rings: Vec<String> = (0..a.n.len())
             .map(|r| format!("{:.1}", db(a.sig[r] / a.err_ffe[r])))
             .collect();
@@ -896,6 +909,40 @@ fn write_outputs(
          segment, not by the tap count, so the span barely changes the cost."
     );
 
+    let _ = writeln!(md, "\n## 4. Beta 0.20 vs 0.15 (span 12)\n");
+    let _ = writeln!(
+        md,
+        "OP = lowest swept Es/N0 with CER <= {OP_CER} (AWGN, at the matched filter output). PAPR of the passband \
+         over the superframes; the TX is peak-normalised, so a PAPR increase is an equal loss of average power \
+         (and of Es/N0) at the same TX level. Occupied band = centre +- (1 + beta) Rs / 2.\n"
+    );
+    let _ = writeln!(
+        md,
+        "| const | OP beta 0.20 (dB) | OP beta 0.15 (dB) | PAPR beta 0.20 (dB) | PAPR beta 0.15 (dB) | PAPR cost of 0.15 (dB) |"
+    );
+    let _ = writeln!(md, "|---|---:|---:|---:|---:|---:|");
+    for ci in 0..CONSTS.len() {
+        let f = |x: Option<f64>| x.map_or("> sweep".to_string(), |v| format!("{v:.1}"));
+        let (p20, p15) = (evm_of[&(ci, 20, 12)].5, evm_of[&(ci, 15, 12)].5);
+        let _ = writeln!(
+            md,
+            "| {} | {} | {} | {p20:.2} | {p15:.2} | {:+.2} |",
+            CONSTS[ci].1,
+            f(op(ci, 0.20, 12)),
+            f(op(ci, 0.15, 12)),
+            p15 - p20
+        );
+    }
+    let rs = 48_000.0 / 24.0;
+    let _ = writeln!(
+        md,
+        "\nOccupied band at {CENTRE_HZ} Hz: beta 0.20 {:.0}-{:.0} Hz, beta 0.15 {:.0}-{:.0} Hz.",
+        CENTRE_HZ - 0.6 * rs,
+        CENTRE_HZ + 0.6 * rs,
+        CENTRE_HZ - 0.575 * rs,
+        CENTRE_HZ + 0.575 * rs
+    );
+
     let _ = writeln!(md, "\n## Verdict: is span 12 enough at beta 0.15?\n");
     let _ = writeln!(
         md,
@@ -904,12 +951,12 @@ fn write_outputs(
          (b) no CER difference between span 12 and span 20 (Wilson intervals overlap and exact McNemar p >= 0.05 \
          on every grid and sweep point).\n"
     );
-    let op32 = op(2, SPAN_REF);
+    let op32 = op(2, 0.15, SPAN_REF);
     let _ = writeln!(md, "| const | OP span 20 (dB) | OP span 12 (dB) | EVM floor span 12 (dB) | margin to OP (dB) | (a) | (b) |");
     let _ = writeln!(md, "|---|---:|---:|---:|---:|---|---|");
     let mut verdict = true;
     for ci in 0..CONSTS.len() {
-        let (o20, o12) = (op(ci, SPAN_REF), op(ci, 12));
+        let (o20, o12) = (op(ci, 0.15, SPAN_REF), op(ci, 0.15, 12));
         let floor = evm_of[&(ci, 15, 12)].1;
         let reference = if ci == 2 { o20 } else { op32 };
         let margin = reference.map(|o| -floor - o);
