@@ -12,17 +12,22 @@
 //! Two tools:
 //! - [`CorrelationBank`] correlates a whole window against several templates.
 //!   Overlap-save blocks; one forward real FFT per block is shared by every
-//!   template, which then costs, per frequency hypothesis, one spectrum
-//!   product over its band and one small inverse FFT. A frequency hypothesis
-//!   is a whole-bin shift of the window spectrum against the template
-//!   spectrum (a small carrier offset, or the carrier part of a clock
-//!   offset, without a second template). Because `c` is band-limited, its complex envelope is
-//!   produced directly on a decimated lag grid (frequency-domain decimation,
-//!   alias-free as long as the band fits the decimated rate). The output is
-//!   the normalised metric `|c(lag)| / sqrt(E_t * E_w(lag))`, where `E_w` is
-//!   the energy of the window under the template; detection decisions are
-//!   left to the caller, which must compare a peak against the statistics of
-//!   the same window (CLAUDE.md rule 6).
+//!   template, which then costs, per frequency hypothesis and template
+//!   part, one spectrum product over its band and one small inverse FFT. A
+//!   frequency hypothesis is a whole-bin shift of the window spectrum
+//!   against the template spectrum (a carrier offset, without a second
+//!   template); the hypotheses form a grid around a centre the caller gives
+//!   per window (e.g. a coarse carrier-offset estimate). A template is
+//!   split into `parts` contiguous sample ranges whose correlations are
+//!   combined non-coherently (`sum |c_p|^2`), so a carrier offset a little
+//!   off the grid, or a carrier phase that wanders, only costs within each
+//!   part; one part is the coherent correlation. Because `c` is
+//!   band-limited, its complex envelope is produced directly on a decimated
+//!   lag grid (frequency-domain decimation, alias-free as long as the band
+//!   fits the decimated rate). The output is a normalised metric (1 for the
+//!   template alone, see [`CorrelationTrace::metric`]); detection decisions
+//!   are left to the caller, which must compare a peak against the
+//!   statistics of the same window (CLAUDE.md rule 6).
 //! - [`FractionalCorrelator`] evaluates the same complex correlation at
 //!   arbitrary real lags on a short segment (exact band-limited
 //!   interpolation), for sub-sample timing.
@@ -46,14 +51,29 @@ const MAX_DECIM: usize = 64;
 /// Most threads a correlation block uses (the cores of a Raspberry Pi 4).
 const MAX_THREADS: usize = 4;
 
-/// A real passband template, the band its correlation is restricted to and
-/// the largest frequency offset searched (every whole-bin shift of the
-/// window spectrum within `+-max_offset_hz`, rounded to the nearest bin).
+/// Largest frequency-grid step (Hz) for correlations spanning `part_s`
+/// seconds: half a step off the grid costs at most 1 dB of metric,
+/// `-20 log10 |sinc(df T)| <= 1` for `df T <= 0.26`.
+pub fn max_grid_step_hz(part_s: f64) -> f64 {
+    0.52 / part_s
+}
+
+/// A real passband template, the band its correlation is restricted to,
+/// its non-coherent split and its frequency hypotheses.
 #[derive(Clone, Copy, Debug)]
 pub struct BandTemplate<'a> {
     pub samples: &'a [f32],
     pub f_lo_hz: f64,
     pub f_hi_hz: f64,
+    /// Contiguous, equal sample ranges of `samples` whose correlations are
+    /// summed non-coherently (1: coherent correlation).
+    pub parts: usize,
+    /// Grid step of the frequency hypotheses (Hz), rounded down to whole
+    /// FFT bins, at least one bin.
+    pub step_hz: f64,
+    /// Hypotheses `centre + k * step` for every `k` with
+    /// `|k * step| <= max_offset_hz` (rounded to the nearest step), the
+    /// centre given per window to [`CorrelationBank::correlate`].
     pub max_offset_hz: f64,
 }
 
@@ -119,21 +139,31 @@ struct BankEntry {
     energy: f64,
     decim: usize,
     k_lo: usize,
-    /// Frequency hypotheses: window bin `k + s` against template bin `k`,
-    /// `s` in `-max_shift..=max_shift`.
-    max_shift: isize,
-    spec: Vec<Complex32>,
+    k_hi: usize,
+    /// Frequency hypotheses: window bin `k + centre + h * step` against
+    /// template bin `k`, `h` in `-n_hyp..=n_hyp`.
+    n_hyp: isize,
+    step: isize,
+    /// Band spectrum of each part.
+    parts: Vec<Vec<Complex32>>,
+    /// Weight `E_t / E_p` of each part's `|c_p|^2`: the weighted sum is
+    /// `E_t^2` for the template alone, as `|c|^2` of one part.
+    gains: Vec<f32>,
     inv: Arc<dyn Fft<f32>>,
-    /// Index of the entry's band in `CorrelationBank::bands`.
-    band: usize,
 }
 
 impl BankEntry {
-    /// Relative cost of one block: inverse FFT points over the hypotheses.
+    /// Relative cost of one block: inverse FFT points over the hypotheses
+    /// and parts.
     fn cost(&self) -> usize {
-        (2 * self.max_shift as usize + 1) * self.inv.len()
+        (2 * self.n_hyp as usize + 1) * self.parts.len() * self.inv.len()
     }
 }
+
+/// One template's share of a block: its entry, the window-spectrum offset
+/// of its hypothesis grid (bins), the first lag index of its trace and the
+/// lag indices `lo..=hi` this block yields.
+type Work<'a> = (&'a BankEntry, isize, isize, isize, isize, &'a mut CorrelationTrace);
 
 /// One overlap-save block shared by the templates' hypotheses.
 #[derive(Clone, Copy)]
@@ -146,32 +176,47 @@ struct BlockRef<'a> {
 
 impl BlockRef<'_> {
     /// Lags `lo..=hi` of each template (`j0`: first lag of its trace): the
-    /// largest `|c|^2` over the frequency hypotheses (pass 2 takes the
-    /// root). `s` and `pad` are multiples of the decimation, so the block
-    /// lags are contiguous.
-    fn run(&self, work: Vec<(&BankEntry, isize, isize, isize, &mut CorrelationTrace)>) {
+    /// largest weighted `sum_p |c_p|^2` over the frequency hypotheses
+    /// (pass 2 normalises and takes the root). `s` and `pad` are multiples
+    /// of the decimation, so the block lags are contiguous. Template bins
+    /// whose shifted window bin falls outside `(0, n/2)` see nothing.
+    fn run(&self, work: Vec<Work>) {
+        let half = (self.n_fft / 2) as isize;
         let mut z: Vec<Complex32> = Vec::new();
-        for (e, j0, lo, hi, trace) in work {
+        let mut acc: Vec<f32> = Vec::new();
+        for (e, centre, j0, lo, hi, trace) in work {
             let d = e.decim as isize;
             let m = self.n_fft / e.decim;
             let l0 = (lo + (self.pad - self.s) / d) as usize;
             let i0 = (lo - j0) as usize;
             let n_lags = (hi - lo + 1) as usize;
-            for shift in -e.max_shift..=e.max_shift {
-                z.clear();
-                z.resize(m, Complex32::new(0.0, 0.0));
-                let k0 = (e.k_lo as isize + shift) as usize;
-                for (zr, (x, t)) in z.iter_mut().zip(self.spec[k0..].iter().zip(&e.spec)) {
-                    *zr = x * t;
+            let width = (e.k_hi - e.k_lo) as isize;
+            for h in -e.n_hyp..=e.n_hyp {
+                let k0 = e.k_lo as isize + centre + h * e.step;
+                let r0 = (1 - k0).clamp(0, width) as usize;
+                let r1 = (half - k0).clamp(0, width) as usize;
+                acc.clear();
+                acc.resize(n_lags, 0.0);
+                for (spec, &g) in e.parts.iter().zip(&e.gains) {
+                    z.clear();
+                    z.resize(m, Complex32::new(0.0, 0.0));
+                    if r0 < r1 {
+                        let x = &self.spec[(k0 + r0 as isize) as usize..];
+                        for (zr, (x, t)) in z[r0..r1].iter_mut().zip(x.iter().zip(&spec[r0..r1])) {
+                            *zr = x * t;
+                        }
+                    }
+                    e.inv.process(&mut z);
+                    for (a, c) in acc.iter_mut().zip(&z[l0..l0 + n_lags]) {
+                        *a += g * c.norm_sqr();
+                    }
                 }
-                e.inv.process(&mut z);
                 let metric = &mut trace.metric[i0..i0 + n_lags];
                 let offset = &mut trace.offset[i0..i0 + n_lags];
-                for ((c, m), o) in z[l0..l0 + n_lags].iter().zip(metric).zip(offset) {
-                    let v = c.norm_sqr();
+                for ((&v, m), o) in acc.iter().zip(metric).zip(offset) {
                     if v > *m {
                         *m = v;
-                        *o = shift as i8;
+                        *o = h as i8;
                     }
                 }
             }
@@ -198,8 +243,10 @@ fn balance<T>(mut items: Vec<T>, n: usize, cost: impl Fn(&T) -> usize) -> Vec<Ve
         .collect()
 }
 
-/// A distinct correlation band. The in-band energy of the window, the
-/// normaliser of every template using the band, is computed once per band.
+/// A distinct correlation band of one window: window bins `k_lo..k_hi`
+/// (the template band moved by its hypothesis centre). The in-band energy
+/// of the window, the normaliser of every template using the band, is
+/// computed once per band.
 struct Band {
     k_lo: usize,
     k_hi: usize,
@@ -216,13 +263,18 @@ struct Band {
 pub struct CorrelationTrace {
     pub first_lag: isize,
     pub decim: usize,
-    /// Best over the frequency hypotheses of `|c(lag)| / sqrt(E_t E_w(lag))`,
+    /// Best over the frequency hypotheses of
+    /// `sqrt(sum_p (E_t / E_p) |c_p(lag)|^2 / (E_t E_w(lag)))` (one part:
+    /// `|c(lag)| / sqrt(E_t E_w(lag))`), `E_p` the energy of part `p`,
     /// `E_w` the in-band energy of the window under the template; 0 where
     /// the window is numerically silent in the band.
     pub metric: Vec<f32>,
-    /// Frequency hypothesis of `metric`, in bins of `bin_hz`: the window
-    /// content sits `offset * bin_hz` above the template.
+    /// Frequency hypothesis `h` of `metric`: the window content sits
+    /// `(centre + h * step) * bin_hz` above the template.
     pub offset: Vec<i8>,
+    /// Hypothesis grid centre and step (bins).
+    pub centre: isize,
+    pub step: isize,
     pub bin_hz: f64,
 }
 
@@ -234,7 +286,7 @@ impl CorrelationTrace {
 
     /// Frequency offset (Hz) of the hypothesis retained at index `j`.
     pub fn offset_hz(&self, j: usize) -> f64 {
-        self.offset[j] as f64 * self.bin_hz
+        (self.centre + self.offset[j] as isize * self.step) as f64 * self.bin_hz
     }
 
     /// Trace index of the grid lag nearest to `lag`, if inside the trace.
@@ -253,7 +305,6 @@ pub struct CorrelationBank {
     pad: usize,
     fwd: Arc<dyn RealToComplex<f32>>,
     entries: Vec<BankEntry>,
-    bands: Vec<Band>,
     /// Threads the templates of a block are spread over.
     threads: usize,
 }
@@ -274,7 +325,11 @@ impl CorrelationBank {
         let fwd = RealFftPlanner::<f32>::new().plan_fft_forward(n_fft);
         let fwd64 = RealFftPlanner::<f64>::new().plan_fft_forward(n_fft);
         let mut planner = FftPlanner::<f32>::new();
-        let mut bands: Vec<Band> = Vec::new();
+        let to32 = |v: Vec<Complex64>| -> Vec<Complex32> {
+            v.iter()
+                .map(|c| Complex32::new(c.re as f32, c.im as f32))
+                .collect()
+        };
         let entries = templates
             .iter()
             .map(|t| {
@@ -284,38 +339,39 @@ impl CorrelationBank {
                     k_hi - k_lo <= n_fft / decim,
                     "band wider than the decimated rate"
                 );
-                let max_shift = (t.max_offset_hz.abs() / bin_hz).round() as isize;
-                assert!(max_shift <= i8::MAX as isize, "offset range too wide");
-                assert!(
-                    k_lo as isize > max_shift && k_hi as isize + max_shift <= (n_fft / 2) as isize,
-                    "shifted band outside (0, fs/2)"
-                );
+                assert!(t.parts >= 1, "no template part");
+                let step = ((t.step_hz / bin_hz).floor() as isize).max(1);
+                let n_hyp = (t.max_offset_hz.abs() / (step as f64 * bin_hz)).round() as isize;
+                assert!(n_hyp <= i8::MAX as isize, "offset range too wide");
                 let inv = planner.plan_fft_inverse(n_fft / decim);
-                let band = bands
-                    .iter()
-                    .position(|b| (b.k_lo, b.k_hi, b.decim) == (k_lo, k_hi, decim))
-                    .unwrap_or_else(|| {
-                        bands.push(Band {
-                            k_lo,
-                            k_hi,
-                            decim,
-                            inv: inv.clone(),
-                        });
-                        bands.len() - 1
-                    });
                 let (spec, energy) = band_spectrum(fwd64.as_ref(), t.samples, k_lo, k_hi);
+                let energy = energy.max(1e-300);
+                let (parts, gains) = if t.parts == 1 {
+                    (vec![to32(spec)], vec![1.0f32])
+                } else {
+                    let l = t.samples.len();
+                    (0..t.parts)
+                        .map(|p| {
+                            let range = p * l / t.parts..(p + 1) * l / t.parts;
+                            let v: Vec<f32> = (0..l)
+                                .map(|n| if range.contains(&n) { t.samples[n] } else { 0.0 })
+                                .collect();
+                            let (sp, ep) = band_spectrum(fwd64.as_ref(), &v, k_lo, k_hi);
+                            (to32(sp), (energy / ep.max(1e-300)) as f32)
+                        })
+                        .unzip()
+                };
                 BankEntry {
                     len: t.samples.len(),
-                    energy: energy.max(1e-300),
+                    energy,
                     decim,
                     k_lo,
-                    max_shift,
-                    spec: spec
-                        .iter()
-                        .map(|c| Complex32::new(c.re as f32, c.im as f32))
-                        .collect(),
+                    k_hi,
+                    n_hyp,
+                    step,
+                    parts,
+                    gains,
                     inv,
-                    band,
                 }
             })
             .collect();
@@ -325,7 +381,6 @@ impl CorrelationBank {
             pad,
             fwd,
             entries,
-            bands,
             threads: std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS)),
         }
     }
@@ -359,8 +414,19 @@ impl CorrelationBank {
         AUDIO_RATE as f64 / self.n_fft as f64
     }
 
-    /// Correlate `window` against every template; one trace per template,
-    /// in bank order.
+    /// Hypothesis grid step of template `i` (Hz).
+    pub fn step_hz(&self, i: usize) -> f64 {
+        self.entries[i].step as f64 * self.bin_hz()
+    }
+
+    /// Number of frequency hypotheses of template `i`.
+    pub fn hypotheses(&self, i: usize) -> usize {
+        2 * self.entries[i].n_hyp as usize + 1
+    }
+
+    /// Correlate `window` against every template, the hypothesis grid of
+    /// template `i` centred on `centres_hz[i]` (rounded to the nearest
+    /// bin); one trace per template, in bank order.
     ///
     /// Pass 1 runs the overlap-save blocks: per block, the in-band analytic
     /// signal of each band (decimated, from the middle of the block: at half
@@ -368,10 +434,40 @@ impl CorrelationBank {
     /// is ~1 / (pi^2 B T/2), under 1e-4 for templates of seconds) and, per
     /// template, the largest `|c|` over its frequency hypotheses. Pass 2
     /// normalises by the in-band energy under the template.
-    pub fn correlate(&self, window: &[f32]) -> Vec<CorrelationTrace> {
+    pub fn correlate(&self, window: &[f32], centres_hz: &[f64]) -> Vec<CorrelationTrace> {
+        assert_eq!(centres_hz.len(), self.entries.len(), "one centre per template");
         let w = window.len() as isize;
         let pad = self.pad as isize;
         let n = self.n_fft as isize;
+        let half = (self.n_fft / 2) as isize;
+        let centres: Vec<isize> = centres_hz
+            .iter()
+            .map(|&c| (c / self.bin_hz()).round() as isize)
+            .collect();
+        // Distinct bands of this window: each template band moved by its
+        // centre, clipped to (0, n/2).
+        let mut bands: Vec<Band> = Vec::new();
+        let entry_band: Vec<usize> = self
+            .entries
+            .iter()
+            .zip(&centres)
+            .map(|(e, &c)| {
+                let k_lo = (e.k_lo as isize + c).clamp(1, half - 1) as usize;
+                let k_hi = (e.k_hi as isize + c).clamp(k_lo as isize + 1, half) as usize;
+                bands
+                    .iter()
+                    .position(|b| (b.k_lo, b.k_hi, b.decim) == (k_lo, k_hi, e.decim))
+                    .unwrap_or_else(|| {
+                        bands.push(Band {
+                            k_lo,
+                            k_hi,
+                            decim: e.decim,
+                            inv: e.inv.clone(),
+                        });
+                        bands.len() - 1
+                    })
+            })
+            .collect();
 
         // Lag grid j0..=j1 per template (lag = j * decim).
         let grids: Vec<(isize, isize)> = self
@@ -388,13 +484,16 @@ impl CorrelationBank {
             .entries
             .iter()
             .zip(&grids)
-            .map(|(e, &(j0, j1))| {
+            .zip(&centres)
+            .map(|((e, &(j0, j1)), &centre)| {
                 let len = (j1 - j0 + 1).max(0) as usize;
                 CorrelationTrace {
                     first_lag: j0 * e.decim as isize,
                     decim: e.decim,
                     metric: vec![0.0; len],
                     offset: vec![0; len],
+                    centre,
+                    step: e.step,
                     bin_hz: self.bin_hz(),
                 }
             })
@@ -414,8 +513,7 @@ impl CorrelationBank {
         // Per band: in-band power on its decimated grid of the padded window
         // (each value = the energy of `decim` samples).
         let n_padded = w + 2 * pad + n;
-        let mut band_pow: Vec<Vec<f64>> = self
-            .bands
+        let mut band_pow: Vec<Vec<f64>> = bands
             .iter()
             .map(|b| vec![0.0; (n_padded / b.decim as isize) as usize + 1])
             .collect();
@@ -445,7 +543,7 @@ impl CorrelationBank {
                 .zip(&grids)
                 .all(|(e, &(_, j1))| j1 * e.decim as isize <= block_end(e));
 
-            for (b, pow) in self.bands.iter().zip(&mut band_pow) {
+            for (b, pow) in bands.iter().zip(&mut band_pow) {
                 let m = self.n_fft / b.decim;
                 z.clear();
                 z.resize(m, Complex32::new(0.0, 0.0));
@@ -469,14 +567,14 @@ impl CorrelationBank {
             // Per template: the lags of this block, then its hypotheses,
             // templates spread over the worker threads (each writes only
             // its own trace).
-            let mut work: Vec<(&BankEntry, isize, isize, isize, &mut CorrelationTrace)> =
-                Vec::new();
-            for (((e, &(j0, j1)), trace), nx) in self
+            let mut work: Vec<Work> = Vec::new();
+            for ((((e, &(j0, j1)), trace), nx), &centre) in self
                 .entries
                 .iter()
                 .zip(&grids)
                 .zip(&mut traces)
                 .zip(&mut next)
+                .zip(&centres)
             {
                 let d = e.decim as isize;
                 let lo =
@@ -484,7 +582,7 @@ impl CorrelationBank {
                 let hi = j1.min(block_end(e).div_euclid(d));
                 if hi >= lo {
                     *nx = hi + 1;
-                    work.push((e, j0, lo, hi, trace));
+                    work.push((e, centre, j0, lo, hi, trace));
                 }
             }
             let block = BlockRef {
@@ -520,8 +618,14 @@ impl CorrelationBank {
                     .collect()
             })
             .collect();
-        for ((e, &(j0, _)), trace) in self.entries.iter().zip(&grids).zip(&mut traces) {
-            let prefix = &prefixes[e.band];
+        for (((e, &(j0, _)), trace), &band) in self
+            .entries
+            .iter()
+            .zip(&grids)
+            .zip(&mut traces)
+            .zip(&entry_band)
+        {
+            let prefix = &prefixes[band];
             let d = e.decim as isize;
             let span = (e.len as isize + d / 2) / d;
             let mean = prefix[prefix.len() - 1] / w as f64;
@@ -761,6 +865,8 @@ mod tests {
                 samples: &ta,
                 f_lo_hz: 600.0,
                 f_hi_hz: 2000.0,
+                parts: 1,
+                step_hz: 0.0,
                 max_offset_hz,
             }])
         };
@@ -774,17 +880,87 @@ mod tests {
         for k in 0..ta.len() {
             x[40_000 + k] += shifted.at(k as f64);
         }
-        let tr = &with.correlate(&x)[0];
+        let tr = &with.correlate(&x, &[0.0])[0];
         let j = tr.index_of(40_000.0).unwrap();
         assert!(tr.metric[j] > 0.95, "metric {}", tr.metric[j]);
         assert_eq!(tr.offset[j], 4);
         assert!((tr.offset_hz(j) - df).abs() < 1e-9);
-        let tr0 = &without.correlate(&x)[0];
+        let tr0 = &without.correlate(&x, &[0.0])[0];
         assert!(
             tr0.metric[j] < 0.5 * tr.metric[j],
             "no-hypothesis metric {}",
             tr0.metric[j]
         );
+    }
+
+    /// A template moved 200 Hz up is found with its hypothesis grid centred
+    /// there, metric ~ 1 and offset ~ 200 Hz; the grid centred on 0 misses
+    /// it. Split into 8 parts, the template alone still scores ~ 1, and an
+    /// offset of half a grid step costs at most 1 dB.
+    #[test]
+    fn grid_centre_and_noncoherent_parts() {
+        let a = Multitone::new(700.0, 1900.0, 40_000, 31);
+        let ta = a.samples();
+        let part_s = ta.len() as f64 / 8.0 / AUDIO_RATE as f64;
+        let mk = |parts: usize, step_hz: f64| {
+            CorrelationBank::new(&[BandTemplate {
+                samples: &ta,
+                f_lo_hz: 600.0,
+                f_hi_hz: 2000.0,
+                parts,
+                step_hz,
+                max_offset_hz: 3.0,
+            }])
+        };
+        let bank = mk(8, max_grid_step_hz(part_s));
+        let step = bank.step_hz(0);
+        assert!(step <= max_grid_step_hz(part_s) && step > 0.5 * max_grid_step_hz(part_s));
+        let shifted = |df: f64| {
+            let s = Multitone {
+                tones: a.tones.iter().map(|&(f, ph)| (f + df, ph)).collect(),
+                len: a.len,
+            };
+            let mut x = noise(120_000, 0.01, 5);
+            for k in 0..ta.len() {
+                x[30_000 + k] += s.at(k as f64);
+            }
+            x
+        };
+        let x = shifted(200.0);
+        let tr = &bank.correlate(&x, &[200.0])[0];
+        let j = tr.index_of(30_000.0).unwrap();
+        assert!(tr.metric[j] > 0.95, "metric {}", tr.metric[j]);
+        assert!((tr.offset_hz(j) - 200.0).abs() <= 0.5 * step + bank.bin_hz());
+        let tr0 = &bank.correlate(&x, &[0.0])[0];
+        assert!(tr0.metric[j] < 0.3, "grid at 0: {}", tr0.metric[j]);
+        // Half a step between two hypotheses: <= 1 dB (amplitude 0.891).
+        let off = 200.0 + 0.5 * step;
+        let tr = &bank.correlate(&shifted(off), &[200.0])[0];
+        let m = (j - 2..=j + 2).map(|i| tr.metric[i]).fold(0.0f32, f32::max);
+        assert!(m > 0.88, "half-step metric {m}");
+        // A coherent template at the same offset loses far more.
+        let coh = mk(1, step);
+        let tr = &coh.correlate(&shifted(off), &[200.0])[0];
+        let mc = (j - 2..=j + 2).map(|i| tr.metric[i]).fold(0.0f32, f32::max);
+        assert!(mc < m, "coherent {mc} vs parts {m}");
+    }
+
+    /// A grid centre pushing the band below 0 Hz is clipped, not a panic.
+    #[test]
+    fn grid_centre_clipped_at_dc() {
+        let a = Multitone::new(300.0, 900.0, 8_000, 41);
+        let ta = a.samples();
+        let bank = CorrelationBank::new(&[BandTemplate {
+            samples: &ta,
+            f_lo_hz: 250.0,
+            f_hi_hz: 950.0,
+            parts: 4,
+            step_hz: 5.0,
+            max_offset_hz: 20.0,
+        }]);
+        let x = noise(40_000, 0.1, 17);
+        let tr = &bank.correlate(&x, &[-400.0])[0];
+        assert!(tr.metric.iter().all(|m| m.is_finite()));
     }
 
     #[test]
@@ -815,12 +991,16 @@ mod tests {
                 samples: &ta,
                 f_lo_hz: 500.0,
                 f_hi_hz: 1900.0,
+                parts: 1,
+                step_hz: 0.0,
                 max_offset_hz: 0.0,
             },
             BandTemplate {
                 samples: &tb,
                 f_lo_hz: 950.0,
                 f_hi_hz: 1450.0,
+                parts: 1,
+                step_hz: 0.0,
                 max_offset_hz: 0.0,
             },
         ]);
@@ -843,7 +1023,7 @@ mod tests {
         for k in 0..tb.len() {
             x[pos_b + k] += b90.at(k as f64) * 0.7;
         }
-        let traces = bank.correlate(&x);
+        let traces = bank.correlate(&x, &[0.0, 0.0]);
         let peak_near = |tr: &CorrelationTrace, p: usize| {
             let j = tr.index_of(p as f64).unwrap();
             let r = 2;
@@ -872,13 +1052,15 @@ mod tests {
             samples: &ta,
             f_lo_hz: 600.0,
             f_hi_hz: 2100.0,
+            parts: 1,
+            step_hz: 0.0,
             max_offset_hz: 0.0,
         }]);
         let mut x = noise(120_000, 0.2, 11);
         for (k, &t) in ta.iter().enumerate() {
             x[61_000 + k] += t;
         }
-        let tr = &bank.correlate(&x)[0];
+        let tr = &bank.correlate(&x, &[0.0])[0];
         let xb = band_limited(&x, 600.0, 2100.0);
         let fc = FractionalCorrelator::new(&[&ta], 600.0, 2100.0, 104_000);
         let seg = fc.load(&x);
@@ -907,17 +1089,19 @@ mod tests {
             samples: &ta,
             f_lo_hz: 600.0,
             f_hi_hz: 2100.0,
+            parts: 1,
+            step_hz: 0.0,
             max_offset_hz: 0.0,
         }]);
         let x = noise(10_000, 0.2, 13);
-        let tr = &bank.correlate(&x)[0];
+        let tr = &bank.correlate(&x, &[0.0])[0];
         let d = tr.decim as isize;
         assert!(tr.first_lag <= -2000 + d && tr.first_lag >= -2000);
         let last = tr.lag(tr.metric.len() - 1);
         assert!(last <= 10_000 - 2000 && last > 10_000 - 2000 - d);
         assert!(tr.metric.iter().all(|m| m.is_finite() && *m < 0.3));
         // A silent window gives a zero metric everywhere.
-        let silent = bank.correlate(&vec![0.0; 10_000]);
+        let silent = bank.correlate(&vec![0.0; 10_000], &[0.0]);
         assert!(silent[0].metric.iter().all(|&m| m == 0.0));
     }
 

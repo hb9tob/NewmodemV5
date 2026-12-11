@@ -4,9 +4,10 @@
 //! it cross-correlates a Welch PSD of the received window against the
 //! raised-cosine power template of the expected band ([`CfoBand`]) and reports
 //! the offset of the best-fitting centre, to within a few Hz. Integrating over
-//! the whole band (hundreds of FFT bins) makes it robust to narrow QRM.
-//! [`refine_grid`] gives a candidate grid around a coarse estimate for a
-//! caller that resolves the fine offset with its own matched filter.
+//! the whole band (hundreds of FFT bins) makes it robust to narrow QRM. The
+//! caller resolves the fine offset with its own matched filter.
+//! [`frequency_shift`] moves a real passband signal in frequency (analytic
+//! signal, never mirrored).
 //!
 //! For the FM channel family the expected offset is 0 Hz; [`snap_deadband`]
 //! turns estimator jitter around 0 into an exact 0.0.
@@ -23,10 +24,6 @@ use crate::types::{Complex64, AUDIO_RATE};
 /// snaps to an exact 0.0 and every downstream stage takes its no-op path.
 pub const CFO_DEADBAND_HZ: f64 = 1.5;
 
-/// Maximum carrier offset the coarse estimator searches for, each side of the
-/// nominal centre (Hz). Larger offsets are a radio-tuning concern.
-pub const CFO_SEARCH_RADIUS_HZ: f64 = 250.0;
-
 /// FFT size for the coarse spectral estimate. 16384 @ 48 kHz → ~2.93 Hz/bin,
 /// finer than the matched-filter main lobe (±5.86 Hz), and parabolic
 /// interpolation on the band-power curve refines below the bin.
@@ -41,15 +38,6 @@ pub fn snap_deadband(cfo_hz: f64) -> f64 {
     } else {
         cfo_hz
     }
-}
-
-/// Matched-filter-metric refinement grid (Hz) around a coarse estimate. ±15 Hz
-/// at 3 Hz steps covers the coarse estimator's intrinsic spectral-centroid bias
-/// (~10 Hz on a real modem burst) while keeping every grid point inside the
-/// matched filter's ~6 Hz main lobe of the true offset. The caller evaluates the
-/// MF metric at each and keeps the best.
-pub fn refine_grid(coarse: f64) -> impl Iterator<Item = f64> {
-    (-5..=5).map(move |k| coarse + k as f64 * 3.0)
 }
 
 /// Spectral signature of the occupied modem band, derived from a profile.
@@ -73,13 +61,13 @@ pub struct CfoBand {
 
 impl CfoBand {
     /// Band of an RRC-shaped signal centred on `center_hz`, searched over
-    /// [`CFO_SEARCH_RADIUS_HZ`] each side.
-    pub fn new(center_hz: f64, symbol_rate: f64, beta: f64) -> Self {
+    /// `search_radius_hz` each side (the caller's carrier policy).
+    pub fn new(center_hz: f64, symbol_rate: f64, beta: f64, search_radius_hz: f64) -> Self {
         CfoBand {
             center_hz,
             symbol_rate,
             beta,
-            search_radius_hz: CFO_SEARCH_RADIUS_HZ,
+            search_radius_hz,
         }
     }
 
@@ -110,7 +98,7 @@ impl CfoBand {
 /// (real passband audio at [`AUDIO_RATE`]) relative to `band.center_hz`. A
 /// positive result means the signal sits **above** the nominal centre.
 ///
-/// Method: average a few Hann-windowed periodograms (Welch) from the tail of
+/// Method: average the Hann-windowed periodograms (Welch) of the whole
 /// `window`, subtract a global noise floor, then cross-correlate the PSD with
 /// the band's raised-cosine power template (see [`CfoBand::rc_power`]) over the
 /// search range. The correlation peak — refined by parabolic interpolation —
@@ -222,6 +210,58 @@ pub fn estimate_coarse_cfo_from_psd(psd: &[f64], band: &CfoBand) -> f64 {
     best_center_hz - band.center_hz
 }
 
+/// `x` (real passband at [`AUDIO_RATE`]) moved up by `shift_hz` (down when
+/// negative): the real part of its analytic signal times
+/// `exp(j 2 pi shift_hz n / fs)`. The spectrum is shifted, never mirrored;
+/// what a negative shift pushes below 0 Hz is lost. The analytic signal is
+/// formed over a zero-padded FFT of twice the length, so the ends of `x`
+/// do not wrap into each other.
+pub fn frequency_shift(x: &[f32], shift_hz: f64) -> Vec<f32> {
+    if x.is_empty() {
+        return Vec::new();
+    }
+    let n = (2 * x.len()).next_power_of_two();
+    let plans = get_or_build_plans(n);
+    let mut buf: Vec<Complex64> = x.iter().map(|&v| Complex64::new(v as f64, 0.0)).collect();
+    buf.resize(n, Complex64::new(0.0, 0.0));
+    plans.forward.process(&mut buf);
+    // Analytic spectrum: positive frequencies doubled, DC and Nyquist once,
+    // negative frequencies removed; 1/n for the inverse transform.
+    let inv_n = 1.0 / n as f64;
+    for (k, c) in buf.iter_mut().enumerate() {
+        let g = if k == 0 || k == n / 2 {
+            inv_n
+        } else if k < n / 2 {
+            2.0 * inv_n
+        } else {
+            0.0
+        };
+        *c *= g;
+    }
+    plans.inverse.process(&mut buf);
+    let w = 2.0 * PI * shift_hz / AUDIO_RATE as f64;
+    for (i, a) in buf.iter_mut().enumerate().take(x.len()) {
+        *a *= Complex64::from_polar(1.0, w * i as f64);
+    }
+    for a in buf.iter_mut().skip(x.len()) {
+        *a = Complex64::new(0.0, 0.0);
+    }
+    // Drop what the shift moved below 0 Hz (it would fold back into the
+    // real part): Re{y+} has the spectrum Y[k] / 2 for 0 < k < n/2, its
+    // conjugate mirror, and Re Y at DC and Nyquist.
+    plans.forward.process(&mut buf);
+    let half = n / 2;
+    buf[0] = Complex64::new(buf[0].re, 0.0);
+    buf[half] = Complex64::new(buf[half].re, 0.0);
+    for k in 1..half {
+        let c = buf[k] * 0.5;
+        buf[k] = c;
+        buf[n - k] = c.conj();
+    }
+    plans.inverse.process(&mut buf);
+    buf[..x.len()].iter().map(|a| (a.re * inv_n) as f32).collect()
+}
+
 /// Median of a slice (clones + sorts a working copy). Used for the noise-floor
 /// estimate; called once per acquisition scan, so the allocation is fine.
 fn median(v: &[f64]) -> f64 {
@@ -238,9 +278,10 @@ fn median(v: &[f64]) -> f64 {
     }
 }
 
-/// Welch power spectral density: average the squared-magnitude spectra of up
-/// to four Hann-windowed, 50%-overlapped segments taken from the **tail** of
-/// `window` (the most recent, highest-SNR audio). Returns `nfft` bins.
+/// Welch power spectral density: average the squared-magnitude spectra of
+/// every Hann-windowed, 50%-overlapped segment of `window` (the last one
+/// ends at the tail), so a signal anywhere in the window counts. Returns
+/// `nfft` bins.
 fn welch_psd(window: &[f32], nfft: usize) -> Vec<f64> {
     let plans = get_or_build_plans(nfft);
     let hann: Vec<f64> = (0..nfft)
@@ -249,13 +290,12 @@ fn welch_psd(window: &[f32], nfft: usize) -> Vec<f64> {
 
     let avail = window.len();
     let hop = nfft / 2;
-    const MAX_SEGS: usize = 4;
 
     let mut psd = vec![0.0f64; nfft];
     let mut nseg = 0usize;
     let mut buf = vec![Complex64::new(0.0, 0.0); nfft];
 
-    for s in 0..MAX_SEGS {
+    for s in 0.. {
         // Segment ends `s*hop` samples before the tail.
         let end = avail.saturating_sub(s * hop);
         if end < nfft {
@@ -304,7 +344,7 @@ mod tests {
 
     fn test_band() -> CfoBand {
         // Rs=1500, beta=0.20 → occupied ≈ 1800 Hz.
-        CfoBand::new(1400.0, 1500.0, 0.20)
+        CfoBand::new(1400.0, 1500.0, 0.20, 250.0)
     }
 
     /// A deterministic LCG so the tests stay reproducible without rand and
@@ -378,6 +418,51 @@ mod tests {
         let sig = synth_band(&band, 0.0, COARSE_FFT_SIZE * 2, 20.0);
         let est = estimate_coarse_cfo(&sig, &band);
         assert!(est.abs() <= 5.0, "centred signal coarse est = {est:.2}");
+    }
+
+    /// The estimate holds when the signal fills only the head of the
+    /// window (the PSD averages the whole window, not its tail).
+    #[test]
+    fn coarse_sees_a_signal_at_the_head_of_the_window() {
+        let band = test_band();
+        let n = COARSE_FFT_SIZE * 3;
+        let mut sig = synth_band(&band, 120.0, n, 10.0);
+        let mut rng = Lcg(99);
+        for v in sig.iter_mut().skip(n / 2) {
+            *v = (0.1 * rng.next_f64()) as f32;
+        }
+        let est = estimate_coarse_cfo(&sig, &band);
+        assert!((est - 120.0).abs() <= 5.0, "est {est:.2}");
+    }
+
+    /// A tone moves by the shift, with no mirror image; a shift below 0 Hz
+    /// loses the tone.
+    #[test]
+    fn frequency_shift_moves_without_mirror() {
+        let n = 48_000;
+        let f0 = 1000.0;
+        let x: Vec<f32> = (0..n)
+            .map(|i| (2.0 * PI * f0 * i as f64 / AUDIO_RATE as f64).cos() as f32)
+            .collect();
+        let tone = |y: &[f32], f: f64| {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, &v) in y.iter().enumerate().take(40_000).skip(4_000) {
+                let a = 2.0 * PI * f * i as f64 / AUDIO_RATE as f64;
+                re += v as f64 * a.cos();
+                im += v as f64 * a.sin();
+            }
+            (re * re + im * im).sqrt() / 36_000.0
+        };
+        for df in [-280.0, 0.37, 150.0] {
+            let y = frequency_shift(&x, df);
+            assert!((tone(&y, f0 + df) - 0.5).abs() < 1e-3, "df {df}");
+            if df.abs() > 10.0 {
+                assert!(tone(&y, f0 - df) < 1e-3, "df {df}: mirror");
+            }
+        }
+        let y = frequency_shift(&x, -1200.0);
+        let p: f64 = y[4_000..40_000].iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / 36_000.0;
+        assert!(p < 1e-3, "tone pushed below 0 Hz kept: power {p}");
     }
 
     #[test]
