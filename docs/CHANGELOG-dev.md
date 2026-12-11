@@ -1546,3 +1546,41 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   slope minus fc * sfo); section 9 adds the QO-100 lock and Pi 5 CPU
   targets. RRC span unchanged (span 12 sufficient at beta 0.15, previous
   study). No code change yet.
+
+## Channel family as a data type (2026-12-11)
+- `v5-phy::family`: `FamilyId` (`fm`, `qo100`; serde, `FromStr`),
+  `CarrierPolicy` (spec section 8: `cfo_search_hz`, `carrier_tied_to_clock`,
+  `m_det`, Kalman-RTS `rate_sd_hz` and `rate_noise_hz2_per_s`),
+  `ChannelFamily { id, profiles, carrier }`, statics `FM_FAMILY` and
+  `QO100_FAMILY`, `family(id)`, `ChannelFamily::profile_by_name` and
+  `profile(index)`. `Profile` carries its `family`.
+- QO-100 table of spec section 2.2 (7 profiles, centre 1450 Hz).
+- Removed: `default_profiles()`, `profile_by_name()` (global FM table),
+  `Acquirer::default`, `WindowDecoder::default`, `decode_window` (shared
+  all-FM decoder, unused), `RxConfig::default` (replaced by
+  `RxConfig::new(family)`), window constants `PHASE_Q_PER_S3` and
+  `CFO_DEADBAND_HZ` (now `CarrierPolicy` data, same FM values: the FM RX
+  is unchanged).
+- `Acquirer::new` / `WindowDecoder::new` refuse profiles of more than one
+  family; CTRL `profile_index` resolves in the receiver's family.
+- The family is chosen at the top: CLI `--family fm|qo100` (default fm) on
+  `tx`, `rx`, `profiles`; bench `[modem.v5] family` (required, `"fm"`);
+  GUI station setting `channel_family`.
+- Not yet consumed: `cfo_search_hz`, `carrier_tied_to_clock`, `m_det`
+  (QO-100 acquisition, later step). QO-100 runs the current receiver with
+  CFO = 0; its `m_det` (8) and Kalman values (FM values) are provisional.
+- `v5-profile-table [qo100]`: prints the table of a family; appendix A of
+  the spec stays the FM table (not regenerated).
+- Tests: FM TX fingerprint (symbol and sample hashes of one burst per FM
+  profile, taken before the change, unchanged after; the f32 samples were
+  also bit-identical on this machine); per-family geometry, band and name
+  tests (QO-100 (L_CW, N, L_SF) by hand); `tests/qo100_loopback.rs`:
+  TX -> AWGN 20 dB (CFO 0) -> RX for the 7 QO-100 profiles, all 7
+  searched, every SF and codeword decoded.
+
+## GUI: channel family setting (2026-12-11)
+- Settings tab, "Famille de canal" (FM / QO-100), persisted as
+  `channel_family`, journaled like `full_duplex`. A change reloads the
+  profile table, resets the RX profile set to all, re-selects the TX
+  profile and restarts a running RX (new decoder and acquirer). The RX
+  profile selector and the TX profile list show the family's profiles.
