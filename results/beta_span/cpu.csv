@@ -1,0 +1,4 @@
+span,rrc_taps,front_end_ms_per_s,ffe_ms_per_s,total_ms_per_s,realtime_fraction
+12,289,2.504,0.065,2.569,0.00257
+16,385,2.381,0.063,2.445,0.00244
+20,481,2.441,0.062,2.503,0.00250

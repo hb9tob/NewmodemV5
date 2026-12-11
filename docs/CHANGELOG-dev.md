@@ -1512,3 +1512,15 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   on the confirmed profile, or search the others every N-th window, to cut
   the Pi 5 RX load during bursts (0.46-0.55 measured with 15 profiles and
   RTL-SDR). Needs a spec / rule 5 decision first.
+
+## Study: RRC beta 0.15 vs span, 2000 Bd QO-100 candidates (2026-12-11)
+- `crates/v5-phy/examples/beta_span_study.rs`, results in
+  `results/beta_span/` (CSV + README). sps 24, centre 1450 Hz, 8PSK /
+  16APSK / 32APSK 3/4, beta 0.20 / 0.15, span 12 / 16 / 20: EVM floor
+  (MF and MF + LS T/2 FFE, with the ISI / image split), CER at Es/N0
+  12-21 dB plus a 0.5 dB waterfall sweep (span 12 vs 20, paired, 1000+
+  codewords per point), CPU of front end + FFE per span.
+- Span 12 at beta 0.15: EVM floor -37 dB (truncation ISI), 23 dB below
+  the 32APSK 3/4 operating point (14.0 dB); no CER difference vs span 20
+  (exact McNemar p >= 0.14 on every waterfall point). No production code or
+  spec change; RRC_SPAN_SYM unchanged.
