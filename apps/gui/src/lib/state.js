@@ -37,7 +37,10 @@ export let currentSettings = {
   tx_free_w: 800,
   tx_free_h: 600,
   tx_speed: 6,
-  /// Profiles searched by the RX; empty = all.
+  /// Channel family (station setting): "fm" or "qo100". Mirror of the
+  /// Rust-side `channel_family`.
+  channel_family: "fm",
+  /// Profiles searched by the RX (names in the family's table); empty = all.
   rx_profiles: [],
   /// If true, TX no longer stops RX before transmitting and a dedicated
   /// TX progress bar (violet → logo blue) appears above the RX bar

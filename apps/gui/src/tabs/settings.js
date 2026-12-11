@@ -11,7 +11,8 @@ import { logEvent } from "../lib/log.js";
 import { on, emit } from "../lib/bus.js";
 import { sdrBackends, isBackendEnabled, refreshSdrPanels, prefetchCapsForSelected } from "../lib/sdr.js";
 import { now } from "../lib/format.js";
-import { stopCapture } from "../lib/capture.js";
+import { startCapture, stopCapture } from "../lib/capture.js";
+import { rxIsRunning } from "../lib/dom.js";
 
 export function refreshSettingsRxWarn() {
   const stopBtn = document.getElementById("btn-stop");
@@ -159,6 +160,7 @@ export async function loadDevices() {
 export async function loadModemProfiles() {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   try {
+    // The table of the station's channel family, as saved in the settings.
     setModemProfiles(await invoke("list_modem_profiles"));
   } catch (err) {
     console.error("list_modem_profiles", err);
@@ -183,6 +185,36 @@ export function populateProfileSelects() {
     sel.value = prev;
   } else if (sel.options.length > 0) {
     sel.value = sel.options[0].value;
+  }
+}
+
+// Channel family (spec section 2.1): a station setting that selects the
+// profile table of TX and RX; it is never sent on air.
+export function applyChannelFamilyToUI() {
+  const sel = document.getElementById("channel-family-select");
+  if (sel) sel.value = currentSettings.channel_family || "fm";
+}
+
+// A new family: reload its profile table, search all of its profiles,
+// re-select the TX profile, and restart a running reception (its decoder
+// and acquirer are built for one family at RX start).
+async function onChannelFamilyChange(ev) {
+  const family = ev.target.value;
+  if (family === (currentSettings.channel_family || "fm")) return;
+  currentSettings.channel_family = family;
+  currentSettings.rx_profiles = [];
+  // Saved first: the backend reads the family from the settings.
+  await persistSettings();
+  await loadModemProfiles();
+  applyRxProfilesToUI();
+  logEvent("channel_family", { family });
+  // The TX tab takes the (possibly new) profile of the new table and
+  // starts a new session.
+  document.getElementById("tx-mode")?.dispatchEvent(new Event("change"));
+  if (rxIsRunning()) {
+    await stopCapture("settings");
+    await new Promise((r) => setTimeout(r, 300));
+    await startCapture();
   }
 }
 
@@ -636,6 +668,7 @@ export function setupSettingsTab() {
       emit("tx:refresh-estimate");
     });
   }
+  document.getElementById("channel-family-select")?.addEventListener("change", onChannelFamilyChange);
   const fdxEnabled = document.getElementById("full-duplex-enabled");
   if (fdxEnabled) {
     fdxEnabled.addEventListener("change", () => {

@@ -362,6 +362,19 @@
           </div>
         </fieldset>
         <fieldset>
+          <legend data-i18n="settings.legend_channel_family">Famille de canal</legend>
+          <select id="channel-family-select">
+            <option value="fm" data-i18n="settings.channel_family_fm">FM (relais NBFM)</option>
+            <option value="qo100" data-i18n="settings.channel_family_qo100">QO-100 (transpondeur NB, USB)</option>
+          </select>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.channel_family_hint">
+            Choisit la table de profils de l'émission et de la réception.
+            Elle n'est pas transmise : l'émetteur et le récepteur doivent
+            être réglés sur la même famille. Un changement relance la
+            réception en cours.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend data-i18n="settings.legend_rx_device">Périphérique réception (RX)</legend>
           <select id="rx-device-select">
             <option data-i18n="settings.loading">Chargement…</option>

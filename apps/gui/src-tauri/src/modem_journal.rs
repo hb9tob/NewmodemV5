@@ -59,6 +59,7 @@ pub fn open(app: &AppHandle, cfg: &Settings) -> Journal {
 /// launch, `settings` records give later changes.
 fn journal_settings(cfg: &Settings) -> Map<String, Value> {
     let Value::Object(map) = serde_json::json!({
+        "channel_family": cfg.channel_family.as_str(),
         "rx_profiles": cfg.rx_profiles.iter().map(|p| sanitize::text(p)).collect::<Vec<_>>(),
         "full_duplex": cfg.full_duplex_enabled,
         "audio_backend": sanitize::text(&cfg.audio_backend),
@@ -177,9 +178,12 @@ mod tests {
         let mut after = before.clone();
         after.full_duplex_enabled = !before.full_duplex_enabled;
         after.tx_level_dbfs = before.tx_level_dbfs - 3.0;
+        after.channel_family = v5_phy::FamilyId::Qo100;
         after.locator = "JN36".into(); // not a journal setting
         let changed = settings_diff(&journal_settings(&before), &journal_settings(&after));
-        assert_eq!(changed.len(), 2, "{changed:?}");
+        assert_eq!(changed.len(), 3, "{changed:?}");
+        assert_eq!(changed["channel_family"]["from"], Value::from("fm"));
+        assert_eq!(changed["channel_family"]["to"], Value::from("qo100"));
         assert_eq!(
             changed["full_duplex"]["from"],
             Value::from(before.full_duplex_enabled)

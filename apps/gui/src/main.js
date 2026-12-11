@@ -16,7 +16,7 @@ import { upsertSession, renderSessionsTable, tagOf } from "./tabs/sessions.js";
 import { setupChannelTab } from "./tabs/channel.js";
 import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
 import { ensureRadioSettings, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
-import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
+import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
 import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteSessionRestored, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
@@ -111,7 +111,7 @@ async function loadSettings() {
       tx_quality: 10, tx_repair_pct: 30,
       tx_mode: "HIGH", tx_resize: "800x600",
       tx_free_w: 800, tx_free_h: 600,
-      tx_speed: 6, tx_history_max: 100, tx_image_max_min: 5, rx_profiles: [],
+      tx_speed: 6, tx_history_max: 100, tx_image_max_min: 5, channel_family: "fm", rx_profiles: [],
       overlays: makeDefaultOverlays(), active_overlay: 0,
     });
   }
@@ -123,6 +123,7 @@ async function loadSettings() {
   // or the RX profile checkboxes (they're empty in index.html).
   await loadModemProfiles();
   applyPttSettingsToUI();
+  applyChannelFamilyToUI();
   applyRxProfilesToUI();
   applyStationSettingsToUI();
   const colUrl = document.getElementById("collector-url");
