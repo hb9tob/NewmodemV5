@@ -33,23 +33,58 @@ gentle -5 dB slope from 900 to 2400 Hz, and TX clipping that brings the
 two-tone IMD3 to -15 dBc at the top level of the level sweep (0 dB =
 peak 0.9). `study/nbfm_preset_check.py` measures those figures.
 
+QO-100 family (`--family qo100`): a linear SSB (USB) link instead of the
+FM hops, on the 48 kHz real TX audio:
+
+  audio_in -> TX SSB filter: the Pluto TX analytic band-pass
+              (sdr-dsp `ssb_tx_analytic_taps`, 2700 Hz), x2 so that
+              Re{z} = audio in the passband
+           -> carrier offset: cfo_hz + cfo_rate_hz_s * (t - burst start),
+              plus phase noise (Wiener, Lorentzian linewidth_hz; plus an
+              optional PSD-shaped part from a CSV offset_hz,dBc/Hz),
+              all applied as exp(j phi) on the analytic signal: the SSB
+              spectrum is shifted, never mirrored
+           -> RX audio shift rx_shift_hz (shift of the whole analytic
+              signal, Pluto RX tuned off the audio centre)
+           -> complex AWGN
+           -> RX filter: the same analytic band-pass, rx_bw_hz wide
+              (100 Hz .. rx_bw_hz, 300 Hz transitions), real part out:
+              energy pushed below -200 Hz is lost, as on the Pluto USB
+              receiver; between -200 and +100 Hz the transition lets part
+              of it through, folded to positive frequencies by Re{}
+           -> clock drift (SFO), as for FM
+           -> audio_out
+
+The taps come from Rust (`cargo run -p sdr-dsp --example ssb_taps --
+DIR 2700 <rx_bw>`), read from `--ssb-taps-dir`: one tap design, no copy.
+Noise: `--snr-db` is the SNR in 2.7 kHz, S / (N0 * 2700 Hz), with S the
+received burst power and N0 the one-sided noise density of the output
+audio; `--esn0-db` with `--symbol-rate` sets Es/N0 instead
+(SNR_2700 = Es/N0 * Rs / 2700).
+
 Timeline of the output (seconds, before drift):
-  [start delay: carrier + IF noise][prefix][prefix gap][burst]
+  [start delay: carrier + IF noise (QO-100: noise)][prefix][prefix gap][burst]
 `--info-json` writes the landmarks (also after drift) for the bench.
 
 Usage:
   python nbfm_channel_sim.py in.wav out.wav --snr-db 20 --seed 1
+  python nbfm_channel_sim.py in.wav out.wav --family qo100 \\
+      --ssb-taps-dir target/ssb-taps --cfo-hz -280 --cfo-rate-hz-s 0.3 \\
+      --linewidth-hz 1 --snr-db 14
 """
 
 import argparse
 import json
 import math
+import os
+from dataclasses import dataclass
 
 import numpy as np
 import wave
 from gnuradio import gr, blocks, analog, filter as gr_filter
+from scipy.fft import irfft, next_fast_len, rfft, rfftfreq
 from scipy.signal import (bilinear, butter, firwin2, lfilter, minimum_phase,
-                          resample_poly, sosfilt, sosfreqz)
+                          oaconvolve, resample_poly, sosfilt, sosfreqz)
 
 AUDIO_RATE = 48000
 IF_INTERP = 2                    # IF rate = 96 kHz: Carson BW ~11 kHz
@@ -284,6 +319,152 @@ def apply_clock_drift(audio, sr, drift_ppm=0.0, thermal_ppm=0.0,
     return CubicSpline(t, audio)(t_src)
 
 
+# ----------------------------------------------------------- QO-100 link
+
+QO100_TX_BW_HZ = 2700            # Pluto TX SSB bandwidth
+QO100_RX_BW_HZ = 2700            # default RX filter bandwidth
+QO100_SNR_REF_BW_HZ = 2700.0     # reference band of the QO-100 --snr-db
+
+
+@dataclass
+class Qo100Channel:
+    """Impairments of the QO-100 link (see the module docstring).
+
+    `pn_table`: (offset_hz, dbc_hz) arrays of the PSD-shaped phase noise,
+    or None."""
+    taps_dir: str
+    cfo_hz: float = 0.0
+    cfo_rate_hz_s: float = 0.0
+    linewidth_hz: float = 0.0
+    pn_table: tuple = None
+    pn_csv: str = None
+    rx_shift_hz: float = 0.0
+    rx_bw_hz: float = QO100_RX_BW_HZ
+
+
+def snr_2700_from_esn0(esn0_db, symbol_rate):
+    """SNR in 2.7 kHz of Es/N0 at `symbol_rate`: S/(N0 B) = Es/N0 Rs/B."""
+    return esn0_db + 10 * math.log10(symbol_rate / QO100_SNR_REF_BW_HZ)
+
+
+def load_ssb_taps(taps_dir, bw_hz):
+    """USB analytic band-pass taps written by the sdr-dsp `ssb_taps`
+    example (`ssb_usb_<bw>.csv`, `re,im` per line)."""
+    bw = int(round(bw_hz))
+    path = os.path.join(taps_dir, f"ssb_usb_{bw}.csv")
+    if not os.path.exists(path):
+        raise FileNotFoundError(
+            f"{path} missing: cargo run -p sdr-dsp --example ssb_taps -- "
+            f"{taps_dir} {bw}")
+    a = np.loadtxt(path, delimiter=",", ndmin=2)
+    return a[:, 0] + 1j * a[:, 1]
+
+
+def fir_aligned(x, taps):
+    """Linear-phase FIR with its group delay (N - 1) / 2 removed, so the
+    output is aligned on the input (landmarks unchanged)."""
+    d = (len(taps) - 1) // 2
+    return oaconvolve(x, taps)[d:d + len(x)]
+
+
+def ssb_tx(audio, taps):
+    """Real TX audio -> analytic USB signal (x2: Re = audio in band)."""
+    return 2.0 * fir_aligned(np.asarray(audio, dtype=np.float64), taps)
+
+
+def ssb_rx(z, taps):
+    """Analytic signal -> RX audio: USB band-pass, real part."""
+    return np.real(fir_aligned(z, taps))
+
+
+def load_pn_csv(path):
+    """Phase-noise table `offset_hz,dBc/Hz` (header and `#` lines skipped)
+    -> (offsets, dbc) sorted by offset."""
+    rows = []
+    with open(path, newline="") as f:
+        for line in f:
+            parts = line.strip().split(",")
+            if len(parts) < 2:
+                continue
+            try:
+                rows.append((float(parts[0]), float(parts[1])))
+            except ValueError:
+                continue
+    rows.sort()
+    if not rows or rows[0][0] <= 0.0:
+        raise ValueError(f"{path}: want rows offset_hz > 0, dBc/Hz")
+    f, d = zip(*rows)
+    return np.array(f), np.array(d)
+
+
+def pn_dbc(f, table):
+    """L(f) of the table: linear in dB vs log10(offset), held constant
+    outside the table's offset range."""
+    tf, td = table
+    return np.interp(np.log10(f), np.log10(tf), td)
+
+
+def shaped_phase(n, fs, table, rng):
+    """Gaussian phase noise whose two-sided PSD is L(f) (rad^2/Hz) of
+    `table`: white noise shaped in the frequency domain (DC removed)."""
+    m = next_fast_len(n, real=True)
+    f = rfftfreq(m, 1.0 / fs)
+    g = np.zeros(len(f))
+    g[1:] = np.sqrt(10 ** (pn_dbc(f[1:], table) / 10.0) * fs)
+    return irfft(rfft(rng.standard_normal(m)) * g, m)[:n]
+
+
+def wiener_phase(n, fs, linewidth_hz, rng):
+    """Wiener phase noise: Lorentzian line of full width `linewidth_hz`
+    (phase increment variance 2 pi linewidth / fs per sample)."""
+    if linewidth_hz <= 0.0:
+        return np.zeros(n)
+    sd = math.sqrt(2 * np.pi * linewidth_hz / fs)
+    return np.cumsum(rng.standard_normal(n) * sd)
+
+
+def carrier_phase(n, fs, t_ref_s, ch, rng):
+    """Phase (rad) applied to the analytic signal: offset cfo_hz +
+    cfo_rate_hz_s (t - t_ref) plus phase noise."""
+    t = np.arange(n) / fs - t_ref_s
+    phi = 2 * np.pi * (ch.cfo_hz * t + 0.5 * ch.cfo_rate_hz_s * t * t)
+    phi += wiener_phase(n, fs, ch.linewidth_hz, rng)
+    if ch.pn_table is not None:
+        phi += shaped_phase(n, fs, ch.pn_table, rng)
+    return phi
+
+
+def qo100_link(x, ch, burst_slice, t_burst_s, snr_db, seed, env=None):
+    """The QO-100 chain on the whole timeline `x` (before the clock
+    drift). `snr_db`: SNR in 2.7 kHz over the received burst
+    (`burst_slice`), None for no noise. Returns (audio, measured SNR)."""
+    fs = AUDIO_RATE
+    n = len(x)
+    taps_tx = load_ssb_taps(ch.taps_dir, QO100_TX_BW_HZ)
+    taps_rx = load_ssb_taps(ch.taps_dir, ch.rx_bw_hz)
+    z = ssb_tx(x, taps_tx)
+    if env is not None:
+        z = z * env
+    rng = np.random.RandomState(seed)
+    phi = carrier_phase(n, fs, t_burst_s, ch, rng)
+    phi += 2 * np.pi * ch.rx_shift_hz * np.arange(n) / fs
+    y = ssb_rx(z * np.exp(1j * phi), taps_rx)
+    if snr_db is None:
+        return y, None
+    s = float(np.mean(y[burst_slice] ** 2))
+    # Complex noise of variance v: Re{USB filter} has the one-sided
+    # density N0 = v / (2 fs) in the passband.
+    n0 = s / (10 ** (snr_db / 10.0) * QO100_SNR_REF_BW_HZ)
+    v = 2 * fs * n0
+    w = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * math.sqrt(v / 2)
+    noise = ssb_rx(w, taps_rx)
+    # Measured: realised noise power over the filter's noise bandwidth
+    # (complex white -> real output: P = N0 fs sum |h|^2).
+    n0_meas = float(np.mean(noise ** 2)) / (fs * float(np.sum(np.abs(taps_rx) ** 2)))
+    got = 10 * np.log10(s / (n0_meas * QO100_SNR_REF_BW_HZ))
+    return y + noise, got
+
+
 # ------------------------------------------------------------------ link
 
 def run_chain(x, p, filters, hops, if_noise, seed, relevel_ref, env=None,
@@ -345,7 +526,7 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
                   truncate_head_s=0.0, gaps_rel=None, start_delay_s=None,
                   drift_ppm=DRIFT_PPM, thermal_ppm=DRIFT_THERMAL_PPM,
                   thermal_period_s=DRIFT_THERMAL_PERIOD_S, seed=0,
-                  burst_gain_db=0.0, echoes=None, verbose=True):
+                  burst_gain_db=0.0, echoes=None, qo100=None, verbose=True):
     """Run the burst (with optional prefix) through the channel.
 
     `truncate_head_s` is cut from the head of the burst (repeater opening
@@ -356,23 +537,18 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
     `burst_gain_db` scales the burst at the station TX input (TX level,
     hence deviation below the limiter). `echoes`: RF multipath of the
     first hop, list of (delay_us, rel_db, doppler_hz).
+    `qo100`: a Qo100Channel runs the QO-100 SSB link instead of the FM
+    hops (no preset, hops, echoes or if_noise; `snr_db` = SNR in 2.7 kHz).
     Returns (audio_out, info).
     """
-    p = PRESETS[preset]
-    filters = HopFilters(p)
+    if qo100 is not None and (hops != 1 or echoes or if_noise is not None):
+        raise ValueError("QO-100: no hops, multipath or IF noise")
     rng = np.random.RandomState(seed)
     if start_delay_s is None:
         start_delay_s = float(rng.uniform(START_DELAY_MIN_S, START_DELAY_MAX_S))
     burst = np.asarray(burst, dtype=np.float64) * 10 ** (burst_gain_db / 20.0)
     n_trunc = int(round(truncate_head_s * AUDIO_RATE))
     burst = burst[n_trunc:]
-
-    measured_snr = None
-    if snr_db is not None:
-        if_noise, measured_snr = calibrate_if_noise(
-            burst, snr_db, p, filters, hops, seed, verbose, echoes)
-    elif if_noise is None:
-        if_noise = 0.0
 
     parts = [np.zeros(int(round(start_delay_s * AUDIO_RATE)))]
     if prefix is not None and len(prefix) > 0:
@@ -393,9 +569,25 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
             if verbose:
                 print(f"[sim] carrier gap {g0:.3f} .. {g0 + gd:.3f} s")
 
-    rms = float(np.sqrt(np.mean(burst ** 2))) if len(burst) else 1.0
-    y = run_chain(x, p, filters, hops, if_noise, seed,
-                  (a_burst, len(burst), rms), env, echoes)
+    if qo100 is None:
+        p = PRESETS[preset]
+        filters = HopFilters(p)
+        measured_snr = None
+        if snr_db is not None:
+            if_noise, measured_snr = calibrate_if_noise(
+                burst, snr_db, p, filters, hops, seed, verbose, echoes)
+        elif if_noise is None:
+            if_noise = 0.0
+        rms = float(np.sqrt(np.mean(burst ** 2))) if len(burst) else 1.0
+        y = run_chain(x, p, filters, hops, if_noise, seed,
+                      (a_burst, len(burst), rms), env, echoes)
+    else:
+        y, measured_snr = qo100_link(
+            x, qo100, slice(a_burst, a_burst + len(burst)), t_burst, snr_db,
+            seed, env)
+        if verbose and snr_db is not None:
+            print(f"[sim] QO-100 SNR in 2.7 kHz {snr_db:.1f} dB "
+                  f"(measured {measured_snr:.2f} dB)")
     y = apply_clock_drift(y, AUDIO_RATE, drift_ppm, thermal_ppm,
                           thermal_period_s)
 
@@ -403,7 +595,8 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
         return t / (1.0 - drift_ppm * 1e-6)
 
     info = {
-        "preset": preset,
+        "family": "fm" if qo100 is None else "qo100",
+        "preset": preset if qo100 is None else None,
         "hops": hops,
         "if_noise": if_noise,
         "snr_db_target": snr_db,
@@ -421,10 +614,26 @@ def simulate_link(burst, preset=DEFAULT_PRESET, hops=1, if_noise=None,
         "multipath": [list(e) for e in (echoes or [])],
         "out_len_s": len(y) / AUDIO_RATE,
     }
+    if qo100 is not None:
+        burst_len_s = len(burst) / AUDIO_RATE
+        info.update({
+            "cfo_hz": qo100.cfo_hz,
+            "cfo_rate_hz_s": qo100.cfo_rate_hz_s,
+            "cfo_end_hz": qo100.cfo_hz + qo100.cfo_rate_hz_s * burst_len_s,
+            "linewidth_hz": qo100.linewidth_hz,
+            "pn_csv": qo100.pn_csv,
+            "rx_shift_hz": qo100.rx_shift_hz,
+            "rx_bw_hz": qo100.rx_bw_hz,
+        })
     if verbose:
         for d, g, fd in echoes or []:
             print(f"[sim] hop 1 echo {d:g} us, {g:g} dB, Doppler {fd:g} Hz")
-        print(f"[sim] {hops} hop(s), preset {preset}, burst at "
+        chain = (f"{hops} hop(s), preset {preset}" if qo100 is None else
+                 f"QO-100, CFO {qo100.cfo_hz:+g} Hz "
+                 f"{qo100.cfo_rate_hz_s:+g} Hz/s, linewidth "
+                 f"{qo100.linewidth_hz:g} Hz, RX shift {qo100.rx_shift_hz:+g} "
+                 f"Hz, RX filter {qo100.rx_bw_hz:g} Hz")
+        print(f"[sim] {chain}, burst at "
               f"{t_burst:.3f} s, {len(y) / AUDIO_RATE:.2f} s out")
     return y, info
 
@@ -447,12 +656,35 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("input_wav")
     ap.add_argument("output_wav")
+    ap.add_argument("--family", choices=["fm", "qo100"], default="fm",
+                    help="Channel family: FM hops or the QO-100 SSB link")
     ap.add_argument("--preset", choices=sorted(PRESETS), default=DEFAULT_PRESET)
     noise = ap.add_mutually_exclusive_group()
     noise.add_argument("--snr-db", type=float, default=None,
-                       help="End-to-end output SNR (dB), calibrated on the burst")
+                       help="FM: end-to-end output SNR (dB), calibrated on "
+                            "the burst. QO-100: SNR in 2.7 kHz")
     noise.add_argument("--if-noise", type=float, default=None,
-                       help="Complex IF noise std (raw)")
+                       help="FM: complex IF noise std (raw)")
+    noise.add_argument("--esn0-db", type=float, default=None,
+                       help="QO-100: Es/N0 (dB), with --symbol-rate")
+    ap.add_argument("--symbol-rate", type=float, default=None,
+                    help="QO-100: symbol rate (Bd) of --esn0-db")
+    qo = ap.add_argument_group("QO-100 link (--family qo100)")
+    qo.add_argument("--ssb-taps-dir", default=None,
+                    help="Directory of ssb_usb_<bw>.csv (sdr-dsp example "
+                         "ssb_taps)")
+    qo.add_argument("--cfo-hz", type=float, default=0.0,
+                    help="Carrier offset at the burst start (Hz)")
+    qo.add_argument("--cfo-rate-hz-s", type=float, default=0.0,
+                    help="Linear carrier drift (Hz/s)")
+    qo.add_argument("--linewidth-hz", type=float, default=0.0,
+                    help="Wiener phase noise, Lorentzian full width (Hz)")
+    qo.add_argument("--pn-csv", default=None,
+                    help="Phase-noise PSD table offset_hz,dBc/Hz")
+    qo.add_argument("--rx-shift-hz", type=float, default=0.0,
+                    help="RX audio shift before the RX filter (Hz)")
+    qo.add_argument("--rx-bw-hz", type=float, default=QO100_RX_BW_HZ,
+                    help="RX filter bandwidth (Hz, 100 Hz .. bw)")
     ap.add_argument("--hops", type=int, default=1,
                     help="Number of FM hops (2 = repeater)")
     ap.add_argument("--prefix-wav", default=None,
@@ -482,6 +714,28 @@ def main():
     ap.add_argument("--info-json", default=None,
                     help="Write the timeline landmarks and noise settings here")
     args = ap.parse_args()
+    qo100 = None
+    snr_db = args.snr_db
+    if args.family == "qo100":
+        if args.ssb_taps_dir is None:
+            ap.error("--family qo100 needs --ssb-taps-dir")
+        if args.esn0_db is not None:
+            if args.symbol_rate is None:
+                ap.error("--esn0-db needs --symbol-rate")
+            snr_db = snr_2700_from_esn0(args.esn0_db, args.symbol_rate)
+        qo100 = Qo100Channel(
+            taps_dir=args.ssb_taps_dir, cfo_hz=args.cfo_hz,
+            cfo_rate_hz_s=args.cfo_rate_hz_s, linewidth_hz=args.linewidth_hz,
+            pn_table=load_pn_csv(args.pn_csv) if args.pn_csv else None,
+            pn_csv=args.pn_csv, rx_shift_hz=args.rx_shift_hz,
+            rx_bw_hz=args.rx_bw_hz)
+    else:
+        qo_set = (args.esn0_db is not None or args.ssb_taps_dir or
+                  args.cfo_hz or args.cfo_rate_hz_s or args.linewidth_hz or
+                  args.pn_csv or args.rx_shift_hz or
+                  args.rx_bw_hz != QO100_RX_BW_HZ)
+        if qo_set:
+            ap.error("QO-100 options need --family qo100")
 
     burst, sr = load_wav(args.input_wav)
     if sr != AUDIO_RATE:
@@ -492,13 +746,13 @@ def main():
 
     y, info = simulate_link(
         burst, preset=args.preset, hops=args.hops, if_noise=args.if_noise,
-        snr_db=args.snr_db, prefix=prefix, prefix_gap_s=args.prefix_gap,
+        snr_db=snr_db, prefix=prefix, prefix_gap_s=args.prefix_gap,
         truncate_head_s=args.truncate_head / 1000.0,
         gaps_rel=[parse_gap(g) for g in args.gap],
         start_delay_s=args.start_delay, drift_ppm=args.drift_ppm,
         thermal_ppm=args.thermal_ppm, thermal_period_s=args.thermal_period,
         seed=args.seed, burst_gain_db=args.burst_gain_db,
-        echoes=args.multipath)
+        echoes=args.multipath, qo100=qo100)
     peak = float(np.max(np.abs(y))) if len(y) else 0.0
     print(f"[sim] output peak {20 * np.log10(peak + 1e-12):.1f} dBFS")
     write_wav(args.output_wav, y, AUDIO_RATE)
