@@ -1529,3 +1529,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   passband PAPR +0.35..+0.49 dB at beta 0.15, i.e. that much less average
   power at the same peak-normalised TX level; band 300-2600 Hz instead of
   250-2650 Hz at centre 1450 Hz.
+- `docs/beta_qo100_comparison.html`: beta 0.20 vs 0.15 comparison page
+  (waterfalls, power budget at fixed peak, TX spectrum, EVM floor vs span,
+  unknowns, recommendation).
