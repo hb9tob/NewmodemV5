@@ -492,12 +492,18 @@ mod tests {
         let text = b"hello hello hello hello hello".repeat(40);
         let packed = zstd::encode_all(text.as_slice(), 19).unwrap();
         let (name, bytes) = file_to_save(mime::ZSTD, "notes.txt".into(), packed.clone());
-        assert_eq!((name.as_str(), bytes.as_slice()), ("notes.txt", text.as_slice()));
+        assert_eq!(
+            (name.as_str(), bytes.as_slice()),
+            ("notes.txt", text.as_slice())
+        );
         let (name, _) = file_to_save(mime::ZSTD, "notes.txt.zst".into(), packed);
         assert_eq!(name, "notes.txt");
         // Not zstd after all: kept as received, marked .zst.
         let (name, bytes) = file_to_save(mime::ZSTD, "x.bin".into(), b"plain".to_vec());
-        assert_eq!((name.as_str(), bytes.as_slice()), ("x.bin.zst", &b"plain"[..]));
+        assert_eq!(
+            (name.as_str(), bytes.as_slice()),
+            ("x.bin.zst", &b"plain"[..])
+        );
         // Other mime types are saved as received.
         let (name, bytes) = file_to_save(mime::BINARY, "a.zst".into(), b"z".to_vec());
         assert_eq!((name.as_str(), bytes.as_slice()), ("a.zst", &b"z"[..]));

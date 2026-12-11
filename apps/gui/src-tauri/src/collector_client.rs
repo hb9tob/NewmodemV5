@@ -300,7 +300,8 @@ pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, S
     let metadata_bytes =
         serde_json::to_vec(&metadata).map_err(|e| format!("metadata serialize: {e}"))?;
 
-    let signature_hmac = compute_signature(secret, &callsign, ts, &metadata_bytes, &[&report_bytes])?;
+    let signature_hmac =
+        compute_signature(secret, &callsign, ts, &metadata_bytes, &[&report_bytes])?;
 
     let mut bytes_uploaded = metadata_bytes.len() + report_bytes.len();
     let mut form = reqwest::multipart::Form::new()

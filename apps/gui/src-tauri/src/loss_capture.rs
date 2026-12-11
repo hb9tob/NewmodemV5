@@ -129,7 +129,9 @@ pub fn encode_flac(samples: &[i16]) -> Result<Vec<u8>, String> {
     let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
         .map_err(|e| format!("FLAC: {e:?}"))?;
     let mut sink = flacenc::bitsink::ByteSink::new();
-    stream.write(&mut sink).map_err(|e| format!("FLAC: {e:?}"))?;
+    stream
+        .write(&mut sink)
+        .map_err(|e| format!("FLAC: {e:?}"))?;
     Ok(sink.as_slice().to_vec())
 }
 
@@ -179,8 +181,8 @@ pub fn spawn(
             let mut buf = ClipBuffer::new((HISTORY_S * FS) as usize);
             while let Ok(chunk) = chunks.recv() {
                 while let Ok(end) = trig_rx.try_recv() {
-                    let busy = pending().is_some()
-                        || RECORDED.load(Ordering::Relaxed) >= MAX_PER_SESSION;
+                    let busy =
+                        pending().is_some() || RECORDED.load(Ordering::Relaxed) >= MAX_PER_SESSION;
                     if !busy {
                         let pre = (PRE_S * FS) as u64;
                         buf.request(end.saturating_sub(pre), end + (POST_S * FS) as u64);
@@ -238,7 +240,9 @@ fn finish(outlet: &Outlet, start: u64, samples: &[i16]) {
         .journal
         .record("loss_audio", Some(outlet.run), fields);
     *pending() = Some(path);
-    outlet.ui.emit_json("loss_recorded", Value::Object(Map::new()));
+    outlet
+        .ui
+        .emit_json("loss_recorded", Value::Object(Map::new()));
 }
 
 /// The operator's answer: send the journal of this session with the
@@ -292,9 +296,8 @@ mod tests {
     #[test]
     fn clip_spans_history_and_later_audio() {
         let mut b = ClipBuffer::new(1000);
-        let ramp = |a: usize, n: usize| -> Vec<f32> {
-            (a..a + n).map(|i| i as f32 / 100_000.0).collect()
-        };
+        let ramp =
+            |a: usize, n: usize| -> Vec<f32> { (a..a + n).map(|i| i as f32 / 100_000.0).collect() };
         for k in 0..30 {
             assert!(b.push(&ramp(k * 100, 100)).is_none());
         }

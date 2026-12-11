@@ -460,7 +460,10 @@ fn html_title(head: &str) -> Option<String> {
     let open = lower.find("<title")?;
     let start = open + lower[open..].find('>')? + 1;
     let end = start + lower[start..].find("</title")?;
-    let t = head[start..end].split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = head[start..end]
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     (!t.is_empty()).then_some(t)
 }
 
