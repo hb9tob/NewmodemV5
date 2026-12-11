@@ -281,6 +281,9 @@ fn main() -> BenchResult<()> {
         .iter()
         .map(|n| V5::new(n, file.modem.v5.clone()))
         .collect::<BenchResult<_>>()?;
+    if args.oracle_bin.is_some() && file.modem.v5.family != v5_phy::FamilyId::Fm {
+        return Err("the oracle is an FM modem: no --oracle-bin with QO-100 cases".into());
+    }
     let oracle = args
         .oracle_bin
         .clone()
@@ -331,16 +334,39 @@ fn main() -> BenchResult<()> {
         .iter()
         .filter(|c| args.cases.is_empty() || args.cases.contains(&c.id))
         .collect();
-    let snrs = if args.snr.is_empty() {
-        file.bench.snr_db.clone()
-    } else {
-        args.snr.clone()
+    let snrs = |c: &Case| {
+        if args.snr.is_empty() {
+            c.snrs(&file.bench)
+        } else {
+            args.snr.clone()
+        }
     };
+
+    // SSB taps of the QO-100 link, written from sdr-dsp (one design for
+    // the Pluto chain and the simulator).
+    let taps_dir = std::path::absolute(work.join("ssb-taps"))?;
+    let mut taps_key = Vec::new();
+    let qo100 = cases
+        .iter()
+        .map(|c| c.family())
+        .collect::<BenchResult<Vec<_>>>()?
+        .contains(&v5_phy::FamilyId::Qo100);
+    if qo100 {
+        std::fs::create_dir_all(&taps_dir)?;
+        let mut bws: Vec<u32> = cases.iter().map(|c| c.rx_bw_hz()).collect();
+        bws.push(scenario::QO100_RX_BW_HZ);
+        bws.sort_unstable();
+        bws.dedup();
+        for bw in bws {
+            let path = sdr_dsp::write_ssb_taps_csv(&taps_dir, bw)?;
+            taps_key.push(file_hash(&path)?);
+        }
+    }
 
     // Channel simulation, one capture per case x SNR x modem.
     let mut captures = Vec::new();
     for c in &cases {
-        for &snr in &snrs {
+        for snr in snrs(c) {
             for m in &modems {
                 let stem = format!("{}-{}-{}", c.id, tag(snr), m.id());
                 captures.push(Capture {
@@ -375,8 +401,11 @@ fn main() -> BenchResult<()> {
             .arg("--info-json")
             .arg(&cap.info)
             .args(cap.case.sim_args(&file.bench, &assets)?);
+        if cap.case.family()? == v5_phy::FamilyId::Qo100 {
+            cmd.arg("--ssb-taps-dir").arg(&taps_dir);
+        }
         let key = format!(
-            "{cmd:?} tx={:016x} assets={assets_key:x?}",
+            "{cmd:?} tx={:016x} assets={assets_key:x?} taps={taps_key:x?}",
             audio_hash[input]
         );
         let key_path = cap.info.with_extension("key");
@@ -517,9 +546,17 @@ fn main() -> BenchResult<()> {
     let mut lines = vec![
         format!("date (UTC): {}", utc_date()),
         format!("scenarios: `{}`", args.scenarios.display()),
-        "channel: `study/nbfm_channel_sim.py`, preset hb9mm, SNR = end-to-end \
-         demodulated-audio SNR"
-            .to_string(),
+        match file.modem.v5.family {
+            v5_phy::FamilyId::Fm => {
+                "channel: `study/nbfm_channel_sim.py`, preset hb9mm, \
+                                     SNR = end-to-end demodulated-audio SNR"
+            }
+            v5_phy::FamilyId::Qo100 => {
+                "channel: `study/nbfm_channel_sim.py --family qo100` \
+                                        (SSB link), SNR = SNR in 2.7 kHz"
+            }
+        }
+        .to_string(),
         format!(
             "TX audio re-levelled to {} dBFS peak; realtime pacing: {} ms chunks, \
              re-decode every {} s of new audio; fast latency resolution {} s",

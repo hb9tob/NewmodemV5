@@ -16,7 +16,10 @@ cargo run --release -p v5-bench -- \
 Modems: one V5 modem per profile of `[modem.v5] profiles` (or
 `--v5-profiles`), names in the table of `[modem.v5] family` (`"fm"` for
 the NBFM channels of the bench), ids `v5-<PROFILE>`, plus the oracle when `--oracle-bin`
-is given. `--reference-csv` takes the oracle rows of an earlier run's CSV
+is given (FM only). Every case of a scenario file must simulate the
+family of `[modem.v5]` (`sim.family`, default `"fm"`): the QO-100 cases
+live in their own file, `bench/qo100.toml`
+(`--scenarios bench/qo100.toml`). `--reference-csv` takes the oracle rows of an earlier run's CSV
 (same scenarios and seeds) instead of running the oracle. Options: `--cases S1,S4`, `--snr 20`, `--pacing fast`, `--jobs N`,
 `--out DIR` (default `results/bench/<UTC date>/`, not tracked by git),
 `--work DIR` (generated audio, default `target/bench-work`),
@@ -30,9 +33,11 @@ with 8 jobs (16 jobs ran a simulation out of memory).
 
 | Piece | Role |
 |---|---|
-| `study/nbfm_channel_sim.py` | NBFM channel simulator (GNU Radio IF chain + scipy audio stages) |
+| `study/nbfm_channel_sim.py` | Channel simulator: NBFM hops (GNU Radio IF chain + scipy audio stages) or the QO-100 SSB link (`--family qo100`) |
+| `study/test_nbfm_channel_sim.py` | Unit tests of the QO-100 link, one per impairment |
 | `study/nbfm_preset_check.py` | Measures a simulator preset against its calibration targets |
-| `bench/scenarios.toml` | Scenarios as data: simulator flags + seed + payload per case |
+| `bench/scenarios.toml` | FM scenarios as data: simulator flags + seed + payload per case |
+| `bench/qo100.toml` | QO-100 scenarios |
 | `apps/bench` (`v5-bench`) | Runner: TX, simulation, RX in two pacing modes, report |
 
 ### Channel simulator
@@ -64,6 +69,58 @@ deviation below the limiter), `--drift-ppm`, `--start-delay`, `--info-json`
 (landmarks for the bench). Since a preset reproduces one hop, two hops
 are harsher than the measured link.
 
+### QO-100 link (`--family qo100`)
+
+A linear SSB (USB) link on the 48 kHz real TX audio, no FM:
+
+1. TX SSB filter: the analytic band-pass of the Pluto TX
+   (`sdr_dsp::ssb_tx_analytic_taps`, 100-2700 Hz, 80 dB, 300 Hz
+   transitions), x2 so that the real part equals the audio in band.
+2. Carrier offset `cfo(t) = cfo-hz + cfo-rate-hz-s * (t - burst start)`
+   (`cfo-hz` is the offset at the burst start), applied as `exp(j phi)` on
+   the analytic signal: the SSB spectrum is shifted, never mirrored.
+3. Phase noise in the same `phi`: Wiener (Lorentzian of full width
+   `linewidth-hz`) plus, with `pn-csv`, a Gaussian phase whose PSD follows
+   a table `offset_hz,dBc/Hz` (L(f) = two-sided phase PSD; linear in dB vs
+   log offset, held constant outside the table; header and `#` lines
+   skipped), to replay LNB + PlutoSDR measurements.
+4. RX audio shift `rx-shift-hz` (Pluto RX tuned off the audio centre):
+   the whole analytic signal moves up before the RX filter.
+5. Complex AWGN, then the RX filter: the same analytic band-pass,
+   100 Hz .. `rx-bw-hz` (default 2700; 5500 to test a shifted audio
+   centre), real part out. Energy pushed below -200 Hz (the stop edge of
+   the filter) is lost, as on the Pluto USB receiver; between -200 and
+   +100 Hz the transition band lets part of it through, folded to
+   positive frequencies by the real part, as on the same receiver.
+6. SFO (`drift-ppm`), as for FM, end to end.
+
+Noise, two equivalent forms: `snr-db` = SNR in 2.7 kHz,
+`S / (N0 * 2700 Hz)` with S the received burst power (after the channel)
+and N0 the one-sided noise density of the output audio; or `esn0-db`
+with `symbol-rate` (simulator only): `SNR_2700 = Es/N0 + 10 log10(Rs /
+2700)` (HIGH8, 2000 Bd: SNR_2700 = Es/N0 - 1.30 dB). The measured value
+is the realised noise over the RX filter's noise bandwidth.
+
+The taps are not designed in Python: the bench writes them from sdr-dsp
+(`sdr_dsp::write_ssb_taps_csv`) into `<work>/ssb-taps/ssb_usb_<bw>.csv`
+and passes `--ssb-taps-dir`; standalone, `cargo run -p sdr-dsp --example
+ssb_taps -- DIR 2700 5500`. Scenario keys: `family = "qo100"`, `cfo-hz`,
+`cfo-rate-hz-s`, `linewidth-hz`, `pn-csv`, `rx-shift-hz`, `rx-bw-hz`,
+`drift-ppm`; the SNR comes from the sweep (`snr-db`). FM-only flags
+(`hops`, `multipath`, `if-noise`) are refused.
+
+Tests (`python study/test_nbfm_channel_sim.py`, calls cargo once for the
+taps): in-band gain (< 0.1 dB at 300 / 1450 / 2500 Hz) and stop band
+(< -40 dB); measured offset and drift of a tone (< 0.02 Hz); no mirror
+(tone pushed to -250 Hz: < -60 dB), single line after +120 Hz; RX shift
++ 5500 Hz filter (tone at the shifted frequency, unit gain) and the same
+shift out of the 2700 Hz filter; Wiener linewidth measured by the phase
+diffusion (5 %) and by the Lorentzian half-power width (10 %) at 0.3 / 1
+/ 3 Hz; shaped phase-noise PSD within 1 dB of the CSV from 10 Hz to
+20 kHz; SNR in 2.7 kHz measured from the noise PSD (0.2 dB), noise
+confined to the RX band, +3.2 dB of noise with the 5500 Hz filter; Es/N0
+conversion; SFO scales a tone by (1 - d).
+
 ### Scenarios
 
 Default setup = the on-air reference: profile HIGH+, RaptorQ repair
@@ -84,6 +141,17 @@ every modem. Each case is swept over 10, 15, 20, 25, 30 dB.
 | S10 | repeater (2 hops): no echo (reference); RF echo on the uplink, Doppler 0.3 Hz: 10 / 20 / 40 us at -3 dB, 20 us at -1 dB, 20 us at -3 dB with TX level -6 dB |
 | S11 | repeater (2 hops), station TX overdriven by +3 / +6 / +9 / +12 / +15 dB |
 | S12 | S11 +3 / +6 / +9 dB combined with an uplink echo of 20 us at -3 or -1 dB (Doppler 0.3 Hz) |
+
+QO-100 (`bench/qo100.toml`): profile HIGH8, RaptorQ repair 10 %, 30000
+bytes; SNR in 2.7 kHz 40 dB (clean) unless the case sets its own
+`snr_db` sweep.
+
+| Case | Channel |
+|---|---|
+| Q1 | clean, CFO 0 |
+| Q2 | CFO +120 / -120 Hz |
+| Q3 | CFO -280 Hz, drift +0.3 Hz/s, linewidth 1 Hz |
+| Q4 | Q3 + SFO -150 ppm, SNR 14 dB |
 
 ### Runner and metrics
 

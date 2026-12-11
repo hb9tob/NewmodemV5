@@ -1,0 +1,78 @@
+# QO-100 bench scenarios (data). Run with:
+#   cargo run --release -p v5-bench -- --scenarios bench/qo100.toml \
+#       --python <python with GNU Radio + scipy>
+# Channel: the QO-100 SSB link of study/nbfm_channel_sim.py
+# (--family qo100): Pluto TX SSB filter, carrier offset and drift, phase
+# noise, RX audio shift and RX filter, AWGN, SFO. No oracle (FM only).
+# SNR = SNR in 2.7 kHz; "clean" cases run at 40 dB.
+
+[bench]
+snr_db = [40]
+chunk_ms = 20
+redecode_s = 1.0
+latency_resolution_s = 0.1
+start_delay_s = 3.0
+tx_peak_dbfs = -8.0
+
+[payload.p30k]
+bytes = 30000
+seed = 1
+
+[modem.v5]
+family = "qo100"
+profiles = ["HIGH8"]
+repair_pct = 10
+callsign = "BENCH"
+
+[modem.oracle]
+profile = "HIGH+"
+repair_pct = 10
+callsign = "BENCH"
+session_id = "0BE7C4A5"
+
+[group]
+Q1 = "clean, CFO 0"
+Q2 = "static carrier offset"
+Q3 = "CFO -280 Hz, drift +0.3 Hz/s, linewidth 1 Hz"
+Q4 = "Q3 + SFO -150 ppm, SNR 14 dB"
+
+[[case]]
+id = "Q1"
+group = "Q1"
+title = ""
+seed = 201
+payload = "p30k"
+sim = { family = "qo100" }
+
+[[case]]
+id = "Q2+120"
+group = "Q2"
+title = "+120 Hz"
+seed = 202
+payload = "p30k"
+sim = { family = "qo100", cfo-hz = 120.0 }
+
+[[case]]
+id = "Q2-120"
+group = "Q2"
+title = "-120 Hz"
+seed = 202
+payload = "p30k"
+sim = { family = "qo100", cfo-hz = -120.0 }
+
+[[case]]
+id = "Q3"
+group = "Q3"
+title = ""
+seed = 203
+payload = "p30k"
+sim = { family = "qo100", cfo-hz = -280.0, cfo-rate-hz-s = 0.3, linewidth-hz = 1.0 }
+
+[[case]]
+id = "Q4"
+group = "Q4"
+title = ""
+seed = 204
+payload = "p30k"
+snr_db = [14]
+sim = { family = "qo100", cfo-hz = -280.0, cfo-rate-hz-s = 0.3, linewidth-hz = 1.0, drift-ppm = -150.0 }

@@ -1584,3 +1584,28 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   profile table, resets the RX profile set to all, re-selects the TX
   profile and restarts a running RX (new decoder and acquirer). The RX
   profile selector and the TX profile list show the family's profiles.
+
+## Bench: QO-100 channel (2026-12-11)
+- `study/nbfm_channel_sim.py` extended (no second simulator):
+  `--family qo100` runs a linear SSB link instead of the FM hops, on the
+  48 kHz real TX audio: Pluto TX analytic band-pass (2700 Hz) -> carrier
+  offset `--cfo-hz` + linear drift `--cfo-rate-hz-s` (from the burst
+  start) and phase noise (Wiener `--linewidth-hz`, PSD-shaped
+  `--pn-csv offset_hz,dBc/Hz`) as `exp(j phi)` on the analytic signal ->
+  `--rx-shift-hz` -> complex AWGN -> RX analytic band-pass `--rx-bw-hz`
+  (default 2700), real part -> SFO (`--drift-ppm`). Noise: `--snr-db` =
+  SNR in 2.7 kHz, or `--esn0-db` with `--symbol-rate`. FM-only flags are
+  refused with `--family qo100`, QO-100 flags without it.
+- Taps from Rust, not redesigned in Python: `sdr_dsp::write_ssb_taps_csv`
+  (`ssb_usb_<bw>.csv`, `re,im`), example `ssb_taps`; the simulator reads
+  them from `--ssb-taps-dir`.
+- `study/test_nbfm_channel_sim.py`: one unit test per impairment (filter,
+  measured offset and drift, no mirror, RX shift and bandwidth, measured
+  linewidth, shaped PSD within 1 dB of the CSV, SNR in 2.7 kHz, Es/N0,
+  SFO).
+- `v5-bench`: per-case `sim.family` (must match `[modem.v5] family`),
+  per-case `snr_db` sweep, taps written to `<work>/ssb-taps` and hashed
+  into the capture cache key, no oracle with QO-100, report header per
+  family. New `bench/qo100.toml` (HIGH8, 10 %, 30 kB): Q1 clean, Q2
+  +-120 Hz, Q3 -280 Hz + 0.3 Hz/s + 1 Hz linewidth, Q4 = Q3 + -150 ppm +
+  SNR 14 dB.

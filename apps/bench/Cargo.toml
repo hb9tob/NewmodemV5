@@ -21,6 +21,7 @@ v5-phy = { path = "../../crates/v5-phy" }
 v5-link = { path = "../../crates/v5-link" }
 v5-framing = { path = "../../crates/v5-framing" }
 v5-worker = { path = "../../crates/v5-worker" }
+sdr-dsp = { path = "../../crates/sdr-dsp" }
 
 [lints]
 workspace = true

@@ -9,6 +9,9 @@ use serde::Deserialize;
 
 use crate::BenchResult;
 
+/// SSB filter bandwidth of the QO-100 link (Pluto TX, default RX), Hz.
+pub const QO100_RX_BW_HZ: u32 = 2700;
+
 /// The whole scenario file.
 #[derive(Debug, Deserialize)]
 pub struct BenchFile {
@@ -94,6 +97,9 @@ pub struct Case {
     /// start (it misses the head of the transmission).
     #[serde(default)]
     pub rx_start_s: Option<f64>,
+    /// SNR sweep of this case, instead of `[bench].snr_db`.
+    #[serde(default)]
+    pub snr_db: Option<Vec<f64>>,
     /// Simulator flags without the leading `--`. Numbers and strings are
     /// passed as one value, arrays repeat the flag, `true` passes the bare
     /// flag, a string `@name` is the path of asset `name`.
@@ -125,6 +131,14 @@ impl BenchFile {
             }
             if !self.group.contains_key(&c.group) {
                 return Err(format!("case {}: unknown group {}", c.id, c.group).into());
+            }
+            let family = c.family()?;
+            if family != self.modem.v5.family {
+                return Err(format!(
+                    "case {}: channel family {family} but [modem.v5] family {}",
+                    c.id, self.modem.v5.family
+                )
+                .into());
             }
             for v in c.sim.values() {
                 for s in flat_values(v) {
@@ -168,6 +182,33 @@ fn flat_values(v: &toml::Value) -> Vec<String> {
 }
 
 impl Case {
+    /// Channel family simulated (`sim.family`, default FM).
+    pub fn family(&self) -> BenchResult<v5_phy::FamilyId> {
+        match self.sim.get("family") {
+            None => Ok(v5_phy::FamilyId::Fm),
+            Some(toml::Value::String(s)) => s
+                .parse()
+                .map_err(|e| format!("case {}: {e}", self.id).into()),
+            Some(_) => Err(format!("case {}: family must be a string", self.id).into()),
+        }
+    }
+
+    /// RX filter bandwidth of a QO-100 case (`sim.rx-bw-hz`, Hz).
+    pub fn rx_bw_hz(&self) -> u32 {
+        match self.sim.get("rx-bw-hz") {
+            Some(toml::Value::Integer(i)) => *i as u32,
+            Some(toml::Value::Float(f)) => f.round() as u32,
+            _ => QO100_RX_BW_HZ,
+        }
+    }
+
+    /// SNRs this case is swept over.
+    pub fn snrs(&self, settings: &Settings) -> Vec<f64> {
+        self.snr_db
+            .clone()
+            .unwrap_or_else(|| settings.snr_db.clone())
+    }
+
     /// Simulator arguments of this case (without input/output, SNR, seed
     /// and info file, which the runner adds).
     pub fn sim_args(
@@ -289,6 +330,7 @@ title = "two"
 seed = 2
 payload = "small"
 rx_start_s = 6.0
+snr_db = [14]
 sim = { start-delay = 20.0 }
 "#;
 
@@ -321,7 +363,55 @@ sim = { start-delay = 20.0 }
         assert_eq!(f.case[1].rx_start_s, Some(6.0));
         assert_eq!(f.case[1].true_ppm(), 0.0);
         assert_eq!(f.group_order(), ["A"]);
+        assert_eq!(f.case[0].snrs(&f.bench), [10.0, 20.0]);
+        assert_eq!(f.case[1].snrs(&f.bench), [14.0]);
+        assert_eq!(f.case[0].family().unwrap(), v5_phy::FamilyId::Fm);
     }
+
+    #[test]
+    fn qo100_cases_need_qo100_modems() {
+        let qo = SAMPLE.replace("sim = { start-delay = 20.0 }", QO_SIM);
+        assert!(BenchFile::parse(&qo).is_err());
+        let f = BenchFile::parse(&qo.replace("family = \"fm\"", "family = \"qo100\""))
+            .unwrap_err()
+            .to_string();
+        // Case A1 is an FM case.
+        assert!(f.contains("case A1"), "{f}");
+        let ok = qo
+            .replace("family = \"fm\"", "family = \"qo100\"")
+            .replace("profiles = [\"NORMAL\"]", "profiles = [\"HIGH8\"]")
+            .replace(
+                "sim = { hops = 2, drift-ppm = -105.0, gap = [\"0.5@10\", \"1@20\"], prefix-wav = \"@speech\" }",
+                "sim = { family = \"qo100\" }",
+            );
+        let f = BenchFile::parse(&ok).unwrap();
+        let c = &f.case[1];
+        assert_eq!(c.family().unwrap(), v5_phy::FamilyId::Qo100);
+        assert_eq!(c.rx_bw_hz(), 5500);
+        assert_eq!(f.case[0].rx_bw_hz(), QO100_RX_BW_HZ);
+        assert_eq!(c.true_ppm(), -150.0);
+        let a = c.sim_args(&f.bench, &BTreeMap::new()).unwrap();
+        assert_eq!(
+            a,
+            [
+                "--cfo-hz",
+                "-280",
+                "--cfo-rate-hz-s",
+                "0.3",
+                "--drift-ppm",
+                "-150",
+                "--family",
+                "qo100",
+                "--rx-bw-hz",
+                "5500",
+                "--start-delay",
+                "3"
+            ]
+        );
+    }
+
+    const QO_SIM: &str = "sim = { family = \"qo100\", cfo-hz = -280.0, cfo-rate-hz-s = 0.3, \
+         drift-ppm = -150.0, rx-bw-hz = 5500 }";
 
     #[test]
     fn rejects_unknown_references() {
