@@ -53,6 +53,24 @@ pub fn ssb_tx_analytic_taps(ssb_bandwidth_hz: f32, sideband: Sideband) -> Vec<Co
     )
 }
 
+/// Writes [`ssb_tx_analytic_taps`]`(bw_hz, Usb)` as `dir/ssb_usb_<bw>.csv`,
+/// one tap per line as `re,im`: the taps the channel simulator
+/// (`study/nbfm_channel_sim.py --family qo100`) filters with, so the
+/// simulated link uses this design and no copy of it. Returns the path.
+pub fn write_ssb_taps_csv(
+    dir: &std::path::Path,
+    bw_hz: u32,
+) -> std::io::Result<std::path::PathBuf> {
+    use std::io::Write;
+    let path = dir.join(format!("ssb_usb_{bw_hz}.csv"));
+    let mut f = std::io::BufWriter::new(std::fs::File::create(&path)?);
+    for t in ssb_tx_analytic_taps(bw_hz as f32, Sideband::Usb) {
+        writeln!(f, "{},{}", t.re, t.im)?;
+    }
+    f.flush()?;
+    Ok(path)
+}
+
 /// Anti-imaging interpolation taps for `AUDIO_RATE → if_rate_hz` (cutoff at
 /// the audio Nyquist). Same windowed-sinc design the FM TX path uses.
 pub fn ssb_tx_interp_taps(if_rate_hz: u32) -> Vec<f32> {
@@ -133,5 +151,23 @@ mod tests {
             rej_db <= -50.0,
             "USB image rejection = {rej_db:.1} dB (want <= -50)"
         );
+    }
+
+    /// The CSV written for the channel simulator holds exactly the taps.
+    #[test]
+    fn taps_csv_round_trips() {
+        let dir = std::env::temp_dir().join(format!("ssb-taps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_ssb_taps_csv(&dir, 2700).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let read: Vec<Complex32> = text
+            .lines()
+            .map(|l| {
+                let (re, im) = l.split_once(',').unwrap();
+                Complex32::new(re.parse().unwrap(), im.parse().unwrap())
+            })
+            .collect();
+        assert_eq!(read, ssb_tx_analytic_taps(2700.0, Sideband::Usb));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

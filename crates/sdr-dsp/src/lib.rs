@@ -63,7 +63,7 @@ pub use nbfm_rx_chain::{NbfmRxChain, NbfmRxChainConfig};
 pub use rx_chain::RxChain;
 pub use spectrum::SpectrumAnalyzer;
 pub use ssb_rx_chain::{SsbRxChain, SsbRxChainConfig};
-pub use ssb_tx_chain::{ssb_tx_analytic_taps, ssb_tx_interp_taps, ssb_usb_iq};
+pub use ssb_tx_chain::{ssb_tx_analytic_taps, ssb_tx_interp_taps, ssb_usb_iq, write_ssb_taps_csv};
 
 /// Audio sample rate the modem core expects, in Hz. Mirrors
 /// `modem_core::types::AUDIO_RATE`. Re-exported so SDR backends can
