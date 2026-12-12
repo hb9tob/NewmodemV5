@@ -75,6 +75,11 @@ pub struct BandTemplate<'a> {
     /// `|k * step| <= max_offset_hz` (rounded to the nearest step), the
     /// centre given per window to [`CorrelationBank::correlate`].
     pub max_offset_hz: f64,
+    /// Keep the metric of every hypothesis
+    /// ([`CorrelationTrace::hypotheses`]), for a caller that normalises
+    /// each hypothesis by its own sidelobe statistics; otherwise only the
+    /// best over the hypotheses is kept, per lag.
+    pub keep_hypotheses: bool,
 }
 
 /// Envelope decimation for a band: the largest power of two (up to 64)
@@ -150,6 +155,7 @@ struct BankEntry {
     /// `E_t^2` for the template alone, as `|c|^2` of one part.
     gains: Vec<f32>,
     inv: Arc<dyn Fft<f32>>,
+    keep_hypotheses: bool,
 }
 
 impl BankEntry {
@@ -163,7 +169,14 @@ impl BankEntry {
 /// One template's share of a block: its entry, the window-spectrum offset
 /// of its hypothesis grid (bins), the first lag index of its trace and the
 /// lag indices `lo..=hi` this block yields.
-type Work<'a> = (&'a BankEntry, isize, isize, isize, isize, &'a mut CorrelationTrace);
+type Work<'a> = (
+    &'a BankEntry,
+    isize,
+    isize,
+    isize,
+    isize,
+    &'a mut CorrelationTrace,
+);
 
 /// One overlap-save block shared by the templates' hypotheses.
 #[derive(Clone, Copy)]
@@ -210,6 +223,9 @@ impl BlockRef<'_> {
                     for (a, c) in acc.iter_mut().zip(&z[l0..l0 + n_lags]) {
                         *a += g * c.norm_sqr();
                     }
+                }
+                if let Some(hyp) = trace.hypotheses.get_mut((h + e.n_hyp) as usize) {
+                    hyp[i0..i0 + n_lags].copy_from_slice(&acc);
                 }
                 let metric = &mut trace.metric[i0..i0 + n_lags];
                 let offset = &mut trace.offset[i0..i0 + n_lags];
@@ -276,6 +292,10 @@ pub struct CorrelationTrace {
     pub centre: isize,
     pub step: isize,
     pub bin_hz: f64,
+    /// With [`BandTemplate::keep_hypotheses`]: the metric of hypothesis
+    /// `h` (entry `h + n_hyp`, same normalisation as `metric`), per lag;
+    /// empty otherwise.
+    pub hypotheses: Vec<Vec<f32>>,
 }
 
 impl CorrelationTrace {
@@ -286,7 +306,17 @@ impl CorrelationTrace {
 
     /// Frequency offset (Hz) of the hypothesis retained at index `j`.
     pub fn offset_hz(&self, j: usize) -> f64 {
-        (self.centre + self.offset[j] as isize * self.step) as f64 * self.bin_hz
+        self.hypothesis_hz(self.offset[j] as isize)
+    }
+
+    /// Frequency offset (Hz) of hypothesis `h` (`-n_hyp..=n_hyp`).
+    pub fn hypothesis_hz(&self, h: isize) -> f64 {
+        (self.centre + h * self.step) as f64 * self.bin_hz
+    }
+
+    /// Hypothesis `h` of entry `i` of [`hypotheses`](Self::hypotheses).
+    pub fn hypothesis_of(&self, i: usize) -> isize {
+        i as isize - (self.hypotheses.len() / 2) as isize
     }
 
     /// Trace index of the grid lag nearest to `lag`, if inside the trace.
@@ -354,7 +384,13 @@ impl CorrelationBank {
                         .map(|p| {
                             let range = p * l / t.parts..(p + 1) * l / t.parts;
                             let v: Vec<f32> = (0..l)
-                                .map(|n| if range.contains(&n) { t.samples[n] } else { 0.0 })
+                                .map(|n| {
+                                    if range.contains(&n) {
+                                        t.samples[n]
+                                    } else {
+                                        0.0
+                                    }
+                                })
                                 .collect();
                             let (sp, ep) = band_spectrum(fwd64.as_ref(), &v, k_lo, k_hi);
                             (to32(sp), (energy / ep.max(1e-300)) as f32)
@@ -372,6 +408,7 @@ impl CorrelationBank {
                     parts,
                     gains,
                     inv,
+                    keep_hypotheses: t.keep_hypotheses,
                 }
             })
             .collect();
@@ -435,7 +472,24 @@ impl CorrelationBank {
     /// template, the largest `|c|` over its frequency hypotheses. Pass 2
     /// normalises by the in-band energy under the template.
     pub fn correlate(&self, window: &[f32], centres_hz: &[f64]) -> Vec<CorrelationTrace> {
-        assert_eq!(centres_hz.len(), self.entries.len(), "one centre per template");
+        self.correlate_selected(window, centres_hz, &vec![true; self.entries.len()])
+    }
+
+    /// [`correlate`](Self::correlate) for the templates whose `active` flag
+    /// is set; the trace of an inactive template is empty and costs
+    /// nothing.
+    pub fn correlate_selected(
+        &self,
+        window: &[f32],
+        centres_hz: &[f64],
+        active: &[bool],
+    ) -> Vec<CorrelationTrace> {
+        assert_eq!(
+            centres_hz.len(),
+            self.entries.len(),
+            "one centre per template"
+        );
+        assert_eq!(active.len(), self.entries.len(), "one flag per template");
         let w = window.len() as isize;
         let pad = self.pad as isize;
         let n = self.n_fft as isize;
@@ -473,7 +527,11 @@ impl CorrelationBank {
         let grids: Vec<(isize, isize)> = self
             .entries
             .iter()
-            .map(|e| {
+            .zip(active)
+            .map(|(e, &on)| {
+                if !on {
+                    return (0, -1);
+                }
                 let d = e.decim as isize;
                 let j0 = -((e.len / 2) as isize / d);
                 let j1 = (w - e.len.div_ceil(2) as isize).div_euclid(d);
@@ -495,6 +553,11 @@ impl CorrelationBank {
                     centre,
                     step: e.step,
                     bin_hz: self.bin_hz(),
+                    hypotheses: if e.keep_hypotheses {
+                        vec![vec![0.0; len]; 2 * e.n_hyp as usize + 1]
+                    } else {
+                        Vec::new()
+                    },
                 }
             })
             .collect();
@@ -630,14 +693,22 @@ impl CorrelationBank {
             let span = (e.len as isize + d / 2) / d;
             let mean = prefix[prefix.len() - 1] / w as f64;
             let floor = 1e-10 * mean * e.len as f64;
-            for (i, v) in trace.metric.iter_mut().enumerate() {
+            let norm = |i: usize, v: f32| -> f32 {
                 let a = ((j0 + i as isize) * d + pad) / d;
                 let e_w = prefix[(a + span) as usize] - prefix[a as usize];
-                *v = if e_w > floor {
-                    ((*v as f64 / (e.energy * e_w)).sqrt()) as f32
+                if e_w > floor {
+                    ((v as f64 / (e.energy * e_w)).sqrt()) as f32
                 } else {
                     0.0
-                };
+                }
+            };
+            for (i, v) in trace.metric.iter_mut().enumerate() {
+                *v = norm(i, *v);
+            }
+            for hyp in &mut trace.hypotheses {
+                for (i, v) in hyp.iter_mut().enumerate() {
+                    *v = norm(i, *v);
+                }
             }
         }
         traces
@@ -868,6 +939,7 @@ mod tests {
                 parts: 1,
                 step_hz: 0.0,
                 max_offset_hz,
+                keep_hypotheses: false,
             }])
         };
         let (with, without) = (mk(10.0), mk(0.0));
@@ -910,6 +982,7 @@ mod tests {
                 parts,
                 step_hz,
                 max_offset_hz: 3.0,
+                keep_hypotheses: false,
             }])
         };
         let bank = mk(8, max_grid_step_hz(part_s));
@@ -945,6 +1018,42 @@ mod tests {
         assert!(mc < m, "coherent {mc} vs parts {m}");
     }
 
+    /// Kept hypotheses: each holds its own normalised metric, and the best
+    /// over them is `metric`, with the retained hypothesis in `offset`.
+    #[test]
+    fn kept_hypotheses_match_the_best() {
+        let a = Multitone::new(700.0, 1900.0, 20_000, 51);
+        let ta = a.samples();
+        let bank = CorrelationBank::new(&[BandTemplate {
+            samples: &ta,
+            f_lo_hz: 600.0,
+            f_hi_hz: 2000.0,
+            parts: 4,
+            step_hz: 2.0,
+            max_offset_hz: 6.0,
+            keep_hypotheses: true,
+        }]);
+        let s = Multitone {
+            tones: a.tones.iter().map(|&(f, ph)| (f + 4.0, ph)).collect(),
+            len: a.len,
+        };
+        let mut x = noise(80_000, 0.01, 9);
+        for k in 0..ta.len() {
+            x[20_000 + k] += s.at(k as f64);
+        }
+        let tr = &bank.correlate(&x, &[0.0])[0];
+        assert_eq!(tr.hypotheses.len(), bank.hypotheses(0));
+        for j in 0..tr.metric.len() {
+            let best = tr.hypotheses.iter().map(|h| h[j]).fold(0.0f32, f32::max);
+            assert_eq!(best, tr.metric[j]);
+            let i = (tr.offset[j] as isize + (tr.hypotheses.len() / 2) as isize) as usize;
+            assert_eq!(tr.hypotheses[i][j], tr.metric[j]);
+            assert_eq!(tr.hypothesis_of(i), tr.offset[j] as isize);
+        }
+        let j = tr.index_of(20_000.0).unwrap();
+        assert!((tr.offset_hz(j) - 4.0).abs() <= 0.5 * bank.step_hz(0) + bank.bin_hz());
+    }
+
     /// A grid centre pushing the band below 0 Hz is clipped, not a panic.
     #[test]
     fn grid_centre_clipped_at_dc() {
@@ -957,6 +1066,7 @@ mod tests {
             parts: 4,
             step_hz: 5.0,
             max_offset_hz: 20.0,
+            keep_hypotheses: false,
         }]);
         let x = noise(40_000, 0.1, 17);
         let tr = &bank.correlate(&x, &[-400.0])[0];
@@ -994,6 +1104,7 @@ mod tests {
                 parts: 1,
                 step_hz: 0.0,
                 max_offset_hz: 0.0,
+                keep_hypotheses: false,
             },
             BandTemplate {
                 samples: &tb,
@@ -1002,6 +1113,7 @@ mod tests {
                 parts: 1,
                 step_hz: 0.0,
                 max_offset_hz: 0.0,
+                keep_hypotheses: false,
             },
         ]);
         let n = 160_000;
@@ -1040,6 +1152,10 @@ mod tests {
         // Away from the templates the metric is the noise level.
         let j = traces[0].index_of(110_000.0).unwrap();
         assert!(traces[0].metric[j] < 0.1);
+        // Only template b selected: a's trace is empty, b's is unchanged.
+        let sel = bank.correlate_selected(&x, &[0.0, 0.0], &[false, true]);
+        assert!(sel[0].metric.is_empty());
+        assert_eq!(sel[1].metric, traces[1].metric);
     }
 
     /// The bank's decimated, overlap-saved metric equals the direct
@@ -1055,6 +1171,7 @@ mod tests {
             parts: 1,
             step_hz: 0.0,
             max_offset_hz: 0.0,
+            keep_hypotheses: false,
         }]);
         let mut x = noise(120_000, 0.2, 11);
         for (k, &t) in ta.iter().enumerate() {
@@ -1092,6 +1209,7 @@ mod tests {
             parts: 1,
             step_hz: 0.0,
             max_offset_hz: 0.0,
+            keep_hypotheses: false,
         }]);
         let x = noise(10_000, 0.2, 13);
         let tr = &bank.correlate(&x, &[0.0])[0];

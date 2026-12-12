@@ -259,7 +259,10 @@ pub fn frequency_shift(x: &[f32], shift_hz: f64) -> Vec<f32> {
         buf[n - k] = c.conj();
     }
     plans.inverse.process(&mut buf);
-    buf[..x.len()].iter().map(|a| (a.re * inv_n) as f32).collect()
+    buf[..x.len()]
+        .iter()
+        .map(|a| (a.re * inv_n) as f32)
+        .collect()
 }
 
 /// Median of a slice (clones + sorts a working copy). Used for the noise-floor
@@ -461,7 +464,11 @@ mod tests {
             }
         }
         let y = frequency_shift(&x, -1200.0);
-        let p: f64 = y[4_000..40_000].iter().map(|&v| (v as f64).powi(2)).sum::<f64>() / 36_000.0;
+        let p: f64 = y[4_000..40_000]
+            .iter()
+            .map(|&v| (v as f64).powi(2))
+            .sum::<f64>()
+            / 36_000.0;
         assert!(p < 1e-3, "tone pushed below 0 Hz kept: power {p}");
     }
 
