@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use common::{random_burst, Capture, Gauss, Qo100Link, FS};
 use v5_phy::profile::Profile;
-use v5_phy::rx::acquire::{symbols_to_end, Acquirer, BurstPrior, Detection};
+use v5_phy::rx::acquire::{Acquirer, Detection};
 use v5_phy::QO100_FAMILY;
 
 /// Tolerance on the CFO (Hz) without and with carrier phase noise: the
@@ -235,18 +235,11 @@ fn check(cases: &[Case]) {
     );
 }
 
-/// Prior on the burst under way (rule 5), on a window that ends mid-burst.
-/// The true one is confirmed by the window (reduced search); a wrong CFO,
-/// another mode of the same symbol rate or a wrong position are not, and
-/// the full search runs. The detections are those of no prior every time.
+/// CFO of the last superframe given to the search: tried first, and the
+/// full search runs when it is wrong. Same superframes every time.
 #[test]
-fn burst_prior_never_overrides_the_window() {
+fn cfo_prior_never_overrides_the_window() {
     let p: &Profile = &QO100_FAMILY.profiles[4];
-    let other = QO100_FAMILY
-        .profiles
-        .iter()
-        .find(|q| q.sps == p.sps && q.index != p.index)
-        .expect("two modes at one symbol rate");
     let link = Qo100Link {
         snr_db: SNR_DB,
         cfo_hz: 150.0,
@@ -255,129 +248,17 @@ fn burst_prior_never_overrides_the_window() {
         drift_ppm: 60.0,
         seed: 4100,
     };
-    let burst = random_burst(p, 6, link.seed);
-    let cap = link.capture(p, &burst, &vec![0.0; (0.5 * FS) as usize]);
-    let sf = (p.l_sf() * p.sps) as f64;
-    // SFs 0 to 3 whole, the next one cut at a quarter.
-    let window = &cap.audio[..(cap.sf_starts[4] + 0.25 * sf) as usize];
+    let cap = link.capture(p, &random_burst(p, 2, link.seed), &vec![0.0; FS as usize / 2]);
     let want = link.expected_cfo_hz(&cap);
-    let truth = BurstPrior {
-        profile_index: p.index,
-        next: cap.sf_starts[1],
-        ended: false,
-        sfo_ppm: cap.sfo_ppm,
-        cfo_hz: want,
-    };
-    let plain = acquirer().acquire(window);
-    assert_eq!(plain.len(), 4);
-    for (name, prior, followed) in [
-        ("truth", truth, true),
-        (
-            "4 Hz of drift",
-            BurstPrior {
-                cfo_hz: want - 4.0,
-                ..truth
-            },
-            true,
-        ),
-        (
-            "CFO 30 Hz away",
-            BurstPrior {
-                cfo_hz: want + 30.0,
-                ..truth
-            },
-            false,
-        ),
-        (
-            "other mode",
-            BurstPrior {
-                profile_index: other.index,
-                ..truth
-            },
-            false,
-        ),
-        (
-            "other position",
-            BurstPrior {
-                next: truth.next + 0.5 * sf,
-                ..truth
-            },
-            false,
-        ),
-        (
-            "end announced, burst going on",
-            BurstPrior {
-                ended: true,
-                ..truth
-            },
-            false,
-        ),
-    ] {
-        let acq = acquirer().acquire_with_prior(window, None, Some(&prior), &[]);
-        assert_eq!(acq.followed, followed, "{name}");
-        assert_eq!(acq.detections.len(), plain.len(), "{name}");
-        for (d, q) in acq.detections.iter().zip(&plain) {
-            assert_eq!((d.profile, d.ctrl), (p, q.ctrl), "{name}");
-            assert!((d.start - q.start).abs() < 0.5, "{name}");
-            assert!((d.cfo_hz - want).abs() < CFO_TOL_HZ, "{name}");
+    let plain = acquirer().acquire(&cap.audio);
+    assert_eq!(plain.len(), 2);
+    for cfo in [want, want - 4.0, want + 30.0, want - 250.0] {
+        let dets = acquirer().acquire_with_prior(&cap.audio, None, Some(cfo), &[]);
+        assert_eq!(dets.len(), plain.len(), "prior {cfo}");
+        for (d, q) in dets.iter().zip(&plain) {
+            assert_eq!((d.profile, d.ctrl), (p, q.ctrl), "prior {cfo}");
+            assert!((d.start - q.start).abs() < 0.5, "prior {cfo}");
+            assert!((d.cfo_hz - want).abs() < CFO_TOL_HZ, "prior {cfo}");
         }
-    }
-}
-
-/// A window holding the end of the followed burst: the line of the burst
-/// alone does not start a full search, before or after its last SF was
-/// decoded; another burst behind it does.
-#[test]
-fn burst_end_searches_only_what_follows() {
-    let p = QO100_FAMILY.profile_by_name("HIGH").expect("profile");
-    let link = Qo100Link {
-        snr_db: 14.0,
-        cfo_hz: 80.0,
-        cfo_rate_hz_s: 0.0,
-        linewidth_hz: 0.0,
-        drift_ppm: 30.0,
-        seed: 4200,
-    };
-    let quiet = vec![0.0; (4.5 * FS) as usize];
-    let cap = link.capture(p, &random_burst(p, 3, link.seed), &quiet);
-    let next = link.capture(p, &random_burst(p, 2, link.seed + 1), &quiet);
-    let t = p.sps as f64 * (1.0 + cap.sfo_ppm * 1e-6);
-    let last = cap.sf_starts[2];
-    let from = (last - 0.2 * FS) as usize;
-    let under_way = BurstPrior {
-        profile_index: p.index,
-        next: last - from as f64,
-        ended: false,
-        sfo_ppm: cap.sfo_ppm,
-        cfo_hz: link.expected_cfo_hz(&cap),
-    };
-    let a = acquirer();
-    let alone = &cap.audio[from..];
-    let first = a.acquire_with_prior(alone, None, Some(&under_way), &[]);
-    assert!(first.followed);
-    let d = first
-        .detections
-        .iter()
-        .find(|d| (d.start - under_way.next).abs() < 1.0);
-    let c = d.and_then(|d| d.ctrl).expect("last SF");
-    let ended = BurstPrior {
-        next: under_way.next + symbols_to_end(p, &c) as f64 * t,
-        ended: true,
-        ..under_way
-    };
-    let again = a.acquire_with_prior(alone, None, Some(&ended), &[]);
-    assert!(again.followed);
-    assert_eq!(again.detections, first.detections);
-
-    // Another burst right behind the EOT.
-    let cut = from + ended.next as usize;
-    let mut both = cap.audio[from..cut].to_vec();
-    let head = (next.sf_starts[0] - 0.4 * FS).max(0.0) as usize;
-    both.extend(&next.audio[head..]);
-    let want = (cut - from) as f64 + next.sf_starts[0] - head as f64;
-    for prior in [under_way, ended] {
-        let acq = a.acquire_with_prior(&both, None, Some(&prior), &[]);
-        assert!(!acq.followed);
-        assert!(acq.detections.iter().any(|d| (d.start - want).abs() < 1.0));
     }
 }

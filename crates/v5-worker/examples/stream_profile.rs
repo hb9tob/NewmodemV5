@@ -1,6 +1,6 @@
 //! CPU profile of the streaming worker over a capture: pushes 20 ms
-//! chunks as fast as possible and prints the duty and the decoder stage
-//! times.
+//! chunks as fast as possible and prints the codewords, the duty, the
+//! longest analyses and the decoder stage times.
 //!
 //! `cargo run --release -p v5-worker --example stream_profile -- capture.wav [fm|qo100]`
 //!
@@ -30,11 +30,18 @@ fn main() {
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
     let mut engine = RxEngine::new(cfg, Arc::clone(&ring));
     let t0 = Instant::now();
-    let (mut windows, mut files) = (0, 0);
+    let (mut windows, mut files, mut cws) = (0, 0, 0);
+    let mut walls: Vec<f64> = Vec::new();
     let mut count = |ev: Vec<RxEvent>| {
         for e in ev {
             match e {
-                RxEvent::Stats { .. } => windows += 1,
+                RxEvent::Stats {
+                    wall_ms, cw_total, ..
+                } => {
+                    windows += 1;
+                    walls.push(wall_ms);
+                    cws = cws.max(cw_total);
+                }
                 RxEvent::FileComplete { .. } => files += 1,
                 _ => {}
             }
@@ -50,11 +57,21 @@ fn main() {
     let wall = t0.elapsed().as_secs_f64();
     let audio = x.len() as f64 / v5_worker::FS;
     let t = engine.stage_times();
-    println!("{path}: audio {audio:.1} s, {windows} windows, {files} files");
-    let (n, followed) = engine.followed_windows();
+    println!("{path}: audio {audio:.1} s, {windows} windows, {files} files, {cws} codewords");
+    walls.sort_by(|a, b| b.total_cmp(a));
+    walls.truncate(4);
+    println!("longest analyses (ms): {walls:.0?}");
+    println!("wall {wall:.2} s, duty {:.3}", wall / audio);
+    let f = engine.follow_stats();
     println!(
-        "wall {wall:.2} s, duty {:.3}, burst followed in {followed}/{n} windows",
-        wall / audio
+        "search windows {}, SFs followed {} (missed {}), bursts lost {}, \
+         retries {:?} recovered {:?} codewords",
+        engine.search_windows(),
+        f.sfs,
+        f.missed,
+        f.lost,
+        f.retries,
+        f.recovered
     );
     for (name, d) in [
         ("acquire", t.acquire),

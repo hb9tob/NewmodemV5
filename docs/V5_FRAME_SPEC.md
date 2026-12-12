@@ -271,7 +271,8 @@ the 2.7 kHz of section 1.
       RETRY_MAX = 2 further attempts, on its missing codewords only:
       (1) at once, from the coarse CFO and its full grid, for the followed
       profile alone; (2) once the next superframe is decoded, with the CFO,
-      SFO and start interpolated between its two neighbours.
+      SFO and start interpolated between its two neighbours (the start
+      from the one before when a transmission gap separates them).
     - A superframe not found by attempt (1) counts as missed; the profile
       and the carrier are kept for the next one.
     - LAST_SF or EOT ends the burst: the search resumes on what follows the

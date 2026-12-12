@@ -1810,4 +1810,33 @@ repeater. The RX tab could not be read during a transmission; fixed here.
     further attempts when it does not decode.
   - Back to the search at LAST_SF / EOT, or after two superframes missed in
     a row, from the end of the last superframe found.
-- Not implemented yet: the code still follows a burst window by window.
+
+## QO-100: a burst followed superframe by superframe (2026-12-12)
+- `v5-phy` `rx::track`, `Acquirer::locate` / `WindowDecoder::decode_at`: one
+  superframe at its predicted place. The known symbols are correlated on
+  the matched-filter output over +-150 ms and a few Hz; no template bank.
+  Same threshold statistics, timing, fine CFO and CTRL check as the search.
+- `v5-worker` `follow`: the first CTRL decoded, also of a superframe cut by
+  the window end, stops the windows. Each superframe is then analysed once,
+  0.1 s after its predicted end. Up to two further attempts on the missing
+  codewords: coarse CFO and full grid for that mode; then, after the next
+  superframe, estimates from the neighbours. Two superframes missed in a
+  row: the search resumes from the last one received (audio still in the
+  ring). After LAST_SF / EOT the windows hold only what follows.
+- Search: the CFO of the last superframe is tried before the coarse CFO.
+- Policy data: `cfo_drift_hz_per_s`, `cfo_track_max_hz`, `track_reach_s`,
+  `lost_sfs`, `retry_max`. Removed: `BurstPrior`, `Acquirer::follows` and
+  the per-window following.
+- FM: unchanged (fingerprint test).
+- Twelve on-air captures, Ryzen (`results/window/2026-12-12-follow`):
+  - processing time 131 -> 38 s for 689 s of audio (duty 0.19 -> 0.055);
+  - codewords 671 -> 680, no capture lower, same files; the further
+    attempts recovered 3 + 7 codewords.
+- Bench `qo100-profiles` (`results/bench/qo100-2026-12-12-follow`), against
+  the run of the same day: 34 of 35 cases equal or better; HIGH+ at Q4
+  43/62 codewords instead of 49, file lost. Over 24 noise draws of HIGH+ at
+  14..16 dB, code before / after on the same audio: 1381 / 1382 codewords,
+  24 / 24 files: that case is at the limit of the mode, not a trend.
+- Open: the first windows of a burst (full grid, every mode of the symbol
+  rate) still take 0.7..1.7 s each on the Ryzen and are more than half of
+  the processing time left; not measured on a Raspberry Pi 5.

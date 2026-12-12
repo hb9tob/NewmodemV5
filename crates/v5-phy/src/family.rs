@@ -88,11 +88,21 @@ pub struct CarrierPolicy {
     /// estimate (Hz), beyond the carrier part of the clock offset: covers
     /// the bias of the coarse estimator. 0 when the CFO is not searched.
     pub cfo_grid_span_hz: f64,
-    /// Span of the detection frequency grid each side of the CFO of the
-    /// last superframe, while following a burst (Hz): the carrier drift
-    /// between that superframe and the end of the window. 0 when the CFO is
-    /// not searched.
-    pub cfo_track_span_hz: f64,
+    /// Fastest carrier drift (Hz/s): the CFO grid of a followed burst spans
+    /// this times the time since its last superframe, plus one grid step.
+    /// 0 when the CFO is not searched.
+    pub cfo_drift_hz_per_s: f64,
+    /// Widest span of the frequency grid each side of the CFO of the last
+    /// superframe decoded (Hz).
+    pub cfo_track_max_hz: f64,
+    /// Start offsets searched each side of the predicted start of a
+    /// followed burst's superframe (s): a transmission gap delays the rest.
+    pub track_reach_s: f64,
+    /// Consecutive superframes missed after which a followed burst is lost.
+    pub lost_sfs: usize,
+    /// Further attempts at a followed burst's superframe that was not found
+    /// or not fully decoded.
+    pub retry_max: usize,
     /// Detection threshold: peak metric over the median sidelobe metric of
     /// the same window.
     pub detection_k: f64,
@@ -181,7 +191,11 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
         carrier_tied_to_clock: true,
         m_det: 1,
         cfo_grid_span_hz: 0.0,
-        cfo_track_span_hz: 0.0,
+        cfo_drift_hz_per_s: 0.0,
+        cfo_track_max_hz: 0.0,
+        track_reach_s: 0.0,
+        lost_sfs: 0,
+        retry_max: 0,
         detection_k: 6.5,
         prior_k: 5.0,
         line_k: 0.0,
@@ -205,8 +219,13 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
         carrier_tied_to_clock: false,
         m_det: 8,
         cfo_grid_span_hz: 25.0,
-        // 0.5 Hz/s (spec section 9) over 10 s, the longest window and hop.
-        cfo_track_span_hz: 5.0,
+        // Spec sections 8 and 9.
+        cfo_drift_hz_per_s: 0.5,
+        cfo_track_max_hz: 5.0,
+        // Gaps of 34..103 ms seen on air.
+        track_reach_s: 0.15,
+        lost_sfs: 2,
+        retry_max: 2,
         detection_k: 3.5,
         prior_k: 3.0,
         // results/acquire/2026-12-12-stages: true lines >= 150 at every

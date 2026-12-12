@@ -17,17 +17,14 @@
 //!   the schedule gives must agree with the grid the SF was read on.
 //!   ESI = neighbour base_esi + (counter difference) N + index.
 //! - Hints for the next windows: SF starts predicted one and two SFs after
-//!   every SF with CTRL ([`Prior`]), and the codewords already decoded of
-//!   every SF whose grid is confirmed ([`KnownSf`]); the burst under way
-//!   ([`Tracker::burst`]): profile, CFO and SFO of its latest SF, passed
-//!   on to the search of the next one.
+//!   every SF with CTRL ([`Prior`](v5_phy::rx::window::Prior)), and the codewords already decoded of
+//!   every SF whose grid is confirmed ([`KnownSf`]).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use v5_phy::burst::meta_schedule;
 use v5_phy::ctrl::{CtrlPayload, FLAG_EOT, FLAG_LAST_SF, FLAG_META};
-use v5_phy::rx::acquire::{symbols_to_end, BurstPrior};
 use v5_phy::rx::window::{CwKind, CwSlot, ExpectedSf, KnownSf, SfResult};
 use v5_phy::Profile;
 
@@ -77,17 +74,22 @@ impl SfTrack {
 
     /// Length (symbols) of SF `counter` of this profile's bursts.
     fn len_of(&self, counter: i64) -> usize {
-        if meta_at(self.profile, counter) {
-            self.profile.l_sf_meta()
-        } else {
-            self.profile.l_sf()
-        }
+        len_at(self.profile, counter)
     }
 }
 
 /// The META schedule at `counter` (spec section 4).
-fn meta_at(p: &Profile, counter: i64) -> bool {
+pub fn meta_at(p: &Profile, counter: i64) -> bool {
     meta_schedule(p, counter as usize + 1)[counter as usize]
+}
+
+/// Length (symbols) of SF `counter` of a burst of `p`.
+pub fn len_at(p: &Profile, counter: i64) -> usize {
+    if meta_at(p, counter) {
+        p.l_sf_meta()
+    } else {
+        p.l_sf()
+    }
 }
 
 fn placement_of(c: &CtrlPayload) -> Placement {
@@ -266,29 +268,6 @@ impl Tracker {
         out
     }
 
-    /// The latest burst, from the latest SF placed in one: its profile,
-    /// clock and carrier, and the predicted start of its next SF, or its
-    /// end when that SF signals it.
-    pub fn burst(&self) -> Option<BurstPrior> {
-        let (t, pl) = self
-            .tracks
-            .iter()
-            .filter_map(|t| Some((t, t.placement?)))
-            .max_by(|a, b| a.0.start.total_cmp(&b.0.start))?;
-        let end = t.ctrl.filter(|_| pl.last_sf || t.eot);
-        let symbols = match end {
-            Some(c) => symbols_to_end(t.profile, &c),
-            None => t.len_of(pl.counter as i64),
-        };
-        Some(BurstPrior {
-            profile_index: t.profile.index,
-            next: t.start + symbols as f64 * t.symbol_period(),
-            ended: end.is_some(),
-            sfo_ppm: t.sfo_ppm,
-            cfo_hz: t.cfo_hz,
-        })
-    }
-
     /// Decoded codewords of the tracks with a confirmed grid.
     pub fn known(&self) -> Vec<KnownSf> {
         self.tracks
@@ -388,7 +367,6 @@ fn walk(n: &SfTrack, start: f64) -> Option<(Placement, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use v5_phy::profile::CTRL_SYMS;
     use v5_phy::rx::window::{DecodedCw, LlrStats};
     use v5_phy::FM_FAMILY;
 
@@ -550,38 +528,4 @@ mod tests {
         assert_eq!(tr.expected().len(), 2);
     }
 
-    /// The mode and the CFO go from one SF to the next; a burst that ends
-    /// gives its end, the next burst brings its own mode.
-    #[test]
-    fn burst_prior_follows_the_latest_superframe() {
-        let (p, q) = (&FM_FAMILY.profiles[7], &FM_FAMILY.profiles[3]);
-        let s = starts(p, 3);
-        let mut tr = Tracker::default();
-        assert_eq!(tr.burst(), None);
-        let at = |k: usize, flag: u8, cfo_hz: f64| {
-            let mut c = ctrl(p, k as u16, k == 0);
-            c.flags |= flag;
-            SfResult {
-                cfo_hz,
-                sfo_ppm: 0.0,
-                ..sf(p, s[k], Some(c), k == 0, 1)
-            }
-        };
-        tr.ingest(&[at(0, 0, 12.0)], 0);
-        let b = tr.burst().expect("burst under way");
-        assert_eq!((b.profile_index, b.cfo_hz), (p.index, 12.0));
-        assert!((b.next - s[1]).abs() < 1e-6);
-        tr.ingest(&[at(1, 0, 13.0)], 0);
-        let b = tr.burst().expect("burst under way");
-        assert_eq!(b.cfo_hz, 13.0);
-        assert!((b.next - s[2]).abs() < 1e-6);
-        tr.ingest(&[at(2, FLAG_LAST_SF, 13.0)], 0);
-        let b = tr.burst().expect("burst just ended");
-        assert!(b.ended);
-        let end = s[2] + ((p.l_sf() + 2 * CTRL_SYMS) * p.sps) as f64;
-        assert!((b.next - end).abs() < 1e-6);
-        let t = s[2] + 2.0 * (p.l_sf() * p.sps) as f64;
-        tr.ingest(&[sf(q, t, Some(ctrl(q, 0, true)), true, 1)], 0);
-        assert_eq!(tr.burst().map(|b| b.profile_index), Some(q.index));
-    }
 }

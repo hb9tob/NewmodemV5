@@ -1,0 +1,120 @@
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test1/data/rx/capture-1797101405.wav: audio 42.9 s, 26 windows, 0 files, 21 codewords
+longest analyses (ms): [1340, 1336, 1084, 1082]
+wall 6.80 s, duty 0.159
+search windows 21, SFs followed 5 (missed 2), bursts lost 1, retries [4, 1] recovered [0, 0] codewords
+  acquire      6.66 s   98.0 %
+  resample     0.07 s    1.0 %
+  ffe          0.03 s    0.4 %
+  phase        0.00 s    0.1 %
+  demod        0.00 s    0.1 %
+  ldpc         0.01 s    0.2 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test1/data/rx/capture-1797101592.wav: audio 43.2 s, 20 windows, 1 files, 56 codewords
+longest analyses (ms): [696, 679, 144, 140]
+wall 2.35 s, duty 0.054
+search windows 13, SFs followed 7 (missed 0), bursts lost 0, retries [5, 4] recovered [0, 0] codewords
+  acquire      2.02 s   86.0 %
+  resample     0.16 s    6.9 %
+  ffe          0.09 s    3.9 %
+  phase        0.01 s    0.6 %
+  demod        0.01 s    0.4 %
+  ldpc         0.02 s    1.0 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test2/data/rx/capture-1797102993.wav: audio 57.3 s, 39 windows, 1 files, 54 codewords
+longest analyses (ms): [910, 791, 133, 129]
+wall 3.03 s, duty 0.053
+search windows 34, SFs followed 5 (missed 0), bursts lost 0, retries [3, 3] recovered [0, 0] codewords
+  acquire      2.78 s   92.0 %
+  resample     0.11 s    3.6 %
+  ffe          0.06 s    1.9 %
+  phase        0.01 s    0.3 %
+  demod        0.01 s    0.3 %
+  ldpc         0.02 s    0.6 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test2/data/rx/capture-1797103062.wav: audio 69.3 s, 23 windows, 0 files, 75 codewords
+longest analyses (ms): [1008, 886, 874, 172]
+wall 5.03 s, duty 0.073
+search windows 8, SFs followed 15 (missed 1), bursts lost 0, retries [14, 12] recovered [1, 5] codewords
+  acquire      4.00 s   79.6 %
+  resample     0.42 s    8.3 %
+  ffe          0.23 s    4.6 %
+  phase        0.03 s    0.7 %
+  demod        0.06 s    1.1 %
+  ldpc         0.20 s    3.9 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test2/data/rx/capture-1797104196.wav: audio 57.8 s, 18 windows, 0 files, 34 codewords
+longest analyses (ms): [145, 122, 51, 49]
+wall 0.77 s, duty 0.013
+search windows 6, SFs followed 12 (missed 2), bursts lost 1, retries [2, 0] recovered [0, 0] codewords
+  acquire      0.64 s   83.0 %
+  resample     0.10 s   13.2 %
+  ffe          0.01 s    1.4 %
+  phase        0.00 s    0.1 %
+  demod        0.00 s    0.2 %
+  ldpc         0.00 s    0.1 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test2/data/rx/capture-1797104256.wav: audio 1.9 s, 1 windows, 0 files, 0 codewords
+longest analyses (ms): [9]
+wall 0.01 s, duty 0.005
+search windows 1, SFs followed 0 (missed 0), bursts lost 0, retries [0, 0] recovered [0, 0] codewords
+  acquire      0.01 s   94.5 %
+  resample     0.00 s    0.0 %
+  ffe          0.00 s    0.0 %
+  phase        0.00 s    0.0 %
+  demod        0.00 s    0.0 %
+  ldpc         0.00 s    0.0 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test2/data/rx/capture-1797104259.wav: audio 58.4 s, 28 windows, 1 files, 25 codewords
+longest analyses (ms): [164, 150, 142, 140]
+wall 1.51 s, duty 0.026
+search windows 18, SFs followed 10 (missed 2), bursts lost 1, retries [3, 0] recovered [0, 0] codewords
+  acquire      1.37 s   90.7 %
+  resample     0.10 s    6.4 %
+  ffe          0.01 s    0.9 %
+  phase        0.00 s    0.1 %
+  demod        0.00 s    0.1 %
+  ldpc         0.00 s    0.3 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test3/data/rx/capture-1797108779.wav: audio 68.7 s, 25 windows, 1 files, 130 codewords
+longest analyses (ms): [1137, 1040, 127, 50]
+wall 2.96 s, duty 0.043
+search windows 11, SFs followed 14 (missed 0), bursts lost 0, retries [1, 1] recovered [0, 2] codewords
+  acquire      2.71 s   91.6 %
+  resample     0.16 s    5.5 %
+  ffe          0.04 s    1.3 %
+  phase        0.00 s    0.1 %
+  demod        0.01 s    0.3 %
+  ldpc         0.01 s    0.2 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test3/data/rx/capture-1797109464.wav: audio 105.2 s, 75 windows, 0 files, 29 codewords
+longest analyses (ms): [983, 934, 190, 189]
+wall 4.97 s, duty 0.047
+search windows 65, SFs followed 10 (missed 2), bursts lost 1, retries [10, 7] recovered [2, 0] codewords
+  acquire      4.21 s   84.8 %
+  resample     0.25 s    5.1 %
+  ffe          0.13 s    2.7 %
+  phase        0.02 s    0.4 %
+  demod        0.09 s    1.8 %
+  ldpc         0.18 s    3.6 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test3/data/rx/capture-1797109573.wav: audio 82.2 s, 27 windows, 0 files, 107 codewords
+longest analyses (ms): [1720, 1424, 1029, 154]
+wall 5.67 s, duty 0.069
+search windows 10, SFs followed 17 (missed 0), bursts lost 0, retries [7, 7] recovered [0, 0] codewords
+  acquire      5.07 s   89.5 %
+  resample     0.33 s    5.8 %
+  ffe          0.09 s    1.6 %
+  phase        0.01 s    0.1 %
+  demod        0.02 s    0.4 %
+  ldpc         0.09 s    1.7 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test4/data/rx/capture-1797111653.wav: audio 66.0 s, 23 windows, 1 files, 129 codewords
+longest analyses (ms): [891, 737, 730, 698]
+wall 4.31 s, duty 0.065
+search windows 9, SFs followed 14 (missed 0), bursts lost 0, retries [0, 0] recovered [0, 0] codewords
+  acquire      4.03 s   93.6 %
+  resample     0.19 s    4.3 %
+  ffe          0.03 s    0.7 %
+  phase        0.00 s    0.0 %
+  demod        0.01 s    0.2 %
+  ldpc         0.02 s    0.5 %
+dist/portable/newmodem-v5-portable-5.2.0-qo100-test4/data/rx/capture-1797111790.wav: audio 36.6 s, 14 windows, 1 files, 20 codewords
+longest analyses (ms): [137, 106, 36, 30]
+wall 0.51 s, duty 0.014
+search windows 8, SFs followed 6 (missed 0), bursts lost 0, retries [0, 0] recovered [0, 0] codewords
+  acquire      0.42 s   84.0 %
+  resample     0.06 s   11.7 %
+  ffe          0.01 s    1.2 %
+  phase        0.00 s    0.1 %
+  demod        0.00 s    0.2 %
+  ldpc         0.00 s    0.1 %

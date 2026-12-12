@@ -9,11 +9,17 @@
 //!   sees a new SF cut by its end, an extra window ending
 //!   [`EARLY_MARGIN_S`] after that SF's predicted end is decoded too, so
 //!   the first codewords do not wait for the hop grid (entry latency).
-//! - Hints passed to each window: the median SFO of recent SFs, the
-//!   predicted next SF starts, the burst under way (profile and CFO of its
-//!   last SF: reduced search while each window confirms it) and the
-//!   codewords already decoded ([`Tracker`]); windows stay independent
-//!   (CLAUDE.md rule 5).
+//! - Hints passed to each window: the median SFO of recent SFs, the CFO of
+//!   the last one, the predicted next SF starts and the codewords already
+//!   decoded ([`Tracker`]); windows stay independent (CLAUDE.md rule 5).
+//! - Following (families whose carrier is not tied to the clock, spec
+//!   section 8). The first CTRL decoded in a window, also of an SF cut by
+//!   its end, stops the windows: from then on each SF of the burst is
+//!   analysed once, [`EARLY_MARGIN_S`] after its predicted end, on its own
+//!   span of audio ([`Follow`]), with further attempts when it does not
+//!   decode. The windows resume after the end of the burst, or from the
+//!   last SF received when the burst is lost; they never reach back before
+//!   that point.
 //! - Audio. The capture thread writes into an [`AudioRing`] of capacity
 //!   `W_max + 10 s` and never blocks. If the worker falls behind by more
 //!   than that, the oldest audio is overwritten; the worker resumes at the
@@ -29,14 +35,19 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use v5_framing::app_header::decode_meta_payload;
-use v5_phy::rx::window::{CwSlot, Prior, StageTimes, WindowDecoder};
+use v5_phy::ctrl::{FLAG_EOT, FLAG_LAST_SF, FLAG_META};
+use v5_phy::family::{family, CarrierPolicy};
+use v5_phy::rx::acquire::symbols_to_end;
+use v5_phy::rx::track::SfSearch;
+use v5_phy::rx::window::{CwSlot, KnownSf, Prior, SfResult, StageTimes, WindowDecoder, WindowResult};
 use v5_phy::{ChannelFamily, Profile};
 use v5_worker_base::{EventSink, WorkerHandle};
 
 use crate::events::{EndReason, RxEvent};
+use crate::follow::{Estimate, Follow, FollowStats, Pending};
 use crate::ring::{AudioRing, Read};
 use crate::session_store::SessionStore;
-use crate::tracker::Tracker;
+use crate::tracker::{meta_at, Tracker};
 use crate::FS;
 
 /// Nominal hop (s).
@@ -62,6 +73,11 @@ pub const EARLY_MARGIN_S: f64 = 0.1;
 /// lost (s): the longest hop plus a second, so every window that could
 /// hold it whole was decoded.
 pub const LOST_MARGIN_S: f64 = HOP_MAX_S + 1.0;
+/// Shortest window searched (s), after the end of a burst.
+pub const SEARCH_MIN_S: f64 = 1.0;
+/// Audio before the earliest start searched of a followed SF (s): filter
+/// and equaliser margins.
+pub const FOLLOW_LEAD_S: f64 = 0.05;
 /// SFs the SFO prior is the median of.
 const SFO_HISTORY: usize = 8;
 /// Smoothing of the duty (weight of the newest window).
@@ -116,8 +132,17 @@ pub struct RxEngine {
     decoder: WindowDecoder,
     tracker: Tracker,
     store: SessionStore,
-    /// Start of the next window (absolute sample).
-    next: u64,
+    policy: &'static CarrierPolicy,
+    /// The burst under way, when it is followed SF by SF.
+    follow: Option<Follow>,
+    follow_stats: FollowStats,
+    /// CFO of the last SF decoded (Hz), kept from one burst to the next.
+    cfo_hz: Option<f64>,
+    /// Windows hold no audio before this absolute sample.
+    floor: u64,
+    /// Start of the next window (absolute sample; negative when a window
+    /// cut at `floor` ends before one window length).
+    next: i64,
     hop_s: f64,
     duty: f64,
     sfo: Vec<f64>,
@@ -128,9 +153,8 @@ pub struct RxEngine {
     early: Vec<u64>,
     /// Decoder stage times summed over every window.
     times: StageTimes,
-    /// Windows decoded, and those that confirmed the burst under way.
+    /// Search windows decoded.
     windows: u64,
-    followed: u64,
     /// Last SFs (profile index, start) a `SignalLost` was reported after.
     lost: Vec<(u8, f64)>,
 }
@@ -144,6 +168,11 @@ impl RxEngine {
         Self {
             decoder: WindowDecoder::new(cfg.profiles.iter().copied()),
             store: SessionStore::new(cfg.out_dir.clone()),
+            policy: &family(cfg.profiles[0].family).carrier,
+            follow: None,
+            follow_stats: FollowStats::default(),
+            cfo_hz: None,
+            floor: 0,
             cfg,
             ring,
             tracker: Tracker::default(),
@@ -156,7 +185,6 @@ impl RxEngine {
             early: Vec::new(),
             times: StageTimes::default(),
             windows: 0,
-            followed: 0,
             lost: Vec::new(),
         }
     }
@@ -166,10 +194,19 @@ impl RxEngine {
         &self.times
     }
 
-    /// Windows decoded so far, and those that confirmed the burst under
-    /// way (reduced search, [`v5_phy::rx::acquire::BurstPrior`]).
-    pub fn followed_windows(&self) -> (u64, u64) {
-        (self.windows, self.followed)
+    /// Search windows decoded so far.
+    pub fn search_windows(&self) -> u64 {
+        self.windows
+    }
+
+    /// What following bursts did so far.
+    pub fn follow_stats(&self) -> &FollowStats {
+        &self.follow_stats
+    }
+
+    /// Whether bursts are followed SF by SF (carrier policy of the family).
+    fn follows(&self) -> bool {
+        !self.policy.carrier_tied_to_clock
     }
 
     pub fn hop_s(&self) -> f64 {
@@ -183,6 +220,15 @@ impl RxEngine {
     /// Decode the next window if its audio is captured. `None`: nothing to
     /// do yet.
     pub fn step(&mut self) -> Option<Vec<RxEvent>> {
+        if let Some(f) = &self.follow {
+            let due = f.due();
+            if self.ring.written() < due {
+                return None;
+            }
+            let mut out = Vec::new();
+            self.follow_sf(due, &mut out);
+            return Some(out);
+        }
         let w = samples(self.window_s());
         self.buf.resize(w as usize, 0.0);
         let mut out = Vec::new();
@@ -192,11 +238,11 @@ impl RxEngine {
         let done = self.done_to;
         self.early.retain(|&e| e > done && e >= w);
         if let Some(&e) = self.early.first() {
-            if e < self.next + w {
+            if (e as i64) < self.next + w as i64 {
                 match self.ring.read(e - w, &mut self.buf) {
                     Read::Ok => {
                         self.early.remove(0);
-                        self.decode(e - w, &mut out);
+                        self.decode(e - w, true, &mut out);
                         return Some(out);
                     }
                     Read::NotYet { .. } => return None,
@@ -206,24 +252,30 @@ impl RxEngine {
                 }
             }
         }
-        loop {
-            match self.ring.read(self.next, &mut self.buf) {
-                Read::Ok => break,
+        let a = loop {
+            let end = self.next + w as i64;
+            let a = self.next.max(self.floor as i64);
+            if end - a < (samples(SEARCH_MIN_S) as i64).min(w as i64) {
+                self.next += samples(self.hop_s) as i64;
+                continue;
+            }
+            self.buf.resize((end - a) as usize, 0.0);
+            match self.ring.read(a as u64, &mut self.buf) {
+                Read::Ok => break a as u64,
                 Read::NotYet { .. } => {
                     return (!out.is_empty()).then_some(out);
                 }
                 Read::Overwritten { oldest } => {
                     out.push(RxEvent::Backlog {
-                        dropped_ms: (oldest - self.next) as f64 / FS * 1e3,
+                        dropped_ms: (oldest as i64 - a) as f64 / FS * 1e3,
                         at_s: oldest as f64 / FS,
                     });
-                    self.next = oldest;
+                    self.next = oldest as i64;
                 }
             }
-        }
-        let a = self.next;
-        self.next += samples(self.hop_s);
-        self.decode(a, &mut out);
+        };
+        self.next += samples(self.hop_s) as i64;
+        self.decode(a, true, &mut out);
         Some(out)
     }
 
@@ -232,41 +284,50 @@ impl RxEngine {
     pub fn finish(&mut self) -> Vec<RxEvent> {
         let mut out = Vec::new();
         let written = self.ring.written();
-        if written > self.done_to {
+        // The SF of a followed burst whose last margin was not captured.
+        if let Some(f) = &self.follow {
+            if written + samples(EARLY_MARGIN_S) >= f.due() {
+                self.follow_sf(written, &mut out);
+            }
+        }
+        if self.follow.is_none() && written > self.done_to.max(self.floor) {
             let w = samples(self.window_s())
-                .min(written)
+                .min(written - self.floor)
                 .min(self.ring.capacity() as u64);
             let a = written - w;
             self.buf.resize(w as usize, 0.0);
             if self.ring.read(a, &mut self.buf) == Read::Ok {
-                self.decode(a, &mut out);
+                self.decode(a, false, &mut out);
             }
         }
         self.store.finish(written, &mut out);
         out
     }
 
-    fn decode(&mut self, a: u64, out: &mut Vec<RxEvent>) {
+    /// Search one window (`buf`, from absolute sample `a`). `lock`: a burst
+    /// found there may be followed (more audio is to come).
+    fn decode(&mut self, a: u64, lock: bool, out: &mut Vec<RxEvent>) {
         let t0 = Instant::now();
         let end = a + self.buf.len() as u64;
-        let at_s = end as f64 / FS;
         let prior = Prior {
             sfo_ppm: self.sfo_prior(),
-            burst: self.tracker.burst(),
-            expected: self.tracker.expected(),
+            cfo_hz: self.cfo_hz,
+            expected: if self.follows() {
+                Vec::new()
+            } else {
+                self.tracker.expected()
+            },
         };
         let known = self.tracker.known();
         let res = self.decoder.decode(&self.buf, a, &prior, &known);
-        self.times.add(&res.diagnostics.times);
         self.windows += 1;
-        self.followed += u64::from(res.diagnostics.followed);
 
         // New SFs cut by the window end: an extra window once they are in.
         for sf in res.sfs.iter().filter(|s| s.partial && s.start > a as f64) {
             let p = sf.profile;
             let len = if sf
                 .ctrl
-                .is_some_and(|c| !c.has_flag(v5_phy::ctrl::FLAG_META))
+                .is_some_and(|c| !c.has_flag(FLAG_META))
             {
                 p.l_sf()
             } else {
@@ -285,6 +346,293 @@ impl RxEngine {
                 self.early.sort_unstable();
             }
         }
+        self.absorb(&res, end, out);
+        if lock && self.follows() {
+            self.lock_on(&res.sfs, end);
+        }
+        let elapsed = t0.elapsed().as_secs_f64();
+        self.report(elapsed, self.hop_s, &res.sfs, end, out);
+        if self.duty > DUTY_HIGH && self.hop_s < HOP_MAX_S {
+            self.hop_s = (self.hop_s + HOP_STEP_S).min(HOP_MAX_S);
+        } else if self.duty < DUTY_LOW && self.hop_s > HOP_S {
+            self.hop_s = (self.hop_s - HOP_STEP_S).max(HOP_S);
+        }
+    }
+
+    /// Follow the burst of the latest CTRL in `sfs`, or resume the search
+    /// behind it when that SF ends it.
+    fn lock_on(&mut self, sfs: &[SfResult], end: u64) {
+        let Some((sf, c)) = sfs
+            .iter()
+            .filter_map(|s| Some((s, s.ctrl?)))
+            .max_by(|a, b| a.0.start.total_cmp(&b.0.start))
+        else {
+            return;
+        };
+        self.early.clear();
+        if !sf.partial && (c.has_flag(FLAG_LAST_SF) || c.has_flag(FLAG_EOT)) {
+            self.search_from(end_of_burst(sf), end);
+            return;
+        }
+        self.sfo.clear();
+        self.sfo.push(sf.sfo_ppm);
+        self.cfo_hz = Some(sf.cfo_hz);
+        let mut f = Follow::new(sf, &c);
+        // The SF before the one cut by the window end.
+        if sf.partial {
+            f.pending = sfs
+                .iter()
+                .filter(|s| !s.partial && !s.failed.is_empty())
+                .find(|s| s.ctrl.is_some_and(|p| p.sf_counter + 1 == c.sf_counter))
+                .map(|s| Pending {
+                    counter: f.counter - 1,
+                    start: s.start,
+                    before: None,
+                });
+        } else if !sf.failed.is_empty() {
+            f.pending = Some(Pending {
+                counter: f.counter - 1,
+                start: sf.start,
+                before: None,
+            });
+        }
+        self.follow = Some(f);
+    }
+
+    /// Resume the windows on the audio from `floor` on; `done`: end of the
+    /// audio analysed so far.
+    fn search_from(&mut self, floor: u64, done: u64) {
+        let w = samples(self.window_s());
+        let end = (floor + samples(SEARCH_MIN_S)).max(done).min(floor + w);
+        self.follow = None;
+        self.floor = floor;
+        self.next = end as i64 - w as i64;
+        self.early.clear();
+    }
+
+    /// Decode the SF `search` describes (absolute start) with the audio
+    /// `from..to`; `None` when the ring no longer holds it. The result is
+    /// handed on, the codewords it brought are returned with it.
+    fn attempt(
+        &mut self,
+        profile: &'static Profile,
+        counter: i64,
+        search: SfSearch,
+        (from, to): (u64, u64),
+        now: u64,
+        out: &mut Vec<RxEvent>,
+    ) -> Option<(Option<SfResult>, u64)> {
+        self.buf.resize(to.saturating_sub(from) as usize, 0.0);
+        if self.ring.read(from, &mut self.buf) != Read::Ok {
+            return None;
+        }
+        let t0 = from as f64;
+        let (search, start) = match search {
+            SfSearch::Near {
+                start,
+                sfo_ppm,
+                cfo_hz,
+                span_hz,
+            } => (
+                SfSearch::Near {
+                    start: start - t0,
+                    sfo_ppm,
+                    cfo_hz,
+                    span_hz,
+                },
+                start,
+            ),
+            SfSearch::Coarse { start, sfo_ppm } => (
+                SfSearch::Coarse {
+                    start: start - t0,
+                    sfo_ppm,
+                },
+                start,
+            ),
+            SfSearch::Exact {
+                start,
+                sfo_ppm,
+                cfo_hz,
+            } => (
+                SfSearch::Exact {
+                    start: start - t0,
+                    sfo_ppm,
+                    cfo_hz,
+                },
+                start,
+            ),
+        };
+        // Codewords of earlier attempts; the grid is the schedule's.
+        let reach = self.policy.track_reach_s * FS;
+        let known = self
+            .tracker
+            .known()
+            .into_iter()
+            .filter(|k| k.profile_index == profile.index && (k.start - start).abs() <= reach)
+            .min_by(|a, b| (a.start - start).abs().total_cmp(&(b.start - start).abs()))
+            .unwrap_or(KnownSf {
+                profile_index: profile.index,
+                start,
+                has_meta: meta_at(profile, counter),
+                cws: Vec::new(),
+            });
+        let mut res = self
+            .decoder
+            .decode_at(&self.buf, from, profile, &search, Some(&known));
+        let before = self.tracker.decoded_total;
+        self.absorb(&res, now, out);
+        let gained = self.tracker.decoded_total.saturating_sub(before);
+        Some((res.sfs.pop(), gained))
+    }
+
+    /// Analyse the next SF of the followed burst, its audio captured up to
+    /// `end`: the predicted place and carrier, then the further attempts
+    /// (spec section 8, "Following").
+    fn follow_sf(&mut self, end: u64, out: &mut Vec<RxEvent>) {
+        let t0 = Instant::now();
+        let Some(mut f) = self.follow.take() else {
+            return;
+        };
+        let p = f.profile;
+        let sfo_ppm = self.sfo_prior().unwrap_or(0.0);
+        let period = |sfo_ppm: f64| p.sps as f64 * (1.0 + sfo_ppm * 1e-6);
+        let span_from = |start: f64| {
+            (start - (self.policy.track_reach_s + FOLLOW_LEAD_S) * FS).max(0.0) as u64
+        };
+        let span = (span_from(f.start), end);
+        let advance_s = end.saturating_sub(self.done_to) as f64 / FS;
+        let drift = self.policy.cfo_drift_hz_per_s * (f.start - f.cfo_at).abs() / FS;
+        let near = SfSearch::Near {
+            start: f.start,
+            sfo_ppm,
+            cfo_hz: self.cfo_hz.unwrap_or(0.0),
+            span_hz: drift,
+        };
+        let Some((mut found, _)) = self.attempt(p, f.counter, near, span, end, out) else {
+            // The audio is gone: the worker is behind by more than the ring.
+            let oldest = self
+                .ring
+                .written()
+                .saturating_sub(self.ring.capacity() as u64)
+                .max(self.done_to);
+            out.push(RxEvent::Backlog {
+                dropped_ms: oldest.saturating_sub(self.done_to) as f64 / FS * 1e3,
+                at_s: oldest as f64 / FS,
+            });
+            self.search_from(oldest, oldest);
+            return;
+        };
+        self.follow_stats.sfs += 1;
+        // Delayed by a transmission gap: analysed again once it is whole.
+        if let Some(sf) = found.as_ref().filter(|s| s.partial && !f.delayed) {
+            if sf.start > f.start {
+                self.follow_stats.sfs -= 1;
+                f.start = sf.start;
+                f.delayed = true;
+                self.follow = Some(f);
+                return;
+            }
+        }
+        found = found.filter(|s| !s.partial);
+        let incomplete = |s: &Option<SfResult>| s.as_ref().is_none_or(|s| !s.failed.is_empty());
+        if incomplete(&found) && self.policy.retry_max >= 1 {
+            let coarse = SfSearch::Coarse {
+                start: f.start,
+                sfo_ppm,
+            };
+            if let Some((again, gained)) = self.attempt(p, f.counter, coarse, span, end, out) {
+                self.follow_stats.retries[0] += 1;
+                self.follow_stats.recovered[0] += gained;
+                let again = again.filter(|s| !s.partial);
+                if again.is_some() && (found.is_none() || gained > 0) {
+                    found = again;
+                }
+            }
+        }
+
+        let Some(sf) = found else {
+            self.follow_stats.missed += 1;
+            f.missed += 1;
+            f.pending = Some(Pending {
+                counter: f.counter,
+                start: f.start,
+                before: f.last,
+            });
+            f.skip(period(sfo_ppm));
+            if f.missed >= self.policy.lost_sfs {
+                self.follow_stats.lost += 1;
+                self.search_from(f.resume, end);
+            } else {
+                self.follow = Some(f);
+            }
+            self.close_follow(t0, advance_s, &[], end, out);
+            return;
+        };
+
+        // The pending SF, from its neighbours.
+        let here = Estimate {
+            start: sf.start,
+            sfo_ppm: sf.sfo_ppm,
+            cfo_hz: sf.cfo_hz,
+        };
+        let read = sf.ctrl.is_some() || !sf.cws.is_empty() || !sf.skipped.is_empty();
+        if let Some(c) = sf.ctrl {
+            f.counter = i64::from(c.sf_counter);
+        }
+        if let Some(q) = f.pending.take().filter(|q| {
+            read && self.policy.retry_max >= 2 && q.counter + 1 == f.counter
+        }) {
+            let e = q.between(p, &here);
+            let to = (e.start + f.len_of(q.counter) as f64 * period(e.sfo_ppm)) as u64
+                + samples(EARLY_MARGIN_S);
+            let exact = SfSearch::Exact {
+                start: e.start,
+                sfo_ppm: e.sfo_ppm,
+                cfo_hz: e.cfo_hz,
+            };
+            let span = (span_from(e.start), to.min(end));
+            if let Some((_, gained)) = self.attempt(p, q.counter, exact, span, end, out) {
+                self.follow_stats.retries[1] += 1;
+                self.follow_stats.recovered[1] += gained;
+            }
+        }
+        if !sf.failed.is_empty() {
+            f.pending = Some(Pending {
+                counter: f.counter,
+                start: sf.start,
+                before: f.last,
+            });
+        }
+        let last = sf
+            .ctrl
+            .is_some_and(|c| c.has_flag(FLAG_LAST_SF) || c.has_flag(FLAG_EOT));
+        if last {
+            self.search_from(end_of_burst(&sf), end);
+        } else {
+            f.advance(&sf, read.then_some(here), period(sfo_ppm));
+            self.follow = Some(f);
+        }
+        self.close_follow(t0, advance_s, std::slice::from_ref(&sf), end, out);
+    }
+
+    /// End of the analysis of one followed SF: statistics.
+    fn close_follow(
+        &mut self,
+        t0: Instant,
+        advance_s: f64,
+        sfs: &[SfResult],
+        end: u64,
+        out: &mut Vec<RxEvent>,
+    ) {
+        let elapsed = t0.elapsed().as_secs_f64();
+        self.report(elapsed, advance_s.max(EARLY_MARGIN_S), sfs, end, out);
+    }
+
+    /// Hand the SFs of one analysis to the tracker and the session store;
+    /// `end`: end of the audio analysed.
+    fn absorb(&mut self, res: &WindowResult, end: u64, out: &mut Vec<RxEvent>) {
+        let at_s = end as f64 / FS;
+        self.times.add(&res.diagnostics.times);
         let ing = self.tracker.ingest(&res.sfs, end);
         for p in ing.new_signals {
             out.push(RxEvent::SignalDetected {
@@ -294,6 +642,9 @@ impl RxEngine {
         }
         for sf in res.sfs.iter().filter(|s| !s.partial) {
             self.sfo.push(sf.sfo_ppm);
+            if sf.ctrl.is_some() || !sf.cws.is_empty() {
+                self.cfo_hz = Some(sf.cfo_hz);
+            }
         }
         for sf in res.sfs.iter().filter(|s| s.scope.is_some()) {
             out.push(RxEvent::Superframe {
@@ -336,14 +687,24 @@ impl RxEngine {
                 at_s,
             });
         }
-        let snrs: Vec<f64> = res
-            .sfs
+    }
+
+    /// `Stats` of an analysis that took `elapsed` s and advanced the stream
+    /// by `advance_s`.
+    fn report(
+        &mut self,
+        elapsed: f64,
+        advance_s: f64,
+        sfs: &[SfResult],
+        end: u64,
+        out: &mut Vec<RxEvent>,
+    ) {
+        let snrs: Vec<f64> = sfs
             .iter()
             .filter(|s| !s.partial && s.snr_est_db.is_finite())
             .map(|s| s.snr_est_db)
             .collect();
-        let elapsed = t0.elapsed().as_secs_f64();
-        let duty = elapsed / self.hop_s;
+        let duty = elapsed / advance_s;
         self.duty = if self.duty == 0.0 {
             duty
         } else {
@@ -358,13 +719,8 @@ impl RxEngine {
             hop_s: self.hop_s,
             window_s: self.buf.len() as f64 / FS,
             window_end: end,
-            at_s,
+            at_s: end as f64 / FS,
         });
-        if self.duty > DUTY_HIGH && self.hop_s < HOP_MAX_S {
-            self.hop_s = (self.hop_s + HOP_STEP_S).min(HOP_MAX_S);
-        } else if self.duty < DUTY_LOW && self.hop_s > HOP_S {
-            self.hop_s = (self.hop_s - HOP_STEP_S).max(HOP_S);
-        }
     }
 
     /// `SignalLost` once for every burst whose next SF is overdue.
@@ -441,6 +797,13 @@ impl RxEngine {
             self.store.burst_end(tag, reason, now, out);
         }
     }
+}
+
+/// End (absolute sample) of the burst whose last SF is `sf`, EOT included.
+fn end_of_burst(sf: &SfResult) -> u64 {
+    let c = sf.ctrl.expect("the end of a burst is read from a CTRL");
+    let t = sf.profile.sps as f64 * (1.0 + sf.sfo_ppm * 1e-6);
+    (sf.start + symbols_to_end(sf.profile, &c) as f64 * t) as u64
 }
 
 /// Keep the calling thread off `core` (best-effort hint, not a correctness

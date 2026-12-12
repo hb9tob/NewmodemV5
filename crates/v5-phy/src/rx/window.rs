@@ -51,15 +51,17 @@
 //! reported with `partial = true` and no codeword: it is never decoded from
 //! zeros.
 //!
+//! [`WindowDecoder::decode_at`] decodes one superframe of a burst the caller
+//! follows, at its predicted place ([`SfSearch`]), by the same steps.
+//!
 //! No state survives a call. The caller may pass hints from earlier
 //! windows (CLAUDE.md rule 5), none of them a commitment:
 //! - [`Prior`]: an SFO that seeds the acquisition's timing refinement when
 //!   it agrees with the detection's own coarse SFO, and SF starts predicted
 //!   from decoded CTRLs, near which the acquisition accepts a weaker peak
 //!   (the family's `prior_k`, [`CarrierPolicy`](crate::family::CarrierPolicy)),
-//!   and the burst being followed, whose profile and CFO are tried first
-//!   (the full search runs unless the window confirms them); every check
-//!   still runs.
+//!   and the CFO of the last superframe decoded, around which the search
+//!   runs first (carrier not tied to the clock); every check still runs.
 //! - [`KnownSf`]: codewords of an SF already decoded (the session store's
 //!   content). Their LDPC work is not redone: they count as decoded
 //!   symbols for the decision-aided pass, are reported in
@@ -92,7 +94,8 @@ use crate::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
 use crate::family::family;
 use crate::pn::{ctrl_sync, pilot_sequence};
 use crate::profile::{constellation_of, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N, RRC_SPAN_SYM};
-use crate::rx::acquire::{Acquirer, BurstPrior, Detection, ExpectedStart};
+use crate::rx::acquire::{Acquirer, Detection, ExpectedStart};
+use crate::rx::track::SfSearch;
 use crate::superframe::{superframe_map, SymbolKind, SymbolMap};
 use v5_dsp::constellation::qpsk_gray;
 
@@ -144,9 +147,8 @@ pub fn ffe_taps(profile: &Profile) -> usize {
 pub struct Prior {
     /// SFO of recent superframes (ppm).
     pub sfo_ppm: Option<f64>,
-    /// The burst being followed (`next` in stream samples), from its last
-    /// superframe decoded: a hint, never a commitment.
-    pub burst: Option<BurstPrior>,
+    /// CFO of the last superframe decoded (Hz, as [`SfResult::cfo_hz`]).
+    pub cfo_hz: Option<f64>,
     /// Predicted SF starts (absolute sample of the centre of CTRL sync
     /// symbol 0).
     pub expected: Vec<ExpectedSf>,
@@ -321,9 +323,6 @@ impl StageTimes {
 pub struct WindowDiagnostics {
     /// Detections returned by the acquisition.
     pub detections: usize,
-    /// The burst of [`Prior::burst`] was confirmed by the window: reduced
-    /// search.
-    pub followed: bool,
     /// SFs reported partial.
     pub partial: usize,
     /// SFs that ran the decision-aided pass.
@@ -652,15 +651,9 @@ impl WindowDecoder {
                 start: e.start - t0 as f64,
             })
             .collect();
-        let burst = prior.burst.map(|b| BurstPrior {
-            next: b.next - t0 as f64,
-            ..b
-        });
-        let acq =
+        let dets =
             self.acquirer
-                .acquire_with_prior(samples, prior.sfo_ppm, burst.as_ref(), &expected);
-        let dets = acq.detections;
-        diag.followed = acq.followed;
+                .acquire_with_prior(samples, prior.sfo_ppm, prior.cfo_hz, &expected);
         diag.times.acquire = t.elapsed();
         diag.detections = dets.len();
         let mut sfs = Vec::with_capacity(dets.len());
@@ -676,6 +669,38 @@ impl WindowDecoder {
                 sfs.push(sf);
             }
         }
+        WindowResult {
+            sfs,
+            diagnostics: diag,
+        }
+    }
+
+    /// The superframe of a followed burst that `search` describes (window
+    /// positions), decoded from `samples` (window sample 0 = stream sample
+    /// `t0`): at most one result. `known`: its grid and the codewords
+    /// already decoded.
+    pub fn decode_at(
+        &self,
+        samples: &[f32],
+        t0: SampleIndex,
+        profile: &'static Profile,
+        search: &SfSearch,
+        known: Option<&KnownSf>,
+    ) -> WindowResult {
+        let mut diag = WindowDiagnostics::default();
+        let t = Instant::now();
+        let det = self.acquirer.locate(samples, profile.index, search);
+        diag.times.acquire = t.elapsed();
+        diag.detections = usize::from(det.is_some());
+        let sfs: Vec<SfResult> = det
+            .and_then(|d| self.decode_sf(samples, &d, known, &mut diag))
+            .map(|sf| SfResult {
+                start: sf.start + t0 as f64,
+                ..sf
+            })
+            .into_iter()
+            .collect();
+        diag.partial = sfs.iter().filter(|s| s.partial).count();
         WindowResult {
             sfs,
             diagnostics: diag,

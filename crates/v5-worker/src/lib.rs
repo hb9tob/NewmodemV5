@@ -15,6 +15,7 @@
 
 pub mod capture;
 pub mod events;
+pub mod follow;
 pub mod journal;
 pub mod ring;
 pub mod rx_worker;
