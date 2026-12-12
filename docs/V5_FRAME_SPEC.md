@@ -194,9 +194,12 @@ the 2.7 kHz of section 1.
   to the correlation sidelobe statistics of the same window. The carrier
   hypotheses at which the correlation is evaluated are set by the family's
   carrier policy (below).
-- Timing and SFO: correlate >= 4 sub-blocks of the template, fit a line to
-  the sub-sample peak positions: intercept = timing, slope = SFO. Search
-  range +-200 ppm. No phase unwrapping across SFs.
+- Timing and SFO: correlate >= 4 sub-blocks of the template and fit a line
+  to the sub-sample peak positions: intercept = timing, slope = SFO, unless
+  the family's carrier policy gives the SFO another way (QO-100: symbol-rate
+  line, below), in which case the slope is fixed to that SFO and only the
+  intercept is fitted. Search range +-200 ppm. No phase unwrapping across
+  SFs.
 - Equaliser: T/2 fractionally spaced FFE, coefficients by regularised least
   squares on all known symbols (pilots + CTRL sync) of the SF; no LMS warm-up.
 - Phase: per pilot-group phase observations, Kalman-RTS smoothing over the SF.
@@ -208,19 +211,48 @@ the 2.7 kHz of section 1.
     the sub-blocks refines the timing.
   - QO-100: CFO unknown within +-CFO_SEARCH_HZ = 300 Hz around the
     expected audio centre (centre_hz + the station's RX audio shift,
-    section 1). The carrier is NOT tied to the clock: timing and SFO come
-    from the line fitted to the sub-block envelope peaks only; the carrier
-    phase is not used to refine timing.
-    Detection: coarse CFO from the occupied-band power template (v5-dsp
-    acquisition::cfo); then the template correlation evaluated
-    non-coherently over M_det sub-blocks (sum of |c_m|^2) on a frequency
-    grid around the coarse estimate. M_det and the grid step are chosen so
-    that a residual offset of half a grid step costs <= 1 dB of metric: for
-    a sub-block spanning T_sub seconds the loss is
-    -20 log10 |sinc(df * T_sub)|, hence grid step <= 0.52 / T_sub. FM is
-    the case M_det = 1, grid = the current clock hypotheses.
-    Fine CFO = slope of the sub-block carrier phases (in Hz) minus
-    fc * sfo. The window decoder derotates the window by that CFO.
+    section 1). The carrier is NOT tied to the clock: the carrier phase is
+    never used for timing or SFO. Acquisition runs in three steps per
+    window:
+    1. Symbol-rate line (pre-selection and SFO). Coarse CFO from the
+       occupied-band power template (v5-dsp acquisition::cfo), per distinct
+       occupied band. Then, per distinct symbol rate Rs of the searched
+       profiles: downmix at the band centre + coarse CFO, RRC matched
+       filter, squared magnitude |y|^2 at 4 samples per symbol, mean
+       removed; its spectrum is evaluated around Rs over the SFO search
+       range. Line ratio = peak power / median power of reference cells
+       2..10 % away from Rs on either side (relative threshold, rule 6).
+       The rate is on air when the ratio >= K_LINE = 40; the received
+       rate Rs' at the peak gives SFO = Rs / Rs' - 1. |y|^2 removes the
+       carrier, so the line and its SFO do not depend on the CFO or the
+       carrier phase noise. Only the profiles whose rate is on air go to
+       step 2, plus the profile of every superframe start predicted by the
+       caller (grid prior). A window with no line runs no template
+       correlation.
+    2. Detection: the template correlation, on the selected profiles,
+       evaluated non-coherently over M_det sub-blocks (sum of |c_m|^2) on a
+       frequency grid around the coarse estimate. M_det and the grid step
+       are chosen so that a residual offset of half a grid step costs
+       <= 1 dB of metric: for a sub-block spanning T_sub seconds the loss is
+       -20 log10 |sinc(df * T_sub)|, hence grid step <= 0.52 / T_sub. FM is
+       the case M_det = 1, grid = the current clock hypotheses. Timing: the
+       sub-block envelope peaks, line slope fixed to the step-1 SFO.
+    3. Fine CFO: the known symbols of the SF (CTRL sync + pilots) are read
+       on the symbol grid of steps 1-2 and split into N_CFO = 32 blocks of
+       equal duration; per block, the correlation with the known symbols
+       gives a carrier phase. Phases unwrapped block to block within the SF
+       only, line fitted by least squares weighted by |z_b|^2: fine CFO =
+       slope (in Hz) minus fc * sfo. The window decoder derotates the
+       window by that CFO.
+    K_LINE and N_CFO are family data, measured in
+    results/acquire/2026-12-12-stages: true lines >= 150 at the decoding
+    limit of every profile (>= 17 at -8 dB in 2.7 kHz), largest false line
+    21.8 on 10 min of noise and 93 on 10 min of speech (a false line only
+    costs the step-2 CPU, never a detection); SFO error <= 5 ppm at the
+    operating points; fine-CFO error 0.1..0.3 Hz under 1 Hz linewidth +
+    0.3 Hz/s drift (4 blocks: 1.5..2.5 Hz).
+    Limitation: two stations on the same rate in one window give one line;
+    the weaker one is then detected with the stronger one's SFO.
   - The Kalman-RTS initial rate uncertainty and rate process noise are
     family data.
 - A CFO hint may cross windows (rule 5): a hint only, never a commitment.
