@@ -1688,3 +1688,48 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   - Detection and CTRL under carrier phase noise (Q3/Q4: the
     non-coherent parts and the one-phase CTRL check lose SFs).
   - `frequency_shift` (`v5-dsp` cfo) is no longer used by the receiver.
+
+## QO-100 carrier tracking, CFO hint, per-SF figures (2026-12-12)
+- `v5-dsp` phase smoother:
+  - phase random walk `q_value` in the process noise (Lorentzian line
+    width, `2 pi lw` rad^2/s);
+  - observations known modulo a period (`Observation::period`, innovation
+    wrapped to half a period);
+  - `mpsk_observation`: m-PSK group without references (m-th power).
+- `v5-phy` window decoder:
+  - carrier track before the equaliser: known-symbol groups on the
+    matched-filter output, Kalman-RTS, T/2 samples derotated, then the LS
+    FFE. Under 0.5 Hz/s drift the FFE was trained on a rotating carrier
+    (SNR estimate 4 dB at 20 dB, only META SFs decoded);
+  - CTRL payload (96 symbols, no pilot) observed blind in groups of 4
+    (QPSK 4th power) while the CTRL is unknown: CTRL lost at 18..29 dB
+    under a 1 Hz line before;
+  - decision-aided passes iterated (at most 4, until one recovers
+    nothing), with the symbols of failed codewords whose coded bits all
+    have posterior |LLR| >= 4;
+  - `SfResult`: `cfo_hz`, `phase_rms_rad`, `ring_mer_db`;
+  - `Prior::cfo_hz`: CFO hint, centres a profile's hypothesis grid when
+    within one grid step of the window's coarse CFO.
+- Carrier policy: `phase_noise_hz` (FM 0, QO-100 1.0). FM path unchanged.
+- Acquisition, carrier not tied to the clock: `m_det` sub-blocks for the
+  timing fit (4 before): ROBUST SFs lost under 0.5 Hz/s drift (end blocks
+  below the gain floor).
+- Worker: last decoded CFO passed as hint; `RxEvent::Superframe` per
+  demodulated SF (profile, start, SFO, CFO, SNR, phase RMS, MER per
+  ring, CW ok/failed), journalled (numeric arrays now allowed).
+- Tests:
+  - `tests/qo100_link.rs`, TX -> QO-100 link -> sliding stateless windows,
+    7 profiles: Q3-like (-280 Hz, 0.3 Hz/s, 1 Hz line, 40 dB), Q4-like
+    (+ -150 ppm, 14 dB), drift 0.5 Hz/s over a 60 s burst. Every codeword
+    but HIGH+ (reported: Q4 38/46). Before: Q3 0..5/37, drift HIGH 52/184.
+  - CFO hint at the truth and 30 Hz away: same detections.
+  - Smoother: Wiener phase, QPSK groups without references.
+- Bench:
+  - `bench/qo100-profiles.toml` (10 kB), `results/bench/qo100-2026-12-12-profiles`:
+    file received in all 35 cases; CW loss Q3 ULTRA 2.1 %, Q4 ROBUST
+    4.6 %, HIGH56 2.0 %, HIGH+ 21 %, 0 elsewhere.
+  - FM S1-S4 (HIGH+), A/B on the same captures:
+    `results/bench/2026-12-12-fm-base` vs `2026-12-12-fm-phase`: identical.
+- Open: spec section 8 does not describe the blind CTRL phase nor the line
+  width in the policy; ULTRA without CTRL can take data CW 0 for META
+  (same QPSK 1/2 coding, pre-existing).
