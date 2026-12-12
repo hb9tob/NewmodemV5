@@ -3,8 +3,9 @@
 //!
 //! Per SF found by [`Acquirer`]:
 //! 1. Front end. The SF span is downmixed at the received carrier
-//!    `fc / (1 + e)`, matched-filtered (RRC) and sampled by the Farrow
-//!    interpolator at exactly 2 samples per symbol on the SF grid
+//!    `fc / (1 + e) + cfo` (the acquisition's SFO and CFO),
+//!    matched-filtered (RRC) and sampled by the Farrow interpolator at
+//!    exactly 2 samples per symbol on the SF grid
 //!    `start + n T`, `T = sps (1 + e)` from the acquisition timing and SFO.
 //! 2. Equaliser. T/2 FFE trained by regularised LS on the known symbols of
 //!    the SF (CTRL sync + pilots, `v5-dsp::ffe::train_ls`), then one
@@ -41,7 +42,8 @@
 //! - [`Prior`]: an SFO that seeds the acquisition's timing refinement when
 //!   it agrees with the detection's own coarse SFO, and SF starts predicted
 //!   from decoded CTRLs, near which the acquisition accepts a weaker peak
-//!   ([`PRIOR_K`](crate::rx::acquire::PRIOR_K)); every check still runs.
+//!   (the family's `prior_k`, [`CarrierPolicy`](crate::family::CarrierPolicy));
+//!   every check still runs.
 //! - [`KnownSf`]: codewords of an SF already decoded (the session store's
 //!   content). Their LDPC work is not redone: they count as decoded
 //!   symbols for the decision-aided pass, are reported in
@@ -606,7 +608,8 @@ impl WindowDecoder {
         let reach = (m + RRC_SPAN_SYM / 2 + 2) as f64 * t;
         let a = (det.start - reach).floor().max(0.0) as usize;
         let b = ((det.start + len as f64 * t + reach).ceil() as usize).min(samples.len());
-        let fc = p.centre_hz / (1.0 + det.sfo_ppm * 1e-6);
+        // Received carrier: the clock part and the CFO (spec section 8).
+        let fc = p.centre_hz / (1.0 + det.sfo_ppm * 1e-6) + det.cfo_hz;
         let mf = matched_filter(&downmix(&samples[a..b], fc), &pr.rrc);
         let pos0 = det.start - m as f64 * t - a as f64;
         let z = (0..2 * (len + 2 * m))

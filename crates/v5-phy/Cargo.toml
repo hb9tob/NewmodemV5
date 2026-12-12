@@ -15,6 +15,7 @@ serde = { workspace = true }
 workspace = true
 
 [dev-dependencies]
+sdr-dsp = { path = "../sdr-dsp" }
 rustfft = { workspace = true }
 hound = { workspace = true }
 serde_json = { workspace = true }

@@ -420,10 +420,11 @@ fn known_grid_when_ctrl_and_meta_lost() {
 }
 
 /// Grid prior: near a predicted start the acquisition accepts a peak
-/// between PRIOR_K and DETECTION_K; elsewhere it does not.
+/// between the policy's prior_k and detection_k; elsewhere it does not.
 #[test]
 fn grid_prior_accepts_a_weaker_peak() {
-    use v5_phy::rx::acquire::{Acquirer, ExpectedStart, DETECTION_K, PRIOR_K};
+    use v5_phy::rx::acquire::{Acquirer, ExpectedStart};
+    let (prior_k, detection_k) = (FM_FAMILY.carrier.prior_k, FM_FAMILY.carrier.detection_k);
     let p = &FM_FAMILY.profiles[0];
     let acq = Acquirer::new([p]);
     let mut found = false;
@@ -437,7 +438,7 @@ fn grid_prior_accepts_a_weaker_peak() {
             .iter()
             .map(|c| c.ratio)
             .fold(0.0, f64::max);
-        if !(PRIOR_K + 0.2..DETECTION_K - 0.2).contains(&best) {
+        if !(prior_k + 0.2..detection_k - 0.2).contains(&best) {
             continue;
         }
         let plain = acq.acquire(x);

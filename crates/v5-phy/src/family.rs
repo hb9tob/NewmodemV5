@@ -84,6 +84,29 @@ pub struct CarrierPolicy {
     pub carrier_tied_to_clock: bool,
     /// Sub-blocks of the non-coherent detection metric (1: coherent).
     pub m_det: usize,
+    /// Span of the detection frequency grid each side of the coarse CFO
+    /// estimate (Hz), beyond the carrier part of the clock offset: covers
+    /// the bias of the coarse estimator. 0 when the CFO is not searched.
+    pub cfo_grid_span_hz: f64,
+    /// Detection threshold: peak metric over the median sidelobe metric of
+    /// the same window.
+    pub detection_k: f64,
+    /// Detection threshold near a superframe start predicted by the caller
+    /// (grid prior: the next SF of a burst whose CTRL decoded). The prior
+    /// narrows the search to a few symbols instead of a whole window of
+    /// lags, so far fewer sidelobe trials compete; every other check (sub-
+    /// block line fit, CTRL profile) still runs.
+    pub prior_k: f64,
+    /// Symbol-rate line threshold (spec section 8, QO-100 step 1): a rate
+    /// is on air when its squared-envelope line is at least `line_k` times
+    /// the median of its reference cells. Unused when the carrier is tied
+    /// to the clock (every searched profile is correlated, the SFO comes
+    /// from the carrier phase).
+    pub line_k: f64,
+    /// Blocks of the known symbols of an SF whose carrier phases give the
+    /// fine CFO (N_CFO). Unused when the carrier is tied to the clock (CFO
+    /// = 0).
+    pub cfo_blocks: usize,
     /// Kalman-RTS initial phase-rate uncertainty (Hz, 1 sigma).
     pub rate_sd_hz: f64,
     /// Kalman-RTS phase-rate process noise: white frequency random walk
@@ -129,6 +152,14 @@ impl ChannelFamily {
 
 /// FM: CFO = 0 (deadband 1.5 Hz), carrier tied to the clock, coherent
 /// detection (spec section 8).
+///
+/// Thresholds measured through the NBFM simulator
+/// (`examples/acquire_study.rs`, results/acquire/): no final detection at
+/// K >= 5 in 15 min of open-squelch noise and speech, largest speech
+/// candidate 6.04, per-window false alarms extrapolated to ~3e-6 at 6.5;
+/// SFs score >= 10.2 down to 10 dB (ULTRA, the lowest). Near a predicted
+/// start, 5.0: no final detection at K >= 5 over the same 15 min searched
+/// everywhere.
 pub static FM_FAMILY: ChannelFamily = ChannelFamily {
     id: FamilyId::Fm,
     profiles: &FM_PROFILES,
@@ -136,6 +167,11 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
         cfo_search_hz: 0.0,
         carrier_tied_to_clock: true,
         m_det: 1,
+        cfo_grid_span_hz: 0.0,
+        detection_k: 6.5,
+        prior_k: 5.0,
+        line_k: 0.0,
+        cfo_blocks: 0,
         rate_sd_hz: 1.5,
         // 10 rad^2 / s^3 of white phase acceleration.
         rate_noise_hz2_per_s: 10.0 / ((2.0 * PI) * (2.0 * PI)),
@@ -153,6 +189,13 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
         cfo_search_hz: 300.0,
         carrier_tied_to_clock: false,
         m_det: 8,
+        cfo_grid_span_hz: 5.0,
+        detection_k: 3.5,
+        prior_k: 3.0,
+        // results/acquire/2026-12-12-stages: true lines >= 150 at every
+        // decoding limit, false lines <= 21.8 (noise) and 93 (speech).
+        line_k: 40.0,
+        cfo_blocks: 32,
         rate_sd_hz: 1.5,
         rate_noise_hz2_per_s: 10.0 / ((2.0 * PI) * (2.0 * PI)),
     },

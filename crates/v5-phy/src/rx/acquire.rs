@@ -9,43 +9,74 @@
 //!    ([`shape_symbols`]). The same template matches SFs with META: pilots
 //!    stay on the d+p grid and pilot `k` is the same PN output (spec
 //!    section 5).
-//! 2. Correlation bank (`v5-dsp`): one forward FFT per overlap-save block
-//!    shared by every profile, one band-limited product and one small
-//!    inverse FFT per profile and frequency hypothesis. A clock offset `e`
-//!    also moves the carrier by `-fc e` (0.28 Hz at 200 ppm), which over a
-//!    3.8 s template would cancel the coherent sum: the hypotheses are
-//!    whole-bin shifts of the shared window spectrum (about 65 ppm apart)
-//!    and the best is kept. Output: metric `|c| / sqrt(E_t E_w)` on a
-//!    decimated lag grid, `E_w` the in-band energy of the window.
-//! 3. Detection. A candidate is the largest metric within +-L_SF/2 whose
+//! 2. Carrier hypotheses, from the family's carrier policy
+//!    ([`CarrierPolicy`], spec section 8). When the policy searches a CFO
+//!    (`cfo_search_hz > 0`), the coarse CFO of each distinct occupied band
+//!    of the searched profiles is estimated on the window (`v5-dsp`
+//!    `acquisition::cfo`, band-power template over centre +-
+//!    `cfo_search_hz`); otherwise the offset is exactly 0. The frequency
+//!    hypotheses of a profile form a grid around that centre: step
+//!    `0.52 / T_sub` (half a step costs <= 1 dB, `T_sub` = template length
+//!    / `m_det`), span `cfo_grid_span_hz` plus the carrier part of the
+//!    clock offset, `fc * SFO_MAX_PPM`. When the carrier is not tied to
+//!    the clock (QO-100), the symbol-rate line of each distinct rate
+//!    (`v5-dsp` `acquisition::rate_line`, squared envelope of the matched
+//!    filter output, band moved by the coarse CFO) selects the profiles to
+//!    correlate: those whose line ratio reaches the policy's `line_k`, plus
+//!    those whose start the caller predicts. A window without a line runs
+//!    no correlation. The line position is the SFO of the window.
+//! 3. Correlation bank (`v5-dsp`): one forward FFT per overlap-save block
+//!    shared by every profile, per profile, frequency hypothesis and
+//!    template part one band-limited product and one small inverse FFT.
+//!    The template is split into `m_det` contiguous parts combined
+//!    non-coherently (`sum |c_m|^2`); FM has one part, the coherent sum.
+//!    Output: metric `|c| / sqrt(E_t E_w)` (one part) on a decimated lag
+//!    grid, `E_w` the in-band energy of the window, best over the
+//!    hypotheses. When the carrier is tied to the clock (FM), a hypothesis
+//!    is the carrier part of a clock offset `e` (`-fc e`, 0.28 Hz at
+//!    200 ppm, which over a 3.8 s template would cancel the coherent sum):
+//!    it gives the SFO hint. Otherwise (QO-100) it is a CFO, and the SFO
+//!    is the symbol-rate line's (step 2).
+//! 4. Detection. A candidate is the largest metric within +-L_SF/2 whose
 //!    template centre lies inside the window and whose metric exceeds
-//!    [`DETECTION_K`] times the sidelobe level: the median metric of the same
-//!    trace, lags within +-1 SF of the candidate excluded ([`PRIOR_K`]
-//!    instead near a start the caller predicted). At one position
+//!    the policy's `detection_k` times the sidelobe level: the median
+//!    metric of the same trace, lags within +-1 SF of the candidate
+//!    excluded (`prior_k` instead near a start the caller predicted). At
+//!    one position
 //!    the profile with the higher peak/sidelobe ratio wins. A template
 //!    that sticks out of the window sees zeros there: such an SF is found
-//!    only if most of its sub-blocks (step 4) are inside, and is flagged
+//!    only if most of its sub-blocks (step 5) are inside, and is flagged
 //!    `template_inside = false` so the caller reports it as partial.
-//! 4. Timing and SFO, over +-[`SFO_MAX_PPM`]. The segment around the
-//!    candidate is resampled by the SFO of the winning hypothesis (or by
-//!    the caller's SFO prior when it falls within one bank bin of that
-//!    hypothesis: the prior only narrows the starting point), and the
-//!    template is split into M sub-blocks (contiguous symbol ranges,
+//! 5. Timing and SFO, over +-[`SFO_MAX_PPM`]. The segment around the
+//!    candidate is resampled by the SFO hint of the winning hypothesis (or
+//!    by the caller's SFO prior when it falls within one bank bin of that
+//!    hint: the prior only narrows the starting point); with a carrier not
+//!    tied to the clock, it is first moved in frequency by the CFO of the
+//!    winning hypothesis and resampled by the line SFO (the caller's SFO
+//!    prior for a profile selected only by a predicted start).
+//!    The template is split into M sub-blocks (contiguous symbol ranges,
 //!    [`sub_block_count`]). Each block is correlated at fractional lags
 //!    (exact band-limited interpolation from the segment spectrum) and its
 //!    envelope peak refined by a parabola. A weighted least-squares line
-//!    through (block energy centroid, peak lag) gives the timing; each block
-//!    position is then refined by the carrier phase of its correlation
-//!    relative to the common phase (the envelope peaks are biased by the
-//!    neighbouring data symbols by ~0.3 sample, the phase is not), and the
-//!    line refitted: intercept = timing, slope = SFO. The phase ambiguity
-//!    (one carrier period, ~34 samples) is resolved inside the SF by the
-//!    envelope line; nothing is unwrapped across SFs. Blocks whose gain is
+//!    through (block energy centroid, peak lag) gives the timing. With the
+//!    carrier tied to the clock, each block position is then refined by
+//!    the carrier phase of its correlation relative to the common phase
+//!    (the envelope peaks are biased by the neighbouring data symbols by
+//!    ~0.3 sample, the phase is not), and the line refitted: intercept =
+//!    timing, slope = SFO; the phase ambiguity (one carrier period, ~34
+//!    samples) is resolved inside the SF by the envelope line. Otherwise
+//!    the slope stays the line SFO and only the intercept is fitted
+//!    (weighted mean of the block peaks); then the known symbols are read
+//!    on that symbol grid after the matched filter, downmixed at the
+//!    carrier of the symbols (`fc / (1 + e)`) plus the hypothesis CFO, in
+//!    the policy's `cfo_blocks` blocks of equal duration: the weighted
+//!    line of their carrier phases, unwrapped within the SF, gives the
+//!    rest of the CFO. Nothing is unwrapped across SFs. Blocks whose gain is
 //!    far below the strongest block's carry no signal (EOT block, carrier
 //!    dropout) and are dropped; a majority of the blocks must remain and
 //!    their envelope peaks agree on a line.
-//! 5. CTRL check. The CTRL block is sampled on the fitted symbol grid
-//!    (matched filter, cubic interpolation), gain and phase taken from the
+//! 6. CTRL check. The CTRL block is derotated by the CFO and sampled on
+//!    the fitted symbol grid (matched filter, cubic interpolation), gain and phase taken from the
 //!    32 sync symbols, hard QPSK decisions, Golay + CRC. A CTRL that decodes
 //!    with another `profile_index` rejects the detection; a CTRL that does
 //!    not decode leaves it in place with `ctrl = None` (no equaliser here).
@@ -55,8 +86,15 @@
 //! `start + n * sps * (1 + sfo_ppm * 1e-6)`. The channel group delay is
 //! part of `start`.
 
+use v5_dsp::acquisition::cfo::{
+    coarse_psd, estimate_coarse_cfo_from_psd, CfoBand,
+};
+use std::cell::OnceCell;
+
+use v5_dsp::acquisition::rate_line::{RateBand, RateLine, WindowSpectrum};
 use v5_dsp::acquisition::fd_acquire::{
-    parabolic_peak, BandTemplate, CorrelationBank, CorrelationTrace, FractionalCorrelator,
+    max_grid_step_hz, parabolic_peak, BandTemplate, CorrelationBank, CorrelationTrace,
+    FractionalCorrelator, LoadedSegment,
 };
 use v5_dsp::constellation::qpsk_gray;
 use v5_dsp::demodulator::{downmix, matched_filter};
@@ -65,30 +103,19 @@ use v5_dsp::rrc::rrc_taps;
 use v5_dsp::types::{Complex64, AUDIO_RATE};
 
 use crate::ctrl::CtrlPayload;
+use crate::family::{family, CarrierPolicy};
 use crate::modulate::{shape_symbols, symbol0_sample};
 use crate::pn::{ctrl_sync, pilot_sequence};
 use crate::profile::{Profile, CTRL_SYMS, CTRL_SYNC_SYMS, RRC_SPAN_SYM};
 use crate::superframe::{superframe_map, SymbolKind};
 
-/// Detection threshold: peak metric over the median sidelobe metric of the
-/// same window. Measured through the NBFM simulator
-/// (`examples/acquire_study.rs`, results/acquire/): no final detection at
-/// K >= 5 in 15 min of open-squelch noise and speech, largest speech
-/// candidate 6.04, per-window false alarms extrapolated to ~3e-6 at 6.5;
-/// SFs score >= 10.2 down to 10 dB (ULTRA, the lowest).
-pub const DETECTION_K: f64 = 6.5;
-
-/// Detection threshold near a superframe start predicted by the caller
-/// (grid prior: the next SF of a burst whose CTRL decoded). The prior
-/// narrows the search to a few symbols instead of a whole window of lags,
-/// so far fewer sidelobe trials compete: the acquisition study saw no
-/// final detection at K >= 5 over 15 min of open-squelch noise and speech
-/// searched everywhere (results/acquire/). Every other check (sub-block
-/// line fit, CTRL profile) still runs.
-pub const PRIOR_K: f64 = 5.0;
-
 /// SFO search range (ppm, each side).
 pub const SFO_MAX_PPM: f64 = 200.0;
+
+/// Clock range of the symbol-rate line search, relative to
+/// [`SFO_MAX_PPM`] (a line just outside the range is still found, then
+/// rejected by the timing fit).
+const LINE_SEARCH: f64 = 1.25;
 
 /// Correlation band: centre +- BAND_MARGIN * Rs (1 + beta) / 2.
 const BAND_MARGIN: f64 = 1.05;
@@ -163,8 +190,11 @@ pub struct Candidate {
     pub sidelobe: f64,
     /// `rho / sidelobe`.
     pub ratio: f64,
-    /// SFO of the frequency hypothesis of the peak (ppm, resolution one
-    /// bank bin: about 65 ppm at 1400 Hz).
+    /// Carrier offset of the frequency hypothesis of the peak (Hz).
+    pub offset_hz: f64,
+    /// SFO read from that hypothesis when the carrier is tied to the clock
+    /// (ppm, resolution one bank bin: about 65 ppm at 1400 Hz); 0
+    /// otherwise (the hypothesis is a CFO).
     pub sfo_hint_ppm: f64,
 }
 
@@ -185,6 +215,11 @@ pub struct Detection {
     /// Sampling-frequency offset: the received symbol period is
     /// `sps * (1 + sfo_ppm * 1e-6)` window samples.
     pub sfo_ppm: f64,
+    /// Carrier-frequency offset (Hz) beyond the carrier part of the clock
+    /// offset: the received carrier is at
+    /// `centre_hz / (1 + sfo_ppm * 1e-6) + cfo_hz`. Exactly 0 when the
+    /// family's carrier is tied to the clock (FM).
+    pub cfo_hz: f64,
     /// Peak metric over the median sidelobe metric.
     pub ratio: f64,
     /// Normalised correlation at the peak.
@@ -232,6 +267,9 @@ struct ProfileAcq {
     radius: usize,
     taps: Vec<f64>,
     sync: Vec<Complex64>,
+    /// Known symbols of the template (CTRL sync and pilots): (SF symbol
+    /// index, symbol).
+    known: Vec<(usize, Complex64)>,
 }
 
 impl ProfileAcq {
@@ -282,6 +320,12 @@ impl ProfileAcq {
             radius,
             taps: rrc_taps(profile.beta, RRC_SPAN_SYM, profile.sps),
             sync: ctrl_sync(profile),
+            known: known
+                .iter()
+                .enumerate()
+                .filter(|(_, s)| s.norm_sqr() > 0.0)
+                .map(|(n, &s)| (n, s))
+                .collect(),
         };
         (acq, full)
     }
@@ -291,6 +335,55 @@ impl ProfileAcq {
 pub struct Acquirer {
     profiles: Vec<ProfileAcq>,
     bank: CorrelationBank,
+    /// Carrier policy of the profiles' family.
+    policy: CarrierPolicy,
+    /// Distinct occupied bands of the profiles (coarse CFO search).
+    cfo_bands: Vec<CfoBand>,
+    /// Index in `cfo_bands` of each profile's band.
+    band_of: Vec<usize>,
+    /// Distinct symbol rates of the profiles (symbol-rate line), nominal
+    /// centres.
+    rate_bands: Vec<RateBand>,
+    /// Index in `rate_bands` of each profile's rate.
+    rate_of: Vec<usize>,
+}
+
+/// Per-window data computed once, on first use: the window spectrum
+/// (symbol-rate lines) and its analytic signal (frequency moves of the
+/// candidates' segments).
+struct WindowCache<'a> {
+    window: &'a [f32],
+    spec: OnceCell<WindowSpectrum>,
+    analytic: OnceCell<Vec<Complex64>>,
+}
+
+impl<'a> WindowCache<'a> {
+    fn new(window: &'a [f32]) -> Self {
+        Self {
+            window,
+            spec: OnceCell::new(),
+            analytic: OnceCell::new(),
+        }
+    }
+
+    fn spec(&self) -> &WindowSpectrum {
+        self.spec.get_or_init(|| WindowSpectrum::new(self.window))
+    }
+
+    fn analytic(&self) -> &[Complex64] {
+        self.analytic.get_or_init(|| self.spec().analytic())
+    }
+}
+
+/// Step 1 of a window: per profile in bank order, the hypothesis-grid
+/// centre, whether its template is correlated and its SFO hint.
+struct Selection {
+    coarse: Vec<f64>,
+    active: Vec<bool>,
+    /// SFO (ppm) the timing fit starts from when the carrier is not tied
+    /// to the clock: the symbol-rate line (or the caller's prior for a
+    /// profile selected only by an expected start).
+    sfo_ppm: Vec<f64>,
 }
 
 /// Window sample `n`, 0 outside the window.
@@ -328,22 +421,99 @@ impl Acquirer {
                 .all(|pa| pa.profile.family == profiles[0].profile.family),
             "profiles of more than one channel family"
         );
+        let policy = family(profiles[0].profile.family).carrier;
         let bands: Vec<BandTemplate> = profiles
             .iter()
             .zip(&templates)
             .map(|(pa, t)| {
                 let (f_lo_hz, f_hi_hz) = correlation_band(pa.profile);
+                let part_s = t.len() as f64 / AUDIO_RATE as f64 / policy.m_det as f64;
                 BandTemplate {
                     samples: t,
                     f_lo_hz,
                     f_hi_hz,
-                    // The carrier part of a clock offset: fc * eps.
-                    max_offset_hz: SFO_MAX_PPM * 1e-6 * pa.profile.centre_hz,
+                    parts: policy.m_det,
+                    step_hz: max_grid_step_hz(part_s),
+                    // The coarse estimator bias plus the carrier part of a
+                    // clock offset, fc * eps.
+                    max_offset_hz: policy.cfo_grid_span_hz
+                        + SFO_MAX_PPM * 1e-6 * pa.profile.centre_hz,
+                    // CFO hypotheses are normalised one by one (see
+                    // `trace_candidates`).
+                    keep_hypotheses: !policy.carrier_tied_to_clock,
                 }
             })
             .collect();
         let bank = CorrelationBank::new(&bands);
-        Self { profiles, bank }
+        let mut cfo_bands: Vec<CfoBand> = Vec::new();
+        let band_of = profiles
+            .iter()
+            .map(|pa| {
+                let p = pa.profile;
+                let b = CfoBand::new(p.centre_hz, p.symbol_rate(), p.beta, policy.cfo_search_hz);
+                let same = |c: &CfoBand| {
+                    (c.center_hz, c.symbol_rate, c.beta) == (b.center_hz, b.symbol_rate, b.beta)
+                };
+                cfo_bands.iter().position(same).unwrap_or_else(|| {
+                    cfo_bands.push(b);
+                    cfo_bands.len() - 1
+                })
+            })
+            .collect();
+        let mut rate_bands: Vec<RateBand> = Vec::new();
+        let rate_of = profiles
+            .iter()
+            .map(|pa| {
+                let p = pa.profile;
+                let r = RateBand {
+                    center_hz: p.centre_hz,
+                    symbol_rate: p.symbol_rate(),
+                    beta: p.beta,
+                };
+                rate_bands.iter().position(|b| *b == r).unwrap_or_else(|| {
+                    rate_bands.push(r);
+                    rate_bands.len() - 1
+                })
+            })
+            .collect();
+        Self {
+            profiles,
+            bank,
+            policy,
+            cfo_bands,
+            band_of,
+            rate_bands,
+            rate_of,
+        }
+    }
+
+    /// Carrier policy of the searched family.
+    pub fn policy(&self) -> &CarrierPolicy {
+        &self.policy
+    }
+
+    /// Hypothesis grid of the `i`-th profile searched: (step Hz, count).
+    pub fn hypothesis_grid(&self, i: usize) -> (f64, usize) {
+        (self.bank.step_hz(i), self.bank.hypotheses(i))
+    }
+
+    /// Coarse CFO (Hz) the hypothesis grid of each profile is centred on in
+    /// `window`, in bank order: one estimate per distinct occupied band,
+    /// exactly 0 when the policy searches no CFO.
+    pub fn coarse_cfo(&self, window: &[f32]) -> Vec<f64> {
+        let zeros = || vec![0.0; self.profiles.len()];
+        if self.policy.cfo_search_hz <= 0.0 {
+            return zeros();
+        }
+        let Some(psd) = coarse_psd(window) else {
+            return zeros();
+        };
+        let est: Vec<f64> = self
+            .cfo_bands
+            .iter()
+            .map(|b| estimate_coarse_cfo_from_psd(&psd, b))
+            .collect();
+        self.band_of.iter().map(|&b| est[b]).collect()
     }
 
     /// Profiles searched, in bank order.
@@ -356,39 +526,137 @@ impl Acquirer {
         self.profiles[i].len
     }
 
-    /// Correlation traces of `window`, one per profile in bank order.
+    /// Symbol-rate line of each profile's rate in `window`, in bank order,
+    /// the band moved by the profile's coarse CFO (`coarse`, as
+    /// [`coarse_cfo`](Self::coarse_cfo) returns it). Empty when the carrier
+    /// is tied to the clock (no line step).
+    pub fn rate_lines(&self, window: &[f32], coarse: &[f64]) -> Vec<RateLine> {
+        self.lines_of(&WindowCache::new(window), coarse)
+    }
+
+    fn lines_of(&self, w: &WindowCache, coarse: &[f64]) -> Vec<RateLine> {
+        if self.policy.carrier_tied_to_clock {
+            return Vec::new();
+        }
+        let spec = w.spec();
+        let mut lines: Vec<Option<RateLine>> = vec![None; self.rate_bands.len()];
+        self.rate_of
+            .iter()
+            .zip(coarse)
+            .map(|(&r, &c)| {
+                *lines[r].get_or_insert_with(|| {
+                    let b = self.rate_bands[r];
+                    let band = RateBand {
+                        center_hz: b.center_hz + c,
+                        ..b
+                    };
+                    spec.rate_line(&band, LINE_SEARCH * SFO_MAX_PPM * 1e-6)
+                })
+            })
+            .collect()
+    }
+
+    /// Step 1 (spec section 8): coarse CFO, then, when the carrier is not
+    /// tied to the clock, the profiles whose rate line is on air or whose
+    /// start the caller predicts, with their SFO.
+    fn select(
+        &self,
+        w: &WindowCache,
+        sfo_prior_ppm: Option<f64>,
+        expected: &[ExpectedStart],
+    ) -> Selection {
+        let coarse = self.coarse_cfo(w.window);
+        let n = self.profiles.len();
+        if self.policy.carrier_tied_to_clock {
+            return Selection {
+                coarse,
+                active: vec![true; n],
+                sfo_ppm: vec![0.0; n],
+            };
+        }
+        let lines = self.lines_of(w, &coarse);
+        let prior = sfo_prior_ppm.filter(|p| p.abs() <= SFO_MAX_PPM);
+        let (active, sfo_ppm) = self
+            .profiles
+            .iter()
+            .zip(&lines)
+            .map(|(pa, l)| {
+                let on = l.ratio >= self.policy.line_k;
+                let predicted = expected
+                    .iter()
+                    .any(|e| e.profile_index == pa.profile.index);
+                let sfo = if on {
+                    l.sfo * 1e6
+                } else {
+                    prior.unwrap_or(l.sfo * 1e6)
+                };
+                (on || predicted, sfo)
+            })
+            .unzip();
+        Selection {
+            coarse,
+            active,
+            sfo_ppm,
+        }
+    }
+
+    fn correlate_selection(&self, window: &[f32], sel: &Selection) -> Vec<CorrelationTrace> {
+        self.bank
+            .correlate_selected(window, &sel.coarse, &sel.active)
+    }
+
+    /// Correlation traces of `window`, one per profile in bank order, each
+    /// on its hypothesis grid around [`coarse_cfo`](Self::coarse_cfo); empty
+    /// for a profile that step 1 did not select.
     pub fn correlate(&self, window: &[f32]) -> Vec<CorrelationTrace> {
-        self.bank.correlate(window)
+        self.correlate_selection(window, &self.select(&WindowCache::new(window), None, &[]))
     }
 
     /// Peaks of the traces whose peak/sidelobe ratio is at least
     /// `min_ratio`, before timing refinement and profile arbitration.
     pub fn candidates(&self, window: &[f32], min_ratio: f64) -> Vec<Candidate> {
-        self.correlate(window)
+        let sel = self.select(&WindowCache::new(window), None, &[]);
+        let sel = &sel;
+        self.correlate_selection(window, sel)
             .iter()
-            .zip(&self.profiles)
-            .flat_map(|(tr, pa)| Self::trace_candidates(pa, tr, min_ratio, &[]))
+            .enumerate()
+            .flat_map(|(slot, tr)| {
+                self.trace_candidates(&self.profiles[slot], tr, min_ratio, &[])
+                    .into_iter()
+                    .map(move |c| self.with_line_sfo(c, sel, slot))
+            })
             .collect()
+    }
+
+    /// The SFO hint of a candidate whose hypothesis is a CFO: step 1's.
+    fn with_line_sfo(&self, mut c: Candidate, sel: &Selection, slot: usize) -> Candidate {
+        if !self.policy.carrier_tied_to_clock {
+            c.sfo_hint_ppm = sel.sfo_ppm[slot];
+        }
+        c
     }
 
     /// Every superframe found in `window`, sorted by start.
     pub fn acquire(&self, window: &[f32]) -> Vec<Detection> {
-        self.detect(window, DETECTION_K, None, &[])
+        self.detect(window, self.policy.detection_k, None, &[])
     }
 
     /// [`acquire`](Self::acquire) with hints from earlier windows. The SFO
-    /// prior (ppm) replaces the coarse SFO of a candidate only when it lies
-    /// within one bank bin of the candidate's frequency hypothesis. Near an
-    /// expected start (same profile, within [`expected_tolerance`]) a peak
-    /// needs [`PRIOR_K`] instead of [`DETECTION_K`]. Every detection check
-    /// still runs; peaks elsewhere are untouched.
+    /// prior (ppm) is the starting point of the timing fit: with the
+    /// carrier tied to the clock, only when it lies within one bank bin of
+    /// the candidate's frequency hypothesis; otherwise only for a profile
+    /// whose rate line is not on air (selected by an expected start), when
+    /// it lies within +-[`SFO_MAX_PPM`]. Near an expected start (same profile,
+    /// within [`expected_tolerance`]) a peak needs the policy's `prior_k`
+    /// instead of `detection_k`. Every detection check still runs; peaks
+    /// elsewhere are untouched.
     pub fn acquire_with_prior(
         &self,
         window: &[f32],
         sfo_prior_ppm: Option<f64>,
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
-        self.detect(window, DETECTION_K, sfo_prior_ppm, expected)
+        self.detect(window, self.policy.detection_k, sfo_prior_ppm, expected)
     }
 
     /// [`acquire`](Self::acquire) with another peak/sidelobe threshold
@@ -404,8 +672,12 @@ impl Acquirer {
         sfo_prior_ppm: Option<f64>,
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
+        let cache = WindowCache::new(window);
+        let cache = &cache;
+        let sel = self.select(cache, sfo_prior_ppm, expected);
+        let sel = &sel;
         let mut dets: Vec<Detection> = self
-            .correlate(window)
+            .correlate_selection(window, sel)
             .iter()
             .enumerate()
             .flat_map(|(slot, tr)| {
@@ -416,9 +688,10 @@ impl Acquirer {
                     .filter(|e| e.profile_index == pa.profile.index)
                     .map(|e| e.start - pa.sym0)
                     .collect();
-                Self::trace_candidates(pa, tr, k, &lags)
+                self.trace_candidates(pa, tr, k, &lags)
                     .into_iter()
-                    .filter_map(move |c| self.refine(slot, window, &c, sfo_prior_ppm))
+                    .map(move |c| self.with_line_sfo(c, sel, slot))
+                    .filter_map(move |c| self.refine(slot, cache, &c, sfo_prior_ppm))
             })
             .collect();
         dets.sort_by(|a, b| b.ratio.total_cmp(&a.ratio));
@@ -436,24 +709,86 @@ impl Acquirer {
         out
     }
 
-    /// Peaks of one trace above `min_ratio`, or above [`PRIOR_K`] near one
-    /// of `expected_lags` (template sample 0, window samples).
+    /// Peaks of one trace above `min_ratio`, or above the policy's
+    /// `prior_k` near one of `expected_lags` (template sample 0, window
+    /// samples).
+    ///
+    /// Hypotheses that are clock offsets (carrier tied to the clock) are a
+    /// nuisance of one signal: the trace is the best over them per lag.
+    /// Hypotheses that are CFOs are distinct signals: each is normalised by
+    /// its own sidelobe median (the best over the hypotheses would raise
+    /// the median of every lag), and the peaks of all hypotheses are
+    /// merged over +-L_SF/2, highest ratio first.
     fn trace_candidates(
+        &self,
         pa: &ProfileAcq,
         tr: &CorrelationTrace,
         min_ratio: f64,
         expected_lags: &[f64],
     ) -> Vec<Candidate> {
-        let m = &tr.metric;
+        if tr.hypotheses.is_empty() {
+            return self.metric_candidates(
+                pa,
+                tr,
+                &tr.metric,
+                &|j| tr.offset_hz(j),
+                min_ratio,
+                expected_lags,
+            );
+        }
+        let mut all: Vec<Candidate> = tr
+            .hypotheses
+            .iter()
+            .enumerate()
+            .flat_map(|(i, m)| {
+                // Offset refined between the neighbouring hypotheses
+                // (parabola on the metric at the peak lag).
+                let hyp = &tr.hypotheses;
+                let f = tr.hypothesis_hz(tr.hypothesis_of(i));
+                let step = tr.hypothesis_hz(1) - tr.hypothesis_hz(0);
+                let offset_of = move |j: usize| {
+                    if i == 0 || i + 1 == hyp.len() {
+                        return f;
+                    }
+                    let (a, b, c) = (hyp[i - 1][j] as f64, hyp[i][j] as f64, hyp[i + 1][j] as f64);
+                    f + step * parabolic_peak(a, b, c)
+                };
+                self.metric_candidates(pa, tr, m, &offset_of, min_ratio, expected_lags)
+            })
+            .collect();
+        all.sort_by(|a, b| b.ratio.total_cmp(&a.ratio));
+        let nms = (pa.l_sf / 2) as f64;
+        let mut out: Vec<Candidate> = Vec::new();
+        for c in all {
+            if out.iter().all(|o| (o.lag - c.lag).abs() > nms) {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    /// Peaks of one metric trace `m` (on the lag grid of `tr`, frequency
+    /// hypothesis `offset_of(j)` at index `j`) above `min_ratio`, or above
+    /// the policy's `prior_k` near one of `expected_lags`.
+    fn metric_candidates(
+        &self,
+        pa: &ProfileAcq,
+        tr: &CorrelationTrace,
+        m: &[f32],
+        offset_of: &dyn Fn(usize) -> f64,
+        min_ratio: f64,
+        expected_lags: &[f64],
+    ) -> Vec<Candidate> {
         let d = tr.decim;
         let (mu_all, _) = median_positive(m.iter().copied());
         if mu_all <= 0.0 {
             return Vec::new();
         }
+        let prior_k = self.policy.prior_k;
         let tol = expected_tolerance(pa.profile) + d as f64;
         let threshold = |lag: f64| {
             if expected_lags.iter().any(|&e| (lag - e).abs() <= tol) {
-                min_ratio.min(PRIOR_K)
+                min_ratio.min(prior_k)
             } else {
                 min_ratio
             }
@@ -461,7 +796,7 @@ impl Acquirer {
         let floor = if expected_lags.is_empty() {
             min_ratio
         } else {
-            min_ratio.min(PRIOR_K)
+            min_ratio.min(prior_k)
         };
         // Non-maximum suppression over +-L_SF/2, strongest first.
         let pre = (PREFILTER * floor * mu_all) as f32;
@@ -498,14 +833,20 @@ impl Acquirer {
                 } else {
                     0.0
                 };
+                let offset_hz = offset_of(j);
                 Some(Candidate {
                     profile_index: pa.profile.index,
                     lag: lag as f64 + frac * d as f64,
                     rho,
                     sidelobe,
                     ratio,
+                    offset_hz,
                     // A clock offset e moves the carrier by -fc e.
-                    sfo_hint_ppm: -tr.offset_hz(j) / pa.profile.centre_hz * 1e6,
+                    sfo_hint_ppm: if self.policy.carrier_tied_to_clock {
+                        -offset_hz / pa.profile.centre_hz * 1e6
+                    } else {
+                        0.0
+                    },
                 })
             })
             .collect()
@@ -515,29 +856,53 @@ impl Acquirer {
     fn refine(
         &self,
         slot: usize,
-        window: &[f32],
+        cache: &WindowCache,
         cand: &Candidate,
         sfo_prior_ppm: Option<f64>,
     ) -> Option<Detection> {
+        let window = cache.window;
         let pa = &self.profiles[slot];
         let sps = pa.profile.sps as f64;
         let m = pa.centres.len();
         let r = pa.radius as isize;
 
-        // Segment resampled by the coarse SFO: z[i] = window(s0 + i (1 + e0)).
+        // Segment moved by the carrier offset of the hypothesis that the
+        // clock does not explain (0 when the carrier is tied to the clock),
+        // and resampled by the coarse SFO: z[i] = window(s0 + i (1 + e0)).
         // In z the SF is stretched by the residual (1 + e) / (1 + e0) - 1
-        // only, so a sub-block sees no carrier-phase drift worth the name.
+        // only, and the carrier is within half a grid step of the template,
+        // so a sub-block sees no carrier-phase drift worth the name.
+        let tied = self.policy.carrier_tied_to_clock;
         let bin_ppm = self.bank.bin_hz() / pa.profile.centre_hz * 1e6;
-        let e0 = match sfo_prior_ppm {
-            Some(prior) if (prior - cand.sfo_hint_ppm).abs() <= bin_ppm => prior,
-            _ => cand.sfo_hint_ppm,
+        let e0 = if tied {
+            match sfo_prior_ppm {
+                Some(prior) if (prior - cand.sfo_hint_ppm).abs() <= bin_ppm => prior,
+                _ => cand.sfo_hint_ppm,
+            }
+        } else {
+            cand.sfo_hint_ppm
         } * 1e-6;
+        let f0 = if tied { 0.0 } else { cand.offset_hz };
         let s0 = cand.lag - (r + 4) as f64;
         let n_z = pa.len + 2 * r as usize + 8;
         let a0 = s0.floor() as isize - 2;
-        let raw: Vec<f32> = (a0..a0 + (n_z as f64 * (1.0 + e0)).ceil() as isize + 6)
-            .map(|n| sample(window, n))
-            .collect();
+        let span = a0..a0 + (n_z as f64 * (1.0 + e0)).ceil() as isize + 6;
+        let raw: Vec<f32> = if tied {
+            span.map(|n| sample(window, n)).collect()
+        } else {
+            // Moved down by f0: real part of the analytic window times
+            // exp(-j 2 pi f0 n / fs).
+            let an = cache.analytic();
+            let w = -2.0 * std::f64::consts::PI * f0 / AUDIO_RATE as f64;
+            span.map(|n| {
+                if n >= 0 && (n as usize) < an.len() {
+                    (an[n as usize] * Complex64::from_polar(1.0, w * n as f64)).re as f32
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+        };
         let z: Vec<f32> = (0..n_z)
             .map(|i| interp(&raw, s0 + i as f64 * (1.0 + e0) - a0 as f64))
             .collect();
@@ -583,39 +948,22 @@ impl Acquirer {
             .iter()
             .map(|&(b, u, w, _)| (pa.centres[b], u, w))
             .collect();
-        let (ua, er, env_res) = weighted_line_fit(&env);
+        // Not tied: z is resampled by the step-1 SFO, the slope is fixed
+        // to 0 there and only the intercept is fitted.
+        let (ua, er, env_res) = if tied {
+            weighted_line_fit(&env)
+        } else {
+            weighted_mean_fit(&env)
+        };
         if env_res > MAX_RESIDUAL_SYM * sps {
             return None;
         }
 
-        // Carrier-phase refinement. At lag u, c_m has phase
-        // psi + w_c (u - u_m) (u_m: true block position, psi: common
-        // channel phase), so each block position is the envelope line
-        // corrected by its phase deviation from the common phase. The
-        // deviation is resolved inside the SF (|envelope error| << half a
-        // carrier period); nothing is unwrapped across SFs.
-        let wc = 2.0 * std::f64::consts::PI * pa.profile.centre_hz / AUDIO_RATE as f64;
-        let on_line: Vec<(f64, f64, f64, Complex64)> = blocks
-            .iter()
-            .map(|&(b, _, w, _)| {
-                let x = pa.centres[b];
-                let u = ua + er * x;
-                (x, u, w, loaded.correlate(b, u))
-            })
-            .collect();
-        let psi = on_line
-            .iter()
-            .map(|&(_, _, w, c)| c / c.norm() * w)
-            .sum::<Complex64>()
-            .arg();
-        let pts: Vec<(f64, f64, f64)> = on_line
-            .iter()
-            .map(|&(x, u, w, c)| {
-                let d = (c * Complex64::from_polar(1.0, -psi)).arg();
-                (x, u - d / wc, w)
-            })
-            .collect();
-        let (ub, eb, residual) = weighted_line_fit(&pts);
+        let (ub, eb, residual) = if tied {
+            phase_refined_line(pa, &loaded, &blocks, ua, er)
+        } else {
+            (ua, er, env_res)
+        };
 
         // Back to window coordinates.
         let intercept = s0 + ub * (1.0 + e0);
@@ -624,7 +972,16 @@ impl Acquirer {
             return None;
         }
         let start = intercept + pa.sym0 * (1.0 + slope);
-        let ctrl = self.ctrl_check(pa, window, start, slope);
+        // Step 3: the known symbols read on the fitted symbol grid,
+        // downmixed at the carrier of the symbols (centre / (1 + e), the
+        // carrier part of the clock offset) plus f0: their phase slope is
+        // the rest of the CFO.
+        let cfo_hz = if tied {
+            0.0
+        } else {
+            f0 + self.fine_cfo(pa, window, start, slope, f0)?
+        };
+        let ctrl = self.ctrl_check(pa, window, start, slope, cfo_hz);
         if ctrl.is_some_and(|c| c.profile_index != pa.profile.index) {
             return None;
         }
@@ -632,23 +989,26 @@ impl Acquirer {
             profile: pa.profile,
             start,
             sfo_ppm: slope * 1e6,
+            cfo_hz,
             ratio: cand.ratio,
             rho: cand.rho,
             fit_residual: residual,
-            blocks_used: pts.len(),
+            blocks_used: blocks.len(),
             ctrl,
             template_inside: intercept >= 0.0
                 && intercept + pa.len as f64 * (1.0 + slope) <= window.len() as f64,
         })
     }
 
-    /// Decode the CTRL payload on the symbol grid `start + n sps (1 + eps)`.
+    /// Decode the CTRL payload on the symbol grid `start + n sps (1 + eps)`,
+    /// derotated by `cfo_hz`.
     fn ctrl_check(
         &self,
         pa: &ProfileAcq,
         window: &[f32],
         start: f64,
         eps: f64,
+        cfo_hz: f64,
     ) -> Option<CtrlPayload> {
         let p = pa.profile;
         let t = p.sps as f64 * (1.0 + eps);
@@ -656,7 +1016,7 @@ impl Acquirer {
         let a = start.floor() as isize - half - 8;
         let b = (start + CTRL_SYMS as f64 * t).ceil() as isize + half + 8;
         let seg: Vec<f32> = (a..b).map(|n| sample(window, n)).collect();
-        let y = matched_filter(&downmix(&seg, p.centre_hz), &pa.taps);
+        let y = matched_filter(&downmix(&seg, p.centre_hz + cfo_hz), &pa.taps);
         let ys: Vec<Complex64> = (0..CTRL_SYMS)
             .map(|n| interp_complex(&y, start + n as f64 * t - a as f64))
             .collect();
@@ -676,6 +1036,148 @@ impl Acquirer {
         let bits = q.symbols_to_bits(&q.slice_nearest(&z));
         CtrlPayload::from_coded_bits(&bits).ok().map(|(c, _)| c)
     }
+
+    /// Step 3 (spec section 8): carrier offset (Hz) left after downmixing
+    /// at `centre / (1 + eps) + f0`, from the phases of the known symbols
+    /// read on the grid `start + n sps (1 + eps)`, in `cfo_blocks` blocks of
+    /// equal duration. Blocks far weaker than the strongest (outside the
+    /// window, dropout) are left out; `None` when fewer than half remain.
+    fn fine_cfo(
+        &self,
+        pa: &ProfileAcq,
+        window: &[f32],
+        start: f64,
+        eps: f64,
+        f0: f64,
+    ) -> Option<f64> {
+        let p = pa.profile;
+        let nb = self.policy.cfo_blocks;
+        let l_sf = p.l_sf();
+        let t = p.sps as f64 * (1.0 + eps);
+        let half = (pa.taps.len() / 2) as isize;
+        let a = start.floor() as isize - half - 8;
+        let b = (start + l_sf as f64 * t).ceil() as isize + half + 8;
+        let seg: Vec<f32> = (a..b).map(|n| sample(window, n)).collect();
+        let fc = p.centre_hz / (1.0 + eps) + f0;
+        let y = matched_filter(&downmix(&seg, fc), &pa.taps);
+        // (block, position sum, count, correlation)
+        let mut acc = vec![(0.0f64, 0usize, Complex64::new(0.0, 0.0)); nb];
+        for &(n, s) in &pa.known {
+            let pos = start + n as f64 * t - a as f64;
+            let k = (n * nb / l_sf).min(nb - 1);
+            acc[k].0 += pos;
+            acc[k].1 += 1;
+            acc[k].2 += s.conj() * interp_complex(&y, pos);
+        }
+        // Gain per known symbol: block 0 also holds the 32 CTRL sync
+        // symbols.
+        let gain = |b: &(f64, usize, Complex64)| {
+            if b.1 > 0 {
+                b.2.norm() / b.1 as f64
+            } else {
+                0.0
+            }
+        };
+        let g_max = acc.iter().map(gain).fold(0.0, f64::max);
+        let pts: Vec<(usize, f64, Complex64, f64)> = acc
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| g_max > 0.0 && gain(b) >= BLOCK_GAIN_MIN * g_max)
+            .map(|(k, b)| (k, b.0 / b.1 as f64, b.2, b.2.norm_sqr()))
+            .collect();
+        if pts.len() < nb / 2 {
+            return None;
+        }
+        Some(phase_slope(&pts) * AUDIO_RATE as f64)
+    }
+}
+
+/// Carrier-phase refinement of the envelope line `u = ua + er x` (carrier
+/// tied to the clock): at lag u, c_m has phase psi + w_c (u - u_m) (u_m:
+/// true block position, psi: common channel phase), so each block position
+/// is the envelope line corrected by its phase deviation from the common
+/// phase. The deviation is resolved inside the SF (|envelope error| << half
+/// a carrier period); nothing is unwrapped across SFs. Returns the refitted
+/// line and its residual.
+fn phase_refined_line(
+    pa: &ProfileAcq,
+    loaded: &LoadedSegment,
+    blocks: &[(usize, f64, f64, f64)],
+    ua: f64,
+    er: f64,
+) -> (f64, f64, f64) {
+    let wc = 2.0 * std::f64::consts::PI * pa.profile.centre_hz / AUDIO_RATE as f64;
+    let on_line: Vec<(f64, f64, f64, Complex64)> = blocks
+        .iter()
+        .map(|&(b, _, w, _)| {
+            let x = pa.centres[b];
+            let u = ua + er * x;
+            (x, u, w, loaded.correlate(b, u))
+        })
+        .collect();
+    let psi = on_line
+        .iter()
+        .map(|&(_, _, w, c)| c / c.norm() * w)
+        .sum::<Complex64>()
+        .arg();
+    let pts: Vec<(f64, f64, f64)> = on_line
+        .iter()
+        .map(|&(x, u, w, c)| {
+            let d = (c * Complex64::from_polar(1.0, -psi)).arg();
+            (x, u - d / wc, w)
+        })
+        .collect();
+    weighted_line_fit(&pts)
+}
+
+/// Frequency (cycles per sample) of the carrier phases of consecutive
+/// blocks `(block index, position, correlation, weight)`: a first
+/// estimate from the phase steps between neighbouring blocks
+/// (unambiguous for steps under pi), then the phases unwrapped around it
+/// and a weighted line fitted. Nothing is unwrapped beyond the points
+/// given (one SF).
+fn phase_slope(pts: &[(usize, f64, Complex64, f64)]) -> f64 {
+    use std::f64::consts::PI;
+    // Neighbouring blocks only (a dropped block would double the step).
+    let mut acc = Complex64::new(0.0, 0.0);
+    let mut dx = 0.0;
+    let mut steps = 0usize;
+    for w in pts.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        if b.0 == a.0 + 1 {
+            acc += b.2 * a.2.conj();
+            dx += b.1 - a.1;
+            steps += 1;
+        }
+    }
+    let f1 = if steps > 0 && dx > 0.0 {
+        acc.arg() / (2.0 * PI * dx / steps as f64)
+    } else {
+        0.0
+    };
+    let rot: Vec<(f64, Complex64, f64)> = pts
+        .iter()
+        .map(|&(_, p, c, w)| (p, c * Complex64::from_polar(1.0, -2.0 * PI * f1 * p), w))
+        .collect();
+    let psi = rot
+        .iter()
+        .map(|&(_, c, w)| c / c.norm() * w)
+        .sum::<Complex64>();
+    let line: Vec<(f64, f64, f64)> = rot
+        .iter()
+        .map(|&(p, c, w)| (p, (c * psi.conj()).arg(), w))
+        .collect();
+    let (_, s, _) = weighted_line_fit(&line);
+    f1 + s / (2.0 * PI)
+}
+
+/// Weighted mean of `y` over `(x, y, w)` points, as a line of slope 0:
+/// `(mean, 0, weighted RMS residual)`.
+fn weighted_mean_fit(pts: &[(f64, f64, f64)]) -> (f64, f64, f64) {
+    let sw: f64 = pts.iter().map(|p| p.2).sum();
+    let a = pts.iter().map(|p| p.2 * p.1).sum::<f64>() / sw;
+    let res = (pts.iter().map(|p| p.2 * (p.1 - a).powi(2)).sum::<f64>() / sw).sqrt();
+    (a, 0.0, res)
 }
 
 /// Weighted least-squares line `y = a + s x` through `(x, y, w)` points:

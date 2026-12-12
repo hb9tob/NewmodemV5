@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 use common::{random_burst, speech_like, Capture, Channel, Gauss, FS};
 use v5_phy::profile::Profile;
-use v5_phy::rx::acquire::{Acquirer, Detection, DETECTION_K};
+use v5_phy::rx::acquire::{Acquirer, Detection};
 use v5_phy::FM_FAMILY;
 
 /// Analysis window and hop (s): every SF (template <= 3.83 s) lies fully
@@ -185,11 +185,12 @@ fn nothing_found_in_noise_or_speech() {
             assert!(acquirer().acquire(&audio[a..a + w]).is_empty(), "{name}");
             a += h;
         }
+        let k = FM_FAMILY.carrier.detection_k;
         println!(
-            "{name}: {} detections, max ratio {worst:.2} (K = {DETECTION_K})",
+            "{name}: {} detections, max ratio {worst:.2} (K = {k})",
             dets.len()
         );
         assert!(dets.is_empty(), "{name}: {dets:?}");
-        assert!(worst < DETECTION_K);
+        assert!(worst < k);
     }
 }

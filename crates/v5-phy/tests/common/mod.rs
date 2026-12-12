@@ -8,6 +8,14 @@
 //! convention (a landmark at input time t appears at output time
 //! t / (1 - d)). The limiter and the FM discriminator are not modelled; the
 //! study example runs the real simulator.
+//!
+//! [`Qo100Link`] is the QO-100 SSB link of the bench simulator
+//! (`study/nbfm_channel_sim.py --family qo100`, the "P3" channel) in Rust,
+//! for `cargo test`: the Pluto analytic USB band-pass at TX and RX (the
+//! taps of `sdr-dsp`, one design), carrier offset and linear drift plus
+//! Wiener phase noise applied to the analytic signal (shifted, never
+//! mirrored), complex AWGN set by the SNR in 2.7 kHz, then the clock
+//! offset. The PSD-shaped phase noise of the simulator (CSV) is not ported.
 
 #![allow(dead_code)]
 
@@ -511,4 +519,147 @@ pub fn parallel<T: Sync, R: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> R 
     let mut v = out.into_inner().unwrap();
     v.sort_by_key(|x| x.0);
     v.into_iter().map(|x| x.1).collect()
+}
+
+/// Bandwidth of the Pluto SSB filters of the QO-100 link (Hz), and the
+/// reference band of its SNR.
+pub const QO100_BW_HZ: f64 = 2700.0;
+
+/// The QO-100 SSB link (see the module doc).
+#[derive(Clone, Copy, Debug)]
+pub struct Qo100Link {
+    /// SNR in 2.7 kHz (dB): S / (N0 * 2700 Hz), S the received burst power.
+    pub snr_db: f64,
+    /// Carrier offset at the burst start (Hz).
+    pub cfo_hz: f64,
+    /// Linear carrier drift (Hz/s).
+    pub cfo_rate_hz_s: f64,
+    /// Wiener phase noise, Lorentzian full width (Hz).
+    pub linewidth_hz: f64,
+    /// End-to-end clock offset d (ppm), as [`Channel::drift_ppm`].
+    pub drift_ppm: f64,
+    pub seed: u64,
+}
+
+/// `x` through the linear-phase complex FIR `h` (odd length), group delay
+/// removed: output aligned on the input (FFT convolution).
+pub fn fir_aligned_complex(x: &[Complex64], h: &[Complex64]) -> Vec<Complex64> {
+    let n = (x.len() + h.len()).next_power_of_two();
+    let mut planner = FftPlanner::<f64>::new();
+    let (fwd, inv) = (planner.plan_fft_forward(n), planner.plan_fft_inverse(n));
+    let mut a = x.to_vec();
+    a.resize(n, Complex64::new(0.0, 0.0));
+    let mut b = h.to_vec();
+    b.resize(n, Complex64::new(0.0, 0.0));
+    fwd.process(&mut a);
+    fwd.process(&mut b);
+    for (u, v) in a.iter_mut().zip(&b) {
+        *u *= v / n as f64;
+    }
+    inv.process(&mut a);
+    let d = (h.len() - 1) / 2;
+    a[d..d + x.len()].to_vec()
+}
+
+/// The Pluto analytic USB band-pass (100 Hz .. `bw_hz`) of `sdr-dsp`.
+pub fn ssb_taps(bw_hz: f64) -> Vec<Complex64> {
+    sdr_dsp::ssb_tx_chain::ssb_tx_analytic_taps(bw_hz as f32, sdr_dsp::complex_fir::Sideband::Usb)
+        .iter()
+        .map(|c| Complex64::new(c.re as f64, c.im as f64))
+        .collect()
+}
+
+impl Qo100Link {
+    fn clock(&self) -> Channel {
+        Channel {
+            snr_db: self.snr_db,
+            drift_ppm: self.drift_ppm,
+            seed: self.seed,
+            hops: 1,
+        }
+    }
+
+    /// Send `prefix` then `tx`; the carrier time origin is the start of
+    /// `tx`, the SNR is measured on the received `tx` (on `prefix` when
+    /// `tx` is empty).
+    pub fn run(&self, prefix: &[f32], tx: &[f32]) -> Vec<f32> {
+        let taps = ssb_taps(QO100_BW_HZ);
+        let n = prefix.len() + tx.len();
+        let x: Vec<Complex64> = prefix
+            .iter()
+            .chain(tx)
+            .map(|&v| Complex64::new(2.0 * v as f64, 0.0))
+            .collect();
+        let z = fir_aligned_complex(&x, &taps);
+        // Carrier phase: offset, drift, Wiener phase noise.
+        let mut g = Gauss::new(self.seed ^ 0x51DE);
+        let sd = (2.0 * std::f64::consts::PI * self.linewidth_hz / FS).sqrt();
+        let mut wiener = 0.0;
+        let t0 = prefix.len() as f64 / FS;
+        let rotated: Vec<Complex64> = z
+            .iter()
+            .enumerate()
+            .map(|(i, &v)| {
+                let t = i as f64 / FS - t0;
+                if self.linewidth_hz > 0.0 {
+                    wiener += sd * g.next();
+                }
+                let phi = 2.0
+                    * std::f64::consts::PI
+                    * (self.cfo_hz * t + 0.5 * self.cfo_rate_hz_s * t * t)
+                    + wiener;
+                v * Complex64::from_polar(1.0, phi)
+            })
+            .collect();
+        let y: Vec<f64> = fir_aligned_complex(&rotated, &taps)
+            .iter()
+            .map(|c| c.re)
+            .collect();
+        let (a, b) = if tx.is_empty() {
+            (0, n)
+        } else {
+            (prefix.len(), n)
+        };
+        let s = y[a..b].iter().map(|v| v * v).sum::<f64>() / (b - a).max(1) as f64;
+        // Complex noise of variance v: Re{USB filter} has the one-sided
+        // density N0 = v / (2 fs) in the passband.
+        let n0 = s / (10f64.powf(self.snr_db / 10.0) * QO100_BW_HZ);
+        let k = (2.0 * FS * n0 / 2.0).sqrt();
+        let mut gn = Gauss::new(self.seed);
+        let w: Vec<Complex64> = (0..n)
+            .map(|_| Complex64::new(k * gn.next(), k * gn.next()))
+            .collect();
+        let noise = fir_aligned_complex(&w, &taps);
+        let out: Vec<f32> = y
+            .iter()
+            .zip(&noise)
+            .map(|(s, w)| (s + w.re) as f32)
+            .collect();
+        self.clock().drift(&out)
+    }
+
+    /// Send a burst after `prefix`; the capture records the SF landmarks
+    /// (the filters are aligned: no group delay).
+    pub fn capture(&self, p: &Profile, burst: &Burst, prefix: &[f32]) -> Capture {
+        let tx = modulate_symbols(p, &burst.symbols, &TxOptions::default());
+        let audio = self.run(prefix, &tx);
+        let d = self.drift_ppm * 1e-6;
+        let sf_starts = burst
+            .superframes
+            .iter()
+            .map(|sf| (prefix.len() + sf.start * p.sps + symbol0_sample(p)) as f64 / (1.0 - d))
+            .collect();
+        Capture {
+            audio,
+            sf_starts,
+            sfo_ppm: d / (1.0 - d) * 1e6,
+        }
+    }
+
+    /// Carrier offset the receiver should measure at the burst start
+    /// (Hz): the RX clock offset scales every audio frequency, the CFO
+    /// included (received carrier `(fc + cfo) / (1 + e)`).
+    pub fn expected_cfo_hz(&self, cap: &Capture) -> f64 {
+        self.cfo_hz / (1.0 + cap.sfo_ppm * 1e-6)
+    }
 }

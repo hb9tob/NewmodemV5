@@ -6136,6 +6136,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "rustfft",
+ "sdr-dsp",
  "serde",
  "serde_json",
  "v5-dsp",
@@ -6150,6 +6151,7 @@ dependencies = [
  "io-audio",
  "libc",
  "rustfft",
+ "sdr-dsp",
  "serde",
  "serde_json",
  "tempfile",

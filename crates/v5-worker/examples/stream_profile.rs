@@ -2,12 +2,14 @@
 //! chunks as fast as possible and prints the duty and the decoder stage
 //! times.
 //!
-//! `cargo run --release -p v5-worker --example stream_profile -- capture.wav`
+//! `cargo run --release -p v5-worker --example stream_profile -- capture.wav [fm|qo100]`
+//!
+//! The channel family (default fm) selects the searched profiles.
 
 use std::sync::Arc;
 use std::time::Instant;
 
-use v5_phy::FM_FAMILY;
+use v5_phy::FamilyId;
 use v5_worker::{AudioRing, RxConfig, RxEngine, RxEvent};
 
 fn main() {
@@ -19,7 +21,12 @@ fn main() {
         .samples::<i16>()
         .map(|s| f32::from(s.expect("sample")) / 32768.0)
         .collect();
-    let cfg = RxConfig::new(&FM_FAMILY);
+    let family: FamilyId = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "fm".into())
+        .parse()
+        .expect("family: fm or qo100");
+    let cfg = RxConfig::new(family.family());
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
     let mut engine = RxEngine::new(cfg, Arc::clone(&ring));
     let t0 = Instant::now();
