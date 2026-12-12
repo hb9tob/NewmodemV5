@@ -27,7 +27,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use v5_phy::burst::meta_schedule;
 use v5_phy::ctrl::{CtrlPayload, FLAG_EOT, FLAG_LAST_SF, FLAG_META};
-use v5_phy::rx::acquire::BurstPrior;
+use v5_phy::rx::acquire::{symbols_to_end, BurstPrior};
 use v5_phy::rx::window::{CwKind, CwSlot, ExpectedSf, KnownSf, SfResult};
 use v5_phy::Profile;
 
@@ -237,7 +237,7 @@ impl Tracker {
     }
 
     /// Predicted starts of the next two SFs after every SF with CTRL that
-    /// no track holds yet.
+    /// no track holds yet, up to the end of the burst once it is known.
     pub fn expected(&self) -> Vec<ExpectedSf> {
         let mut out = Vec::new();
         for t in self.tracks.iter().filter(|t| t.ctrl.is_some() && !t.eot) {
@@ -248,7 +248,14 @@ impl Tracker {
             let mut pos = t.start;
             for k in 0..2 {
                 pos += t.len_of(pl.counter as i64 + k) as f64 * t.symbol_period();
-                if self.find(t.profile, pos).is_none() {
+                let over = self.tracks.iter().any(|e| {
+                    let end = e.placement.filter(|p| p.last_sf || e.eot);
+                    e.profile.index == t.profile.index
+                        && end.is_some_and(|p| p.tag == pl.tag)
+                        && e.start > t.start
+                        && pos > e.start
+                });
+                if !over && self.find(t.profile, pos).is_none() {
                     out.push(ExpectedSf {
                         profile_index: t.profile.index,
                         start: pos,
@@ -259,18 +266,24 @@ impl Tracker {
         out
     }
 
-    /// The burst under way: from the latest SF placed in a burst, unless
-    /// it ends that burst, the profile, clock and carrier of the burst and
-    /// the predicted start of the next SF.
+    /// The latest burst, from the latest SF placed in one: its profile,
+    /// clock and carrier, and the predicted start of its next SF, or its
+    /// end when that SF signals it.
     pub fn burst(&self) -> Option<BurstPrior> {
         let (t, pl) = self
             .tracks
             .iter()
             .filter_map(|t| Some((t, t.placement?)))
             .max_by(|a, b| a.0.start.total_cmp(&b.0.start))?;
-        (!pl.last_sf && !t.eot).then(|| BurstPrior {
+        let end = t.ctrl.filter(|_| pl.last_sf || t.eot);
+        let symbols = match end {
+            Some(c) => symbols_to_end(t.profile, &c),
+            None => t.len_of(pl.counter as i64),
+        };
+        Some(BurstPrior {
             profile_index: t.profile.index,
-            next: t.start + t.len_of(pl.counter as i64) as f64 * t.symbol_period(),
+            next: t.start + symbols as f64 * t.symbol_period(),
+            ended: end.is_some(),
             sfo_ppm: t.sfo_ppm,
             cfo_hz: t.cfo_hz,
         })
@@ -375,6 +388,7 @@ fn walk(n: &SfTrack, start: f64) -> Option<(Placement, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use v5_phy::profile::CTRL_SYMS;
     use v5_phy::rx::window::{DecodedCw, LlrStats};
     use v5_phy::FM_FAMILY;
 
@@ -518,8 +532,26 @@ mod tests {
         assert!(tr.expected().iter().all(|x| (x.start - s[1]).abs() > 1.0));
     }
 
+    /// Nothing is expected after the SF that signals the end of its burst;
+    /// a later burst of the same session is predicted again.
+    #[test]
+    fn nothing_is_expected_after_the_last_superframe() {
+        let p = &FM_FAMILY.profiles[7];
+        let s = starts(p, 3);
+        let mut last = ctrl(p, 2, false);
+        last.flags |= FLAG_LAST_SF;
+        let mut tr = Tracker::default();
+        tr.ingest(&[sf(p, s[1], Some(ctrl(p, 1, false)), false, 1)], 0);
+        assert_eq!(tr.expected().len(), 2);
+        tr.ingest(&[sf(p, s[2], Some(last), false, 1)], 0);
+        assert_eq!(tr.expected(), []);
+        let again = s[2] + 3.0 * (p.l_sf() * p.sps) as f64;
+        tr.ingest(&[sf(p, again, Some(ctrl(p, 0, true)), true, 1)], 0);
+        assert_eq!(tr.expected().len(), 2);
+    }
+
     /// The mode and the CFO go from one SF to the next; a burst that ends
-    /// leaves no prior, the next burst brings its own mode.
+    /// gives its end, the next burst brings its own mode.
     #[test]
     fn burst_prior_follows_the_latest_superframe() {
         let (p, q) = (&FM_FAMILY.profiles[7], &FM_FAMILY.profiles[3]);
@@ -544,7 +576,10 @@ mod tests {
         assert_eq!(b.cfo_hz, 13.0);
         assert!((b.next - s[2]).abs() < 1e-6);
         tr.ingest(&[at(2, FLAG_LAST_SF, 13.0)], 0);
-        assert_eq!(tr.burst(), None);
+        let b = tr.burst().expect("burst just ended");
+        assert!(b.ended);
+        let end = s[2] + ((p.l_sf() + 2 * CTRL_SYMS) * p.sps) as f64;
+        assert!((b.next - end).abs() < 1e-6);
         let t = s[2] + 2.0 * (p.l_sf() * p.sps) as f64;
         tr.ingest(&[sf(q, t, Some(ctrl(q, 0, true)), true, 1)], 0);
         assert_eq!(tr.burst().map(|b| b.profile_index), Some(q.index));

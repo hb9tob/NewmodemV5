@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use common::{random_burst, Capture, Gauss, Qo100Link, FS};
 use v5_phy::profile::Profile;
-use v5_phy::rx::acquire::{Acquirer, BurstPrior, Detection};
+use v5_phy::rx::acquire::{symbols_to_end, Acquirer, BurstPrior, Detection};
 use v5_phy::QO100_FAMILY;
 
 /// Tolerance on the CFO (Hz) without and with carrier phase noise: the
@@ -264,6 +264,7 @@ fn burst_prior_never_overrides_the_window() {
     let truth = BurstPrior {
         profile_index: p.index,
         next: cap.sf_starts[1],
+        ended: false,
         sfo_ppm: cap.sfo_ppm,
         cfo_hz: want,
     };
@@ -303,6 +304,14 @@ fn burst_prior_never_overrides_the_window() {
             },
             false,
         ),
+        (
+            "end announced, burst going on",
+            BurstPrior {
+                ended: true,
+                ..truth
+            },
+            false,
+        ),
     ] {
         let acq = acquirer().acquire_with_prior(window, None, Some(&prior), &[]);
         assert_eq!(acq.followed, followed, "{name}");
@@ -312,5 +321,63 @@ fn burst_prior_never_overrides_the_window() {
             assert!((d.start - q.start).abs() < 0.5, "{name}");
             assert!((d.cfo_hz - want).abs() < CFO_TOL_HZ, "{name}");
         }
+    }
+}
+
+/// A window holding the end of the followed burst: the line of the burst
+/// alone does not start a full search, before or after its last SF was
+/// decoded; another burst behind it does.
+#[test]
+fn burst_end_searches_only_what_follows() {
+    let p = QO100_FAMILY.profile_by_name("HIGH").expect("profile");
+    let link = Qo100Link {
+        snr_db: 14.0,
+        cfo_hz: 80.0,
+        cfo_rate_hz_s: 0.0,
+        linewidth_hz: 0.0,
+        drift_ppm: 30.0,
+        seed: 4200,
+    };
+    let quiet = vec![0.0; (4.5 * FS) as usize];
+    let cap = link.capture(p, &random_burst(p, 3, link.seed), &quiet);
+    let next = link.capture(p, &random_burst(p, 2, link.seed + 1), &quiet);
+    let t = p.sps as f64 * (1.0 + cap.sfo_ppm * 1e-6);
+    let last = cap.sf_starts[2];
+    let from = (last - 0.2 * FS) as usize;
+    let under_way = BurstPrior {
+        profile_index: p.index,
+        next: last - from as f64,
+        ended: false,
+        sfo_ppm: cap.sfo_ppm,
+        cfo_hz: link.expected_cfo_hz(&cap),
+    };
+    let a = acquirer();
+    let alone = &cap.audio[from..];
+    let first = a.acquire_with_prior(alone, None, Some(&under_way), &[]);
+    assert!(first.followed);
+    let d = first
+        .detections
+        .iter()
+        .find(|d| (d.start - under_way.next).abs() < 1.0);
+    let c = d.and_then(|d| d.ctrl).expect("last SF");
+    let ended = BurstPrior {
+        next: under_way.next + symbols_to_end(p, &c) as f64 * t,
+        ended: true,
+        ..under_way
+    };
+    let again = a.acquire_with_prior(alone, None, Some(&ended), &[]);
+    assert!(again.followed);
+    assert_eq!(again.detections, first.detections);
+
+    // Another burst right behind the EOT.
+    let cut = from + ended.next as usize;
+    let mut both = cap.audio[from..cut].to_vec();
+    let head = (next.sf_starts[0] - 0.4 * FS).max(0.0) as usize;
+    both.extend(&next.audio[head..]);
+    let want = (cut - from) as f64 + next.sf_starts[0] - head as f64;
+    for prior in [under_way, ended] {
+        let acq = a.acquire_with_prior(&both, None, Some(&prior), &[]);
+        assert!(!acq.followed);
+        assert!(acq.detections.iter().any(|d| (d.start - want).abs() < 1.0));
     }
 }

@@ -30,9 +30,14 @@
 //!    grid of +-`cfo_track_span_hz` around the CFO of its last SF. If
 //!    every next SF of the burst that the window should show is found
 //!    there ([`Acquirer::follows`]), the other profiles of that symbol
-//!    rate are not correlated; if one is missing or the burst ends, they
-//!    all are, on the full grid, as in a window without prior. The prior
-//!    is thus checked by the window itself, never trusted.
+//!    rate are not correlated; if one is missing, they all are, on the
+//!    full grid, as in a window without prior. Once the burst signals its
+//!    end (LAST_SF, EOT), they are selected by the symbol-rate line of
+//!    what follows that end only: the line of the burst itself announces
+//!    nothing new. The prior is thus checked by the window itself, never
+//!    trusted.
+//!    A predicted start selects its profile only while it lies in the
+//!    window.
 //! 3. Correlation bank (`v5-dsp`): one forward FFT per overlap-save block
 //!    shared by every profile, per profile, frequency hypothesis and
 //!    template part one band-limited product and one small inverse FFT.
@@ -148,6 +153,21 @@ const MIN_SIDELOBE_LAGS: usize = 256;
 /// An SF is whole in a later window anyway, where it is required.
 const FOLLOW_INSIDE_MIN: f64 = 0.75;
 
+/// Length (symbols) of the EOT: its CTRL block, sent twice (spec section 3).
+const EOT_SYMS: usize = 2 * CTRL_SYMS;
+
+/// Symbols from the start of an SF whose CTRL `c` signals the end of the
+/// burst (LAST_SF, EOT) to that end, EOT included.
+pub fn symbols_to_end(profile: &Profile, c: &CtrlPayload) -> usize {
+    if c.has_flag(FLAG_EOT) {
+        EOT_SYMS
+    } else if c.has_flag(FLAG_META) {
+        profile.l_sf_meta() + EOT_SYMS
+    } else {
+        profile.l_sf() + EOT_SYMS
+    }
+}
+
 /// Largest distance (samples) between an expected SF start and a peak for
 /// the grid prior to apply: two symbols (prediction over a few SFs at the
 /// residual SFO error stays well under one symbol).
@@ -230,10 +250,12 @@ pub struct ExpectedStart {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BurstPrior {
     pub profile_index: u8,
-    /// Predicted position of the next SF (centre of CTRL sync symbol 0):
-    /// window sample in the acquisition, stream sample in
-    /// [`Prior`](crate::rx::window::Prior).
+    /// Predicted position of the next SF (centre of CTRL sync symbol 0),
+    /// or of the end of the burst once `ended`: window sample in the
+    /// acquisition, stream sample in [`Prior`](crate::rx::window::Prior).
     pub next: f64,
+    /// The last SF signalled the end of the burst (LAST_SF or EOT).
+    pub ended: bool,
     /// SFO of the last SF (ppm).
     pub sfo_ppm: f64,
     /// CFO of the last SF (Hz, as [`Detection::cfo_hz`]).
@@ -245,8 +267,9 @@ pub struct BurstPrior {
 pub struct Acquisition {
     /// Superframes, sorted by start.
     pub detections: Vec<Detection>,
-    /// The burst of the [`BurstPrior`] was found to go on: the other
-    /// profiles of its symbol rate were not searched.
+    /// The burst of the [`BurstPrior`] was found to go on, or to end with
+    /// nothing behind it: the other profiles of its symbol rate were not
+    /// searched.
     pub followed: bool,
 }
 
@@ -430,6 +453,15 @@ struct Selection {
     /// to the clock: the symbol-rate line (or the caller's prior for a
     /// profile selected only by an expected start).
     sfo_ppm: Vec<f64>,
+}
+
+/// What a window shows of the followed burst.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Course {
+    /// Every SF due in the window is there, the burst is not over.
+    GoesOn,
+    /// The burst ends at this window position (EOT included).
+    Ends(f64),
 }
 
 /// Window sample `n`, 0 outside the window.
@@ -646,7 +678,11 @@ impl Acquirer {
             .zip(&lines)
             .map(|(pa, l)| {
                 let on = l.ratio >= self.policy.line_k;
-                let predicted = expected.iter().any(|e| e.profile_index == pa.profile.index);
+                // An SF that starts before the window is not decoded from it.
+                let predicted = expected.iter().any(|e| {
+                    e.profile_index == pa.profile.index
+                        && (0.0..w.window.len() as f64).contains(&(e.start - pa.sym0))
+                });
                 let sfo = if on {
                     l.sfo * 1e6
                 } else {
@@ -665,8 +701,9 @@ impl Acquirer {
     /// The template of the followed burst alone, on the narrow grid around
     /// its last CFO; SFO from the line of its rate, or the burst's when the
     /// line is not on air. Returns its slot and the selection; `None` when
-    /// the carrier is tied to the clock (no CFO grid to narrow) or the
-    /// profile is not searched.
+    /// the carrier is tied to the clock (no CFO grid to narrow), the
+    /// profile is not searched, or the window is past the burst: the next
+    /// SF due starts before it, or the last SF of an ended burst does.
     fn select_burst(&self, w: &WindowCache, b: &BurstPrior) -> Option<(usize, Selection)> {
         if self.policy.carrier_tied_to_clock {
             return None;
@@ -676,6 +713,15 @@ impl Acquirer {
             .profiles
             .iter()
             .position(|pa| pa.profile.index == b.profile_index)?;
+        let pa = &self.profiles[slot];
+        let first = if b.ended {
+            b.next - (pa.len + EOT_SYMS * pa.profile.sps) as f64
+        } else {
+            b.next - pa.sym0
+        };
+        if first < 0.0 {
+            return None;
+        }
         // The grid is around the profile centre: the CFO plus the carrier
         // part of the clock offset.
         let fc = self.profiles[slot].profile.centre_hz;
@@ -697,14 +743,24 @@ impl Acquirer {
         Some((slot, sel))
     }
 
-    /// Whether the detections `found` of the followed burst's profile
-    /// (bank slot `slot`) show the burst going on to the end of a window of
-    /// `len` samples: walking from the predicted next SF, every SF with
-    /// [`FOLLOW_INSIDE_MIN`] of its template inside is there, on the grid
-    /// the CTRLs give (either SF length after an SF whose CTRL did not
-    /// decode), and none signals the end of the burst. What precedes the
-    /// predicted SF was in the windows the burst was decoded from.
-    fn follows(&self, slot: usize, len: usize, b: &BurstPrior, found: &[Detection]) -> bool {
+    /// What the detections `found` of the followed burst's profile (bank
+    /// slot `slot`) show of the burst in a window of `len` samples: walking
+    /// from the predicted next SF, every SF with [`FOLLOW_INSIDE_MIN`] of
+    /// its template inside must be there, on the grid the CTRLs give
+    /// (either SF length after an SF whose CTRL did not decode), up to the
+    /// end of the window or the SF that signals the end of the burst;
+    /// `None` if one is missing. What precedes the predicted SF was in the
+    /// windows the burst was decoded from.
+    fn follows(
+        &self,
+        slot: usize,
+        len: usize,
+        b: &BurstPrior,
+        found: &[Detection],
+    ) -> Option<Course> {
+        if b.ended {
+            return Some(Course::Ends(b.next));
+        }
         let pa = &self.profiles[slot];
         let tol = expected_tolerance(pa.profile);
         // Shortest possible start first.
@@ -712,26 +768,55 @@ impl Acquirer {
         loop {
             let first = next[0] - pa.sym0;
             if first + FOLLOW_INSIDE_MIN * pa.len as f64 > len as f64 {
-                return true;
+                return Some(Course::GoesOn);
             }
-            if first < 0.0 {
-                return false;
-            }
-            let Some(d) = found
+            let d = found
                 .iter()
-                .find(|d| next.iter().any(|n| (d.start - n).abs() <= tol))
-            else {
-                return false;
-            };
+                .find(|d| next.iter().any(|n| (d.start - n).abs() <= tol))?;
             let (plain, meta) = (pa.profile.l_sf(), pa.profile.l_sf_meta());
             let lens = match d.ctrl {
-                Some(c) if c.has_flag(FLAG_LAST_SF) || c.has_flag(FLAG_EOT) => return false,
+                Some(c) if c.has_flag(FLAG_LAST_SF) || c.has_flag(FLAG_EOT) => {
+                    return Some(Course::Ends(
+                        d.symbol_position(symbols_to_end(pa.profile, &c)),
+                    ));
+                }
                 Some(c) if c.has_flag(FLAG_META) => vec![meta],
                 Some(_) => vec![plain],
                 None => vec![plain, meta],
             };
             next = lens.into_iter().map(|l| d.symbol_position(l)).collect();
         }
+    }
+
+    /// Step 1 on what follows position `end` of `window`, for the profiles
+    /// of rate `rate`; `None` when no SF of that rate has room to show.
+    fn select_after(
+        &self,
+        window: &[f32],
+        end: f64,
+        rate: usize,
+        sfo_prior_ppm: Option<f64>,
+        expected: &[ExpectedStart],
+    ) -> Option<Selection> {
+        let cut = end.max(0.0) as usize;
+        let shortest = self
+            .profiles
+            .iter()
+            .zip(&self.rate_of)
+            .filter(|(_, r)| **r == rate)
+            .map(|(pa, _)| pa.len)
+            .min()?;
+        if cut as f64 + FOLLOW_INSIDE_MIN * shortest as f64 > window.len() as f64 {
+            return None;
+        }
+        let expected: Vec<ExpectedStart> = expected
+            .iter()
+            .map(|e| ExpectedStart {
+                start: e.start - cut as f64,
+                ..*e
+            })
+            .collect();
+        Some(self.select(&WindowCache::new(&window[cut..]), sfo_prior_ppm, &expected))
     }
 
     fn correlate_selection(&self, window: &[f32], sel: &Selection) -> Vec<CorrelationTrace> {
@@ -818,25 +903,36 @@ impl Acquirer {
         let cache = WindowCache::new(window);
         let find = |sel: &Selection| self.find(&cache, sel, k, sfo_prior_ppm, expected);
         let mut sel = self.select(&cache, sfo_prior_ppm, expected);
-        let followed = burst.and_then(|b| {
+        let mut dets = Vec::new();
+        let mut followed = false;
+        let course = burst.and_then(|b| {
             let (slot, narrow) = self.select_burst(&cache, b)?;
             let found = find(&narrow);
-            self.follows(slot, window.len(), b, &found)
-                .then_some((slot, found))
+            let course = self.follows(slot, window.len(), b, &found)?;
+            Some((slot, course, found))
         });
-        let mut dets = Vec::new();
-        if let Some((slot, found)) = &followed {
-            for (span, r) in sel.span.iter_mut().zip(&self.rate_of) {
-                if *r == self.rate_of[*slot] {
-                    *span = None;
+        if let Some((slot, course, found)) = course {
+            let rate = self.rate_of[slot];
+            let after = match course {
+                Course::GoesOn => None,
+                Course::Ends(end) => self.select_after(window, end, rate, sfo_prior_ppm, expected),
+            };
+            followed = true;
+            for i in (0..self.profiles.len()).filter(|&i| self.rate_of[i] == rate) {
+                sel.span[i] = None;
+                if let Some(a) = &after {
+                    sel.coarse[i] = a.coarse[i];
+                    sel.span[i] = a.span[i];
+                    sel.sfo_ppm[i] = a.sfo_ppm[i];
                 }
+                followed &= sel.span[i].is_none();
             }
-            dets.clone_from(found);
+            dets = found;
         }
         dets.extend(find(&sel));
         Acquisition {
             detections: arbitrate(dets),
-            followed: followed.is_some(),
+            followed,
         }
     }
 

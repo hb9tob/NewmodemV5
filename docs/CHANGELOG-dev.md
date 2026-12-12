@@ -1784,3 +1784,18 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - `v5-modem tx` to a virtual cable without SDR Console: played and
   recorded samples identical, except the last 21 ms of the burst, cut
   when the stream is closed (open).
+
+## QO-100 end of burst, end of playback (2026-12-12)
+- `v5-phy` acquisition: once the followed burst signals its end (LAST_SF or
+  EOT), the profiles of its symbol rate are selected by the rate line of
+  what follows that end only (`BurstPrior::ended`). Before, the line of the
+  burst itself started the full search as long as it was in the window.
+- A predicted start selects its profile only while it lies in the window,
+  and the tracker predicts nothing past the last SF of a burst: the phantom
+  SF kept one profile on the full grid for 30 s after each burst.
+- On the ten on-air captures: same files, processing time down by up to
+  half (1797108779: 23.2 -> 19.4 s; 1797102993: 19.7 -> 9.7 s).
+- `io-audio` cpal sink: the playback is done once 150 ms of silence has
+  followed the last sample into the device buffer. The stream was closed as
+  soon as the last sample was written, which cut the end of the burst
+  (21 ms measured on a virtual cable). The PTT is held that much longer.
