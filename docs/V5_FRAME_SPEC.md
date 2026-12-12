@@ -212,8 +212,8 @@ the 2.7 kHz of section 1.
   - QO-100: CFO unknown within +-CFO_SEARCH_HZ = 300 Hz around the
     expected audio centre (centre_hz + the station's RX audio shift,
     section 1). The carrier is NOT tied to the clock: the carrier phase is
-    never used for timing or SFO. Acquisition runs in three steps per
-    window:
+    never used for timing or SFO. The receiver is either searching or
+    following a burst (below). A search runs three steps per window:
     1. Symbol-rate line (pre-selection and SFO). Coarse CFO from the
        occupied-band power template (v5-dsp acquisition::cfo), per distinct
        occupied band. Then, per distinct symbol rate Rs of the searched
@@ -253,6 +253,35 @@ the 2.7 kHz of section 1.
     0.3 Hz/s drift (4 blocks: 1.5..2.5 Hz).
     Limitation: two stations on the same rate in one window give one line;
     the weaker one is then detected with the stronger one's SFO.
+    Searching (no burst under way, end of a burst, timeout). Step 2 first
+    runs on a narrow grid around the CFO of the last superframe decoded,
+    when there is one, kept from one burst to the next; the coarse CFO and
+    its full grid are used only if that finds nothing. The first CTRL that
+    decodes, even of a superframe still cut by the window end, gives the
+    profile, the grid and the carrier: the receiver then follows the burst.
+    Following. No other profile and no other symbol rate is searched.
+    - Each superframe is analysed once it is complete, at the place the
+      META schedule (section 4) predicts, on its own span of audio. The
+      known symbols of the followed profile are correlated around the
+      predicted start, on a frequency grid around the last fine CFO:
+      +-(CFO_DRIFT = 0.5 Hz/s times the time elapsed, plus one grid step),
+      at most +-5 Hz. SFO: the line of the followed rate, else the SFO of
+      the last superframe. Steps 2 (threshold, timing) and 3 apply.
+    - A superframe not found, or with codewords that failed, gets at most
+      RETRY_MAX = 2 further attempts, on its missing codewords only:
+      (1) at once, from the coarse CFO and its full grid, for the followed
+      profile alone; (2) once the next superframe is decoded, with the CFO,
+      SFO and start interpolated between its two neighbours.
+    - A superframe not found by attempt (1) counts as missed; the profile
+      and the carrier are kept for the next one.
+    - LAST_SF or EOT ends the burst: the search resumes on what follows the
+      end of the burst only.
+    - Timeout: after LOST_SFS = 2 consecutive superframes missed, the search
+      resumes from the end of the last superframe found, so that a signal
+      that started meanwhile is received.
+    The inherited profile, CFO, SFO and start are hints (rule 5): each
+    superframe must confirm them through its own known symbols.
+    Limitation: while a burst is followed, another station is not searched.
   - The Kalman-RTS initial rate uncertainty and rate process noise are
     family data.
 - A CFO hint may cross windows (rule 5): a hint only, never a commitment.

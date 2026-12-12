@@ -1799,3 +1799,15 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   followed the last sample into the device buffer. The stream was closed as
   soon as the last sample was written, which cut the end of the burst
   (21 ms measured on a virtual cable). The PTT is held that much longer.
+
+## Spec: QO-100 receiver, searching and following (2026-12-12)
+- `docs/V5_FRAME_SPEC.md` section 8 (on request, CPU load): the receiver
+  searches or follows a burst.
+  - Searching: the last CFO is tried before the coarse CFO; the first CTRL
+    that decodes locks the profile.
+  - Following: one analysis per superframe at its predicted place, narrow
+    grid around the last fine CFO, no other profile searched, at most two
+    further attempts when it does not decode.
+  - Back to the search at LAST_SF / EOT, or after two superframes missed in
+    a row, from the end of the last superframe found.
+- Not implemented yet: the code still follows a burst window by window.
