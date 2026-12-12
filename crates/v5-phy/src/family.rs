@@ -198,7 +198,7 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
         cfo_search_hz: 300.0,
         carrier_tied_to_clock: false,
         m_det: 8,
-        cfo_grid_span_hz: 5.0,
+        cfo_grid_span_hz: 25.0,
         detection_k: 3.5,
         prior_k: 3.0,
         // results/acquire/2026-12-12-stages: true lines >= 150 at every
