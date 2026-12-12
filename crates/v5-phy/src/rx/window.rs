@@ -57,8 +57,9 @@
 //!   it agrees with the detection's own coarse SFO, and SF starts predicted
 //!   from decoded CTRLs, near which the acquisition accepts a weaker peak
 //!   (the family's `prior_k`, [`CarrierPolicy`](crate::family::CarrierPolicy)),
-//!   and a CFO that centres the hypothesis grid when it agrees with the
-//!   window's own coarse CFO within one grid step; every check still runs.
+//!   and the burst being followed, whose profile and CFO are tried first
+//!   (the full search runs unless the window confirms them); every check
+//!   still runs.
 //! - [`KnownSf`]: codewords of an SF already decoded (the session store's
 //!   content). Their LDPC work is not redone: they count as decoded
 //!   symbols for the decision-aided pass, are reported in
@@ -91,7 +92,7 @@ use crate::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
 use crate::family::family;
 use crate::pn::{ctrl_sync, pilot_sequence};
 use crate::profile::{constellation_of, Profile, CTRL_SYMS, CTRL_SYNC_SYMS, LDPC_N, RRC_SPAN_SYM};
-use crate::rx::acquire::{Acquirer, Detection, ExpectedStart};
+use crate::rx::acquire::{Acquirer, BurstPrior, Detection, ExpectedStart};
 use crate::superframe::{superframe_map, SymbolKind, SymbolMap};
 use v5_dsp::constellation::qpsk_gray;
 
@@ -143,9 +144,9 @@ pub fn ffe_taps(profile: &Profile) -> usize {
 pub struct Prior {
     /// SFO of recent superframes (ppm).
     pub sfo_ppm: Option<f64>,
-    /// CFO of the last superframe decoded (Hz, as [`SfResult::cfo_hz`]): a
-    /// hint for the acquisition's hypothesis grid, never a commitment.
-    pub cfo_hz: Option<f64>,
+    /// The burst being followed (`next` in stream samples), from its last
+    /// superframe decoded: a hint, never a commitment.
+    pub burst: Option<BurstPrior>,
     /// Predicted SF starts (absolute sample of the centre of CTRL sync
     /// symbol 0).
     pub expected: Vec<ExpectedSf>,
@@ -320,6 +321,9 @@ impl StageTimes {
 pub struct WindowDiagnostics {
     /// Detections returned by the acquisition.
     pub detections: usize,
+    /// The burst of [`Prior::burst`] was confirmed by the window: reduced
+    /// search.
+    pub followed: bool,
     /// SFs reported partial.
     pub partial: usize,
     /// SFs that ran the decision-aided pass.
@@ -648,9 +652,15 @@ impl WindowDecoder {
                 start: e.start - t0 as f64,
             })
             .collect();
-        let dets = self
-            .acquirer
-            .acquire_with_prior(samples, prior.sfo_ppm, prior.cfo_hz, &expected);
+        let burst = prior.burst.map(|b| BurstPrior {
+            next: b.next - t0 as f64,
+            ..b
+        });
+        let acq =
+            self.acquirer
+                .acquire_with_prior(samples, prior.sfo_ppm, burst.as_ref(), &expected);
+        let dets = acq.detections;
+        diag.followed = acq.followed;
         diag.times.acquire = t.elapsed();
         diag.detections = dets.len();
         let mut sfs = Vec::with_capacity(dets.len());
@@ -802,7 +812,10 @@ impl WindowDecoder {
             }
             let c: Complex64 = pts.iter().map(|(y, d)| y * d.conj()).sum();
             let e: f64 = pts.iter().map(|(_, d)| d.norm_sqr()).sum();
-            se += pts.iter().map(|(y, d)| (y - c / e * d).norm_sqr()).sum::<f64>();
+            se += pts
+                .iter()
+                .map(|(y, d)| (y - c / e * d).norm_sqr())
+                .sum::<f64>();
             dof += pts.len() - 1;
             let tc = g.iter().map(|k| k.0 as f64).sum::<f64>() / g.len() as f64;
             cs.push((tc, pts));
@@ -824,8 +837,7 @@ impl WindowDecoder {
         obs.sort_by(|a, b| a.t.total_cmp(&b.t));
         let track = smooth_phase(&obs, &pr.phase);
         SfSamples {
-            z: s
-                .z
+            z: s.z
                 .iter()
                 .enumerate()
                 .map(|(i, v)| {
@@ -1113,11 +1125,13 @@ impl WindowDecoder {
             let mut retry: Vec<Option<CwAttempt>> = attempts
                 .iter()
                 .map(|a| {
-                    a.as_ref().filter(|a| a.payload.is_some()).map(|_| CwAttempt {
-                        payload: None,
-                        reliable: Vec::new(),
-                        stats: LlrStats::default(),
-                    })
+                    a.as_ref()
+                        .filter(|a| a.payload.is_some())
+                        .map(|_| CwAttempt {
+                            payload: None,
+                            reliable: Vec::new(),
+                            stats: LlrStats::default(),
+                        })
                 })
                 .collect();
             let mut ys2 = self.decode_slots(&slots, &eq2, &mut retry, diag);
@@ -1180,7 +1194,8 @@ impl WindowDecoder {
             .filter(|(sl, _)| sl.0 != CwKind::Meta)
             .flat_map(|(_, y)| y.iter().copied())
             .collect();
-        result.ring_mer_db = RingModel::estimate(&pr.data.constellation, &data_y, eq.sigma2).mer_db();
+        result.ring_mer_db =
+            RingModel::estimate(&pr.data.constellation, &data_y, eq.sigma2).mer_db();
         Some(result)
     }
 

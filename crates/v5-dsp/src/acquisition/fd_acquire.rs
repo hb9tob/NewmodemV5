@@ -160,17 +160,19 @@ struct BankEntry {
 
 impl BankEntry {
     /// Relative cost of one block: inverse FFT points over the hypotheses
-    /// and parts.
-    fn cost(&self) -> usize {
-        (2 * self.n_hyp as usize + 1) * self.parts.len() * self.inv.len()
+    /// `-n_hyp..=n_hyp` and parts.
+    fn cost(&self, n_hyp: isize) -> usize {
+        (2 * n_hyp as usize + 1) * self.parts.len() * self.inv.len()
     }
 }
 
 /// One template's share of a block: its entry, the window-spectrum offset
-/// of its hypothesis grid (bins), the first lag index of its trace and the
-/// lag indices `lo..=hi` this block yields.
+/// of its hypothesis grid (bins), its hypotheses each side of that centre,
+/// the first lag index of its trace and the lag indices `lo..=hi` this
+/// block yields.
 type Work<'a> = (
     &'a BankEntry,
+    isize,
     isize,
     isize,
     isize,
@@ -197,14 +199,14 @@ impl BlockRef<'_> {
         let half = (self.n_fft / 2) as isize;
         let mut z: Vec<Complex32> = Vec::new();
         let mut acc: Vec<f32> = Vec::new();
-        for (e, centre, j0, lo, hi, trace) in work {
+        for (e, centre, n_hyp, j0, lo, hi, trace) in work {
             let d = e.decim as isize;
             let m = self.n_fft / e.decim;
             let l0 = (lo + (self.pad - self.s) / d) as usize;
             let i0 = (lo - j0) as usize;
             let n_lags = (hi - lo + 1) as usize;
             let width = (e.k_hi - e.k_lo) as isize;
-            for h in -e.n_hyp..=e.n_hyp {
+            for h in -n_hyp..=n_hyp {
                 let k0 = e.k_lo as isize + centre + h * e.step;
                 let r0 = (1 - k0).clamp(0, width) as usize;
                 let r1 = (half - k0).clamp(0, width) as usize;
@@ -224,7 +226,7 @@ impl BlockRef<'_> {
                         *a += g * c.norm_sqr();
                     }
                 }
-                if let Some(hyp) = trace.hypotheses.get_mut((h + e.n_hyp) as usize) {
+                if let Some(hyp) = trace.hypotheses.get_mut((h + n_hyp) as usize) {
                     hyp[i0..i0 + n_lags].copy_from_slice(&acc);
                 }
                 let metric = &mut trace.metric[i0..i0 + n_lags];
@@ -472,24 +474,39 @@ impl CorrelationBank {
     /// template, the largest `|c|` over its frequency hypotheses. Pass 2
     /// normalises by the in-band energy under the template.
     pub fn correlate(&self, window: &[f32], centres_hz: &[f64]) -> Vec<CorrelationTrace> {
-        self.correlate_selected(window, centres_hz, &vec![true; self.entries.len()])
+        self.correlate_selected(
+            window,
+            centres_hz,
+            &vec![Some(f64::INFINITY); self.entries.len()],
+        )
     }
 
-    /// [`correlate`](Self::correlate) for the templates whose `active` flag
-    /// is set; the trace of an inactive template is empty and costs
-    /// nothing.
+    /// [`correlate`](Self::correlate) over a part of the bank: `span_hz[i]`
+    /// limits the hypotheses of template `i` to that distance from its
+    /// centre (rounded to the nearest step, at most its
+    /// [`BandTemplate::max_offset_hz`]). `None` leaves the template out: its
+    /// trace is empty and costs nothing.
     pub fn correlate_selected(
         &self,
         window: &[f32],
         centres_hz: &[f64],
-        active: &[bool],
+        span_hz: &[Option<f64>],
     ) -> Vec<CorrelationTrace> {
         assert_eq!(
             centres_hz.len(),
             self.entries.len(),
             "one centre per template"
         );
-        assert_eq!(active.len(), self.entries.len(), "one flag per template");
+        assert_eq!(span_hz.len(), self.entries.len(), "one span per template");
+        let n_hyps: Vec<isize> = self
+            .entries
+            .iter()
+            .zip(span_hz)
+            .map(|(e, s)| {
+                let n = s.unwrap_or(0.0).max(0.0) / (e.step as f64 * self.bin_hz());
+                n.round().min(e.n_hyp as f64) as isize
+            })
+            .collect();
         let w = window.len() as isize;
         let pad = self.pad as isize;
         let n = self.n_fft as isize;
@@ -527,9 +544,9 @@ impl CorrelationBank {
         let grids: Vec<(isize, isize)> = self
             .entries
             .iter()
-            .zip(active)
-            .map(|(e, &on)| {
-                if !on {
+            .zip(span_hz)
+            .map(|(e, span)| {
+                if span.is_none() {
                     return (0, -1);
                 }
                 let d = e.decim as isize;
@@ -543,7 +560,8 @@ impl CorrelationBank {
             .iter()
             .zip(&grids)
             .zip(&centres)
-            .map(|((e, &(j0, j1)), &centre)| {
+            .zip(&n_hyps)
+            .map(|(((e, &(j0, j1)), &centre), &n_hyp)| {
                 let len = (j1 - j0 + 1).max(0) as usize;
                 CorrelationTrace {
                     first_lag: j0 * e.decim as isize,
@@ -554,7 +572,7 @@ impl CorrelationBank {
                     step: e.step,
                     bin_hz: self.bin_hz(),
                     hypotheses: if e.keep_hypotheses {
-                        vec![vec![0.0; len]; 2 * e.n_hyp as usize + 1]
+                        vec![vec![0.0; len]; 2 * n_hyp as usize + 1]
                     } else {
                         Vec::new()
                     },
@@ -631,13 +649,14 @@ impl CorrelationBank {
             // templates spread over the worker threads (each writes only
             // its own trace).
             let mut work: Vec<Work> = Vec::new();
-            for ((((e, &(j0, j1)), trace), nx), &centre) in self
+            for (((((e, &(j0, j1)), trace), nx), &centre), &n_hyp) in self
                 .entries
                 .iter()
                 .zip(&grids)
                 .zip(&mut traces)
                 .zip(&mut next)
                 .zip(&centres)
+                .zip(&n_hyps)
             {
                 let d = e.decim as isize;
                 let lo =
@@ -645,7 +664,7 @@ impl CorrelationBank {
                 let hi = j1.min(block_end(e).div_euclid(d));
                 if hi >= lo {
                     *nx = hi + 1;
-                    work.push((e, centre, j0, lo, hi, trace));
+                    work.push((e, centre, n_hyp, j0, lo, hi, trace));
                 }
             }
             let block = BlockRef {
@@ -654,7 +673,7 @@ impl CorrelationBank {
                 pad,
                 s,
             };
-            let groups = balance(work, self.threads, |(e, ..)| e.cost());
+            let groups = balance(work, self.threads, |(e, _, n_hyp, ..)| e.cost(*n_hyp));
             std::thread::scope(|sc| {
                 let mut groups = groups.into_iter();
                 let own = groups.next();
@@ -1052,6 +1071,10 @@ mod tests {
         }
         let j = tr.index_of(20_000.0).unwrap();
         assert!((tr.offset_hz(j) - 4.0).abs() <= 0.5 * bank.step_hz(0) + bank.bin_hz());
+        // A narrower span keeps the hypotheses around the centre, unchanged.
+        let narrow = &bank.correlate_selected(&x, &[0.0], &[Some(bank.step_hz(0))])[0];
+        let mid = tr.hypotheses.len() / 2;
+        assert_eq!(narrow.hypotheses, tr.hypotheses[mid - 1..=mid + 1]);
     }
 
     /// A grid centre pushing the band below 0 Hz is clipped, not a panic.
@@ -1153,7 +1176,7 @@ mod tests {
         let j = traces[0].index_of(110_000.0).unwrap();
         assert!(traces[0].metric[j] < 0.1);
         // Only template b selected: a's trace is empty, b's is unchanged.
-        let sel = bank.correlate_selected(&x, &[0.0, 0.0], &[false, true]);
+        let sel = bank.correlate_selected(&x, &[0.0, 0.0], &[None, Some(0.0)]);
         assert!(sel[0].metric.is_empty());
         assert_eq!(sel[1].metric, traces[1].metric);
     }

@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use common::{random_burst, Capture, Gauss, Qo100Link, FS};
 use v5_phy::profile::Profile;
-use v5_phy::rx::acquire::{Acquirer, Detection};
+use v5_phy::rx::acquire::{Acquirer, BurstPrior, Detection};
 use v5_phy::QO100_FAMILY;
 
 /// Tolerance on the CFO (Hz) without and with carrier phase noise: the
@@ -208,7 +208,10 @@ fn nothing_found_in_noise_or_speech() {
                 for l in acquirer().rate_lines(win, &coarse) {
                     assert!(l.ratio < k, "noise line {}", l.ratio);
                 }
-                assert!(acquirer().correlate(win).iter().all(|t| t.metric.is_empty()));
+                assert!(acquirer()
+                    .correlate(win)
+                    .iter()
+                    .all(|t| t.metric.is_empty()));
             }
             a += w / 2;
         }
@@ -232,12 +235,18 @@ fn check(cases: &[Case]) {
     );
 }
 
-/// CFO hint from an earlier window (rule 5): a hint at the true CFO and
-/// one 30 Hz away (another station, a stale value) both give the same
-/// detections as no hint, every SF with its CFO within tolerance.
+/// Prior on the burst under way (rule 5), on a window that ends mid-burst.
+/// The true one is confirmed by the window (reduced search); a wrong CFO,
+/// another mode of the same symbol rate or a wrong position are not, and
+/// the full search runs. The detections are those of no prior every time.
 #[test]
-fn cfo_hint_never_overrides_the_window() {
+fn burst_prior_never_overrides_the_window() {
     let p: &Profile = &QO100_FAMILY.profiles[4];
+    let other = QO100_FAMILY
+        .profiles
+        .iter()
+        .find(|q| q.sps == p.sps && q.index != p.index)
+        .expect("two modes at one symbol rate");
     let link = Qo100Link {
         snr_db: SNR_DB,
         cfo_hz: 150.0,
@@ -246,23 +255,62 @@ fn cfo_hint_never_overrides_the_window() {
         drift_ppm: 60.0,
         seed: 4100,
     };
-    let burst = random_burst(p, N_SF, link.seed);
+    let burst = random_burst(p, 6, link.seed);
     let cap = link.capture(p, &burst, &vec![0.0; (0.5 * FS) as usize]);
+    let sf = (p.l_sf() * p.sps) as f64;
+    // SFs 0 to 3 whole, the next one cut at a quarter.
+    let window = &cap.audio[..(cap.sf_starts[4] + 0.25 * sf) as usize];
     let want = link.expected_cfo_hz(&cap);
-    for hint in [None, Some(want), Some(want + 30.0)] {
-        let dets = acquirer().acquire_with_prior(&cap.audio, None, hint, &[]);
-        for (k, &t) in cap.sf_starts.iter().enumerate() {
-            let d = dets
-                .iter()
-                .find(|d| (d.start - t).abs() < p.sps as f64)
-                .unwrap_or_else(|| panic!("hint {hint:?}: SF {k} not found"));
-            assert_eq!(d.profile, p, "hint {hint:?}: SF {k}");
-            assert!(
-                (d.cfo_hz - want).abs() < CFO_TOL_HZ,
-                "hint {hint:?}: SF {k} cfo {} want {want}",
-                d.cfo_hz
-            );
+    let truth = BurstPrior {
+        profile_index: p.index,
+        next: cap.sf_starts[1],
+        sfo_ppm: cap.sfo_ppm,
+        cfo_hz: want,
+    };
+    let plain = acquirer().acquire(window);
+    assert_eq!(plain.len(), 4);
+    for (name, prior, followed) in [
+        ("truth", truth, true),
+        (
+            "4 Hz of drift",
+            BurstPrior {
+                cfo_hz: want - 4.0,
+                ..truth
+            },
+            true,
+        ),
+        (
+            "CFO 30 Hz away",
+            BurstPrior {
+                cfo_hz: want + 30.0,
+                ..truth
+            },
+            false,
+        ),
+        (
+            "other mode",
+            BurstPrior {
+                profile_index: other.index,
+                ..truth
+            },
+            false,
+        ),
+        (
+            "other position",
+            BurstPrior {
+                next: truth.next + 0.5 * sf,
+                ..truth
+            },
+            false,
+        ),
+    ] {
+        let acq = acquirer().acquire_with_prior(window, None, Some(&prior), &[]);
+        assert_eq!(acq.followed, followed, "{name}");
+        assert_eq!(acq.detections.len(), plain.len(), "{name}");
+        for (d, q) in acq.detections.iter().zip(&plain) {
+            assert_eq!((d.profile, d.ctrl), (p, q.ctrl), "{name}");
+            assert!((d.start - q.start).abs() < 0.5, "{name}");
+            assert!((d.cfo_hz - want).abs() < CFO_TOL_HZ, "{name}");
         }
-        assert_eq!(dets.len(), N_SF, "hint {hint:?}");
     }
 }

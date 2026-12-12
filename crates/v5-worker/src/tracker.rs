@@ -18,13 +18,16 @@
 //!   ESI = neighbour base_esi + (counter difference) N + index.
 //! - Hints for the next windows: SF starts predicted one and two SFs after
 //!   every SF with CTRL ([`Prior`]), and the codewords already decoded of
-//!   every SF whose grid is confirmed ([`KnownSf`]).
+//!   every SF whose grid is confirmed ([`KnownSf`]); the burst under way
+//!   ([`Tracker::burst`]): profile, CFO and SFO of its latest SF, passed
+//!   on to the search of the next one.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use v5_phy::burst::meta_schedule;
 use v5_phy::ctrl::{CtrlPayload, FLAG_EOT, FLAG_LAST_SF, FLAG_META};
+use v5_phy::rx::acquire::BurstPrior;
 use v5_phy::rx::window::{CwKind, CwSlot, ExpectedSf, KnownSf, SfResult};
 use v5_phy::Profile;
 
@@ -46,6 +49,8 @@ pub struct SfTrack {
     /// Absolute sample of the centre of CTRL sync symbol 0.
     pub start: f64,
     pub sfo_ppm: f64,
+    /// CFO of the latest decode (Hz).
+    pub cfo_hz: f64,
     pub ctrl: Option<CtrlPayload>,
     /// From CTRL or the grid assist.
     pub placement: Option<Placement>,
@@ -143,6 +148,7 @@ impl Tracker {
                         profile: r.profile,
                         start: r.start,
                         sfo_ppm: r.sfo_ppm,
+                        cfo_hz: r.cfo_hz,
                         ctrl: None,
                         placement: None,
                         grid: None,
@@ -159,6 +165,7 @@ impl Tracker {
             };
             let t = &mut self.tracks[i];
             t.last_seen = window_end;
+            t.cfo_hz = r.cfo_hz;
             if r.snr_est_db.is_finite() {
                 t.snr_db = r.snr_est_db;
             }
@@ -250,6 +257,23 @@ impl Tracker {
             }
         }
         out
+    }
+
+    /// The burst under way: from the latest SF placed in a burst, unless
+    /// it ends that burst, the profile, clock and carrier of the burst and
+    /// the predicted start of the next SF.
+    pub fn burst(&self) -> Option<BurstPrior> {
+        let (t, pl) = self
+            .tracks
+            .iter()
+            .filter_map(|t| Some((t, t.placement?)))
+            .max_by(|a, b| a.0.start.total_cmp(&b.0.start))?;
+        (!pl.last_sf && !t.eot).then(|| BurstPrior {
+            profile_index: t.profile.index,
+            next: t.start + t.len_of(pl.counter as i64) as f64 * t.symbol_period(),
+            sfo_ppm: t.sfo_ppm,
+            cfo_hz: t.cfo_hz,
+        })
     }
 
     /// Decoded codewords of the tracks with a confirmed grid.
@@ -492,5 +516,37 @@ mod tests {
         assert!((e[0].start - s[1]).abs() < 1e-6 && (e[1].start - s[2]).abs() < 1e-6);
         tr.ingest(&[sf(p, s[1], Some(ctrl(p, 1, false)), false, 1)], 0);
         assert!(tr.expected().iter().all(|x| (x.start - s[1]).abs() > 1.0));
+    }
+
+    /// The mode and the CFO go from one SF to the next; a burst that ends
+    /// leaves no prior, the next burst brings its own mode.
+    #[test]
+    fn burst_prior_follows_the_latest_superframe() {
+        let (p, q) = (&FM_FAMILY.profiles[7], &FM_FAMILY.profiles[3]);
+        let s = starts(p, 3);
+        let mut tr = Tracker::default();
+        assert_eq!(tr.burst(), None);
+        let at = |k: usize, flag: u8, cfo_hz: f64| {
+            let mut c = ctrl(p, k as u16, k == 0);
+            c.flags |= flag;
+            SfResult {
+                cfo_hz,
+                sfo_ppm: 0.0,
+                ..sf(p, s[k], Some(c), k == 0, 1)
+            }
+        };
+        tr.ingest(&[at(0, 0, 12.0)], 0);
+        let b = tr.burst().expect("burst under way");
+        assert_eq!((b.profile_index, b.cfo_hz), (p.index, 12.0));
+        assert!((b.next - s[1]).abs() < 1e-6);
+        tr.ingest(&[at(1, 0, 13.0)], 0);
+        let b = tr.burst().expect("burst under way");
+        assert_eq!(b.cfo_hz, 13.0);
+        assert!((b.next - s[2]).abs() < 1e-6);
+        tr.ingest(&[at(2, FLAG_LAST_SF, 13.0)], 0);
+        assert_eq!(tr.burst(), None);
+        let t = s[2] + 2.0 * (p.l_sf() * p.sps) as f64;
+        tr.ingest(&[sf(q, t, Some(ctrl(q, 0, true)), true, 1)], 0);
+        assert_eq!(tr.burst().map(|b| b.profile_index), Some(q.index));
     }
 }

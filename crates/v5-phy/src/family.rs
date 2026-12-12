@@ -88,6 +88,11 @@ pub struct CarrierPolicy {
     /// estimate (Hz), beyond the carrier part of the clock offset: covers
     /// the bias of the coarse estimator. 0 when the CFO is not searched.
     pub cfo_grid_span_hz: f64,
+    /// Span of the detection frequency grid each side of the CFO of the
+    /// last superframe, while following a burst (Hz): the carrier drift
+    /// between that superframe and the end of the window. 0 when the CFO is
+    /// not searched.
+    pub cfo_track_span_hz: f64,
     /// Detection threshold: peak metric over the median sidelobe metric of
     /// the same window.
     pub detection_k: f64,
@@ -176,6 +181,7 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
         carrier_tied_to_clock: true,
         m_det: 1,
         cfo_grid_span_hz: 0.0,
+        cfo_track_span_hz: 0.0,
         detection_k: 6.5,
         prior_k: 5.0,
         line_k: 0.0,
@@ -199,6 +205,8 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
         carrier_tied_to_clock: false,
         m_det: 8,
         cfo_grid_span_hz: 25.0,
+        // 0.5 Hz/s (spec section 9) over 10 s, the longest window and hop.
+        cfo_track_span_hz: 5.0,
         detection_k: 3.5,
         prior_k: 3.0,
         // results/acquire/2026-12-12-stages: true lines >= 150 at every

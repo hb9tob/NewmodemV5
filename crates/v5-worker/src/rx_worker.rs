@@ -10,8 +10,10 @@
 //!   [`EARLY_MARGIN_S`] after that SF's predicted end is decoded too, so
 //!   the first codewords do not wait for the hop grid (entry latency).
 //! - Hints passed to each window: the median SFO of recent SFs, the
-//!   predicted next SF starts and the codewords already decoded
-//!   ([`Tracker`]); windows stay independent (CLAUDE.md rule 5).
+//!   predicted next SF starts, the burst under way (profile and CFO of its
+//!   last SF: reduced search while each window confirms it) and the
+//!   codewords already decoded ([`Tracker`]); windows stay independent
+//!   (CLAUDE.md rule 5).
 //! - Audio. The capture thread writes into an [`AudioRing`] of capacity
 //!   `W_max + 10 s` and never blocks. If the worker falls behind by more
 //!   than that, the oldest audio is overwritten; the worker resumes at the
@@ -119,8 +121,6 @@ pub struct RxEngine {
     hop_s: f64,
     duty: f64,
     sfo: Vec<f64>,
-    /// CFO of the last SF decoded (Hz): a hint for the next window.
-    cfo: Option<f64>,
     buf: Vec<f32>,
     /// End of the last window decoded.
     done_to: u64,
@@ -128,6 +128,9 @@ pub struct RxEngine {
     early: Vec<u64>,
     /// Decoder stage times summed over every window.
     times: StageTimes,
+    /// Windows decoded, and those that confirmed the burst under way.
+    windows: u64,
+    followed: u64,
     /// Last SFs (profile index, start) a `SignalLost` was reported after.
     lost: Vec<(u8, f64)>,
 }
@@ -148,11 +151,12 @@ impl RxEngine {
             hop_s: HOP_S,
             duty: 0.0,
             sfo: Vec::new(),
-            cfo: None,
             buf: Vec::new(),
             done_to: 0,
             early: Vec::new(),
             times: StageTimes::default(),
+            windows: 0,
+            followed: 0,
             lost: Vec::new(),
         }
     }
@@ -160,6 +164,12 @@ impl RxEngine {
     /// Decoder stage times summed over every window so far.
     pub fn stage_times(&self) -> &StageTimes {
         &self.times
+    }
+
+    /// Windows decoded so far, and those that confirmed the burst under
+    /// way (reduced search, [`v5_phy::rx::acquire::BurstPrior`]).
+    pub fn followed_windows(&self) -> (u64, u64) {
+        (self.windows, self.followed)
     }
 
     pub fn hop_s(&self) -> f64 {
@@ -242,12 +252,14 @@ impl RxEngine {
         let at_s = end as f64 / FS;
         let prior = Prior {
             sfo_ppm: self.sfo_prior(),
-            cfo_hz: self.cfo,
+            burst: self.tracker.burst(),
             expected: self.tracker.expected(),
         };
         let known = self.tracker.known();
         let res = self.decoder.decode(&self.buf, a, &prior, &known);
         self.times.add(&res.diagnostics.times);
+        self.windows += 1;
+        self.followed += u64::from(res.diagnostics.followed);
 
         // New SFs cut by the window end: an extra window once they are in.
         for sf in res.sfs.iter().filter(|s| s.partial && s.start > a as f64) {
@@ -282,14 +294,6 @@ impl RxEngine {
         }
         for sf in res.sfs.iter().filter(|s| !s.partial) {
             self.sfo.push(sf.sfo_ppm);
-        }
-        if let Some(sf) = res
-            .sfs
-            .iter()
-            .filter(|s| !s.partial && (s.ctrl.is_some() || !s.cws.is_empty()))
-            .max_by(|a, b| a.start.total_cmp(&b.start))
-        {
-            self.cfo = Some(sf.cfo_hz);
         }
         for sf in res.sfs.iter().filter(|s| s.scope.is_some()) {
             out.push(RxEvent::Superframe {

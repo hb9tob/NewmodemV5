@@ -51,7 +51,11 @@ fn main() {
     let audio = x.len() as f64 / v5_worker::FS;
     let t = engine.stage_times();
     println!("{path}: audio {audio:.1} s, {windows} windows, {files} files");
-    println!("wall {wall:.2} s, duty {:.3}", wall / audio);
+    let (n, followed) = engine.followed_windows();
+    println!(
+        "wall {wall:.2} s, duty {:.3}, burst followed in {followed}/{n} windows",
+        wall / audio
+    );
     for (name, d) in [
         ("acquire", t.acquire),
         ("resample", t.resample),

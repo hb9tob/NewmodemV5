@@ -1733,3 +1733,40 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Open: spec section 8 does not describe the blind CTRL phase nor the line
   width in the policy; ULTRA without CTRL can take data CW 0 for META
   (same QPSK 1/2 coding, pre-existing).
+
+## QO-100 burst following: reduced grid, mode handed from SF to SF (2026-12-12)
+- `cfo_grid_span_hz` of QO-100 5 -> 25 Hz: on the real band the coarse CFO
+  is biased by +15..+21 Hz (asymmetric band edges) and nothing was
+  detected at 5. Stop-gap until the coarse estimator is improved; the full
+  grid is 37..51 hypotheses per profile.
+- The receiver hands the mode and CFO of the last SF to the search of the
+  next (`Tracker::burst` -> `Prior::burst` -> `BurstPrior`):
+  - its profile alone is correlated first, on +-5 Hz around its CFO
+    (`cfo_track_span_hz`: 0.5 Hz/s over 10 s), 11 hypotheses;
+  - the window must confirm it: every next SF of the burst with 3/4 of its
+    template inside the window is found at its place, none carries
+    LAST_SF / EOT. Otherwise the full search (every profile of the rate,
+    full grid) runs on the same window;
+  - profiles of other symbol rates are searched as before (line test);
+  - FM is untouched (no CFO grid).
+- Replaces `Prior::cfo_hz`, which had no effect when the coarse CFO is
+  biased by more than one grid step.
+- `CorrelationBank::correlate_selected` takes a hypothesis span per
+  template instead of a flag.
+- On-air captures of 2026-12-12 (Ryzen, same 25 Hz grid before/after):
+
+  | capture | duty before | duty after | windows followed |
+  |---|---:|---:|---:|
+  | 1797101592 (HIGH8) | 0.52 | 0.22 | 27/45 |
+  | 1797103062 (HIGH) | 0.75 | 0.29 | 62/79 |
+  | 1797104259 (ROBUST) | 0.14 | 0.11 | 38/61 |
+
+  2000 Bd window: 600..720 ms -> ~140 ms once followed. Codewords over the
+  7 captures: 259 -> 263 (one capture 26 -> 25).
+- Tests: burst prior true / wrong CFO / wrong mode / wrong position
+  (`qo100_acquire`); mode change between bursts and after an interrupted
+  burst, through the engine (`v5-worker/tests/qo100_stream.rs`).
+- Open: spec section 8 does not describe the reduced search; the first
+  windows of a burst still cost the full grid (coarse CFO bias); while a
+  burst is followed, another station on the same symbol rate is not
+  searched; Pi 5 target (0.5) not met by projection (x ~11).
