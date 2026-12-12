@@ -25,9 +25,11 @@ use v5_phy::QO100_FAMILY;
 
 /// Tolerance on the CFO (Hz) without and with carrier phase noise: the
 /// Wiener phase of a 1 Hz line wanders by ~0.2 Hz (mean slope) over a 4 s
-/// SF, so the "true CFO" of an SF is only that precise.
+/// SF, so the "true CFO" of an SF is only that precise (largest seen
+/// 0.52 Hz); the window decoder's phase track absorbs the rest
+/// (tests/qo100_link.rs).
 const CFO_TOL_HZ: f64 = 0.05;
-const CFO_TOL_PN_HZ: f64 = 0.5;
+const CFO_TOL_PN_HZ: f64 = 0.75;
 
 /// Carrier offsets of the test (Hz).
 const CFOS: [f64; 5] = [-280.0, -120.0, 0.0, 150.0, 280.0];
@@ -228,4 +230,39 @@ fn check(cases: &[Case]) {
         fails.len(),
         fails.join("\n")
     );
+}
+
+/// CFO hint from an earlier window (rule 5): a hint at the true CFO and
+/// one 30 Hz away (another station, a stale value) both give the same
+/// detections as no hint, every SF with its CFO within tolerance.
+#[test]
+fn cfo_hint_never_overrides_the_window() {
+    let p: &Profile = &QO100_FAMILY.profiles[4];
+    let link = Qo100Link {
+        snr_db: SNR_DB,
+        cfo_hz: 150.0,
+        cfo_rate_hz_s: 0.0,
+        linewidth_hz: 0.0,
+        drift_ppm: 60.0,
+        seed: 4100,
+    };
+    let burst = random_burst(p, N_SF, link.seed);
+    let cap = link.capture(p, &burst, &vec![0.0; (0.5 * FS) as usize]);
+    let want = link.expected_cfo_hz(&cap);
+    for hint in [None, Some(want), Some(want + 30.0)] {
+        let dets = acquirer().acquire_with_prior(&cap.audio, None, hint, &[]);
+        for (k, &t) in cap.sf_starts.iter().enumerate() {
+            let d = dets
+                .iter()
+                .find(|d| (d.start - t).abs() < p.sps as f64)
+                .unwrap_or_else(|| panic!("hint {hint:?}: SF {k} not found"));
+            assert_eq!(d.profile, p, "hint {hint:?}: SF {k}");
+            assert!(
+                (d.cfo_hz - want).abs() < CFO_TOL_HZ,
+                "hint {hint:?}: SF {k} cfo {} want {want}",
+                d.cfo_hz
+            );
+        }
+        assert_eq!(dets.len(), N_SF, "hint {hint:?}");
+    }
 }

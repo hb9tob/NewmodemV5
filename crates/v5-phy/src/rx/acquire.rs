@@ -145,6 +145,13 @@ pub fn expected_tolerance(profile: &Profile) -> f64 {
 
 /// Sub-blocks of the template used for the timing/SFO line fit.
 pub fn sub_block_count(profile: &Profile) -> usize {
+    // Carrier not tied to the clock: the detection parts (M_det), short
+    // enough for a drifting carrier (0.5 Hz/s, spec section 9) to keep
+    // every block's gain; only the intercept is fitted.
+    let policy = family(profile.family).carrier;
+    if !policy.carrier_tied_to_clock {
+        return policy.m_det;
+    }
     // ULTRA, the slowest profile, has the fewest known symbols per second
     // of signal and runs at the lowest SNR: 8 blocks give the fit more
     // points to reject an outlier block from; 4 elsewhere.
@@ -556,16 +563,18 @@ impl Acquirer {
             .collect()
     }
 
-    /// Step 1 (spec section 8): coarse CFO, then, when the carrier is not
-    /// tied to the clock, the profiles whose rate line is on air or whose
-    /// start the caller predicts, with their SFO.
+    /// Step 1 (spec section 8): coarse CFO (replaced by the caller's CFO
+    /// hint where they agree within one grid step), then, when the carrier
+    /// is not tied to the clock, the profiles whose rate line is on air or
+    /// whose start the caller predicts, with their SFO.
     fn select(
         &self,
         w: &WindowCache,
         sfo_prior_ppm: Option<f64>,
+        cfo_hint_hz: Option<f64>,
         expected: &[ExpectedStart],
     ) -> Selection {
-        let coarse = self.coarse_cfo(w.window);
+        let mut coarse = self.coarse_cfo(w.window);
         let n = self.profiles.len();
         if self.policy.carrier_tied_to_clock {
             return Selection {
@@ -574,8 +583,19 @@ impl Acquirer {
                 sfo_ppm: vec![0.0; n],
             };
         }
-        let lines = self.lines_of(w, &coarse);
         let prior = sfo_prior_ppm.filter(|p| p.abs() <= SFO_MAX_PPM);
+        if let Some(h) = cfo_hint_hz {
+            for (i, (c, pa)) in coarse.iter_mut().zip(&self.profiles).enumerate() {
+                // The grid is around the profile centre: the hint plus the
+                // carrier part of the clock offset.
+                let fc = pa.profile.centre_hz;
+                let hint = h + fc / (1.0 + prior.unwrap_or(0.0) * 1e-6) - fc;
+                if (hint - *c).abs() <= self.bank.step_hz(i) {
+                    *c = hint;
+                }
+            }
+        }
+        let lines = self.lines_of(w, &coarse);
         let (active, sfo_ppm) = self
             .profiles
             .iter()
@@ -609,13 +629,16 @@ impl Acquirer {
     /// on its hypothesis grid around [`coarse_cfo`](Self::coarse_cfo); empty
     /// for a profile that step 1 did not select.
     pub fn correlate(&self, window: &[f32]) -> Vec<CorrelationTrace> {
-        self.correlate_selection(window, &self.select(&WindowCache::new(window), None, &[]))
+        self.correlate_selection(
+            window,
+            &self.select(&WindowCache::new(window), None, None, &[]),
+        )
     }
 
     /// Peaks of the traces whose peak/sidelobe ratio is at least
     /// `min_ratio`, before timing refinement and profile arbitration.
     pub fn candidates(&self, window: &[f32], min_ratio: f64) -> Vec<Candidate> {
-        let sel = self.select(&WindowCache::new(window), None, &[]);
+        let sel = self.select(&WindowCache::new(window), None, None, &[]);
         let sel = &sel;
         self.correlate_selection(window, sel)
             .iter()
@@ -638,7 +661,7 @@ impl Acquirer {
 
     /// Every superframe found in `window`, sorted by start.
     pub fn acquire(&self, window: &[f32]) -> Vec<Detection> {
-        self.detect(window, self.policy.detection_k, None, &[])
+        self.detect(window, self.policy.detection_k, None, None, &[])
     }
 
     /// [`acquire`](Self::acquire) with hints from earlier windows. The SFO
@@ -648,21 +671,31 @@ impl Acquirer {
     /// whose rate line is not on air (selected by an expected start), when
     /// it lies within +-[`SFO_MAX_PPM`]. Near an expected start (same profile,
     /// within [`expected_tolerance`]) a peak needs the policy's `prior_k`
-    /// instead of `detection_k`. Every detection check still runs; peaks
-    /// elsewhere are untouched.
+    /// instead of `detection_k`. The CFO hint (Hz, as [`Detection::cfo_hz`])
+    /// centres a profile's hypothesis grid when it lies within one grid
+    /// step of the window's own coarse CFO; otherwise the coarse estimate
+    /// stands (carrier not tied to the clock only). Every detection check
+    /// still runs; peaks elsewhere are untouched.
     pub fn acquire_with_prior(
         &self,
         window: &[f32],
         sfo_prior_ppm: Option<f64>,
+        cfo_hint_hz: Option<f64>,
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
-        self.detect(window, self.policy.detection_k, sfo_prior_ppm, expected)
+        self.detect(
+            window,
+            self.policy.detection_k,
+            sfo_prior_ppm,
+            cfo_hint_hz,
+            expected,
+        )
     }
 
     /// [`acquire`](Self::acquire) with another peak/sidelobe threshold
     /// (threshold studies).
     pub fn acquire_with_threshold(&self, window: &[f32], k: f64) -> Vec<Detection> {
-        self.detect(window, k, None, &[])
+        self.detect(window, k, None, None, &[])
     }
 
     fn detect(
@@ -670,11 +703,12 @@ impl Acquirer {
         window: &[f32],
         k: f64,
         sfo_prior_ppm: Option<f64>,
+        cfo_hint_hz: Option<f64>,
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
         let cache = WindowCache::new(window);
         let cache = &cache;
-        let sel = self.select(cache, sfo_prior_ppm, expected);
+        let sel = self.select(cache, sfo_prior_ppm, cfo_hint_hz, expected);
         let sel = &sel;
         let mut dets: Vec<Detection> = self
             .correlate_selection(window, sel)

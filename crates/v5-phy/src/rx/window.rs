@@ -7,28 +7,42 @@
 //!    matched-filtered (RRC) and sampled by the Farrow interpolator at
 //!    exactly 2 samples per symbol on the SF grid
 //!    `start + n T`, `T = sps (1 + e)` from the acquisition timing and SFO.
-//! 2. Equaliser. T/2 FFE trained by regularised LS on the known symbols of
+//! 2. Carrier track. The known symbols read on the matched-filter output
+//!    at the symbol instants give one phase observation per group, plus
+//!    one per [`BLIND_GROUP`] CTRL payload symbols while the CTRL is not
+//!    known (QPSK 4th power, modulo pi/2: the 96 payload symbols carry no
+//!    pilot); Kalman-RTS smoothed, the T/2 samples are derotated by it, so
+//!    the equaliser is trained on a carrier that does not wander (drift,
+//!    phase noise).
+//! 3. Equaliser. T/2 FFE trained by regularised LS on the known symbols of
 //!    the SF (CTRL sync + pilots, `v5-dsp::ffe::train_ls`), then one
 //!    complex gain on the same symbols.
-//! 3. Phase and level. Every run of consecutive known symbols (chunks of at
-//!    most [`GROUP_MAX`]) gives one phase and one level observation; a
-//!    Kalman-RTS smoother (`v5-dsp::phase_smoother`) over the SF turns
-//!    them into a phase and a level per symbol, removed from every symbol.
-//! 4. CTRL. Hard QPSK decisions on the 96 payload symbols, Golay + CRC
+//! 4. Phase and level. Every run of consecutive known symbols (chunks of at
+//!    most [`GROUP_MAX`]) gives one phase and one level observation (and
+//!    the CTRL payload groups as in step 2); a Kalman-RTS smoother
+//!    (`v5-dsp::phase_smoother`, process noise and phase random walk from
+//!    the family's carrier policy) over the SF turns them into a phase and
+//!    a level per symbol, removed from every symbol.
+//! 5. CTRL. Hard QPSK decisions on the 96 payload symbols, Golay + CRC
 //!    (falling back to the acquisition's own CTRL decode). The CTRL sets
 //!    the grid (META or not) and the ESIs. Without CTRL the META slot is
 //!    tried as a META codeword: if it decodes, the SF carries META. DATA
 //!    codewords of an SF without CTRL get `esi = None`; the layer above
 //!    keeps them only if a CTRL of the same burst fixes the grid.
-//! 5. Codewords. Per ring of the constellation, a gain and a noise variance
+//! 6. Codewords. Per ring of the constellation, a gain and a noise variance
 //!    from hard decisions on the codeword symbols of the SF; max-log LLRs
 //!    with per-ring variances, deinterleave, LDPC, descramble. META is
 //!    QPSK + LDPC 1/2.
-//! 6. Decision-aided pass. If some codewords fail and at least one
-//!    decodes, the decoded ones are re-encoded and join the known symbols
-//!    (with the CTRL payload when it decoded); FFE, phase and ring model are
-//!    re-estimated and the failed codewords tried once more.
-//! 7. Scope. For display, every demodulated SF reports [`SfScope`]: at most
+//! 7. Decision-aided passes. While some codewords fail, the decoded ones
+//!    (re-encoded), the CTRL payload when it decoded, and the symbols of
+//!    the failed ones whose coded bits are all reliable after LDPC
+//!    (posterior |LLR| >= [`RELIABLE_LLR`]) join the known symbols; carrier
+//!    track, FFE, phase and ring model are re-estimated and the failed
+//!    codewords tried again, at most [`DA_PASSES_MAX`] times, until a pass
+//!    recovers nothing.
+//! 8. Per-SF figures: [`SfResult::cfo_hz`], the phase residual RMS and the
+//!    MER per ring of the data constellation, from the last equalisation.
+//! 9. Scope. For display, every demodulated SF reports [`SfScope`]: at most
 //!    [`SCOPE_SYMBOLS`] of its equalised DATA symbols and its phase
 //!    estimate (observations and smoothed track) from the last
 //!    equalisation.
@@ -42,8 +56,9 @@
 //! - [`Prior`]: an SFO that seeds the acquisition's timing refinement when
 //!   it agrees with the detection's own coarse SFO, and SF starts predicted
 //!   from decoded CTRLs, near which the acquisition accepts a weaker peak
-//!   (the family's `prior_k`, [`CarrierPolicy`](crate::family::CarrierPolicy));
-//!   every check still runs.
+//!   (the family's `prior_k`, [`CarrierPolicy`](crate::family::CarrierPolicy)),
+//!   and a CFO that centres the hypothesis grid when it agrees with the
+//!   window's own coarse CFO within one grid step; every check still runs.
 //! - [`KnownSf`]: codewords of an SF already decoded (the session store's
 //!   content). Their LDPC work is not redone: they count as decoded
 //!   symbols for the decision-aided pass, are reported in
@@ -57,10 +72,13 @@ use v5_dsp::constellation::Constellation;
 use v5_dsp::demodulator::{downmix, matched_filter};
 use v5_dsp::farrow::interp_complex;
 use v5_dsp::ffe::{train_ls, LsFfe};
-use v5_dsp::interleaver::{apply_permutation_f32, deinterleave_table, padded_cw_bits};
+use v5_dsp::interleaver::{
+    apply_permutation_f32, deinterleave_table, interleave_table, padded_cw_bits,
+};
 use v5_dsp::ldpc::decoder::LdpcDecoder;
 use v5_dsp::phase_smoother::{
-    group_observation, smooth_level, smooth_phase, wrap_pi, Observation, Track, TrackParams,
+    group_observation, mpsk_observation, smooth_level, smooth_phase, Observation, Track,
+    TrackParams,
 };
 use v5_dsp::profile_types::{ConstellationType, LdpcRate};
 use v5_dsp::rrc::rrc_taps;
@@ -88,6 +106,15 @@ pub const LDPC_MAX_ITER: usize = 50;
 
 /// Longest run of known symbols giving one phase/level observation.
 pub const GROUP_MAX: usize = 16;
+/// Decision-aided passes at most per SF (each one re-equalises on every
+/// codeword decoded so far and retries the others; the loop stops at the
+/// first pass that recovers nothing).
+pub const DA_PASSES_MAX: usize = 4;
+/// Posterior |LLR| above which every coded bit of a symbol of a failed
+/// codeword must lie for the symbol to join the decision-aided pass.
+pub const RELIABLE_LLR: f32 = 4.0;
+/// CTRL payload symbols per phase observation without references.
+pub const BLIND_GROUP: usize = 4;
 
 /// Level process noise: white level acceleration (1 / s^3, level 1 =
 /// the gain fitted on the known symbols).
@@ -116,6 +143,9 @@ pub fn ffe_taps(profile: &Profile) -> usize {
 pub struct Prior {
     /// SFO of recent superframes (ppm).
     pub sfo_ppm: Option<f64>,
+    /// CFO of the last superframe decoded (Hz, as [`SfResult::cfo_hz`]): a
+    /// hint for the acquisition's hypothesis grid, never a commitment.
+    pub cfo_hz: Option<f64>,
     /// Predicted SF starts (absolute sample of the centre of CTRL sync
     /// symbol 0).
     pub expected: Vec<ExpectedSf>,
@@ -210,6 +240,11 @@ pub struct SfResult {
     /// Absolute sample position of the centre of CTRL sync symbol 0.
     pub start: f64,
     pub sfo_ppm: f64,
+    /// Carrier offset beyond the clock part (Hz), from the acquisition
+    /// (spec section 8): the SF was downmixed at
+    /// `centre_hz / (1 + sfo) + cfo_hz`. 0 for a family whose carrier is
+    /// tied to the clock (FM).
+    pub cfo_hz: f64,
     /// The SF span leaves the window: nothing was decoded.
     pub partial: bool,
     pub ctrl: Option<CtrlPayload>,
@@ -227,6 +262,13 @@ pub struct SfResult {
     /// codewords, or against hard decisions when none decoded. NaN if
     /// partial.
     pub evm_db: f64,
+    /// RMS (rad) of the phase observations around the smoothed phase track,
+    /// last equalisation. NaN if not demodulated.
+    pub phase_rms_rad: f64,
+    /// MER per ring of the data constellation (dB, innermost ring first):
+    /// ring power over the residual variance of its hard-decided symbols,
+    /// last equalisation. Empty if not demodulated.
+    pub ring_mer_db: Vec<f64>,
     /// Display data; `None` when the SF was not demodulated (partial, all
     /// codewords known, EOT).
     pub scope: Option<SfScope>,
@@ -302,6 +344,7 @@ pub struct WindowResult {
 struct CwRx {
     constellation: Constellation,
     deint: Vec<usize>,
+    interleave: Vec<usize>,
     ldpc: LdpcDecoder,
     encoder: CwEncoder,
 }
@@ -311,6 +354,7 @@ impl CwRx {
         Self {
             constellation: constellation_of(ct),
             deint: deinterleave_table(padded_cw_bits(LDPC_N, ct), ct),
+            interleave: interleave_table(padded_cw_bits(LDPC_N, ct), ct),
             ldpc: LdpcDecoder::new(rate, LDPC_MAX_ITER),
             encoder,
         }
@@ -352,11 +396,13 @@ impl ProfileRx {
             sync: ctrl_sync(profile),
             phase: TrackParams {
                 q: carrier.phase_q_per_s3() / rs.powi(3),
+                q_value: carrier.phase_walk_per_s() / rs,
                 var_value0: 1.0,
                 var_rate0: rate_sd * rate_sd,
             },
             level: TrackParams {
                 q: LEVEL_Q_PER_S3 / rs.powi(3),
+                q_value: 0.0,
                 var_value0: 0.25,
                 var_rate0: (0.1 / rs).powi(2),
             },
@@ -392,6 +438,8 @@ struct SfSamples {
 
 /// Equaliser, gain, phase and level of one SF.
 struct Equalised {
+    /// The SF samples derotated by the carrier track.
+    z: SfSamples,
     ffe: LsFfe,
     gain: Complex64,
     phase: Track,
@@ -403,24 +451,38 @@ struct Equalised {
 }
 
 impl Equalised {
-    fn symbol(&self, s: &SfSamples, n: usize) -> Complex64 {
+    fn symbol(&self, n: usize) -> Complex64 {
         let t = n as f64;
-        let y = self.ffe.output(&s.z, s.origin, n as isize) / self.gain;
+        let y = self.ffe.output(&self.z.z, self.z.origin, n as isize) / self.gain;
         y * Complex64::from_polar(1.0 / self.level.at(t).max(1e-3), -self.phase.at(t))
     }
 
-    fn symbols(&self, s: &SfSamples, positions: &[usize]) -> Vec<Complex64> {
-        positions.iter().map(|&n| self.symbol(s, n)).collect()
+    fn symbols(&self, positions: &[usize]) -> Vec<Complex64> {
+        positions.iter().map(|&n| self.symbol(n)).collect()
+    }
+
+    /// RMS of the phase observations around the smoothed track (rad).
+    fn phase_rms(&self) -> f64 {
+        let n = self.phase_obs.len();
+        if n == 0 {
+            return f64::NAN;
+        }
+        let ss: f64 = self
+            .phase_obs
+            .iter()
+            .map(|o| o.phase_residual(self.phase.at(o.t)).powi(2))
+            .sum();
+        (ss / n as f64).sqrt()
     }
 
     /// Scope of the SF: `data` = positions of its DATA symbols.
-    fn scope(&self, s: &SfSamples, data: &[usize]) -> SfScope {
+    fn scope(&self, data: &[usize]) -> SfScope {
         let step = data.len().div_ceil(SCOPE_SYMBOLS).max(1);
         let symbols = data
             .iter()
             .step_by(step)
             .map(|&n| {
-                let y = self.symbol(s, n);
+                let y = self.symbol(n);
                 [y.re as f32, y.im as f32]
             })
             .collect();
@@ -432,7 +494,7 @@ impl Equalised {
                 .phase_obs
                 .iter()
                 .zip(&smooth)
-                .map(|(o, &m)| (m + wrap_pi(o.value - m)) as f32)
+                .map(|(o, &m)| (m + o.phase_residual(m)) as f32)
                 .collect(),
             phase_smooth: smooth.iter().map(|&m| m as f32).collect(),
         }
@@ -493,11 +555,24 @@ impl RingModel {
             sigma2,
         }
     }
+
+    /// MER per ring (dB): ring power over its residual variance.
+    fn mer_db(&self) -> Vec<f64> {
+        let (radii, _) = self.constellation.rings();
+        radii
+            .iter()
+            .zip(&self.sigma2)
+            .map(|(r, s2)| 10.0 * (r * r / s2).log10())
+            .collect()
+    }
 }
 
 /// Result of one codeword decode attempt.
 struct CwAttempt {
     payload: Option<Vec<u8>>,
+    /// Failed codeword: (index in the codeword, symbol) of the symbols
+    /// whose every coded bit has a posterior |LLR| >= [`RELIABLE_LLR`].
+    reliable: Vec<(usize, Complex64)>,
     stats: LlrStats,
 }
 
@@ -505,6 +580,24 @@ fn pack_bits(bits: &[u8]) -> Vec<u8> {
     bits.chunks(8)
         .map(|c| c.iter().fold(0u8, |acc, &b| (acc << 1) | (b & 1)))
         .collect()
+}
+
+/// CTRL payload positions absent from `known` (sorted), in groups of
+/// [`BLIND_GROUP`]: their QPSK carrier phase is observed without
+/// references (spec section 8, phase), so the track crosses the 96 payload
+/// symbols, which carry no pilot, before the CTRL is decoded.
+fn blind_ctrl_groups(known: &[(isize, Complex64)]) -> Vec<Vec<isize>> {
+    let free: Vec<isize> = (CTRL_SYNC_SYMS as isize..CTRL_SYMS as isize)
+        .filter(|n| known.binary_search_by_key(n, |k| k.0).is_err())
+        .collect();
+    free.chunks(BLIND_GROUP).map(|c| c.to_vec()).collect()
+}
+
+/// Phase observation (modulo pi / 2) of the CTRL payload symbols `ys` at
+/// positions `pos`.
+fn qpsk_observation(pos: &[isize], ys: &[Complex64], sigma2: f64) -> Option<Observation> {
+    let tc = pos.iter().map(|&n| n as f64).sum::<f64>() / pos.len().max(1) as f64;
+    mpsk_observation(tc, ys, 4, std::f64::consts::FRAC_PI_4, sigma2)
 }
 
 /// Runs of consecutive positions of `known` (sorted), chunked to at most
@@ -557,7 +650,7 @@ impl WindowDecoder {
             .collect();
         let dets = self
             .acquirer
-            .acquire_with_prior(samples, prior.sfo_ppm, &expected);
+            .acquire_with_prior(samples, prior.sfo_ppm, prior.cfo_hz, &expected);
         diag.times.acquire = t.elapsed();
         diag.detections = dets.len();
         let mut sfs = Vec::with_capacity(dets.len());
@@ -627,10 +720,11 @@ impl WindowDecoder {
         times: &mut StageTimes,
     ) -> Option<Equalised> {
         let t = Instant::now();
+        let derot = Self::carrier_track(pr, s, known);
         let taps = ffe_taps(pr.profile);
-        let ffe = train_ls(&s.z, s.origin, known, taps, FFE_RIDGE_REL)?;
+        let ffe = train_ls(&derot.z, derot.origin, known, taps, FFE_RIDGE_REL)?;
         let idx: Vec<isize> = known.iter().map(|k| k.0).collect();
-        let y = ffe.apply(&s.z, s.origin, &idx);
+        let y = ffe.apply(&derot.z, derot.origin, &idx);
         let (mut num, mut den) = (Complex64::new(0.0, 0.0), 0.0);
         for (yi, k) in y.iter().zip(known) {
             num += yi * k.1.conj();
@@ -659,9 +753,16 @@ impl WindowDecoder {
                 obs_l.push(lv);
             }
         }
+        for g in blind_ctrl_groups(known) {
+            let ys = ffe.apply(&derot.z, derot.origin, &g);
+            let ys: Vec<Complex64> = ys.iter().map(|v| v / gain).collect();
+            obs_p.extend(qpsk_observation(&g, &ys, sigma2_ffe));
+        }
+        obs_p.sort_by(|a, b| a.t.total_cmp(&b.t));
         let phase = smooth_phase(&obs_p, &pr.phase);
         let level = smooth_level(&obs_l, &pr.level);
         let mut eq = Equalised {
+            z: derot,
             ffe,
             gain,
             phase,
@@ -683,16 +784,86 @@ impl WindowDecoder {
         Some(eq)
     }
 
+    /// Carrier phase before the equaliser: one phase observation per group
+    /// of known symbols, read on the matched-filter output at the symbol
+    /// instants, Kalman-RTS smoothed; the T/2 samples derotated by it.
+    fn carrier_track(pr: &ProfileRx, s: &SfSamples, known: &[(isize, Complex64)]) -> SfSamples {
+        let at = |n: isize| {
+            let i = s.origin as isize + 2 * n;
+            (i >= 0 && (i as usize) < s.z.len()).then(|| s.z[i as usize])
+        };
+        let mut cs = Vec::new();
+        let (mut se, mut dof) = (0.0, 0usize);
+        for g in groups(known) {
+            let pts: Vec<(Complex64, Complex64)> =
+                g.iter().filter_map(|k| at(k.0).map(|y| (y, k.1))).collect();
+            if pts.is_empty() {
+                continue;
+            }
+            let c: Complex64 = pts.iter().map(|(y, d)| y * d.conj()).sum();
+            let e: f64 = pts.iter().map(|(_, d)| d.norm_sqr()).sum();
+            se += pts.iter().map(|(y, d)| (y - c / e * d).norm_sqr()).sum::<f64>();
+            dof += pts.len() - 1;
+            let tc = g.iter().map(|k| k.0 as f64).sum::<f64>() / g.len() as f64;
+            cs.push((tc, pts));
+        }
+        let sigma2 = (se / dof.max(1) as f64).max(1e-12);
+        let mut obs: Vec<Observation> = cs
+            .iter()
+            .filter_map(|(tc, pts)| {
+                let (y, d): (Vec<Complex64>, Vec<Complex64>) = pts.iter().copied().unzip();
+                group_observation(*tc, &y, &d, sigma2).map(|o| o.0)
+            })
+            .collect();
+        for g in blind_ctrl_groups(known) {
+            let ys: Vec<Complex64> = g.iter().filter_map(|&n| at(n)).collect();
+            if ys.len() == g.len() {
+                obs.extend(qpsk_observation(&g, &ys, sigma2));
+            }
+        }
+        obs.sort_by(|a, b| a.t.total_cmp(&b.t));
+        let track = smooth_phase(&obs, &pr.phase);
+        SfSamples {
+            z: s
+                .z
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let t = (i as f64 - s.origin as f64) / 2.0;
+                    v * Complex64::from_polar(1.0, -track.at(t))
+                })
+                .collect(),
+            origin: s.origin,
+        }
+    }
+
     /// Hard-decision CTRL decode on the equalised payload symbols.
-    fn decode_ctrl(pr: &ProfileRx, s: &SfSamples, eq: &Equalised) -> Option<CtrlPayload> {
+    fn decode_ctrl(pr: &ProfileRx, eq: &Equalised) -> Option<CtrlPayload> {
         let r = pr.profile.r_out();
         let y: Vec<Complex64> = (CTRL_SYNC_SYMS..CTRL_SYMS)
-            .map(|n| eq.symbol(s, n) / r)
+            .map(|n| eq.symbol(n) / r)
             .collect();
         let q = qpsk_gray();
         CtrlPayload::from_coded_bits(&q.symbols_to_bits(&q.slice_nearest(&y)))
             .ok()
             .map(|(c, _)| c)
+    }
+
+    /// Symbols of a failed codeword whose coded bits are all reliable after
+    /// LDPC (posterior |LLR| >= [`RELIABLE_LLR`]; the padding bits are 0).
+    fn reliable_symbols(cw: &CwRx, posterior: &[f32]) -> Vec<(usize, Complex64)> {
+        let mut llr = posterior.to_vec();
+        llr.resize(cw.interleave.len(), f32::INFINITY);
+        let llr = apply_permutation_f32(&llr, &cw.interleave);
+        let bps = cw.constellation.bits_per_sym;
+        llr.chunks_exact(bps)
+            .enumerate()
+            .filter(|(_, c)| c.iter().all(|l| l.abs() >= RELIABLE_LLR))
+            .map(|(k, c)| {
+                let bits: Vec<u8> = c.iter().map(|&l| u8::from(l < 0.0)).collect();
+                (k, cw.constellation.map_bits(&bits)[0])
+            })
+            .collect()
     }
 
     /// Soft demod, deinterleave, LDPC, descramble one codeword.
@@ -716,10 +887,16 @@ impl WindowDecoder {
             .zip(&out.posterior)
             .filter(|(a, b)| (**a < 0.0) != (**b < 0.0))
             .count();
+        let reliable = if out.converged {
+            Vec::new()
+        } else {
+            Self::reliable_symbols(cw, &out.posterior)
+        };
         CwAttempt {
             payload: out
                 .converged
                 .then(|| descramble(&pack_bits(&out.info_bits))),
+            reliable,
             stats: LlrStats {
                 mean_abs,
                 raw_ber: flips as f32 / LDPC_N as f32,
@@ -740,6 +917,7 @@ impl WindowDecoder {
             profile: p,
             start: det.start,
             sfo_ppm: det.sfo_ppm,
+            cfo_hz: det.cfo_hz,
             partial: true,
             ctrl,
             has_meta,
@@ -748,6 +926,8 @@ impl WindowDecoder {
             skipped: Vec::new(),
             snr_est_db: f64::NAN,
             evm_db: f64::NAN,
+            phase_rms_rad: f64::NAN,
+            ring_mer_db: Vec::new(),
             scope: None,
         };
         let meta_known = det
@@ -787,7 +967,7 @@ impl WindowDecoder {
 
         // Pass A: known symbols common to both grids.
         let eq_a = self.equalise(pr, &s, &pr.known(&pr.map), &mut diag.times)?;
-        let ctrl = Self::decode_ctrl(pr, &s, &eq_a).or(det.ctrl);
+        let ctrl = Self::decode_ctrl(pr, &eq_a).or(det.ctrl);
         if ctrl.is_some_and(|c| c.profile_index != p.index) {
             return None;
         }
@@ -795,6 +975,7 @@ impl WindowDecoder {
             profile: p,
             start: det.start,
             sfo_ppm: det.sfo_ppm,
+            cfo_hz: det.cfo_hz,
             partial: false,
             ctrl,
             has_meta: false,
@@ -803,6 +984,8 @@ impl WindowDecoder {
             skipped: Vec::new(),
             snr_est_db: 10.0 * (1.0 / eq_a.sigma2).log10(),
             evm_db: f64::NAN,
+            phase_rms_rad: eq_a.phase_rms(),
+            ring_mer_db: Vec::new(),
             scope: None,
         };
         if ctrl.is_some_and(|c| c.has_flag(FLAG_EOT)) {
@@ -817,7 +1000,7 @@ impl WindowDecoder {
             (Some(c), _) => c.has_flag(FLAG_META),
             (None, Some(k)) => k.has_meta,
             (None, None) if len == p.l_sf_meta() => {
-                let y = eq_a.symbols(&s, &meta_pos);
+                let y = eq_a.symbols(&meta_pos);
                 let model = RingModel::estimate(&self.meta.constellation, &y, eq_a.sigma2);
                 let a = Self::decode_cw(&self.meta, &model, &y, &mut diag.times);
                 let ok = a.payload.is_some();
@@ -868,24 +1051,34 @@ impl WindowDecoder {
                 prev.and_then(|k| k.payload(sl.0.slot()))
                     .map(|b| CwAttempt {
                         payload: Some(b.to_vec()),
+                        reliable: Vec::new(),
                         stats: LlrStats::default(),
                     })
             })
             .collect();
-        let mut ys = self.decode_slots(&slots, &eq, &s, &mut attempts, diag);
+        let mut ys = self.decode_slots(&slots, &eq, &mut attempts, diag);
         let data_pos: Vec<usize> = slots
             .iter()
             .filter(|sl| sl.0 != CwKind::Meta)
             .flat_map(|sl| sl.1.iter().copied())
             .collect();
-        result.scope = Some(eq.scope(&s, &data_pos));
+        result.scope = Some(eq.scope(&data_pos));
+        result.phase_rms_rad = eq.phase_rms();
 
-        // Decision-aided pass.
-        let n_ok = attempts
-            .iter()
-            .filter(|a| a.as_ref().is_some_and(|a| a.payload.is_some()))
-            .count();
-        if n_ok > 0 && n_ok < slots.len() {
+        // Decision-aided passes, while they recover codewords: the known
+        // symbols plus the CTRL payload, every decoded codeword and the
+        // reliable symbols of the failed ones (iterative synchronisation).
+        let n_ok = |attempts: &[Option<CwAttempt>]| {
+            attempts
+                .iter()
+                .filter(|a| a.as_ref().is_some_and(|a| a.payload.is_some()))
+                .count()
+        };
+        for _ in 0..DA_PASSES_MAX {
+            let before = n_ok(&attempts);
+            if before == slots.len() {
+                break;
+            }
             let mut known2 = known.clone();
             if let Some(c) = ctrl {
                 known2.extend(
@@ -896,36 +1089,50 @@ impl WindowDecoder {
                 );
             }
             for ((_, pos, cw), a) in slots.iter().zip(&attempts) {
-                if let Some(bytes) = a.as_ref().and_then(|a| a.payload.as_ref()) {
-                    let syms = cw.encoder.encode(bytes);
-                    known2.extend(pos.iter().map(|&n| n as isize).zip(syms));
+                let Some(a) = a.as_ref() else { continue };
+                match &a.payload {
+                    Some(bytes) => {
+                        let syms = cw.encoder.encode(bytes);
+                        known2.extend(pos.iter().map(|&n| n as isize).zip(syms));
+                    }
+                    None => known2.extend(a.reliable.iter().map(|&(k, v)| (pos[k] as isize, v))),
                 }
             }
+            if known2.len() == known.len() {
+                break;
+            }
             known2.sort_by_key(|k| k.0);
-            if let Some(eq2) = self.equalise(pr, &s, &known2, &mut diag.times) {
-                diag.refined += 1;
-                result.scope = Some(eq2.scope(&s, &data_pos));
-                // Only the failed codewords are tried again.
-                let mut retry: Vec<Option<CwAttempt>> = attempts
-                    .iter()
-                    .map(|a| {
-                        a.as_ref()
-                            .filter(|a| a.payload.is_some())
-                            .map(|_| CwAttempt {
-                                payload: None,
-                                stats: LlrStats::default(),
-                            })
+            let Some(eq2) = self.equalise(pr, &s, &known2, &mut diag.times) else {
+                break;
+            };
+            diag.refined += 1;
+            result.scope = Some(eq2.scope(&data_pos));
+            result.phase_rms_rad = eq2.phase_rms();
+            // Only the failed codewords are tried again; their new attempt
+            // (decoded or with newer reliable symbols) replaces the old one.
+            let mut retry: Vec<Option<CwAttempt>> = attempts
+                .iter()
+                .map(|a| {
+                    a.as_ref().filter(|a| a.payload.is_some()).map(|_| CwAttempt {
+                        payload: None,
+                        reliable: Vec::new(),
+                        stats: LlrStats::default(),
                     })
-                    .collect();
-                let mut ys2 = self.decode_slots(&slots, &eq2, &s, &mut retry, diag);
-                for (i, r) in retry.into_iter().enumerate() {
-                    let first_ok = attempts[i].as_ref().is_some_and(|a| a.payload.is_some());
-                    if !first_ok && r.as_ref().is_some_and(|a| a.payload.is_some()) {
-                        diag.recovered += 1;
-                        attempts[i] = r;
-                        ys[i] = std::mem::take(&mut ys2[i]);
-                    }
+                })
+                .collect();
+            let mut ys2 = self.decode_slots(&slots, &eq2, &mut retry, diag);
+            for (i, r) in retry.into_iter().enumerate() {
+                if attempts[i].as_ref().is_some_and(|a| a.payload.is_some()) {
+                    continue;
                 }
+                if r.as_ref().is_some_and(|a| a.payload.is_some()) {
+                    diag.recovered += 1;
+                }
+                attempts[i] = r;
+                ys[i] = std::mem::take(&mut ys2[i]);
+            }
+            if n_ok(&attempts) == before {
+                break;
             }
         }
 
@@ -967,6 +1174,13 @@ impl WindowDecoder {
             }
         }
         result.evm_db = 10.0 * (se / es.max(1e-30)).log10();
+        let data_y: Vec<Complex64> = slots
+            .iter()
+            .zip(&ys)
+            .filter(|(sl, _)| sl.0 != CwKind::Meta)
+            .flat_map(|(_, y)| y.iter().copied())
+            .collect();
+        result.ring_mer_db = RingModel::estimate(&pr.data.constellation, &data_y, eq.sigma2).mer_db();
         Some(result)
     }
 
@@ -976,12 +1190,11 @@ impl WindowDecoder {
         &self,
         slots: &[(CwKind, Vec<usize>, &CwRx)],
         eq: &Equalised,
-        s: &SfSamples,
         attempts: &mut [Option<CwAttempt>],
         diag: &mut WindowDiagnostics,
     ) -> Vec<Vec<Complex64>> {
         let t = Instant::now();
-        let ys: Vec<Vec<Complex64>> = slots.iter().map(|(_, pos, _)| eq.symbols(s, pos)).collect();
+        let ys: Vec<Vec<Complex64>> = slots.iter().map(|(_, pos, _)| eq.symbols(pos)).collect();
         diag.times.ffe += t.elapsed();
         let t = Instant::now();
         // One ring model per codeword kind, over all its symbols of the SF.

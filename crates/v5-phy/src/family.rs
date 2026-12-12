@@ -112,12 +112,20 @@ pub struct CarrierPolicy {
     /// Kalman-RTS phase-rate process noise: white frequency random walk
     /// (Hz^2 / s, variance growth of the rate per second).
     pub rate_noise_hz2_per_s: f64,
+    /// Kalman-RTS phase random walk: Lorentzian line width of the carrier
+    /// phase noise (Hz) the tracker is set for (0: none).
+    pub phase_noise_hz: f64,
 }
 
 impl CarrierPolicy {
     /// Phase-rate process noise as a white phase acceleration (rad^2 / s^3).
     pub fn phase_q_per_s3(&self) -> f64 {
         self.rate_noise_hz2_per_s * ((2.0 * PI) * (2.0 * PI))
+    }
+
+    /// Phase random-walk intensity (rad^2 / s) of the line width.
+    pub fn phase_walk_per_s(&self) -> f64 {
+        2.0 * PI * self.phase_noise_hz
     }
 }
 
@@ -175,6 +183,7 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
         rate_sd_hz: 1.5,
         // 10 rad^2 / s^3 of white phase acceleration.
         rate_noise_hz2_per_s: 10.0 / ((2.0 * PI) * (2.0 * PI)),
+        phase_noise_hz: 0.0,
     },
 };
 
@@ -198,6 +207,7 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
         cfo_blocks: 32,
         rate_sd_hz: 1.5,
         rate_noise_hz2_per_s: 10.0 / ((2.0 * PI) * (2.0 * PI)),
+        phase_noise_hz: 1.0,
     },
 };
 

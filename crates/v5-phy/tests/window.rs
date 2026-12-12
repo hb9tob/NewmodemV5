@@ -447,12 +447,12 @@ fn grid_prior_accepts_a_weaker_peak() {
             profile_index: p.index,
             start: t,
         }];
-        let with = acq.acquire_with_prior(x, None, &near);
+        let with = acq.acquire_with_prior(x, None, None, &near);
         let far = [ExpectedStart {
             profile_index: p.index,
             start: t + 0.5 * (p.l_sf() * p.sps) as f64,
         }];
-        let away = acq.acquire_with_prior(x, None, &far);
+        let away = acq.acquire_with_prior(x, None, None, &far);
         println!(
             "{} {snr} dB: ratio {best:.2}, with prior {} (start err {:?}), far prior {}",
             p.name,

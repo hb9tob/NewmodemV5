@@ -383,6 +383,7 @@ mod tests {
             profile: p,
             start,
             sfo_ppm: 0.0,
+            cfo_hz: 0.0,
             partial: false,
             ctrl,
             has_meta: meta,
@@ -391,6 +392,8 @@ mod tests {
             skipped: Vec::new(),
             snr_est_db: 20.0,
             evm_db: -20.0,
+            phase_rms_rad: 0.0,
+            ring_mer_db: Vec::new(),
             scope: None,
         }
     }
