@@ -24,6 +24,11 @@ use std::sync::Arc;
 /// back to `Default` if the device refuses the fixed size.
 const TX_BUFFER_MS: u32 = 100;
 
+/// Silence written after the last sample before the playback is done, in
+/// ms: the device buffer ([`TX_BUFFER_MS`]) and half as much for the mixer
+/// behind it. Closing the stream drops what they still hold.
+const DRAIN_MS: u32 = TX_BUFFER_MS * 3 / 2;
+
 #[derive(Default, Clone, Copy)]
 pub struct CpalSink;
 
@@ -151,7 +156,8 @@ impl SampleSink for CpalSink {
             .play()
             .map_err(|e| IoError::Backend(format!("stream.play: {e}")))?;
 
-        Ok(PlaybackHandle::new(pos, total_samples, Box::new(stream)))
+        let drain = (sample_rate * DRAIN_MS / 1000) as usize;
+        Ok(PlaybackHandle::new(pos, total_samples, Box::new(stream)).with_drain(drain))
     }
 }
 
@@ -171,7 +177,7 @@ fn write_out_f32(out: &mut [f32], channels: usize, samples: &[f32], pos: &Atomic
             out[i * channels + c] = 0.0;
         }
     }
-    pos.fetch_add(n, Ordering::Relaxed);
+    pos.fetch_add(frames, Ordering::Relaxed);
 }
 
 fn write_out_i16(out: &mut [i16], channels: usize, samples: &[f32], pos: &AtomicUsize) {
@@ -190,7 +196,7 @@ fn write_out_i16(out: &mut [i16], channels: usize, samples: &[f32], pos: &Atomic
             out[i * channels + c] = 0;
         }
     }
-    pos.fetch_add(n, Ordering::Relaxed);
+    pos.fetch_add(frames, Ordering::Relaxed);
 }
 
 fn write_out_u16(out: &mut [u16], channels: usize, samples: &[f32], pos: &AtomicUsize) {
@@ -209,5 +215,30 @@ fn write_out_u16(out: &mut [u16], channels: usize, samples: &[f32], pos: &Atomic
             out[i * channels + c] = 32768;
         }
     }
-    pos.fetch_add(n, Ordering::Relaxed);
+    pos.fetch_add(frames, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The playback is done only once the device buffer has been refilled
+    /// with silence behind the last sample; the progress stops at the end.
+    #[test]
+    fn done_after_the_device_buffer_has_drained() {
+        let samples = vec![0.5f32; 1000];
+        let pos = Arc::new(AtomicUsize::new(0));
+        let h = PlaybackHandle::new(pos.clone(), samples.len(), Box::new(())).with_drain(300);
+        let mut out = [1.0f32; 2 * 400];
+        for _ in 0..3 {
+            assert!(!h.is_done());
+            write_out_f32(&mut out, 2, &samples, &pos);
+        }
+        assert_eq!(out[2 * 199 + 1], 0.5);
+        assert_eq!(out[2 * 200], 0.0);
+        assert_eq!(h.pos(), 1000);
+        assert!(!h.is_done());
+        write_out_f32(&mut out, 2, &samples, &pos);
+        assert!(h.is_done());
+    }
 }

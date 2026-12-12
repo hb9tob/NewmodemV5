@@ -48,6 +48,9 @@ impl std::error::Error for IoError {}
 pub struct PlaybackHandle {
     pos: Arc<AtomicUsize>,
     total_samples: usize,
+    /// Samples `pos` must run past `total_samples` before the last one has
+    /// left the device buffer.
+    drain: usize,
     /// Holds the backend stream object alive (cpal::Stream today). Drop
     /// = stream stop. Boxed-as-Any to keep the trait backend-agnostic.
     _stream: Box<dyn std::any::Any>,
@@ -62,8 +65,17 @@ impl PlaybackHandle {
         Self {
             pos,
             total_samples,
+            drain: 0,
             _stream: stream,
         }
+    }
+
+    /// For a backend whose `pos` counts samples written to the device
+    /// buffer, silence after the end included: the playback is done `drain`
+    /// samples after the last one, when that one has been played.
+    pub fn with_drain(mut self, drain: usize) -> Self {
+        self.drain = drain;
+        self
     }
 
     /// Number of samples consumed by the cpal callback so far. Capped at
@@ -77,8 +89,9 @@ impl PlaybackHandle {
         self.total_samples
     }
 
+    /// The last sample has been played: the stream can be closed.
     pub fn is_done(&self) -> bool {
-        self.pos.load(Ordering::Relaxed) >= self.total_samples
+        self.pos.load(Ordering::Relaxed) >= self.total_samples + self.drain
     }
 }
 
