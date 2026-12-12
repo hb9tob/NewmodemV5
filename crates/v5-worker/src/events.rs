@@ -111,6 +111,26 @@ pub enum RxEvent {
         phase_smooth: Vec<f32>,
         at_s: f64,
     },
+    /// A superframe demodulated in a window (at most once per window; an
+    /// SF whose codewords are all known is not demodulated again).
+    Superframe {
+        profile: String,
+        /// Stream time (s) of the centre of CTRL sync symbol 0.
+        start_s: f64,
+        sfo_ppm: f64,
+        /// Carrier offset beyond the clock part (Hz; 0 for FM).
+        cfo_hz: f64,
+        /// Es/N0 estimate (dB).
+        snr_db: f64,
+        /// RMS of the phase observations around the smoothed track (rad).
+        phase_rms_rad: f64,
+        /// MER per ring of the data constellation (dB, innermost first).
+        ring_mer_db: Vec<f64>,
+        /// Codewords decoded in this window (META included), and failed.
+        cw_ok: u32,
+        cw_failed: u32,
+        at_s: f64,
+    },
     /// Once per analysis window.
     Stats {
         /// Wall time of the window over the hop (smoothed).
@@ -144,6 +164,7 @@ impl RxEvent {
             RxEvent::SignalLost { .. } => "SignalLost",
             RxEvent::Backlog { .. } => "Backlog",
             RxEvent::Scope { .. } => "Scope",
+            RxEvent::Superframe { .. } => "Superframe",
             RxEvent::Stats { .. } => "Stats",
         }
     }

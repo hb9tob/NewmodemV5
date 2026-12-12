@@ -280,6 +280,9 @@ fn describe(family: &ChannelFamily, ev: &RxEvent) -> Option<String> {
             "[{at_s:8.2}] session {session:04x}: {} blocks received before",
             esis.len()
         ),
-        RxEvent::CwDecoded { .. } | RxEvent::Scope { .. } | RxEvent::Stats { .. } => return None,
+        RxEvent::CwDecoded { .. }
+        | RxEvent::Scope { .. }
+        | RxEvent::Superframe { .. }
+        | RxEvent::Stats { .. } => return None,
     })
 }

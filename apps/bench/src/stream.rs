@@ -124,6 +124,7 @@ fn at_s(e: &RxEvent) -> f64 {
         | RxEvent::SignalLost { at_s, .. }
         | RxEvent::Backlog { at_s, .. }
         | RxEvent::Scope { at_s, .. }
+        | RxEvent::Superframe { at_s, .. }
         | RxEvent::Stats { at_s, .. } => *at_s,
     }
 }

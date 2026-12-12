@@ -119,6 +119,8 @@ pub struct RxEngine {
     hop_s: f64,
     duty: f64,
     sfo: Vec<f64>,
+    /// CFO of the last SF decoded (Hz): a hint for the next window.
+    cfo: Option<f64>,
     buf: Vec<f32>,
     /// End of the last window decoded.
     done_to: u64,
@@ -146,6 +148,7 @@ impl RxEngine {
             hop_s: HOP_S,
             duty: 0.0,
             sfo: Vec::new(),
+            cfo: None,
             buf: Vec::new(),
             done_to: 0,
             early: Vec::new(),
@@ -239,6 +242,7 @@ impl RxEngine {
         let at_s = end as f64 / FS;
         let prior = Prior {
             sfo_ppm: self.sfo_prior(),
+            cfo_hz: self.cfo,
             expected: self.tracker.expected(),
         };
         let known = self.tracker.known();
@@ -278,6 +282,28 @@ impl RxEngine {
         }
         for sf in res.sfs.iter().filter(|s| !s.partial) {
             self.sfo.push(sf.sfo_ppm);
+        }
+        if let Some(sf) = res
+            .sfs
+            .iter()
+            .filter(|s| !s.partial && (s.ctrl.is_some() || !s.cws.is_empty()))
+            .max_by(|a, b| a.start.total_cmp(&b.start))
+        {
+            self.cfo = Some(sf.cfo_hz);
+        }
+        for sf in res.sfs.iter().filter(|s| s.scope.is_some()) {
+            out.push(RxEvent::Superframe {
+                profile: sf.profile.name.to_string(),
+                start_s: sf.start / FS,
+                sfo_ppm: sf.sfo_ppm,
+                cfo_hz: sf.cfo_hz,
+                snr_db: sf.snr_est_db,
+                phase_rms_rad: sf.phase_rms_rad,
+                ring_mer_db: sf.ring_mer_db.clone(),
+                cw_ok: sf.cws.len() as u32,
+                cw_failed: sf.failed.len() as u32,
+                at_s,
+            });
         }
         let excess = self.sfo.len().saturating_sub(SFO_HISTORY);
         self.sfo.drain(..excess);

@@ -25,6 +25,18 @@ fn allowed_fields(event: &str) -> Option<&'static [&'static str]> {
         "BurstEnd" => &["session", "reason", "complete", "unique_esi", "k", "at_s"],
         "SignalLost" => &["session", "profile", "last_end_s", "at_s"],
         "Backlog" => &["dropped_ms", "at_s"],
+        "Superframe" => &[
+            "profile",
+            "start_s",
+            "sfo_ppm",
+            "cfo_hz",
+            "snr_db",
+            "phase_rms_rad",
+            "ring_mer_db",
+            "cw_ok",
+            "cw_failed",
+            "at_s",
+        ],
         "Stats" => &[
             "cpu_duty", "snr", "ppm", "wall_ms", "cw_total", "hop_s", "window_s", "at_s",
         ],
@@ -55,7 +67,9 @@ pub fn event_record(name: &str, payload: &Value) -> Option<(String, Map<String, 
             }
             Value::String(s) => Value::from(text(s)),
             Value::Number(_) | Value::Bool(_) => value.clone(),
-            // Null adds nothing; arrays and objects are never in the lists.
+            // Arrays of numbers only (per-ring figures).
+            Value::Array(a) if a.iter().all(Value::is_number) => value.clone(),
+            // Null adds nothing; objects are never in the lists.
             _ => continue,
         };
         out.insert(key.to_string(), clean);
@@ -144,6 +158,30 @@ mod tests {
         assert_eq!(kind, "BurstEnd");
         assert_eq!(f["reason"], "eot");
         assert!(event_record("CwDecoded", &json!({"esi": 1})).is_none());
+    }
+
+    /// Per-SF figures, the per-ring MER array included; an array of
+    /// anything but numbers is dropped.
+    #[test]
+    fn superframe_keeps_numeric_arrays_only() {
+        let sf = RxEvent::Superframe {
+            profile: "HIGH".into(),
+            start_s: 1.5,
+            sfo_ppm: -3.0,
+            cfo_hz: -280.25,
+            snr_db: 15.0,
+            phase_rms_rad: 0.05,
+            ring_mer_db: vec![12.0, 18.5],
+            cw_ok: 11,
+            cw_failed: 1,
+            at_s: 8.0,
+        };
+        let (kind, f) = event_record(sf.name(), &serde_json::to_value(&sf).unwrap()).unwrap();
+        assert_eq!(kind, "Superframe");
+        assert_eq!(f["cfo_hz"], -280.25);
+        assert_eq!(f["ring_mer_db"], json!([12.0, 18.5]));
+        let (_, f) = event_record("Superframe", &json!({"ring_mer_db": ["/home/x"]})).unwrap();
+        assert!(f.get("ring_mer_db").is_none());
     }
 
     #[test]
