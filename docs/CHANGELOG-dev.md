@@ -1770,3 +1770,17 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   windows of a burst still cost the full grid (coarse CFO bias); while a
   burst is followed, another station on the same symbol rate is not
   searched; Pi 5 target (0.5) not met by projection (x ~11).
+
+## Audio-seam diagnostic (2026-12-12)
+- `v5-phy/examples/pilot_error_fold`: error of the known symbols of a
+  QO-100 capture folded over an audio block period (10 ms by default).
+- On air, HIGH8, TX -3 dBFS, VAC + SDR Console:
+  - capture 1797101592: 13..42 % of the pilots destroyed in 1.5 ms of
+    every 10 ms, none elsewhere; SNR 10..11 dB (mean), codewords lost in
+    5 of 7 superframes;
+  - capture 1797108779, after restarting SDR Console: no 10 ms pattern,
+    SNR 17..19 dB, 13 of 14 superframes complete, one isolated defect at
+    46.5 s (2 codewords). TX audio code and level unchanged.
+- `v5-modem tx` to a virtual cable without SDR Console: played and
+  recorded samples identical, except the last 21 ms of the burst, cut
+  when the stream is closed (open).
