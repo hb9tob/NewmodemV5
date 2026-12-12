@@ -1609,3 +1609,82 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   family. New `bench/qo100.toml` (HIGH8, 10 %, 30 kB): Q1 clean, Q2
   +-120 Hz, Q3 -280 Hz + 0.3 Hz/s + 1 Hz linewidth, Q4 = Q3 + -150 ppm +
   SNR 14 dB.
+
+## QO-100 acquisition: carrier policy and three steps (2026-12-11/12)
+- Spec section 8 (commit ed4f927): QO-100 acquisition in three steps.
+  1. Symbol-rate line: squared envelope of the matched filter output, per
+     distinct rate. It selects the profiles to correlate (K_LINE = 40)
+     and gives the SFO.
+  2. Template correlation on the selected profiles; timing with the line
+     slope fixed to that SFO.
+  3. Fine CFO from the phases of N_CFO = 32 blocks of the known symbols.
+- `v5-dsp`:
+  - `acquisition::rate_line` (new): `WindowSpectrum`, one FFT per window
+    shared by every rate and by the analytic signal; `rate_line` gives
+    the line ratio (peak / median of reference cells 2..10 % of Rs away)
+    and the clock offset.
+  - `CorrelationBank::correlate_selected`: only the selected templates
+    cost anything.
+- `CarrierPolicy` gains these fields:
+
+  | field | FM | QO-100 |
+  |---|---:|---:|
+  | `cfo_grid_span_hz` | 0 | 5 |
+  | `detection_k` | 6.5 | 3.5 |
+  | `prior_k` | 5.0 | 3.0 |
+  | `line_k` | unused | 40 |
+  | `cfo_blocks` | unused | 32 |
+
+  The FM values are unchanged; the old `DETECTION_K` / `PRIOR_K`
+  constants are gone.
+- `rx::acquire`, QO-100 path:
+  - coarse CFO per band;
+  - non-coherent detection metric over m_det parts;
+  - one trace and one sidelobe median per CFO hypothesis, then the
+    peaks of all hypotheses merged over +-L_SF/2;
+  - line selection and line SFO;
+  - intercept-only envelope fit;
+  - fine CFO;
+  - CTRL derotated by the CFO.
+
+  The FM path is bit-identical (FM acquisition fingerprint unchanged).
+  `rx::window` downmixes at `fc / (1 + e) + cfo`.
+- Studies:
+  - `results/acquire/2026-12-11-qo100*`: per-hypothesis normalisation
+    and thresholds. 0 final detections at 3.5 on 10 min of noise and
+    10 min of speech; ULTRA 9/10 from Es/N0 3.3 dB.
+  - `results/acquire/2026-12-12-stages` (`examples/stages_study.rs`):
+    - true lines >= 150 at every profile's decoding limit;
+    - false lines <= 21.8 on noise and <= 93 on speech;
+    - line SFO <= 5 ppm at the operating points;
+    - data-aided pilot timing: 5..30 ppm floor (data self-noise), not
+      kept.
+- Tests:
+  - `tests/qo100_acquire.rs`, 7 profiles x CFO -280..+280 Hz x clock
+    -150..+190 ppm at 14 dB: 35/35 found with CTRL, SFO error <= 0.7 ppm
+    (envelope-only fit before: up to 70 ppm), CFO error <= 0.0024 Hz.
+  - With 1 Hz linewidth + 0.3 Hz/s: SFO <= 2.3 ppm and CFO <= 0.35 Hz on
+    the SFs found.
+  - Noise/speech: no detection; no template correlated on noise.
+  - `v5-dsp` unit tests for the line (every rate, CFO independence,
+    noise, other rates) and the analytic signal.
+  - The QO-100 link port in `tests/common` (shared by the worker tests,
+    hence the `sdr-dsp` dev-dependency of `v5-worker`).
+- Bench `bench/qo100.toml` (`results/bench/qo100-2026-12-12`):
+  - Q1 and Q2 +-120 Hz: 158/158, file OK, latency 4.85 s (Q2: 0 CW
+    before).
+  - Q3 and Q4: 8/158 and 5/158, file lost.
+- CPU, Ryzen, worker windows of 6.94 s:
+  - idle: 19 ms per window (about 200 ms before the line step);
+  - receiving HIGH8: 193 ms, of which ~130 ms is the correlation of the
+    four 2000 Bd profiles (11 hypotheses x 8 parts).
+
+  Pi 5 projection (x ~11 per 1 s hop, from the 12-profile FM figures):
+  ~0.2 idle, ~2 receiving, against 0.5. `examples/stream_profile` takes
+  the family as an argument.
+- Open items:
+  - CPU while receiving, which needs a decision (CFO hint across windows
+    to narrow the grid, profile focus, longer hop).
+  - Detection and CTRL under carrier phase noise (Q3/Q4: the
+    non-coherent parts and the one-phase CTRL check lose SFs).
+  - `frequency_shift` (`v5-dsp` cfo) is no longer used by the receiver.
