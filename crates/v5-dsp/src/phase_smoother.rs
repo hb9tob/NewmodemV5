@@ -2,31 +2,38 @@
 //! (or level) observed at scattered instants.
 //!
 //! Model (constant velocity, continuous white acceleration of intensity
-//! `q`): state `x = [value, rate]`, between two observations `h` apart
+//! `q`, plus a random walk of the value of intensity `q_value`): state
+//! `x = [value, rate]`, between two observations `h` apart
 //!
 //! ```text
-//!   F = [[1, h], [0, 1]],   Q = q [[h^3/3, h^2/2], [h^2/2, h]]
+//!   F = [[1, h], [0, 1]],   Q = q [[h^3/3, h^2/2], [h^2/2, h]] + q_value [[h, 0], [0, 0]]
 //! ```
+//!
+//! The random walk is the phase noise of an oscillator of Lorentzian line
+//! width `lw` (Hz): `q_value = 2 pi lw` (rad^2 / s).
 //!
 //! and each observation sees `value` plus white noise of known variance.
 //! The forward filter runs over the observations in time order, the RTS
 //! pass back over them, so every estimate uses the whole block. Between two
 //! observations the smoothed value is the cubic Hermite interpolant of the
-//! smoothed values and rates at both ends, which is the exact smoothed mean
-//! of this model (cubic smoothing spline); before the first and after the
+//! smoothed values and rates at both ends (the exact smoothed mean of the
+//! model when `q_value = 0`: cubic smoothing spline); before the first and after the
 //! last observation it extrapolates on the end rate.
 //!
-//! Phase: innovations are wrapped to (-pi, pi] against the prediction, so
-//! the track is unwrapped and follows a frequency offset through any number
-//! of turns as long as the phase moves by less than pi between two
+//! Phase: innovations are wrapped to half the observation's period against
+//! the prediction (+-pi for a group of known symbols), so the track is
+//! unwrapped and follows a frequency offset through any number of turns as
+//! long as the phase moves by less than half a period between two
 //! observations. Level: plain linear innovations.
 //!
 //! Units: `t` is any time axis (a symbol index for the RX), `q` is in
-//! value^2 / t^3, the initial variances in value^2 and (value / t)^2.
+//! value^2 / t^3, `q_value` in value^2 / t, the initial variances in
+//! value^2 and (value / t)^2.
 //!
 //! [`group_observation`] turns a group of received symbols with known
 //! references (a pilot group) into one phase and one level observation with
-//! their noise variances.
+//! their noise variances; [`mpsk_observation`] a group of m-PSK symbols
+//! with unknown references into one phase observation modulo 2 pi / m.
 
 use crate::types::Complex64;
 use std::f64::consts::PI;
@@ -38,6 +45,18 @@ pub struct Observation {
     pub value: f64,
     /// Observation noise variance (> 0).
     pub var: f64,
+    /// Phase only: the value is known modulo `period` (2 pi with known
+    /// references, 2 pi / m for an m-PSK group without them); the
+    /// innovation is wrapped to half a period. Unused by the level track.
+    pub period: f64,
+}
+
+impl Observation {
+    /// Phase observation minus `predicted`, wrapped to half a period.
+    pub fn phase_residual(&self, predicted: f64) -> f64 {
+        let e = self.value - predicted;
+        e - self.period * (e / self.period).round()
+    }
 }
 
 /// Process noise and initial uncertainty of a track.
@@ -45,6 +64,8 @@ pub struct Observation {
 pub struct TrackParams {
     /// Intensity of the white acceleration (value^2 / t^3).
     pub q: f64,
+    /// Intensity of the random walk of the value (value^2 / t).
+    pub q_value: f64,
     /// Variance of the initial value (diffuse: much larger than any
     /// observation variance).
     pub var_value0: f64,
@@ -97,12 +118,12 @@ impl Track {
 
 /// Smoothed phase track (rad) from phase observations (wrapped innovations).
 pub fn smooth_phase(obs: &[Observation], params: &TrackParams) -> Track {
-    smooth(obs, params, wrap_pi)
+    smooth(obs, params, |e, o| o.phase_residual(o.value - e))
 }
 
 /// Smoothed level track from level observations (linear innovations).
 pub fn smooth_level(obs: &[Observation], params: &TrackParams) -> Track {
-    smooth(obs, params, |e| e)
+    smooth(obs, params, |e, _| e)
 }
 
 /// Phase and level observations of a group of received symbols `y` with
@@ -129,13 +150,42 @@ pub fn group_observation(
             t,
             value: c.arg(),
             var: (var_level / (g * g)).max(f64::MIN_POSITIVE),
+            period: 2.0 * PI,
         },
         Observation {
             t,
             value: g,
             var: var_level,
+            period: 2.0 * PI,
         },
     ))
+}
+
+/// Phase observation of a group of received m-PSK symbols `y` whose
+/// references are unknown, the constellation points at
+/// `offset + 2 pi k / m`: `c = sum (y exp(-j offset))^m`, phase `arg c / m`
+/// modulo `2 pi / m`. Variance: the data-aided one, `sigma2 / (2 sum |y|^2)`,
+/// times 2 for the m-th power noise products (high-SNR approximation).
+/// `None` for an empty group or a zero sum.
+pub fn mpsk_observation(
+    t: f64,
+    y: &[Complex64],
+    m: u32,
+    offset: f64,
+    sigma2: f64,
+) -> Option<Observation> {
+    let rot = Complex64::from_polar(1.0, -offset);
+    let c: Complex64 = y.iter().map(|v| (v * rot).powu(m)).sum();
+    let e: f64 = y.iter().map(|v| v.norm_sqr()).sum();
+    if e <= 0.0 || c.norm() == 0.0 {
+        return None;
+    }
+    Some(Observation {
+        t,
+        value: c.arg() / m as f64,
+        var: (sigma2 / e).max(f64::MIN_POSITIVE),
+        period: 2.0 * PI / m as f64,
+    })
 }
 
 /// `e` wrapped to `(-pi, pi]`.
@@ -154,9 +204,12 @@ fn transition(h: f64) -> M2 {
     [[1.0, h], [0.0, 1.0]]
 }
 
-fn process_noise(q: f64, h: f64) -> M2 {
-    let h2 = h * h;
-    [[q * h2 * h / 3.0, q * h2 / 2.0], [q * h2 / 2.0, q * h]]
+fn process_noise(p: &TrackParams, h: f64) -> M2 {
+    let (q, h2) = (p.q, h * h);
+    [
+        [q * h2 * h / 3.0 + p.q_value * h, q * h2 / 2.0],
+        [q * h2 / 2.0, q * h],
+    ]
 }
 
 fn mul(a: &M2, b: &M2) -> M2 {
@@ -204,7 +257,11 @@ fn mat_vec(a: &M2, x: &[f64; 2]) -> [f64; 2] {
 
 /// Forward Kalman filter + RTS smoother; `innovation` maps the raw
 /// innovation (observation minus predicted value) to the one used.
-fn smooth(obs: &[Observation], params: &TrackParams, innovation: impl Fn(f64) -> f64) -> Track {
+fn smooth(
+    obs: &[Observation],
+    params: &TrackParams,
+    innovation: impl Fn(f64, &Observation) -> f64,
+) -> Track {
     let n = obs.len();
     if n == 0 {
         return Track::default();
@@ -228,7 +285,7 @@ fn smooth(obs: &[Observation], params: &TrackParams, innovation: impl Fn(f64) ->
             x = mat_vec(&f, &x);
             p = add(
                 &mul(&mul(&f, &p), &transpose(&f)),
-                &process_noise(params.q, h),
+                &process_noise(params, h),
             );
         }
         xp.push(x);
@@ -236,7 +293,7 @@ fn smooth(obs: &[Observation], params: &TrackParams, innovation: impl Fn(f64) ->
         // Update with H = [1, 0].
         let s = p[0][0] + o.var;
         let k = [p[0][0] / s, p[1][0] / s];
-        let e = innovation(o.value - x[0]);
+        let e = innovation(o.value - x[0], o);
         x = [x[0] + k[0] * e, x[1] + k[1] * e];
         p = [
             [(1.0 - k[0]) * p[0][0], (1.0 - k[0]) * p[0][1]],
@@ -290,6 +347,7 @@ mod tests {
     fn params(q: f64) -> TrackParams {
         TrackParams {
             q,
+            q_value: 0.0,
             var_value0: 100.0,
             var_rate0: 1e-2,
         }
@@ -308,6 +366,7 @@ mod tests {
                 let v = truth(t) + sd * g.gauss();
                 Observation {
                     t,
+                    period: 2.0 * PI,
                     value: if wrap { wrap_pi(v) } else { v },
                     var: sd * sd,
                 }
@@ -341,6 +400,7 @@ mod tests {
             &obs,
             &TrackParams {
                 q: 1e-18,
+                q_value: 0.0,
                 var_value0: 1e4,
                 var_rate0: 1e4,
             },
@@ -448,6 +508,96 @@ mod tests {
         assert!((lv.var - 0.01 / (2.0 * e)).abs() < 1e-15);
         assert!((ph.var - lv.var / 0.49).abs() < 1e-15);
         assert!(group_observation(0.0, &[], &[], 0.01).is_none());
+    }
+
+    /// Wiener phase (Lorentzian line): the random-walk term set to the
+    /// true intensity follows it better than the smooth model alone.
+    #[test]
+    fn random_walk_term_follows_wiener_phase() {
+        let ts: Vec<f64> = (0..400).map(|i| 34.0 * i as f64).collect();
+        let q_value = 2.0 * PI * 1.0 / 2000.0; // 1 Hz line at 2000 Bd
+        let mut g = Noise(77);
+        let mut walk = vec![0.0f64; ts.len()];
+        for i in 1..ts.len() {
+            walk[i] = walk[i - 1] + (q_value * (ts[i] - ts[i - 1])).sqrt() * g.gauss();
+        }
+        let sd = 0.1;
+        let obs: Vec<Observation> = ts
+            .iter()
+            .zip(&walk)
+            .map(|(&t, &w)| Observation {
+                t,
+                period: 2.0 * PI,
+                value: wrap_pi(w + sd * g.gauss()),
+                var: sd * sd,
+            })
+            .collect();
+        let mse = |p: &TrackParams| {
+            let tr = smooth_phase(&obs, p);
+            tr.value
+                .iter()
+                .zip(&walk)
+                .map(|(v, w)| (v - w).powi(2))
+                .sum::<f64>()
+                / walk.len() as f64
+        };
+        let with = mse(&TrackParams {
+            q_value,
+            ..params(1e-12)
+        });
+        let without = mse(&params(1e-12));
+        assert!(with < sd * sd, "with {with}");
+        assert!(with < 0.2 * without, "with {with} without {without}");
+    }
+
+    /// QPSK symbols with unknown data: the 4th-power observation gives the
+    /// carrier phase modulo pi/2, and the track resolves the ambiguity
+    /// against its prediction (a phase ramp through many quarter turns,
+    /// anchored by one known group at the start).
+    #[test]
+    fn qpsk_groups_without_references_follow_a_ramp() {
+        let mut g = Noise(5);
+        let slope = 2.0 * PI * 3.0 / 1000.0; // 3 Hz at 1000 Bd
+        let mut obs = Vec::new();
+        for k in 0..60 {
+            let t0 = 8.0 * k as f64;
+            let y: Vec<Complex64> = (0..8)
+                .map(|i| {
+                    let t = t0 + i as f64;
+                    let q = (g.uniform() * 4.0).floor();
+                    let d = Complex64::from_polar(1.0, PI / 4.0 + q * PI / 2.0);
+                    d * Complex64::from_polar(1.0, 0.7 + slope * t)
+                        + Complex64::new(0.05 * g.gauss(), 0.05 * g.gauss())
+                })
+                .collect();
+            let tc = t0 + 3.5;
+            obs.push(if k == 0 {
+                let d: Vec<Complex64> = y
+                    .iter()
+                    .map(|v| {
+                        let a = (v * Complex64::from_polar(1.0, -0.7 - slope * tc)).arg();
+                        Complex64::from_polar(1.0, PI / 4.0 + ((a - PI / 4.0) / (PI / 2.0)).round() * PI / 2.0)
+                    })
+                    .collect();
+                group_observation(tc, &y, &d, 0.005).unwrap().0
+            } else {
+                let o = mpsk_observation(tc, &y, 4, PI / 4.0, 0.005).unwrap();
+                assert!((o.period - PI / 2.0).abs() < 1e-12);
+                o
+            });
+        }
+        let tr = smooth_phase(
+            &obs,
+            &TrackParams {
+                var_rate0: (2.0 * PI * 5.0 / 1000.0).powi(2),
+                ..params(1e-12)
+            },
+        );
+        for k in 0..480 {
+            let t = k as f64;
+            let err = tr.at(t) - (0.7 + slope * t);
+            assert!(err.abs() < 0.05, "t {t}: error {err}");
+        }
     }
 
     #[test]
