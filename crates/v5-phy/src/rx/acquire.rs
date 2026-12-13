@@ -13,8 +13,12 @@
 //!    ([`CarrierPolicy`], spec section 8). When the policy searches a CFO
 //!    (`cfo_search_hz > 0`), the coarse CFO of each distinct occupied band
 //!    of the searched profiles is estimated on the window (`v5-dsp`
-//!    `acquisition::cfo`, band-power template over centre +-
-//!    `cfo_search_hz`); otherwise the offset is exactly 0. The frequency
+//!    `acquisition::cfo`, band-power template over the expected audio
+//!    centre +- `cfo_search_hz`, the expected centre being the profile
+//!    centre plus the station's RX audio shift, spec section 1,
+//!    [`Acquirer::with_audio_shift`]); otherwise the offset is exactly 0
+//!    and the shift is not applied. Carrier offsets are counted from the
+//!    profile centre, shift included. The frequency
 //!    hypotheses of a profile form a grid around that centre: step
 //!    `0.52 / T_sub` (half a step costs <= 1 dB, `T_sub` = template length
 //!    / `m_det`), span `cfo_grid_span_hz` plus the carrier part of the
@@ -372,6 +376,10 @@ pub struct Acquirer {
     rate_bands: Vec<RateBand>,
     /// Index in `rate_bands` of each profile's rate.
     pub(super) rate_of: Vec<usize>,
+    /// Station RX audio shift (Hz, spec section 1): a signal sent at audio
+    /// frequency f is expected at f + shift. 0 when the policy searches no
+    /// CFO.
+    audio_shift_hz: f64,
 }
 
 /// Per-window data computed once, on first use: the window spectrum
@@ -594,7 +602,25 @@ impl Acquirer {
             band_of,
             rate_bands,
             rate_of,
+            audio_shift_hz: 0.0,
         }
+    }
+
+    /// The same acquirer for a station whose receive audio is shifted by
+    /// `shift_hz` (spec section 1): the CFO is searched around the profile
+    /// centre plus the shift. Ignored when the family's carrier policy
+    /// searches no CFO (FM).
+    pub fn with_audio_shift(mut self, shift_hz: f64) -> Self {
+        if self.policy.cfo_search_hz > 0.0 {
+            self.audio_shift_hz = shift_hz;
+        }
+        self
+    }
+
+    /// RX audio shift applied (Hz): part of every carrier offset this
+    /// acquirer reports, 0 when the policy searches no CFO.
+    pub fn audio_shift_hz(&self) -> f64 {
+        self.audio_shift_hz
     }
 
     /// Carrier policy of the searched family.
@@ -607,21 +633,29 @@ impl Acquirer {
         (self.bank.step_hz(i), self.bank.hypotheses(i))
     }
 
-    /// Coarse CFO (Hz) the hypothesis grid of each profile is centred on in
-    /// `window`, in bank order: one estimate per distinct occupied band,
-    /// exactly 0 when the policy searches no CFO.
+    /// Coarse CFO (Hz, from the profile centre, RX audio shift included)
+    /// the hypothesis grid of each profile is centred on in `window`, in
+    /// bank order: one estimate per distinct occupied band, searched around
+    /// the expected centre; exactly 0 when the policy searches no CFO.
     pub fn coarse_cfo(&self, window: &[f32]) -> Vec<f64> {
-        let zeros = || vec![0.0; self.profiles.len()];
+        let expected = || vec![self.audio_shift_hz; self.profiles.len()];
         if self.policy.cfo_search_hz <= 0.0 {
-            return zeros();
+            return expected();
         }
         let Some(psd) = coarse_psd(window) else {
-            return zeros();
+            return expected();
         };
+        let shift = self.audio_shift_hz;
         let est: Vec<f64> = self
             .cfo_bands
             .iter()
-            .map(|b| estimate_coarse_cfo_from_psd(&psd, b))
+            .map(|b| {
+                let moved = CfoBand {
+                    center_hz: b.center_hz + shift,
+                    ..*b
+                };
+                shift + estimate_coarse_cfo_from_psd(&psd, &moved)
+            })
             .collect();
         self.band_of.iter().map(|&b| est[b]).collect()
     }

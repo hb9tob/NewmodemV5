@@ -254,6 +254,7 @@ fn case(
         drift_ppm: drift,
         seed,
         rx_bw_hz: common::qo100_rx_bw_hz(p),
+        rx_shift_hz: 0.0,
     };
     let silence = vec![0.0f32; (0.5 * FS) as usize];
     let cap = link.capture(p, &random_burst(p, 2, seed), &silence);
@@ -550,6 +551,7 @@ fn main() {
         drift_ppm: 0.0,
         seed,
         rx_bw_hz: common::QO100_BW_HZ,
+        rx_shift_hz: 0.0,
     };
     let sources: Vec<(&str, Vec<f32>)> = vec![
         ("noise", link(901).run(&Gauss::new(900).vec(n), &[])),
@@ -627,6 +629,7 @@ fn main() {
         drift_ppm: 50.0,
         seed: 1,
         rx_bw_hz: common::QO100_BW_HZ,
+        rx_shift_hz: 0.0,
     };
     let cap = l.capture(p, &random_burst(p, 3, 1), &[]);
     let burst = &cap.audio[FS as usize..FS as usize + w];
@@ -715,6 +718,7 @@ fn cpu_steps(acq: &Acquirer) {
         drift_ppm: 0.0,
         seed: 1,
         rx_bw_hz: common::QO100_BW_HZ,
+        rx_shift_hz: 0.0,
     };
     let cap = l.capture(p, &random_burst(p, 3, 1), &[]);
     let burst = cap.audio[2 * FS as usize..2 * FS as usize + w].to_vec();

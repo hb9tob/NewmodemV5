@@ -2007,3 +2007,14 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   duration) through the bus (`tx:buttons`, `tx:start`, `tx:more`,
   `tx:stop`), to watch the QO-100 downlink while transmitting. Stop there
   also ends a Tune.
+
+## QO-100 RX audio shift and wide SDR SSB filter (2026-12-13)
+
+- v5-phy: the station RX audio shift of spec section 1 is implemented
+  (`Acquirer::with_audio_shift`, `WindowDecoder::with_audio_shift`): the
+  coarse CFO is searched +-300 Hz around the profile centre plus the
+  shift; carrier offsets (detections, priors, `SfResult::cfo_hz`) count
+  from the profile centre, shift included. Ignored by a family that
+  searches no CFO (FM). Test link `Qo100Link::rx_shift_hz`; new test Q5 =
+  Q3 through an SDR shifted by 1300 Hz with a 5.5 kHz filter: every
+  codeword of the 11 profiles, CFO error <= 0.6 Hz.

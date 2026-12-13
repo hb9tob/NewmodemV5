@@ -823,6 +823,7 @@ fn part_qo100_pfa(args: &Args, acq: &Acquirer, speech: &Path, report: &mut Strin
         drift_ppm: 0.0,
         seed,
         rx_bw_hz: common::QO100_BW_HZ,
+        rx_shift_hz: 0.0,
     };
     let sources: Vec<(&str, Vec<f32>)> = vec![
         ("noise", link(901).run(&common::Gauss::new(900).vec(n), &[])),
@@ -957,6 +958,7 @@ fn part_qo100_detect(args: &Args, acq: &Acquirer, report: &mut String) {
             drift_ppm: drift,
             seed,
             rx_bw_hz: common::qo100_rx_bw_hz(p),
+            rx_shift_hz: 0.0,
         };
         let silence = vec![0.0f32; (0.5 * FS) as usize];
         let cap = link.capture(p, &random_burst(p, 2, seed), &silence);
@@ -1068,6 +1070,7 @@ fn part_qo100_cpu(qo: &Acquirer, fm: &Acquirer, report: &mut String) {
         drift_ppm: 50.0,
         seed: 1,
         rx_bw_hz: common::QO100_BW_HZ,
+        rx_shift_hz: 0.0,
     };
     let cap_qo = link.capture(hp_qo, &random_burst(hp_qo, 3, 1), &[]);
     let qo_burst = &cap_qo.audio[FS as usize..FS as usize + w];

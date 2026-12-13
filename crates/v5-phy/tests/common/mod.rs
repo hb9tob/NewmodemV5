@@ -556,6 +556,9 @@ pub struct Qo100Link {
     pub seed: u64,
     /// RX filter bandwidth (Hz), see [`qo100_rx_bw_hz`].
     pub rx_bw_hz: f64,
+    /// RX audio shift (Hz, spec section 1): the receiver LO sits this much
+    /// lower, so the whole received band moves up before the RX filter.
+    pub rx_shift_hz: f64,
 }
 
 /// `x` through the linear-phase complex FIR `h` (odd length), group delay
@@ -624,7 +627,7 @@ impl Qo100Link {
                 }
                 let phi = 2.0
                     * std::f64::consts::PI
-                    * (self.cfo_hz * t + 0.5 * self.cfo_rate_hz_s * t * t)
+                    * ((self.cfo_hz + self.rx_shift_hz) * t + 0.5 * self.cfo_rate_hz_s * t * t)
                     + wiener;
                 v * Complex64::from_polar(1.0, phi)
             })
@@ -675,9 +678,10 @@ impl Qo100Link {
     }
 
     /// Carrier offset the receiver should measure at the burst start
-    /// (Hz): the RX clock offset scales every audio frequency, the CFO
-    /// included (received carrier `(fc + cfo) / (1 + e)`).
+    /// (Hz, from the profile centre, RX audio shift included): the RX
+    /// clock offset scales every audio frequency, the CFO included
+    /// (received carrier `(fc + shift + cfo) / (1 + e)`).
     pub fn expected_cfo_hz(&self, cap: &Capture) -> f64 {
-        self.cfo_hz / (1.0 + cap.sfo_ppm * 1e-6)
+        (self.cfo_hz + self.rx_shift_hz) / (1.0 + cap.sfo_ppm * 1e-6)
     }
 }

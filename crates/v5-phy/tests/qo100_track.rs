@@ -28,6 +28,7 @@ fn link(seed: u64, rx_bw_hz: f64) -> Qo100Link {
         drift_ppm: 0.0,
         seed,
         rx_bw_hz,
+        rx_shift_hz: 0.0,
     }
 }
 

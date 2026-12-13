@@ -7,6 +7,9 @@
 //! - Q3-like: CFO -280 Hz, drift 0.3 Hz/s, 1 Hz linewidth, 40 dB.
 //! - Q4-like: Q3 + clock -150 ppm, 14 dB in 2.7 kHz.
 //! - Drift: 0.5 Hz/s (spec target) over a 60 s burst.
+//! - Q5: Q3 received by an SDR with an RX audio shift of 1300 Hz and a
+//!   5.5 kHz filter (spec section 1): the decoder knows the shift and
+//!   searches the CFO around the shifted centre.
 //!
 //! Every codeword decodes for every profile but HIGH+ and TURBO+
 //! (32APSK, reported only).
@@ -34,6 +37,15 @@ const GUARD_S: f64 = 0.5;
 fn decoder() -> &'static WindowDecoder {
     static D: OnceLock<WindowDecoder> = OnceLock::new();
     D.get_or_init(|| WindowDecoder::new(QO100_FAMILY.profiles))
+}
+
+/// RX audio shift of the Q5 station (Hz) and its SDR filter (Hz).
+const Q5_SHIFT_HZ: f64 = 1300.0;
+const Q5_RX_BW_HZ: f64 = 5500.0;
+
+fn shifted_decoder() -> &'static WindowDecoder {
+    static D: OnceLock<WindowDecoder> = OnceLock::new();
+    D.get_or_init(|| WindowDecoder::new(QO100_FAMILY.profiles).with_audio_shift(Q5_SHIFT_HZ))
 }
 
 struct Run {
@@ -65,8 +77,14 @@ fn run(p: &'static Profile, link: &Qo100Link, n_sf: usize) -> Run {
     let mut got: BTreeSet<(usize, Option<u16>)> = BTreeSet::new();
     let (mut wrong, mut cfo_err) = (0, 0.0f64);
     let mut a = 0;
+    let dec = if link.rx_shift_hz == 0.0 {
+        decoder()
+    } else {
+        assert_eq!(link.rx_shift_hz, Q5_SHIFT_HZ, "one shifted decoder");
+        shifted_decoder()
+    };
     while a + w <= audio.len() {
-        let res = decoder().decode(&audio[a..a + w], a as u64, &Prior::default(), &[]);
+        let res = dec.decode(&audio[a..a + w], a as u64, &Prior::default(), &[]);
         for r in res.sfs.iter().filter(|r| r.profile == p) {
             let t = r.start;
             let Some(s) = cap.sf_starts.iter().position(|&x| (t - x).abs() < sps) else {
@@ -112,7 +130,8 @@ fn check(name: &str, link: Qo100Link, n_sf: usize) {
         let p = &QO100_FAMILY.profiles[i];
         let l = Qo100Link {
             seed: link.seed + i as u64,
-            rx_bw_hz: qo100_rx_bw_hz(p),
+            // The station's filter, never narrower than the profile needs.
+            rx_bw_hz: link.rx_bw_hz.max(qo100_rx_bw_hz(p)),
             ..link
         };
         (p, run(p, &l, n_sf))
@@ -143,6 +162,7 @@ fn q3_drift_and_phase_noise() {
             drift_ppm: 0.0,
             seed: 3100,
             rx_bw_hz: QO100_BW_HZ,
+            rx_shift_hz: 0.0,
         },
         3,
     );
@@ -160,6 +180,25 @@ fn q4_q3_with_clock_offset_at_14_db() {
             drift_ppm: -150.0,
             seed: 3200,
             rx_bw_hz: QO100_BW_HZ,
+            rx_shift_hz: 0.0,
+        },
+        3,
+    );
+}
+
+#[test]
+fn q5_q3_through_a_shifted_sdr_receiver() {
+    check(
+        "Q5",
+        Qo100Link {
+            snr_db: 40.0,
+            cfo_hz: -280.0,
+            cfo_rate_hz_s: 0.3,
+            linewidth_hz: 1.0,
+            drift_ppm: 0.0,
+            seed: 3100,
+            rx_bw_hz: Q5_RX_BW_HZ,
+            rx_shift_hz: Q5_SHIFT_HZ,
         },
         3,
     );
@@ -179,6 +218,7 @@ fn drift_half_hz_per_second_over_60_s() {
             drift_ppm: 60.0,
             seed: 3300,
             rx_bw_hz: QO100_BW_HZ,
+            rx_shift_hz: 0.0,
         },
         15,
     );

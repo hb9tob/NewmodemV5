@@ -632,6 +632,19 @@ impl WindowDecoder {
         }
     }
 
+    /// The same decoder for a station whose receive audio is shifted by
+    /// `shift_hz` (spec section 1, [`Acquirer::with_audio_shift`]). Carrier
+    /// offsets ([`SfResult::cfo_hz`], priors) then include the shift.
+    pub fn with_audio_shift(mut self, shift_hz: f64) -> Self {
+        self.acquirer = self.acquirer.with_audio_shift(shift_hz);
+        self
+    }
+
+    /// RX audio shift applied (Hz; 0 when the family searches no CFO).
+    pub fn audio_shift_hz(&self) -> f64 {
+        self.acquirer.audio_shift_hz()
+    }
+
     /// Every superframe of `samples` (window sample 0 = stream sample
     /// `t0`), sorted by start; `prior` and `known` are hints (module docs).
     pub fn decode(

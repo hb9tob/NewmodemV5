@@ -70,6 +70,7 @@ fn run(c: &Case) -> Outcome {
         drift_ppm: c.drift_ppm,
         seed: c.seed,
         rx_bw_hz: qo100_rx_bw_hz(p),
+        rx_shift_hz: 0.0,
     };
     // With phase noise only the estimates of the SFs found are required.
     let pn = c.linewidth_hz > 0.0;
@@ -195,6 +196,7 @@ fn nothing_found_in_noise_or_speech() {
         drift_ppm: 0.0,
         seed: 81,
         rx_bw_hz: QO100_SDR_RX_BW_HZ,
+        rx_shift_hz: 0.0,
     };
     let noise = link.run(&Gauss::new(82).vec(n), &[]);
     let speech = link.run(&common::speech_like(n, 83), &[]);
@@ -250,6 +252,7 @@ fn cfo_prior_never_overrides_the_window() {
         drift_ppm: 60.0,
         seed: 4100,
         rx_bw_hz: qo100_rx_bw_hz(p),
+        rx_shift_hz: 0.0,
     };
     let cap = link.capture(
         p,
