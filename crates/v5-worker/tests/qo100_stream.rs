@@ -7,7 +7,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Qo100Link, FS};
+use common::{qo100_rx_bw_hz, Qo100Link, FS};
 use v5_link::{prepare_burst, BurstSize, LinkTxOptions};
 use v5_phy::modulate::{modulate_symbols, TxOptions};
 use v5_phy::{build_burst, Profile, QO100_FAMILY};
@@ -37,6 +37,7 @@ fn burst(p: &Profile, bytes: usize, cfo_hz: f64) -> Vec<f32> {
         linewidth_hz: 0.0,
         drift_ppm: 40.0,
         seed: 7100 + u64::from(p.index),
+        rx_bw_hz: qo100_rx_bw_hz(p),
     };
     link.run(&[], &modulate_symbols(p, &b.symbols, &TxOptions::default()))
 }

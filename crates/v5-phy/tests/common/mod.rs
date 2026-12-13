@@ -11,8 +11,9 @@
 //!
 //! [`Qo100Link`] is the QO-100 SSB link of the bench simulator
 //! (`study/nbfm_channel_sim.py --family qo100`, the "P3" channel) in Rust,
-//! for `cargo test`: the Pluto analytic USB band-pass at TX and RX (the
-//! taps of `sdr-dsp`, one design), carrier offset and linear drift plus
+//! for `cargo test`: the Pluto analytic USB band-pass at TX (2.7 kHz) and
+//! RX (the station's RX bandwidth; the taps of `sdr-dsp`, one design),
+//! carrier offset and linear drift plus
 //! Wiener phase noise applied to the analytic signal (shifted, never
 //! mirrored), complex AWGN set by the SNR in 2.7 kHz, then the clock
 //! offset. The PSD-shaped phase noise of the simulator (CSV) is not ported.
@@ -521,9 +522,23 @@ pub fn parallel<T: Sync, R: Send>(items: &[T], jobs: usize, f: impl Fn(&T) -> R 
     v.into_iter().map(|x| x.1).collect()
 }
 
-/// Bandwidth of the Pluto SSB filters of the QO-100 link (Hz), and the
-/// reference band of its SNR.
+/// Bandwidth of the Pluto SSB TX filter of the QO-100 link and of the
+/// narrow (SSB transceiver) receiver (Hz), and the reference band of its
+/// SNR (spec section 1).
 pub const QO100_BW_HZ: f64 = 2700.0;
+/// RX bandwidth of the SDR receiver assumed for the 2400 Bd QO-100
+/// profiles (Hz, spec section 2.2).
+pub const QO100_SDR_RX_BW_HZ: f64 = 3800.0;
+
+/// RX bandwidth of the station receiving `p` on QO-100 (spec sections 1
+/// and 2.2): 2.7 kHz up to 2000 Bd, the 3.8 kHz SDR above.
+pub fn qo100_rx_bw_hz(p: &Profile) -> f64 {
+    if p.symbol_rate() > 2000.0 {
+        QO100_SDR_RX_BW_HZ
+    } else {
+        QO100_BW_HZ
+    }
+}
 
 /// The QO-100 SSB link (see the module doc).
 #[derive(Clone, Copy, Debug)]
@@ -539,6 +554,8 @@ pub struct Qo100Link {
     /// End-to-end clock offset d (ppm), as [`Channel::drift_ppm`].
     pub drift_ppm: f64,
     pub seed: u64,
+    /// RX filter bandwidth (Hz), see [`qo100_rx_bw_hz`].
+    pub rx_bw_hz: f64,
 }
 
 /// `x` through the linear-phase complex FIR `h` (odd length), group delay
@@ -584,6 +601,7 @@ impl Qo100Link {
     /// `tx` is empty).
     pub fn run(&self, prefix: &[f32], tx: &[f32]) -> Vec<f32> {
         let taps = ssb_taps(QO100_BW_HZ);
+        let rx_taps = ssb_taps(self.rx_bw_hz);
         let n = prefix.len() + tx.len();
         let x: Vec<Complex64> = prefix
             .iter()
@@ -611,7 +629,7 @@ impl Qo100Link {
                 v * Complex64::from_polar(1.0, phi)
             })
             .collect();
-        let y: Vec<f64> = fir_aligned_complex(&rotated, &taps)
+        let y: Vec<f64> = fir_aligned_complex(&rotated, &rx_taps)
             .iter()
             .map(|c| c.re)
             .collect();
@@ -629,7 +647,7 @@ impl Qo100Link {
         let w: Vec<Complex64> = (0..n)
             .map(|_| Complex64::new(k * gn.next(), k * gn.next()))
             .collect();
-        let noise = fir_aligned_complex(&w, &taps);
+        let noise = fir_aligned_complex(&w, &rx_taps);
         let out: Vec<f32> = y
             .iter()
             .zip(&noise)

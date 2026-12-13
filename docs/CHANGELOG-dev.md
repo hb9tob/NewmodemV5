@@ -1878,3 +1878,27 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   search never locks).
 - Spec section 8 step 2 still describes the template correlation; the code
   evaluates the same correlation on the symbol grid. Not edited (rule 10).
+
+## QO-100 profiles: HIGH4, TURBO4, TURBO8, TURBO, TURBO+; HIGH56 removed (2026-12-13)
+- On-air check of test6 (symbol-rate search): OK on every mode tried.
+- Spec section 2.2 (user request): QPSK 3/4 at 2000 Bd (HIGH4, index 7),
+  and at 2400 Bd, beta 0.15, centre 1500 Hz: TURBO4 (QPSK), TURBO8 (8PSK),
+  TURBO (16APSK), TURBO+ (32APSK), all 3/4, indices 8-11. HIGH56 removed
+  (5/6 too fragile on air); index 5 stays unassigned. Section 1: the
+  2400 Bd band (120-2880 Hz) assumes a 3.8 kHz SDR receiver. Section 9:
+  CPU target while receiving TURBO+.
+- `v5-phy`: `ChannelFamily::profile(index)` looks the index up instead of
+  using it as a table position (the QO-100 table has a gap).
+- Tests: `Qo100Link` has the station's RX bandwidth (`rx_bw_hz`): 2.7 kHz
+  up to 2000 Bd, 3.8 kHz above, 3.8 kHz for the noise / speech false
+  alarm cases. With the 2.7 kHz receiver the 2400 Bd profiles were not
+  found from CFO +150 Hz: the band's top edge is cut, the coarse CFO is
+  biased by -30 Hz (+150) to -90 Hz (+280), outside the 25 Hz grid.
+- Results (cargo test): every new profile found over the CFO range
+  (-280..+280 Hz, +-190 ppm) and with phase noise and drift; Q3 and the
+  60 s drift link: every codeword. Q4 at 14 dB: HIGH4 19/19, TURBO4 22/22,
+  TURBO8 34/34, TURBO 46/46, TURBO+ 22/55: TURBO+ is reported only, as
+  HIGH+ (32APSK below its decoding limit).
+- Bench `qo100-profiles.toml`: the new list of profiles. Its cases still
+  use the 2.7 kHz RX filter (`sim.rx-bw-hz` is per case, not per
+  profile); not run.

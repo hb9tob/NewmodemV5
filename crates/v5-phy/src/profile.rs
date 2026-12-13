@@ -155,15 +155,31 @@ pub(crate) static FM_PROFILES: [Profile; 15] = [
     row(FM, 14, "INSANE8", C::Psk8, R::R3_4, 18, 0.20, 32, 2, 1900.0),
 ];
 
-/// The QO-100 family table of spec section 2.2, indexed by `profile_index`.
-pub(crate) static QO100_PROFILES: [Profile; 7] = [
+/// The QO-100 family table of spec section 2.2, in `profile_index` order.
+/// Index 5 is not assigned (removed profile, never reused).
+pub(crate) static QO100_PROFILES: [Profile; 11] = [
     row(QO, 0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.20, 16, 2, 1450.0),
     row(QO, 1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.20, 32, 2, 1450.0),
     row(QO, 2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1450.0),
     row(QO, 3, "HIGH8", C::Psk8, R::R3_4, 24, 0.15, 32, 2, 1450.0),
     row(QO, 4, "HIGH", C::Apsk16, R::R3_4, 24, 0.15, 32, 2, 1450.0),
-    row(QO, 5, "HIGH56", C::Apsk16, R::R5_6, 24, 0.15, 32, 2, 1450.0),
     row(QO, 6, "HIGH+", C::Apsk32, R::R3_4, 24, 0.15, 32, 2, 1450.0),
+    row(QO, 7, "HIGH4", C::Qpsk, R::R3_4, 24, 0.15, 32, 2, 1450.0),
+    row(QO, 8, "TURBO4", C::Qpsk, R::R3_4, 20, 0.15, 32, 2, 1500.0),
+    row(QO, 9, "TURBO8", C::Psk8, R::R3_4, 20, 0.15, 32, 2, 1500.0),
+    row(QO, 10, "TURBO", C::Apsk16, R::R3_4, 20, 0.15, 32, 2, 1500.0),
+    row(
+        QO,
+        11,
+        "TURBO+",
+        C::Apsk32,
+        R::R3_4,
+        20,
+        0.15,
+        32,
+        2,
+        1500.0,
+    ),
 ];
 
 /// Data constellation of a constellation type with the spec ring ratios,
@@ -300,12 +316,17 @@ mod tests {
     }
 
     #[test]
-    fn indices_follow_table_order() {
+    fn indices_increase_in_table_order() {
         for id in FamilyId::ALL {
-            for (i, p) in family(id).profiles.iter().enumerate() {
-                assert_eq!(p.index as usize, i);
-            }
+            let f = family(id);
+            assert!(f.profiles.windows(2).all(|w| w[0].index < w[1].index));
         }
+        let idx = |f: &crate::family::ChannelFamily| -> Vec<u8> {
+            f.profiles.iter().map(|p| p.index).collect()
+        };
+        assert_eq!(idx(&FM_FAMILY), (0..15).collect::<Vec<u8>>());
+        // Spec section 2.2: index 5 (former HIGH56) is not assigned.
+        assert_eq!(idx(&QO100_FAMILY), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11]);
     }
 
     #[test]
@@ -338,7 +359,13 @@ mod tests {
             .iter()
             .map(|p| p.symbol_rate())
             .collect();
-        assert_eq!(qo, [500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0]);
+        assert_eq!(
+            qo,
+            [
+                500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, 2400.0,
+                2400.0
+            ]
+        );
         for p in all_profiles() {
             assert_eq!(
                 p.sps as f64 * p.symbol_rate(),
@@ -351,13 +378,13 @@ mod tests {
 
     /// Occupied band centre +- Rs(1+beta)/2 inside the family's allowed
     /// band: FM 300-3500 Hz (spec section 2, widest INSANE band); QO-100
-    /// at most 2.7 kHz occupied (section 1), from 300 Hz.
+    /// 120-2880 Hz (section 2.2, widest TURBO band).
     #[test]
     fn occupied_band_inside_the_family_band() {
         for id in FamilyId::ALL {
             let (lo_min, hi_max) = match id {
                 FamilyId::Fm => (300.0, 3500.0),
-                FamilyId::Qo100 => (300.0, 300.0 + 2700.0),
+                FamilyId::Qo100 => (120.0, 2880.0),
             };
             for p in family(id).profiles {
                 let half = p.symbol_rate() * (1.0 + p.beta) / 2.0;
@@ -373,7 +400,8 @@ mod tests {
 
     #[test]
     fn qo100_occupied_bands_from_spec_section_2_2() {
-        // (low, high) Hz, computed by hand from centre 1450 Hz.
+        // (low, high) Hz, computed by hand: centre 1450 Hz up to 2000 Bd,
+        // 1500 +- 1380 Hz at 2400 Bd.
         let expected = [
             (1150.0, 1750.0),
             (850.0, 2050.0),
@@ -382,7 +410,12 @@ mod tests {
             (300.0, 2600.0),
             (300.0, 2600.0),
             (300.0, 2600.0),
+            (120.0, 2880.0),
+            (120.0, 2880.0),
+            (120.0, 2880.0),
+            (120.0, 2880.0),
         ];
+        assert_eq!(expected.len(), QO100_FAMILY.profiles.len());
         for (p, &(lo, hi)) in QO100_FAMILY.profiles.iter().zip(&expected) {
             let half = p.symbol_rate() * (1.0 + p.beta) / 2.0;
             assert!((p.centre_hz - half - lo).abs() < 1e-9, "{}", p.name);
@@ -439,10 +472,16 @@ mod tests {
         // NORMAL 8PSK  768 data: 24 * 34 = 816;
         //        (6000 - 128) / 816 = 7.20 -> 7; 128 + 5712 = 5840.
         // HIGH8  8PSK  816; (8000 - 128) / 816 = 9.65 -> 9; 128 + 7344 = 7472.
-        // HIGH, HIGH56 16APSK 576 data: 18 * 34 = 612;
+        // HIGH   16APSK 576 data: 18 * 34 = 612;
         //        7872 / 612 = 12.86 -> 12; 128 + 7344 = 7472.
         // HIGH+  32APSK 461 data: 15 groups * 34 = 510;
         //        7872 / 510 = 15.44 -> 15; 128 + 7650 = 7778.
+        // HIGH4  QPSK 1224; 7872 / 1224 = 6.43 -> 6; 128 + 7344 = 7472.
+        // 2400 Bd: 4 * 2400 - 128 = 9472.
+        // TURBO4 1224: 7.74 -> 7; 128 + 8568 = 8696.
+        // TURBO8 816: 11.61 -> 11; 128 + 8976 = 9104.
+        // TURBO  612: 15.48 -> 15; 128 + 9180 = 9308.
+        // TURBO+ 510: 18.57 -> 18; 128 + 9180 = 9308.
         check_geometry(
             QO100_FAMILY.profiles,
             &[
@@ -451,8 +490,12 @@ mod tests {
                 (816, 7, 5840),
                 (816, 9, 7472),
                 (612, 12, 7472),
-                (612, 12, 7472),
                 (510, 15, 7778),
+                (1224, 6, 7472),
+                (1224, 7, 8696),
+                (816, 11, 9104),
+                (612, 15, 9308),
+                (510, 18, 9308),
             ],
         );
     }
@@ -463,9 +506,10 @@ mod tests {
         assert_eq!(p[0].k_bytes(), 144);
         assert_eq!(p[3].k_bytes(), 216);
         assert_eq!(p[4].k_bytes(), 240);
-        let q = QO100_FAMILY.profiles;
-        assert_eq!(q[3].k_bytes(), 216);
-        assert_eq!(q[5].k_bytes(), 240);
+        let q = |name| QO100_FAMILY.profile_by_name(name).unwrap().k_bytes();
+        assert_eq!(q("HIGH8"), 216);
+        assert_eq!(q("HIGH4"), 216);
+        assert_eq!(q("TURBO+"), 216);
     }
 
     #[test]

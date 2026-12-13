@@ -8,7 +8,8 @@
 //! - Q4-like: Q3 + clock -150 ppm, 14 dB in 2.7 kHz.
 //! - Drift: 0.5 Hz/s (spec target) over a 60 s burst.
 //!
-//! Every codeword decodes for every profile but HIGH+ (reported only).
+//! Every codeword decodes for every profile but HIGH+ and TURBO+
+//! (32APSK, reported only).
 //! Run with `--nocapture` for the per-profile figures.
 
 mod common;
@@ -16,7 +17,8 @@ mod common;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
-use common::{random_burst, random_content, Qo100Link, FS};
+use common::{qo100_rx_bw_hz, random_burst, random_content, Qo100Link, FS, QO100_BW_HZ};
+use v5_dsp::profile_types::ConstellationType;
 use v5_phy::ctrl::FLAG_META;
 use v5_phy::profile::Profile;
 use v5_phy::rx::window::{CwKind, Prior, WindowDecoder};
@@ -70,7 +72,8 @@ fn run(p: &'static Profile, link: &Qo100Link, n_sf: usize) -> Run {
             let Some(s) = cap.sf_starts.iter().position(|&x| (t - x).abs() < sps) else {
                 continue;
             };
-            let t_mid = (cap.sf_starts[s] - guard.len() as f64) / FS + 0.5 * (p.l_sf() * p.sps) as f64 / FS;
+            let t_mid =
+                (cap.sf_starts[s] - guard.len() as f64) / FS + 0.5 * (p.l_sf() * p.sps) as f64 / FS;
             if !r.cws.is_empty() {
                 cfo_err = cfo_err.max((r.cfo_hz - (want_cfo + link.cfo_rate_hz_s * t_mid)).abs());
             }
@@ -101,13 +104,15 @@ fn run(p: &'static Profile, link: &Qo100Link, n_sf: usize) -> Run {
     }
 }
 
-/// Every profile through `link`; all but HIGH+ must decode every codeword.
+/// Every profile through `link`; all but the 32APSK ones (HIGH+, TURBO+:
+/// reported only) must decode every codeword.
 fn check(name: &str, link: Qo100Link, n_sf: usize) {
     let idx: Vec<usize> = (0..QO100_FAMILY.profiles.len()).collect();
     let out = common::parallel(&idx, 4, |&i| {
         let p = &QO100_FAMILY.profiles[i];
         let l = Qo100Link {
             seed: link.seed + i as u64,
+            rx_bw_hz: qo100_rx_bw_hz(p),
             ..link
         };
         (p, run(p, &l, n_sf))
@@ -119,7 +124,7 @@ fn check(name: &str, link: Qo100Link, n_sf: usize) {
             p.name, r.cw_ok, r.cw_sent, r.wrong, r.cfo_err
         );
         println!("{line}");
-        if r.wrong > 0 || (p.name != "HIGH+" && r.cw_ok < r.cw_sent) {
+        if r.wrong > 0 || (p.constellation != ConstellationType::Apsk32 && r.cw_ok < r.cw_sent) {
             fails.push(line);
         }
     }
@@ -137,6 +142,7 @@ fn q3_drift_and_phase_noise() {
             linewidth_hz: 1.0,
             drift_ppm: 0.0,
             seed: 3100,
+            rx_bw_hz: QO100_BW_HZ,
         },
         3,
     );
@@ -153,6 +159,7 @@ fn q4_q3_with_clock_offset_at_14_db() {
             linewidth_hz: 1.0,
             drift_ppm: -150.0,
             seed: 3200,
+            rx_bw_hz: QO100_BW_HZ,
         },
         3,
     );
@@ -171,6 +178,7 @@ fn drift_half_hz_per_second_over_60_s() {
             linewidth_hz: 0.0,
             drift_ppm: 60.0,
             seed: 3300,
+            rx_bw_hz: QO100_BW_HZ,
         },
         15,
     );

@@ -9,7 +9,7 @@ mod common;
 
 use std::sync::OnceLock;
 
-use common::{random_burst, speech_like, Gauss, Qo100Link, FS};
+use common::{qo100_rx_bw_hz, random_burst, speech_like, Gauss, Qo100Link, FS, QO100_SDR_RX_BW_HZ};
 use v5_phy::rx::acquire::Acquirer;
 use v5_phy::rx::track::SfSearch;
 use v5_phy::{Profile, QO100_FAMILY};
@@ -19,7 +19,7 @@ fn acquirer() -> &'static Acquirer {
     A.get_or_init(|| Acquirer::new(QO100_FAMILY.profiles))
 }
 
-fn link(seed: u64) -> Qo100Link {
+fn link(seed: u64, rx_bw_hz: f64) -> Qo100Link {
     Qo100Link {
         snr_db: 14.0,
         cfo_hz: -120.0,
@@ -27,6 +27,7 @@ fn link(seed: u64) -> Qo100Link {
         linewidth_hz: 0.0,
         drift_ppm: 0.0,
         seed,
+        rx_bw_hz,
     }
 }
 
@@ -48,7 +49,7 @@ fn every_profile_at_its_predicted_place() {
                 drift_ppm: ppm,
                 cfo_rate_hz_s: rate,
                 linewidth_hz: lw,
-                ..link(9000 + (10 * i + k) as u64)
+                ..link(9000 + (10 * i + k) as u64, qo100_rx_bw_hz(p))
             };
             let cap = l.capture(p, &random_burst(p, 2, l.seed), &vec![0.0; FS as usize / 2]);
             let t1 = cap.sf_starts[1];
@@ -109,7 +110,7 @@ fn every_profile_at_its_predicted_place() {
 #[test]
 fn coarse_attempt_recovers_a_wrong_cfo() {
     let p = QO100_FAMILY.profile_by_name("HIGH").expect("profile");
-    let l = link(9500);
+    let l = link(9500, qo100_rx_bw_hz(p));
     let cap = l.capture(p, &random_burst(p, 2, l.seed), &vec![0.0; FS as usize / 2]);
     let want = l.expected_cfo_hz(&cap);
     let a = (cap.sf_starts[1] - LEAD_S * FS) as usize;
@@ -138,7 +139,7 @@ fn coarse_attempt_recovers_a_wrong_cfo() {
 fn nothing_where_the_mode_is_not_on_air() {
     let n = (60.0 * FS) as usize;
     let other: &Profile = QO100_FAMILY.profile_by_name("HIGH8").expect("profile");
-    let l = link(9600);
+    let l = link(9600, QO100_SDR_RX_BW_HZ);
     let modem = l.capture(other, &random_burst(other, 8, 1), &[]).audio;
     let audios = [
         ("noise", l.run(&Gauss::new(91).vec(n), &[])),

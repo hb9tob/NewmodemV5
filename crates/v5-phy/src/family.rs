@@ -164,7 +164,7 @@ impl ChannelFamily {
     /// The profile with `profile_index` `index` in this family (CTRL
     /// resolution, spec section 2.1).
     pub fn profile(&self, index: u8) -> Option<&'static Profile> {
-        self.profiles.get(index as usize)
+        self.profiles.iter().find(|p| p.index == index)
     }
 
     /// Whether `p` is one of this family's profiles.
@@ -272,13 +272,17 @@ mod tests {
     fn profiles_belong_to_their_family() {
         for id in FamilyId::ALL {
             let f = family(id);
-            for (i, p) in f.profiles.iter().enumerate() {
+            for p in f.profiles {
                 assert_eq!(p.family, id, "{}", p.name);
-                assert_eq!(f.profile(i as u8), Some(p));
+                assert_eq!(f.profile(p.index), Some(p));
                 assert!(f.contains(p));
             }
-            assert!(f.profile(f.profiles.len() as u8).is_none());
+            let last = f.profiles.last().unwrap().index;
+            assert!(f.profile(last + 1).is_none());
         }
+        // Spec section 2.2: QO-100 index 5 is not assigned.
+        assert!(QO100_FAMILY.profile(5).is_none());
+        assert_eq!(QO100_FAMILY.profile(6).unwrap().name, "HIGH+");
     }
 
     #[test]
@@ -294,6 +298,8 @@ mod tests {
         assert_eq!(FM_FAMILY.profile_by_name("HIGH8").unwrap().index, 12);
         assert_eq!(QO100_FAMILY.profile_by_name("HIGH8").unwrap().index, 3);
         assert!(QO100_FAMILY.profile_by_name("INSANE8").is_none());
+        assert!(QO100_FAMILY.profile_by_name("HIGH56").is_none());
+        assert_eq!(QO100_FAMILY.profile_by_name("TURBO8").unwrap().index, 9);
     }
 
     #[test]

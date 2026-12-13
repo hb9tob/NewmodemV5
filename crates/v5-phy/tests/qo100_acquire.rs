@@ -18,7 +18,7 @@ mod common;
 
 use std::sync::OnceLock;
 
-use common::{random_burst, Capture, Gauss, Qo100Link, FS};
+use common::{qo100_rx_bw_hz, random_burst, Capture, Gauss, Qo100Link, FS, QO100_SDR_RX_BW_HZ};
 use v5_phy::profile::Profile;
 use v5_phy::rx::acquire::{Acquirer, Detection};
 use v5_phy::QO100_FAMILY;
@@ -69,6 +69,7 @@ fn run(c: &Case) -> Outcome {
         linewidth_hz: c.linewidth_hz,
         drift_ppm: c.drift_ppm,
         seed: c.seed,
+        rx_bw_hz: qo100_rx_bw_hz(p),
     };
     // With phase noise only the estimates of the SFs found are required.
     let pn = c.linewidth_hz > 0.0;
@@ -193,6 +194,7 @@ fn nothing_found_in_noise_or_speech() {
         linewidth_hz: 0.0,
         drift_ppm: 0.0,
         seed: 81,
+        rx_bw_hz: QO100_SDR_RX_BW_HZ,
     };
     let noise = link.run(&Gauss::new(82).vec(n), &[]);
     let speech = link.run(&common::speech_like(n, 83), &[]);
@@ -239,7 +241,7 @@ fn check(cases: &[Case]) {
 /// full search runs when it is wrong. Same superframes every time.
 #[test]
 fn cfo_prior_never_overrides_the_window() {
-    let p: &Profile = &QO100_FAMILY.profiles[4];
+    let p: &Profile = QO100_FAMILY.profile_by_name("HIGH").expect("profile");
     let link = Qo100Link {
         snr_db: SNR_DB,
         cfo_hz: 150.0,
@@ -247,8 +249,13 @@ fn cfo_prior_never_overrides_the_window() {
         linewidth_hz: 0.0,
         drift_ppm: 60.0,
         seed: 4100,
+        rx_bw_hz: qo100_rx_bw_hz(p),
     };
-    let cap = link.capture(p, &random_burst(p, 2, link.seed), &vec![0.0; FS as usize / 2]);
+    let cap = link.capture(
+        p,
+        &random_burst(p, 2, link.seed),
+        &vec![0.0; FS as usize / 2],
+    );
     let want = link.expected_cfo_hz(&cap);
     let plain = acquirer().acquire(&cap.audio);
     assert_eq!(plain.len(), 2);

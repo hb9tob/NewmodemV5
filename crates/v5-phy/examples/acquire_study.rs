@@ -822,6 +822,7 @@ fn part_qo100_pfa(args: &Args, acq: &Acquirer, speech: &Path, report: &mut Strin
         linewidth_hz: 0.0,
         drift_ppm: 0.0,
         seed,
+        rx_bw_hz: common::QO100_BW_HZ,
     };
     let sources: Vec<(&str, Vec<f32>)> = vec![
         ("noise", link(901).run(&common::Gauss::new(900).vec(n), &[])),
@@ -867,7 +868,12 @@ fn part_qo100_pfa(args: &Args, acq: &Acquirer, speech: &Path, report: &mut Strin
                 .count();
             let mut best = vec![0.0f64; QO100_FAMILY.profiles.len()];
             for c in acq.candidates(win, 0.0) {
-                let b = &mut best[c.profile_index as usize];
+                let slot = QO100_FAMILY
+                    .profiles
+                    .iter()
+                    .position(|p| p.index == c.profile_index)
+                    .expect("QO-100 profile");
+                let b = &mut best[slot];
                 *b = b.max(c.ratio);
             }
             (dets, best, ctrl)
@@ -930,29 +936,59 @@ fn part_qo100_detect(args: &Args, acq: &Acquirer, report: &mut String) {
         .flat_map(|i| {
             SNRS_QO.iter().enumerate().flat_map(move |(si, &snr)| {
                 CFOS_QO.iter().enumerate().map(move |(k, &cfo)| {
-                    (i, snr, cfo, DRIFTS_QO[(i + k + si) % 5], 8000 + 100 * i as u64 + 10 * si as u64 + k as u64)
+                    (
+                        i,
+                        snr,
+                        cfo,
+                        DRIFTS_QO[(i + k + si) % 5],
+                        8000 + 100 * i as u64 + 10 * si as u64 + k as u64,
+                    )
                 })
             })
         })
         .collect();
     let rows = parallel(&cases, args.jobs.min(4), |&(i, snr, cfo, drift, seed)| {
         let p = &QO100_FAMILY.profiles[i];
-        let link = common::Qo100Link { snr_db: snr, cfo_hz: cfo, cfo_rate_hz_s: 0.0, linewidth_hz: 0.0, drift_ppm: drift, seed };
+        let link = common::Qo100Link {
+            snr_db: snr,
+            cfo_hz: cfo,
+            cfo_rate_hz_s: 0.0,
+            linewidth_hz: 0.0,
+            drift_ppm: drift,
+            seed,
+            rx_bw_hz: common::qo100_rx_bw_hz(p),
+        };
         let silence = vec![0.0f32; (0.5 * FS) as usize];
         let cap = link.capture(p, &random_burst(p, 2, seed), &silence);
         let want = link.expected_cfo_hz(&cap);
         let sps = p.sps as f64;
         let w = (WINDOW_S * FS) as usize;
-        let mut row = Row { profile: i, snr, ratios: Vec::new(), det: [0; QO100_K.len()], ctrl: 0, e_cfo: 0.0, e_sfo: 0.0, e_t: 0.0, bias: 0.0 };
+        let mut row = Row {
+            profile: i,
+            snr,
+            ratios: Vec::new(),
+            det: [0; QO100_K.len()],
+            ctrl: 0,
+            e_cfo: 0.0,
+            e_sfo: 0.0,
+            e_t: 0.0,
+            bias: 0.0,
+        };
         for &t in &cap.sf_starts {
-            let a = ((t as isize) - (w as isize) / 2).clamp(0, (cap.audio.len() - w.min(cap.audio.len())) as isize) as usize;
+            let a = ((t as isize) - (w as isize) / 2)
+                .clamp(0, (cap.audio.len() - w.min(cap.audio.len())) as isize)
+                as usize;
             let win = &cap.audio[a..(a + w).min(cap.audio.len())];
             row.bias = row.bias.max((acq.coarse_cfo(win)[i] - want).abs());
             let tw = t - a as f64;
             let r = acq
                 .candidates(win, 0.0)
                 .iter()
-                .filter(|c| c.profile_index == p.index && (c.lag + v5_phy::modulate::symbol0_sample(p) as f64 - tw).abs() < 4.0 * sps)
+                .filter(|c| {
+                    c.profile_index == p.index
+                        && (c.lag + v5_phy::modulate::symbol0_sample(p) as f64 - tw).abs()
+                            < 4.0 * sps
+                })
                 .map(|c| c.ratio)
                 .fold(0.0, f64::max);
             row.ratios.push(r);
@@ -972,18 +1008,32 @@ fn part_qo100_detect(args: &Args, acq: &Acquirer, report: &mut String) {
         }
         row
     });
-    writeln!(report, "## QO-100 detection (2 SF per case, 5 CFOs in -280..+280 Hz, clocks -150..+190 ppm)\n").unwrap();
+    writeln!(
+        report,
+        "## QO-100 detection (2 SF per case, 5 CFOs in -280..+280 Hz, clocks -150..+190 ppm)\n"
+    )
+    .unwrap();
     writeln!(report, "Per profile and SNR in 2.7 kHz (10 SFs): smallest and median peak ratio of a true SF (candidate before any check), final detections at each threshold k (sub-block fit and CTRL profile check passed), CTRL decoded and largest CFO / SFO / timing errors of the SFs detected at k = {}, largest |coarse CFO - true CFO|.\n", QO100_K[0]).unwrap();
     let kh: Vec<String> = QO100_K.iter().map(|k| format!("@ {k}")).collect();
     writeln!(report, "| profile | SNR (dB) | Es/N0 (dB) | min ratio | median ratio | {} | CTRL | cfo err (Hz) | sfo err (ppm) | timing (sym) | coarse bias (Hz) |", kh.join(" | ")).unwrap();
-    writeln!(report, "|---|---:|---:|---:|---:|{}---:|---:|---:|---:|---:|", "---:|".repeat(QO100_K.len())).unwrap();
+    writeln!(
+        report,
+        "|---|---:|---:|---:|---:|{}---:|---:|---:|---:|---:|",
+        "---:|".repeat(QO100_K.len())
+    )
+    .unwrap();
     for (i, p) in QO100_FAMILY.profiles.iter().enumerate() {
         for &snr in &SNRS_QO {
-            let r: Vec<&Row> = rows.iter().filter(|r| r.profile == i && r.snr == snr).collect();
+            let r: Vec<&Row> = rows
+                .iter()
+                .filter(|r| r.profile == i && r.snr == snr)
+                .collect();
             let mut ratios: Vec<f64> = r.iter().flat_map(|r| r.ratios.iter().copied()).collect();
             ratios.sort_by(f64::total_cmp);
             let n = ratios.len();
-            let dets: Vec<String> = (0..QO100_K.len()).map(|k| format!("{}/{n}", r.iter().map(|r| r.det[k]).sum::<usize>())).collect();
+            let dets: Vec<String> = (0..QO100_K.len())
+                .map(|k| format!("{}/{n}", r.iter().map(|r| r.det[k]).sum::<usize>()))
+                .collect();
             let mx = |g: fn(&Row) -> f64| r.iter().map(|r| g(r)).fold(0.0, f64::max);
             let esn0 = snr + 10.0 * (2700.0 / p.symbol_rate()).log10();
             writeln!(
@@ -1009,7 +1059,7 @@ fn part_qo100_detect(args: &Args, acq: &Acquirer, report: &mut String) {
 /// QO-100 profiles, idle (noise) and with a HIGH+ burst.
 fn part_qo100_cpu(qo: &Acquirer, fm: &Acquirer, report: &mut String) {
     let w = (WINDOW_S * FS) as usize;
-    let hp_qo = &QO100_FAMILY.profiles[6];
+    let hp_qo = QO100_FAMILY.profile_by_name("HIGH+").expect("profile");
     let link = common::Qo100Link {
         snr_db: 14.0,
         cfo_hz: -120.0,
@@ -1017,6 +1067,7 @@ fn part_qo100_cpu(qo: &Acquirer, fm: &Acquirer, report: &mut String) {
         linewidth_hz: 0.0,
         drift_ppm: 50.0,
         seed: 1,
+        rx_bw_hz: common::QO100_BW_HZ,
     };
     let cap_qo = link.capture(hp_qo, &random_burst(hp_qo, 3, 1), &[]);
     let qo_burst = &cap_qo.audio[FS as usize..FS as usize + w];
