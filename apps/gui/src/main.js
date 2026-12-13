@@ -346,9 +346,6 @@ function wireEvents() {
   listen("radio_spectrum", (event) => {
     radioState.rf = event.payload;
   });
-  listen("radio_audio_spectrum", (event) => {
-    radioState.audio = event.payload;
-  });
   listen("radio_smeter", (event) => {
     const p = event.payload || {};
     // EMA-smooth so the needle doesn't jitter.
@@ -361,16 +358,6 @@ function wireEvents() {
   listen("radio_tune_state", (event) => {
     radioState.tune = event.payload;
     updateRadioTuneDisplay();
-  });
-  listen("radio_fm_excursion", (event) => {
-    // Latest FM-excursion frame; the Radio-tab RAF loop folds it into the
-    // scrolling over-modulation graph (drawFmExcursion).
-    radioState.excursion = event.payload;
-  });
-  listen("radio_audio_level", (event) => {
-    // Latest SSB level frame; folded into the scrolling level graph
-    // (drawSsbLevel) when the chain is in SSB-USB mode.
-    radioState.audioLevel = event.payload;
   });
 }
 

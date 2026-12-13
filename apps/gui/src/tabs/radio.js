@@ -29,16 +29,9 @@ export function ensureRadioSettings() {
 
 export const radioState = {
   rf: null, // latest RF SpectrumFrame {bins_db, center_hz, span_hz, seq}
-  audio: null, // latest audio SpectrumFrame
   smeterDb: null, // EMA-smoothed channel power, dBFS
   tune: null, // latest TuneState
-  excursion: null, // latest FM-excursion frame {peak_hz, rms_hz, max_dev_hz, seq}
-  excHist: [], // rolling history of {peak, rms} (Hz) for the scrolling graph
-  excLastSeq: -1, // last ingested excursion seq (dedup vs the 60 Hz RAF)
   demodMode: "nbfm", // "nbfm" | "ssb_usb" — selects the meter drawn
-  audioLevel: null, // latest SSB level frame {peak, rms, seq} (linear, 1.0 = full scale)
-  levelHist: [], // rolling history of {peak, rms} (linear) for the SSB level graph
-  levelLastSeq: -1, // last ingested SSB-level seq
   rafId: null,
   bandPlanQo100: false, // QO-100 NB transponder band-plan overlay active
   rfSmoothed: null, // EMA-averaged copy of the latest RF frame (display only)
@@ -613,20 +606,6 @@ export async function setupRadioTab() {
       if (hz !== null) tuneRadioTo(hz);
     });
   }
-  // Click-to-tune on the SSB spectrum-zoom panel: map the clicked x within the
-  // ±ZOOM_HALF_HZ window (centred on the tuned point) to a sky frequency. SSB
-  // only — in NBFM the same canvas shows the FM-excursion graph. 10 Hz step.
-  const zoomCv = document.getElementById("radio-fm-excursion");
-  zoomCv?.addEventListener("click", (e) => {
-    if (radioState.demodMode !== "ssb_usb" || !radioState.tune) return;
-    const rect = zoomCv.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    const sky =
-      radioState.tune.displayed_rf_hz + (frac - 0.5) * 2 * ZOOM_HALF_HZ + currentSkyOffsetHz();
-    tuneRadioTo(Math.round(sky / 10) * 10);
-  });
-
   // Monitor output device list + selection.
   const monSel = document.getElementById("radio-monitor-out");
   if (monSel) {
@@ -836,21 +815,6 @@ export function applyDemodModeUi(mode) {
   const bwWrap = document.getElementById("radio-ssb-bw-wrap");
   if (devWrap) devWrap.hidden = ssb;
   if (bwWrap) bwWrap.hidden = !ssb;
-  // The right-hand panel is the FM-excursion meter (NBFM) or a zoom on the RF
-  // spectrum around the tuned frequency (SSB), for fine RX tuning; retitle it.
-  const title = document.getElementById("radio-meter-title");
-  if (title) {
-    title.textContent = ssb ? "Zoom spectre" : "Excursion FM";
-    title.title = ssb
-      ? "Zoom du spectre RF autour du point de réception (±15 kHz) — pour affiner l'accord"
-      : "Déviation FM crête (avant dé-emphase) — rouge = surmodulation";
-  }
-  // The beacon-cal button is SSB-only; updateBeaconCalButton gates it on the
-  // ±10 kHz proximity, but hide it outright when leaving SSB.
-  if (!ssb) {
-    const btn = document.getElementById("radio-beacon-cal");
-    if (btn) btn.hidden = true;
-  }
 }
 
 export function seedRadioFreqInput() {
@@ -941,15 +905,7 @@ export function stopRadioRender() {
 
 export function renderRadio() {
   drawRadioSmeter();
-  // Audio spectrum cut at 4 kHz: NBFM useful audio is ~300-2700 Hz, so show
-  // only 0-4 kHz of the 0-24 kHz band (= 4000/24000 of the bins) — the voice
-  // band fills the panel and the dead high end is dropped.
-  drawRadioSpectrum("radio-audio-fft", radioState.audio, "#29B6F6", 4000 / 24000);
-  // The right-hand panel is mode-dependent: FM over-modulation excursion in
-  // NBFM, a zoom on the RF spectrum around the tuned point in SSB (for fine
-  // tuning — deviation is meaningless there).
-  if (radioState.demodMode === "ssb_usb") drawSpectrumZoom();
-  else drawFmExcursion();
+  updateBeaconCalButton();
   drawRadioRf();
 }
 
@@ -1085,133 +1041,6 @@ export function drawRadioSpectrum(canvasId, frame, color, binFrac = 1) {
   ctx.stroke();
 }
 
-// Scrolling FM-excursion (over-modulation) graph. Plots the peak frequency
-// deviation per frame as a strip-chart (newest at the right, scrolling left),
-// with the RMS deviation overlaid as a line and reference grid lines at
-// ±2.5 / ±5 kHz. The active max deviation is the over-modulation threshold:
-// peaks above it are drawn red. Source = QuadratureDemod discriminator output
-// tapped BEFORE de-emphasis (radio_fm_excursion telemetry), so it reflects the
-// true on-air deviation. Magnitude (|deviation|) is shown — what matters for
-// over-modulation is how far the peak swings, not its sign.
-const EXC_HIST_MAX = 240; // ~12 s of history at the ~20 Hz emit cadence
-
-export function drawFmExcursion() {
-  const canvas = document.getElementById("radio-fm-excursion");
-  const ctx = sizeRadioCanvas(canvas);
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  const dpr = window.devicePixelRatio || 1;
-  const ex = radioState.excursion;
-  const maxDev =
-    ex && Number.isFinite(ex.max_dev_hz) && ex.max_dev_hz > 0 ? ex.max_dev_hz : 5000;
-  // Ingest the latest frame once (dedup on seq vs the faster RAF). Each entry
-  // is timestamped (performance.now, ms) so the 5 s peak-hold is time-accurate
-  // whatever the emit cadence.
-  if (ex && ex.seq !== radioState.excLastSeq) {
-    radioState.excLastSeq = ex.seq;
-    radioState.excHist.push({ peak: ex.peak_hz || 0, rms: ex.rms_hz || 0, t: performance.now() });
-    if (radioState.excHist.length > EXC_HIST_MAX) {
-      radioState.excHist.splice(0, radioState.excHist.length - EXC_HIST_MAX);
-    }
-  }
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = "#0a0a0a";
-  ctx.fillRect(0, 0, w, h);
-  const topHz = Math.max(6000, maxDev * 1.2);
-  const yOf = (hz) => h - Math.max(0, Math.min(1, hz / topHz)) * h;
-
-  // Reference grid: ±2.5 kHz (amateur narrow NBFM) and ±5 kHz (standard).
-  // Labels DPR-scaled + right-aligned so they don't collide with the read-out.
-  ctx.font = `${Math.round(9 * dpr)}px sans-serif`;
-  ctx.textBaseline = "bottom";
-  ctx.textAlign = "right";
-  for (const r of [
-    { hz: 2500, line: "rgba(120,200,120,0.45)", text: "#bfe6bf", label: "2,5 kHz" },
-    { hz: 5000, line: "rgba(220,210,120,0.45)", text: "#e6dca0", label: "5 kHz" },
-  ]) {
-    if (r.hz >= topHz) continue;
-    const y = yOf(r.hz);
-    ctx.strokeStyle = r.line;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-    ctx.fillStyle = r.text;
-    ctx.fillText(r.label, w - 3 * dpr, y - 1);
-  }
-  ctx.textAlign = "left";
-  // Over-modulation threshold = active max deviation (red dashed).
-  const yMax = yOf(maxDev);
-  ctx.strokeStyle = "rgba(244,67,54,0.85)";
-  ctx.setLineDash([4, 3]);
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, yMax);
-  ctx.lineTo(w, yMax);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Peak bars, newest at the right, scrolling left. Red above the threshold.
-  const hist = radioState.excHist;
-  const colW = w / EXC_HIST_MAX;
-  for (let k = 0; k < hist.length; k++) {
-    const s = hist[hist.length - 1 - k];
-    const x = w - (k + 1) * colW;
-    if (x + colW < 0) break;
-    const yp = yOf(s.peak);
-    ctx.fillStyle = s.peak > maxDev ? "#f44336" : "#43a047";
-    ctx.fillRect(x, yp, Math.max(1, colW + 0.5), h - yp);
-  }
-  // RMS overlay as a thin line.
-  if (hist.length > 1) {
-    ctx.strokeStyle = "rgba(255,255,255,0.55)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let k = 0; k < hist.length; k++) {
-      const s = hist[hist.length - 1 - k];
-      const x = w - (k + 0.5) * colW;
-      const y = yOf(s.rms);
-      if (k === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  // Live read-out: current deviation + 5 s peak-hold, in a high-contrast box so
-  // the numbers stay readable over the bars. DPR-scaled so the font isn't tiny
-  // on HiDPI displays (the whole point of this read-out).
-  if (hist.length) {
-    const cur = hist[hist.length - 1].peak;
-    const nowMs = performance.now();
-    let pk2 = 0;
-    for (let i = hist.length - 1; i >= 0; i--) {
-      const e = hist[i];
-      if (e.t !== undefined && nowMs - e.t > 2000) break;
-      if (e.peak > pk2) pk2 = e.peak;
-    }
-    const fs = Math.round(13 * dpr);
-    const pad = Math.round(4 * dpr);
-    const lineH = Math.round(fs * 1.3);
-    ctx.font = `bold ${fs}px sans-serif`;
-    ctx.textBaseline = "top";
-    ctx.textAlign = "left";
-    const l1 = `cour ${(cur / 1000).toFixed(2)} kHz`;
-    const l2 = `pic 2 s ${(pk2 / 1000).toFixed(2)} kHz`;
-    const boxW =
-      Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) + pad * 2;
-    ctx.fillStyle = "rgba(0,0,0,0.6)";
-    ctx.fillRect(0, 0, boxW, lineH * 2 + pad);
-    ctx.fillStyle = cur > maxDev ? "#ff8a80" : "#e6ffe6";
-    ctx.fillText(l1, pad, pad);
-    ctx.fillStyle = pk2 > maxDev ? "#ff5252" : "#a8e6a8";
-    ctx.fillText(l2, pad, pad + lineH);
-  }
-}
-
-// Half-width of the SSB fine-tuning zoom around the tuned point.
-export const ZOOM_HALF_HZ = 10000; // ±10 kHz
-
 /// Show the QO-100 beacon-calibration button only in SSB and within ±10 kHz of
 /// the BPSK beacon (10489.750 MHz sky).
 export function updateBeaconCalButton() {
@@ -1222,8 +1051,8 @@ export function updateBeaconCalButton() {
   btn.hidden = !(ssb && near);
 }
 
-/// Calibrate the LNB LO on the QO-100 BPSK beacon. Assumes the operator centred
-/// the zoom on the beacon: shift the LNB LO so the dialed point reads exactly
+/// Calibrate the LNB LO on the QO-100 BPSK beacon. Assumes the operator tuned
+/// onto the beacon: shift the LNB LO so the dialed point reads exactly
 /// 10489.750 MHz, then recentre the LO on it (beacon at the spectrum centre).
 export function calibrateToBeacon() {
   const cfg = activeRadioCfg();
@@ -1275,188 +1104,6 @@ export function stopTuneTx() {
   if (radioState.tuneTimer) {
     clearTimeout(radioState.tuneTimer);
     radioState.tuneTimer = null;
-  }
-}
-
-/// Zoom on the RF spectrum around the tuned point (±ZOOM_HALF_HZ) for fine SSB
-/// tuning — replaces the SSB level meter. Centre marker = the tuned frequency,
-/// ±5/±10 kHz grid. Reuses the smoothed RF frame and the level window.
-export function drawSpectrumZoom() {
-  const canvas = document.getElementById("radio-fm-excursion");
-  const ctx = sizeRadioCanvas(canvas);
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  const dpr = window.devicePixelRatio || 1;
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = "#0a0a0a";
-  ctx.fillRect(0, 0, w, h);
-  updateBeaconCalButton();
-  const frame = radioSmoothedRf();
-  if (!frame || !frame.bins_db || !frame.bins_db.length || !frame.span_hz) return;
-  const bins = frame.bins_db;
-  const n = bins.length;
-  const hzPerBin = frame.span_hz / n;
-  const loEdge = frame.center_hz - frame.span_hz / 2;
-  const tunedIf = radioState.tune ? radioState.tune.displayed_rf_hz : frame.center_hz;
-  const centerBin = (tunedIf - loEdge) / hzPerBin;
-  const halfBins = ZOOM_HALF_HZ / hzPerBin;
-  const b0 = centerBin - halfBins;
-  const binSpan = 2 * halfBins || 1;
-  const [loDb, hiDb] = radioLevelRange();
-  const dbSpan = (hiDb - loDb) || 1;
-  // USB received passband: the SSB filter keeps the upper sideband, from the
-  // tuned carrier up to +ssb_bw. Faint green band (drawn behind the trace) with
-  // an edge line at +ssb_bw — shows exactly what's being received.
-  const ssbBw = Number(document.getElementById("radio-ssb-bw")?.value) || 2700;
-  const pbW = ((ssbBw / hzPerBin) / binSpan) * w;
-  ctx.fillStyle = "rgba(80,200,120,0.10)";
-  ctx.fillRect(w * 0.5, 0, Math.max(1, pbW), h);
-  // ±kHz grid relative to the centre.
-  ctx.font = `${Math.round(9 * dpr)}px sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "bottom";
-  for (const k of [-10, -5, 5, 10]) {
-    const x = (w * ((k * 1000) / hzPerBin + halfBins)) / binSpan;
-    if (x < 0 || x > w) continue;
-    ctx.strokeStyle = "rgba(255,255,255,0.08)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-    ctx.fillStyle = "#8a9099";
-    ctx.fillText(`${k > 0 ? "+" : ""}${k}`, x, h - 1);
-  }
-  // Spectrum trace — peak-preserving per pixel (see drawRadioSpectrum).
-  ctx.strokeStyle = "#29B6F6";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let x = 0; x < w; x++) {
-    const bi0 = Math.floor(b0 + (x / w) * binSpan);
-    const bi1 = Math.max(bi0 + 1, Math.floor(b0 + ((x + 1) / w) * binSpan));
-    let m = -Infinity;
-    for (let b = bi0; b < bi1; b++) if (b >= 0 && b < n && bins[b] > m) m = bins[b];
-    const v = m > -Infinity ? Math.max(0, Math.min(1, (m - loDb) / dbSpan)) : 0;
-    const y = h - v * h;
-    if (x === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.stroke();
-  // Passband upper edge line at +ssb_bw.
-  ctx.strokeStyle = "rgba(80,200,120,0.6)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(w * 0.5 + pbW, 0);
-  ctx.lineTo(w * 0.5 + pbW, h);
-  ctx.stroke();
-  // Centre line = the tuned frequency (the carrier / tuning reference) — bold.
-  ctx.strokeStyle = "rgba(127,209,255,0.95)";
-  ctx.lineWidth = Math.max(1.5, 1.5 * dpr);
-  ctx.beginPath();
-  ctx.moveTo(w * 0.5, 0);
-  ctx.lineTo(w * 0.5, h);
-  ctx.stroke();
-}
-
-export function drawSsbLevel() {
-  const canvas = document.getElementById("radio-fm-excursion");
-  const ctx = sizeRadioCanvas(canvas);
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  const dpr = window.devicePixelRatio || 1;
-  const lv = radioState.audioLevel;
-  // Ingest the latest frame once (dedup on seq vs the faster RAF).
-  if (lv && lv.seq !== radioState.levelLastSeq) {
-    radioState.levelLastSeq = lv.seq;
-    radioState.levelHist.push({ peak: lv.peak || 0, rms: lv.rms || 0, t: performance.now() });
-    if (radioState.levelHist.length > EXC_HIST_MAX) {
-      radioState.levelHist.splice(0, radioState.levelHist.length - EXC_HIST_MAX);
-    }
-  }
-  ctx.clearRect(0, 0, w, h);
-  ctx.fillStyle = "#0a0a0a";
-  ctx.fillRect(0, 0, w, h);
-  // Linear scale with a little headroom above full scale.
-  const top = 1.2;
-  const yOf = (v) => h - Math.max(0, Math.min(1, v / top)) * h;
-
-  // Reference grid: -6 dB / -12 dB (linear 0.5 / 0.25) and the 0 dBFS clip line.
-  ctx.font = `${Math.round(9 * dpr)}px sans-serif`;
-  ctx.textBaseline = "bottom";
-  ctx.textAlign = "right";
-  for (const r of [
-    { v: 0.25, line: "rgba(120,160,200,0.40)", text: "#a8c4e6", label: "-12 dB" },
-    { v: 0.5, line: "rgba(120,200,120,0.40)", text: "#bfe6bf", label: "-6 dB" },
-  ]) {
-    const y = yOf(r.v);
-    ctx.strokeStyle = r.line;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-    ctx.fillStyle = r.text;
-    ctx.fillText(r.label, w - 3 * dpr, y - 1);
-  }
-  ctx.textAlign = "left";
-  // 0 dBFS clip line (red dashed).
-  const yClip = yOf(1.0);
-  ctx.strokeStyle = "rgba(244,67,54,0.85)";
-  ctx.setLineDash([4, 3]);
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, yClip);
-  ctx.lineTo(w, yClip);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Peak bars, newest at the right, scrolling left. Red at/above full scale.
-  const hist = radioState.levelHist;
-  const colW = w / EXC_HIST_MAX;
-  for (let k = 0; k < hist.length; k++) {
-    const s = hist[hist.length - 1 - k];
-    const x = w - (k + 1) * colW;
-    if (x + colW < 0) break;
-    const yp = yOf(s.peak);
-    ctx.fillStyle = s.peak >= 1.0 ? "#f44336" : "#26a69a";
-    ctx.fillRect(x, yp, Math.max(1, colW + 0.5), h - yp);
-  }
-  // RMS overlay line.
-  if (hist.length > 1) {
-    ctx.strokeStyle = "rgba(255,255,255,0.55)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let k = 0; k < hist.length; k++) {
-      const s = hist[hist.length - 1 - k];
-      const x = w - (k + 0.5) * colW;
-      const y = yOf(s.rms);
-      if (k === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  // Read-out in dBFS (peak + RMS) over a high-contrast box.
-  if (hist.length) {
-    const last = hist[hist.length - 1];
-    const dbfs = (v) => (v > 1e-4 ? 20 * Math.log10(v) : -80);
-    const fs = Math.round(13 * dpr);
-    const pad = Math.round(4 * dpr);
-    const lineH = Math.round(fs * 1.3);
-    ctx.font = `bold ${fs}px sans-serif`;
-    ctx.textBaseline = "top";
-    ctx.textAlign = "left";
-    const l1 = `crête ${dbfs(last.peak).toFixed(1)} dBFS`;
-    const l2 = `RMS ${dbfs(last.rms).toFixed(1)} dBFS`;
-    const boxW =
-      Math.max(ctx.measureText(l1).width, ctx.measureText(l2).width) + pad * 2;
-    ctx.fillStyle = "rgba(0,0,0,0.6)";
-    ctx.fillRect(0, 0, boxW, lineH * 2 + pad);
-    ctx.fillStyle = last.peak >= 1.0 ? "#ff5252" : "#b2f0ea";
-    ctx.fillText(l1, pad, pad);
-    ctx.fillStyle = "#9be29b";
-    ctx.fillText(l2, pad, pad + lineH);
   }
 }
 
@@ -1885,7 +1532,7 @@ export function drawRadioRf() {
   const h = canvas.height;
   // Re-init only when the WATERFALL canvas geometry itself changes (or on the
   // first paint / tab open). Decoupled from the other canvases: sizing the
-  // smeter / audio / RF / excursion canvases must NOT wipe the accumulated
+  // smeter / RF canvases must NOT wipe the accumulated
   // waterfall history — that coupling is what stopped the waterfall scrolling.
   if (!radioState.waterfallInit || w !== radioState.wfW || h !== radioState.wfH) {
     ctx.fillStyle = "#000";

@@ -1952,3 +1952,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   100 % (laptop at 150 %) the bitmap height fed back into the content-sized
   top strip and grew it every frame, pushing the spectrum off screen and
   freezing the GUI. NewModem has the same loop (fine at 100 %).
+- Radio tab: audio spectrum and FM excursion / SSB zoom panels removed
+  (operator request: at 150 % scaling they kept growing; `contain: size`
+  did not stop it in WebView2, so it is dropped). The beacon-calibration
+  button moves into the monitoring card. The S-meter canvas gets
+  `height: 0` + flex-grow so its bitmap never sets the top-strip height.
