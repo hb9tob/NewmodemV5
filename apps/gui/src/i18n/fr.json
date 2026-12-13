@@ -71,6 +71,8 @@
   "radio.tx_freq": "Fréquence TX",
   "radio.tx_power": "Puiss. TX",
   "radio.tx_power_tip": "Puissance d'émission du Pluto en dB sous la pleine puissance (gauche = mini). Limitée par « Puissance TX max » (Paramètres). Réglable en direct pendant une émission ou un Tune.",
+  "radio.tx_power_down": "Baisser la puissance TX de 1 dB",
+  "radio.tx_power_up": "Monter la puissance TX de 1 dB (jamais au-delà du max des Paramètres)",
   "radio.tx_shift": "Décalage TX",
   "radio.tx_shift_tip": "Décalage émission/réception en MHz : TX = RX + décalage (QO-100 ≈ −8089,5 MHz)",
 

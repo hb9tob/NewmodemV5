@@ -1057,7 +1057,11 @@
           <label class="radio-ctl">
             <span data-i18n="radio.tx_power" data-i18n-title="radio.tx_power_tip"
                   title="Puissance d'émission du Pluto en dB sous la pleine puissance (gauche = mini). Limitée par « Puissance TX max » (Paramètres).">Puiss. TX</span>
+            <button type="button" class="radio-step radio-tx-pwr-step" data-pwr-step="-1"
+                    data-i18n-title="radio.tx_power_down" title="−1 dB">▼</button>
             <input type="range" id="radio-tx-att" min="20" max="89.75" step="0.25" value="30" dir="rtl" />
+            <button type="button" class="radio-step radio-tx-pwr-step" data-pwr-step="1"
+                    data-i18n-title="radio.tx_power_up" title="+1 dB">▲</button>
             <span id="radio-tx-att-label">-30 dB</span>
             <!-- CW tune carrier: TX a steady carrier (max 30 s) at the live TX
                  power, for setting uplink level / SWR. Pluto only. -->

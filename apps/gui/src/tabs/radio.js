@@ -425,6 +425,13 @@ export async function setupRadioTab() {
   const txAtt = document.getElementById("radio-tx-att");
   txAtt?.addEventListener("input", () => setTxAttenuation(Number(txAtt.value), false));
   txAtt?.addEventListener("change", () => setTxAttenuation(Number(txAtt.value), true));
+  // ▼/▲: power down/up by 1 dB (attenuation up/down), applied and saved at once.
+  document.querySelectorAll(".radio-tx-pwr-step").forEach((b) => {
+    b.addEventListener("click", () => {
+      const v = Number(txAtt?.value);
+      if (Number.isFinite(v)) setTxAttenuation(v - Number(b.dataset.pwrStep), true);
+    });
+  });
   // The Settings TX power limit moved: re-seed the slider range and value.
   on("sdr:tx-power-limit", () => seedSatControls(activeRadioCfg()));
 

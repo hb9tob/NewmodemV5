@@ -1997,3 +1997,5 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   opposite (`min_tx_attenuation_db`); the tune carrier and the live power
   command clamp to it too, and the Radio-tab slider stops there. The slider
   label now reads power below full output (-30 dB).
+- Radio tab: ▼/▲ buttons beside the TX power slider, 1 dB per press,
+  applied live (Tune or TX in progress) and saved; ▲ stops at the limit.
