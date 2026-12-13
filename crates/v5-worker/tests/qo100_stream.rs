@@ -21,6 +21,11 @@ fn profile(name: &str) -> &'static Profile {
 /// One file of `bytes` bytes in mode `p`, 14 dB, carrier at `cfo_hz`,
 /// drifting by 0.3 Hz/s.
 fn burst(p: &Profile, bytes: usize, cfo_hz: f64) -> Vec<f32> {
+    burst_to(p, bytes, cfo_hz, 0.0, qo100_rx_bw_hz(p))
+}
+
+/// [`burst`] received with an RX audio shift and filter (Hz).
+fn burst_to(p: &Profile, bytes: usize, cfo_hz: f64, rx_shift_hz: f64, rx_bw_hz: f64) -> Vec<f32> {
     let content: Vec<u8> = (0..bytes).map(|i| (i * 167 + i / 251) as u8).collect();
     let opts = LinkTxOptions {
         filename: format!("{}.bin", p.name),
@@ -37,7 +42,8 @@ fn burst(p: &Profile, bytes: usize, cfo_hz: f64) -> Vec<f32> {
         linewidth_hz: 0.0,
         drift_ppm: 40.0,
         seed: 7100 + u64::from(p.index),
-        rx_bw_hz: qo100_rx_bw_hz(p),
+        rx_bw_hz,
+        rx_shift_hz,
     };
     link.run(&[], &modulate_symbols(p, &b.symbols, &TxOptions::default()))
 }
@@ -49,9 +55,15 @@ struct Received {
     cws: u64,
     windows: u64,
     follow: FollowStats,
+    /// CFO of every superframe event (Hz).
+    cfo_hz: Vec<f64>,
 }
 
 fn receive(audio: &[f32]) -> Received {
+    receive_shifted(audio, 0.0)
+}
+
+fn receive_shifted(audio: &[f32], audio_shift_hz: f64) -> Received {
     let dir = std::env::temp_dir().join(format!(
         "v5-worker-qo100-{}-{}",
         std::process::id(),
@@ -59,6 +71,7 @@ fn receive(audio: &[f32]) -> Received {
     ));
     let cfg = RxConfig {
         out_dir: Some(dir.clone()),
+        audio_shift_hz,
         ..RxConfig::new(&QO100_FAMILY)
     };
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
@@ -80,6 +93,13 @@ fn receive(audio: &[f32]) -> Received {
         })
         .max()
         .unwrap_or(0);
+    let cfo_hz = ev
+        .iter()
+        .filter_map(|x| match x {
+            RxEvent::Superframe { cfo_hz, .. } => Some(*cfo_hz),
+            _ => None,
+        })
+        .collect();
     let files = ev
         .into_iter()
         .filter_map(|x| match x {
@@ -92,12 +112,33 @@ fn receive(audio: &[f32]) -> Received {
         cws,
         windows: e.search_windows(),
         follow: *e.follow_stats(),
+        cfo_hz,
     };
     println!(
         "{:?}, {} CW, {} windows, {:?}",
         r.files, r.cws, r.windows, r.follow
     );
     r
+}
+
+/// An SDR receiver tuned 1300 Hz low with a 5.5 kHz filter (spec section
+/// 1): the burst at -280 Hz is followed to the end and every superframe
+/// reports the CFO proper, the shift taken out.
+#[test]
+fn shifted_receiver_reports_the_cfo_without_the_shift() {
+    let p = profile("HIGH8");
+    let mut audio = vec![0.0; FS as usize];
+    audio.extend(burst_to(p, 12_000, -280.0, 1300.0, 5500.0));
+    audio.extend(vec![0.0; FS as usize]);
+    let r = receive_shifted(&audio, 1300.0);
+    assert_eq!(r.files, ["HIGH8.bin"]);
+    assert!(!r.cfo_hz.is_empty());
+    // -280 Hz at the start, +0.3 Hz/s, clock 40 ppm: within a few Hz.
+    assert!(
+        r.cfo_hz.iter().all(|c| (c + 280.0).abs() < 10.0),
+        "{:?}",
+        r.cfo_hz
+    );
 }
 
 /// Two bursts back to back, same symbol rate, another mode and another

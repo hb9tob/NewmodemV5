@@ -42,6 +42,11 @@ pub struct RxArgs {
     /// family].
     #[arg(long, value_name = "LIST", value_delimiter = ',')]
     profiles: Vec<String>,
+    /// QO-100 RX audio shift (Hz, spec section 1): a signal sent at audio
+    /// frequency f is expected at f + shift (SDR receiver tuned lower).
+    /// 0 for a transceiver's audio.
+    #[arg(long, value_name = "HZ", default_value_t = 0.0, allow_negative_numbers = true)]
+    rx_audio_shift_hz: f64,
     /// With --in: feed the WAV at the real-time pace through the threaded
     /// worker, as a live capture. Without it the WAV is decoded as fast as
     /// the CPU goes.
@@ -74,6 +79,7 @@ pub fn run(a: RxArgs) -> CliResult {
     let cfg = RxConfig {
         profiles,
         out_dir: Some(a.out.clone()),
+        audio_shift_hz: a.rx_audio_shift_hz,
     };
     let log_path = a.out.join("events.jsonl");
     let log = File::options()

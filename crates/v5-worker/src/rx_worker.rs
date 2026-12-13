@@ -92,6 +92,11 @@ pub struct RxConfig {
     pub profiles: Vec<&'static Profile>,
     /// Where reassembled files go (`None`: not written).
     pub out_dir: Option<PathBuf>,
+    /// Station RX audio shift (Hz, spec section 1): a signal sent at audio
+    /// frequency f arrives at f + shift (an SDR receiver tuned lower on
+    /// purpose). 0 for a transceiver's audio. Ignored by a family that
+    /// searches no CFO (FM).
+    pub audio_shift_hz: f64,
 }
 
 impl RxConfig {
@@ -100,6 +105,7 @@ impl RxConfig {
         Self {
             profiles: family.profiles.iter().collect(),
             out_dir: None,
+            audio_shift_hz: 0.0,
         }
     }
 
@@ -168,7 +174,8 @@ impl RxEngine {
             "ring shorter than the longest window"
         );
         Self {
-            decoder: WindowDecoder::new(cfg.profiles.iter().copied()),
+            decoder: WindowDecoder::new(cfg.profiles.iter().copied())
+                .with_audio_shift(cfg.audio_shift_hz),
             store: SessionStore::new(cfg.out_dir.clone()),
             policy: &family(cfg.profiles[0].family).carrier,
             follow: None,
@@ -503,7 +510,7 @@ impl RxEngine {
         let near = SfSearch::Near {
             start: f.start,
             sfo_ppm,
-            cfo_hz: self.cfo_hz.unwrap_or(0.0),
+            cfo_hz: self.cfo_hz.unwrap_or(self.decoder.audio_shift_hz()),
             span_hz: drift,
         };
         let Some((mut found, _)) = self.attempt(p, f.counter, near, span, end, out) else {
@@ -651,7 +658,8 @@ impl RxEngine {
                 profile: sf.profile.name.to_string(),
                 start_s: sf.start / FS,
                 sfo_ppm: sf.sfo_ppm,
-                cfo_hz: sf.cfo_hz,
+                // The CFO proper: the known RX audio shift taken out.
+                cfo_hz: sf.cfo_hz - self.decoder.audio_shift_hz(),
                 snr_db: sf.snr_est_db,
                 phase_rms_rad: sf.phase_rms_rad,
                 ring_mer_db: sf.ring_mer_db.clone(),
@@ -890,7 +898,7 @@ mod tests {
     fn backlog_is_reported() {
         let cfg = RxConfig {
             profiles: vec![&FM_FAMILY.profiles[7]],
-            out_dir: None,
+            ..RxConfig::new(&FM_FAMILY)
         };
         let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
         let mut e = RxEngine::new(cfg.clone(), Arc::clone(&ring));

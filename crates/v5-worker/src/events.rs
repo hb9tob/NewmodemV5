@@ -118,7 +118,8 @@ pub enum RxEvent {
         /// Stream time (s) of the centre of CTRL sync symbol 0.
         start_s: f64,
         sfo_ppm: f64,
-        /// Carrier offset beyond the clock part (Hz; 0 for FM).
+        /// Carrier offset beyond the clock part and the station's RX audio
+        /// shift (Hz; 0 for FM).
         cfo_hz: f64,
         /// Es/N0 estimate (dB).
         snr_db: f64,

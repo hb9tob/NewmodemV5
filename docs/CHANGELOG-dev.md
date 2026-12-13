@@ -2018,3 +2018,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   searches no CFO (FM). Test link `Qo100Link::rx_shift_hz`; new test Q5 =
   Q3 through an SDR shifted by 1300 Hz with a 5.5 kHz filter: every
   codeword of the 11 profiles, CFO error <= 0.6 Hz.
+- v5-worker: `RxConfig::audio_shift_hz` (station data, 0 for a
+  transceiver's audio) reaches the window decoder; the `Superframe` event
+  reports the CFO proper, the shift taken out. Test: HIGH8 at -280 Hz
+  through an SDR shifted by 1300 Hz, 5.5 kHz filter, followed to the end,
+  every superframe within 10 Hz of -280. CLI: `rx --rx-audio-shift-hz`.
