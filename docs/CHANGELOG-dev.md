@@ -2035,3 +2035,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   Tests: a USB tone 1500 Hz above the carrier lands at 2800 Hz with a
   1300 Hz shift, a tone 300 Hz below it at 1000 Hz; a 5 kHz tone passes
   5.5 kHz, not 2.7 kHz.
+- GUI Radio tab (SSB): "Décal. RX" field (Hz, persisted in the backend
+  config, a change restarts the RX), filter presets 3.6 / 5.5 kHz, zoom
+  passband drawn shifted. The RX worker gets the shift of an SDR in SSB
+  (0 for a sound card) and the journal's `rx_source` records shift and
+  filter. A French warning (⚠, `rx_plan_warnings`) when centre + shift
+  +- (Rs (1 + beta) / 2 + CFO search) of a searched profile leaves the
+  300 Hz .. filter passband, or when a shift is set outside QO-100. The
+  QO-100 button sets shift 1300 Hz, filter 5.5 kHz.

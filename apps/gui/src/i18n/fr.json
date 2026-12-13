@@ -68,6 +68,8 @@
   "radio.beacon_cal_tip": "Caler l'OL LNB sur la balise BPSK (10489.750) et recentrer dessus",
   "radio.mode": "Mode",
   "radio.ssb_bw": "Bande",
+  "radio.rx_shift": "Décal. RX",
+  "radio.rx_shift_tip": "Décalage audio RX : l'OL du récepteur est placé d'autant plus bas, le signal sort plus haut dans l'audio et le décodeur le cherche là. QO-100 : 1300 Hz avec la bande 5,5 kHz. Redémarre la réception.",
   "radio.tune_tx": "Tune",
   "radio.tune_tx_tip": "Émettre une porteuse CW (max 30 s) au niveau « Puiss. TX » (réglable en direct). Pluto uniquement.",
   "radio.tx_freq": "Fréquence TX",

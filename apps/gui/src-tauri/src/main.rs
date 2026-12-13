@@ -17,6 +17,7 @@ mod loss_capture;
 mod modem_journal;
 mod overlay;
 mod ptt;
+mod rx_plan;
 mod rx_session;
 mod sdr_registry;
 mod settings;
@@ -550,6 +551,16 @@ fn set_radio_freq(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::SetFreq(hz))
 }
 
+/// French warnings when the CFO search of a searched profile does not fit
+/// an SSB receiver shifted by `shift_hz` with a `filter_hz` filter (spec
+/// sections 1 and 8); empty when the plan is sound.
+#[tauri::command]
+fn rx_plan_warnings(shift_hz: f64, filter_hz: f64) -> Result<Vec<String>, String> {
+    let cfg = settings::load();
+    let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.rx_profiles)?;
+    Ok(rx_plan::warnings(&profiles, shift_hz, filter_hz))
+}
+
 #[tauri::command]
 fn recenter_lo(state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::Recenter)
@@ -1021,6 +1032,7 @@ fn main() {
             overlays_logos_dir,
             set_radio_freq,
             recenter_lo,
+            rx_plan_warnings,
             start_tune,
             stop_tune,
             set_tune_power,

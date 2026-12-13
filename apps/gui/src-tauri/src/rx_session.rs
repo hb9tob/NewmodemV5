@@ -210,7 +210,22 @@ pub fn start(
     let profiles = rx_profiles(family, &cfg.rx_profiles)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     std::fs::create_dir_all(&save_dir).map_err(|e| format!("{}: {e}", save_dir.display()))?;
+    // RX audio shift (spec section 1): an SDR receiver in SSB may be tuned
+    // lower on purpose; a sound card (transceiver audio) never is.
+    let ssb_plan = match &source {
+        Source::Device(name) => sdr_registry::parse_composite_name(name)
+            .map(|(backend, id)| cfg.sdr_config_for(backend.id(), id))
+            .filter(|c| c.rx_demod_mode == sdr_core::DemodMode::SsbUsb)
+            .map(|c| {
+                (
+                    f64::from(c.rx_audio_shift_hz),
+                    f64::from(c.ssb_bandwidth_hz),
+                )
+            }),
+        Source::Wav(_) => None,
+    };
     let rx_cfg = RxConfig {
+        audio_shift_hz: ssb_plan.map_or(0.0, |(shift, _)| shift),
         profiles,
         out_dir: Some(save_dir.clone()),
     };
@@ -324,7 +339,12 @@ pub fn start(
     };
     let (chunks, radio_session) = chunks;
 
-    modem_journal::record_rx_source(&state.journal, &source_kind, audio_backend.as_deref());
+    modem_journal::record_rx_source(
+        &state.journal,
+        &source_kind,
+        audio_backend.as_deref(),
+        ssb_plan,
+    );
     let ring = Arc::new(AudioRing::new(rx_cfg.ring_capacity()));
     let queue = RingQueue::new(Arc::clone(&ring));
     let mut about = serde_json::Map::new();

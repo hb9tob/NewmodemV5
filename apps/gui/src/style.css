@@ -2826,6 +2826,15 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   gap: 0.8rem 1.4rem;
   align-items: center;
 }
+/* RX audio plan does not fit the SSB filter (rx_plan_warnings). */
+.radio-rx-plan-warn {
+  color: #ffb74d;
+  font-weight: 700;
+  cursor: help;
+}
+#radio-rx-shift {
+  width: 4.5rem;
+}
 .radio-ctl {
   display: flex;
   align-items: center;

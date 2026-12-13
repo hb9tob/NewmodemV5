@@ -68,6 +68,8 @@
   "radio.beacon_cal_tip": "Calibrate the LNB LO on the BPSK beacon (10489.750) and recenter on it",
   "radio.mode": "Mode",
   "radio.ssb_bw": "Band",
+  "radio.rx_shift": "RX shift",
+  "radio.rx_shift_tip": "RX audio shift: the receiver LO sits this much lower, the signal comes out higher in the audio and the decoder looks for it there. QO-100: 1300 Hz with the 5.5 kHz band. Restarts the reception.",
   "radio.tune_tx": "Tune",
   "radio.tune_tx_tip": "Transmit a CW carrier (max 30 s) at the live \"TX power\" level. Pluto only.",
   "radio.tx_freq": "TX frequency",

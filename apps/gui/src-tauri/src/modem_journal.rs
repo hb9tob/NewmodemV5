@@ -110,11 +110,22 @@ pub fn device_kind(device_name: &str) -> String {
 }
 
 /// What feeds the RX worker about to start.
-pub fn record_rx_source(journal: &Journal, source: &str, audio_backend: Option<&str>) {
+/// `ssb_plan`: RX audio shift and SSB filter (Hz) of an SDR receiving in
+/// SSB.
+pub fn record_rx_source(
+    journal: &Journal,
+    source: &str,
+    audio_backend: Option<&str>,
+    ssb_plan: Option<(f64, f64)>,
+) {
     let mut f = Map::new();
     f.insert("source".into(), source.into());
     if let Some(backend) = audio_backend {
         f.insert("audio_backend".into(), sanitize::text(backend).into());
+    }
+    if let Some((shift_hz, filter_hz)) = ssb_plan {
+        f.insert("rx_audio_shift_hz".into(), shift_hz.into());
+        f.insert("ssb_bandwidth_hz".into(), filter_hz.into());
     }
     journal.record("rx_source", None, f);
 }

@@ -62,6 +62,8 @@ export const QO100_BEACON_UPPER_HZ = 10_490_000_000; // upper CW beacon (upper e
 export const QO100_LNB_LO_HZ = 9_750_000_000; // standard universal LNB local oscillator
 export const QO100_SHIFT_HZ = -8_089_500_000; // uplink = downlink − 8089.5 MHz
 export const QO100_RF_BANDWIDTH_HZ = 540_000; // analog RF filter to pass the full ~500 kHz transponder
+export const QO100_RX_AUDIO_SHIFT_HZ = 1300; // SDR LO this much low: modem audio higher (spec section 1)
+export const QO100_SSB_BANDWIDTH_HZ = 5500; // SSB RX filter holding the shifted band + CFO search
 
 /// The active RX backend's persisted config, or null when no SDR is selected.
 export function activeRadioCfg() {
@@ -319,9 +321,13 @@ export async function goToQo100() {
   if (modeSel) modeSel.value = "ssb_usb";
   invokeRadio("set_demod_mode", { mode: "ssb_usb" });
   applyDemodModeUi("ssb_usb");
-  const bw = Number(document.getElementById("radio-ssb-bw")?.value) ||
-    Number(cfg.ssb_bandwidth_hz) || 2700;
-  invokeRadio("set_ssb_bandwidth", { hz: bw });
+  // SDR receiver plan: LO 1300 Hz low, 5.5 kHz filter, so the +-300 Hz CFO
+  // search never pushes the modem band under the low audio edge. Both are
+  // applied by the restart below (the shift is an open-time parameter).
+  cfg.ssb_bandwidth_hz = QO100_SSB_BANDWIDTH_HZ;
+  cfg.rx_audio_shift_hz = QO100_RX_AUDIO_SHIFT_HZ;
+  seedRxAudioPlan(cfg);
+  invokeRadio("set_ssb_bandwidth", { hz: QO100_SSB_BANDWIDTH_HZ });
   radioState.bandPlanQo100 = true;
   // Reflect the satellite controls, then tune the centre (also derives + persists
   // the uplink and the IF the SDR hardware actually receives).
@@ -553,6 +559,7 @@ export async function setupRadioTab() {
       const cfg = ensureBackendConfig(backendId);
       cfg.rx_demod_mode = mode;
       emit("settings:persist");
+      refreshRxPlanWarning(cfg);
     }
   });
   document.getElementById("radio-ssb-bw")?.addEventListener("change", (e) => {
@@ -563,6 +570,23 @@ export async function setupRadioTab() {
       const cfg = ensureBackendConfig(backendId);
       cfg.ssb_bandwidth_hz = hz;
       emit("settings:persist");
+      refreshRxPlanWarning(cfg);
+    }
+  });
+  // RX audio shift: chain NCO and decoder are built at capture start, so a
+  // change is saved to disk and the RX restarted.
+  document.getElementById("radio-rx-shift")?.addEventListener("change", async (e) => {
+    const cfg = activeRadioCfg();
+    if (!cfg) return;
+    let v = Math.round(Number(e.target.value));
+    if (!Number.isFinite(v)) v = 0;
+    v = Math.max(-3000, Math.min(3000, v));
+    e.target.value = String(v);
+    cfg.rx_audio_shift_hz = v;
+    refreshRxPlanWarning(cfg);
+    await saveSettingsNow();
+    if (isCapturing()) {
+      restartRadioCapture().catch((err) => console.error("[radio] rx shift restart", err));
     }
   });
 
@@ -833,6 +857,40 @@ export function startRadioRender() {
   radioState.rafId = requestAnimationFrame(loop);
 }
 
+/// Reflect the persisted SSB filter and RX audio shift into their controls,
+/// and check the plan.
+export function seedRxAudioPlan(cfg) {
+  const bwSel = document.getElementById("radio-ssb-bw");
+  if (bwSel && Number.isFinite(cfg.ssb_bandwidth_hz)) {
+    bwSel.value = String(Math.round(cfg.ssb_bandwidth_hz));
+  }
+  const shift = document.getElementById("radio-rx-shift");
+  if (shift) shift.value = String(Math.round(Number(cfg.rx_audio_shift_hz) || 0));
+  refreshRxPlanWarning(cfg);
+}
+
+/// Warn (French, from the backend) when the CFO search of a searched profile
+/// does not fit the SSB filter with the RX audio shift; SSB only.
+export async function refreshRxPlanWarning(cfg) {
+  const warn = document.getElementById("radio-rx-plan-warn");
+  if (!warn) return;
+  if (!cfg || cfg.rx_demod_mode !== "ssb_usb") {
+    warn.hidden = true;
+    return;
+  }
+  try {
+    const msgs = await invoke("rx_plan_warnings", {
+      shiftHz: Number(cfg.rx_audio_shift_hz) || 0,
+      filterHz: Number(cfg.ssb_bandwidth_hz) || 2700,
+    });
+    warn.hidden = msgs.length === 0;
+    warn.title = msgs.join("\n");
+    warn.textContent = msgs.length ? `⚠ ${msgs.length} profil(s) hors filtre` : "⚠";
+  } catch (err) {
+    console.warn("[radio] rx_plan_warnings", err);
+  }
+}
+
 /// Show the deviation control in NBFM, the SSB-bandwidth control in SSB.
 export function applyDemodModeUi(mode) {
   const ssb = mode === "ssb_usb";
@@ -880,10 +938,7 @@ export function seedRadioFreqInput() {
   radioState.demodMode = mode;
   const modeSel = document.getElementById("radio-demod-mode");
   if (modeSel) modeSel.value = mode;
-  const bwSel = document.getElementById("radio-ssb-bw");
-  if (bwSel && Number.isFinite(cfg.ssb_bandwidth_hz)) {
-    bwSel.value = String(Math.round(cfg.ssb_bandwidth_hz));
-  }
+  seedRxAudioPlan(cfg);
   applyDemodModeUi(mode);
   // LNB / TX-shift / TX-power controls reflect the persisted backend config.
   seedSatControls(cfg);
@@ -1370,10 +1425,13 @@ export function drawSpectrumZoom() {
   // USB received passband: the SSB filter keeps the upper sideband, from the
   // tuned carrier up to +ssb_bw. Faint green band (drawn behind the trace) with
   // an edge line at +ssb_bw — shows exactly what's being received.
+  // With an RX audio shift the filter starts that much below the carrier.
   const ssbBw = Number(document.getElementById("radio-ssb-bw")?.value) || 2700;
+  const shiftHz = Number(document.getElementById("radio-rx-shift")?.value) || 0;
   const pbW = ((ssbBw / hzPerBin) / binSpan) * w;
+  const pbX = w * 0.5 - ((shiftHz / hzPerBin) / binSpan) * w;
   ctx.fillStyle = "rgba(80,200,120,0.10)";
-  ctx.fillRect(w * 0.5, 0, Math.max(1, pbW), h);
+  ctx.fillRect(pbX, 0, Math.max(1, pbW), h);
   // ±kHz grid relative to the centre.
   ctx.font = `${Math.round(9 * dpr)}px sans-serif`;
   ctx.textAlign = "center";
