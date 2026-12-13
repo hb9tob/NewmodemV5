@@ -1947,3 +1947,8 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Test `estimate_rejects_unknown_profiles`: an unknown name in every
   family ("TURBO" is a QO-100 profile since 5.3.0, the test failed on a
   QO-100 station).
+- Radio tab: canvases get `contain: size`. The render loop sets each
+  bitmap to clientSize x devicePixelRatio; at a display scaling above
+  100 % (laptop at 150 %) the bitmap height fed back into the content-sized
+  top strip and grew it every frame, pushing the spectrum off screen and
+  freezing the GUI. NewModem has the same loop (fine at 100 %).

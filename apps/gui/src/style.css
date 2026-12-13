@@ -2867,6 +2867,13 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   border-top: 1px solid #2a2d34;
 }
 
+/* The render loop sizes each canvas bitmap to clientSize x devicePixelRatio.
+   Without size containment the bitmap height becomes the canvas's intrinsic
+   height, so at a display scaling above 100 % every frame grows the content-
+   sized top strip by that ratio and pushes the spectrum off screen. */
+#tab-radio canvas {
+  contain: size;
+}
 /* Derived TX (uplink) frequency readout. */
 .radio-tx-freq {
   margin-left: auto;
