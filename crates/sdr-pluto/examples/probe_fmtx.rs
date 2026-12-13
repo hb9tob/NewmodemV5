@@ -37,6 +37,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rx_max_deviation_hz: 5000.0,
         rx_demod_mode: sdr_core::telemetry::DemodMode::Nbfm,
         rx_ssb_bandwidth_hz: 2700.0,
+        rx_audio_shift_hz: 0.0,
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,
         ctcss_level: 0.1,

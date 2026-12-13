@@ -95,6 +95,8 @@ pub struct RadioInit {
     pub demod_mode: DemodMode,
     /// SSB channel bandwidth, Hz (rebuild parameter, used in `SsbUsb`).
     pub ssb_bandwidth_hz: f32,
+    /// SSB RX audio shift, Hz (rebuild parameter, used in `SsbUsb`).
+    pub audio_shift_hz: f32,
 }
 
 /// The shared Radio-tab runtime. One per active SDR capture.
@@ -124,6 +126,8 @@ pub struct RadioRuntime {
     demod_mode: DemodMode,
     /// SSB channel bandwidth, Hz (rebuild parameter for `SsbUsb`).
     ssb_bandwidth_hz: f32,
+    /// SSB RX audio shift, Hz (rebuild parameter for `SsbUsb`).
+    audio_shift_hz: f32,
     /// Audio squelch threshold in dBFS of channel power.
     /// `f32::NEG_INFINITY` = squelch off.
     squelch_dbfs: f32,
@@ -163,6 +167,7 @@ impl RadioRuntime {
             dc_tunable: init.dc_tunable,
             demod_mode: init.demod_mode,
             ssb_bandwidth_hz: init.ssb_bandwidth_hz,
+            audio_shift_hz: init.audio_shift_hz,
             squelch_dbfs: f32::NEG_INFINITY,
             rf_seq: 0,
             audio_seq: 0,
@@ -274,6 +279,7 @@ impl RadioRuntime {
                         self.input_rate_hz,
                         self.ssb_bandwidth_hz,
                         self.lo_offset_hz,
+                        self.audio_shift_hz,
                     )),
                 };
                 chain.set_channel_freq(self.digital_offset_hz as f32);
@@ -286,6 +292,7 @@ impl RadioRuntime {
                         self.input_rate_hz,
                         bw,
                         self.lo_offset_hz,
+                        self.audio_shift_hz,
                     ));
                     chain.set_channel_freq(self.digital_offset_hz as f32);
                 }
@@ -454,6 +461,7 @@ mod tests {
                 dc_tunable: true,
                 demod_mode: DemodMode::Nbfm,
                 ssb_bandwidth_hz: 2_700.0,
+                audio_shift_hz: 0.0,
             },
         );
         assert_eq!(rt.displayed_rf_hz(), 145_500_000);
@@ -477,6 +485,7 @@ mod tests {
                 dc_tunable: false,
                 demod_mode: DemodMode::Nbfm,
                 ssb_bandwidth_hz: 2_700.0,
+                audio_shift_hz: 0.0,
             },
         );
         assert_eq!(rt.displayed_rf_hz(), 145_500_000);
@@ -499,6 +508,7 @@ mod tests {
                 dc_tunable: true,
                 demod_mode: DemodMode::Nbfm,
                 ssb_bandwidth_hz: 2_700.0,
+                audio_shift_hz: 0.0,
             },
         );
         let mut hw = MockHw::default();
@@ -531,6 +541,7 @@ mod tests {
                 dc_tunable: true,
                 demod_mode: DemodMode::Nbfm,
                 ssb_bandwidth_hz: 2_700.0,
+                audio_shift_hz: 0.0,
             },
         );
         let mut ch = chain();
@@ -571,6 +582,7 @@ mod tests {
                 dc_tunable: true,
                 demod_mode: DemodMode::Nbfm,
                 ssb_bandwidth_hz: 2_700.0,
+                audio_shift_hz: 0.0,
             },
         );
         let mut hw = MockHw::default();

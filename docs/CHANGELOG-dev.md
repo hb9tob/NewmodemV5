@@ -2023,3 +2023,15 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   reports the CFO proper, the shift taken out. Test: HIGH8 at -280 Hz
   through an SDR shifted by 1300 Hz, 5.5 kHz filter, followed to the end,
   every superframe within 10 Hz of -280. CLI: `rx --rx-audio-shift-hz`.
+- SDR SSB receiver: `SdrConfig::rx_audio_shift_hz` (default 0). The SSB
+  chain's NCO sits that much below the tuned carrier ("RX LO tuned
+  lower"), so a signal f above the dial comes out at audio f + shift; the
+  displayed frequency and the TX tuning are unchanged. Plumbed through
+  Pluto, RTL-SDR and SDRplay and the Radio-tab runtime (kept across live
+  SSB rebuilds). SSB filter presets 2200 / 2400 / 2700 / 3600 / 5500 Hz,
+  at most 6000 (`SSB_BANDWIDTH_MAX_HZ`, clamped). The Pluto SSB TX filter
+  followed the RX bandwidth: now capped at 2700 Hz
+  (`TX_SSB_BANDWIDTH_MAX_HZ`) so a wide receiver never widens the uplink.
+  Tests: a USB tone 1500 Hz above the carrier lands at 2800 Hz with a
+  1300 Hz shift, a tone 300 Hz below it at 1000 Hz; a 5 kHz tone passes
+  5.5 kHz, not 2.7 kHz.

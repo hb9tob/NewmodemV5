@@ -51,10 +51,16 @@ pub struct SdrConfig {
     /// settings load unchanged.
     #[serde(default)]
     pub rx_demod_mode: DemodMode,
-    /// SSB channel bandwidth in Hz (2200 / 2400 / 2700), used only in
-    /// `SsbUsb` mode. Default 2700.
+    /// SSB channel bandwidth in Hz, used only in `SsbUsb` mode: presets
+    /// 2200 / 2400 / 2700 / 3600 / 5500, at most 6000. Default 2700.
     #[serde(default = "default_ssb_bandwidth_hz")]
     pub ssb_bandwidth_hz: f32,
+    /// RX audio shift in Hz, `SsbUsb` only (QO-100 station setting, spec
+    /// section 1): the RX LO is tuned this much lower, so a signal at sky
+    /// frequency F (dial + f) comes out at audio f + shift. The TX tuning
+    /// is unchanged. Default 0.
+    #[serde(default)]
+    pub rx_audio_shift_hz: f32,
 
     /// Selected antenna ID — must match one of
     /// `BackendCapabilities::antennas[].id`. Empty `""` when the
@@ -111,6 +117,7 @@ impl Default for SdrConfig {
             tx_deviation_hz: 5_000.0,
             rx_demod_mode: DemodMode::default(),
             ssb_bandwidth_hz: default_ssb_bandwidth_hz(),
+            rx_audio_shift_hz: 0.0,
             antenna: String::new(),
             bias_t: false,
             fm_notch: false,

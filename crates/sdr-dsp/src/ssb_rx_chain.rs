@@ -20,6 +20,13 @@
 //!   → 48 kHz f32 mono audio (data at its native ~1100 Hz)
 //! ```
 //!
+//! RX audio shift: the NCO can sit `audio_shift_hz` below the suppressed
+//! carrier (the "LO tuned lower"), so a signal `f` above the carrier comes
+//! out at `f + audio_shift_hz`. With a filter opened accordingly
+//! (`ssb_bandwidth_hz` up to [`SSB_BANDWIDTH_MAX_HZ`]), a received band
+//! carried low by a negative carrier offset stays clear of the low audio
+//! edge. The tuned (displayed) frequency is unchanged.
+//!
 //! Deliberately **no de-emphasis** (SSB carries none) — that's the only
 //! structural difference from the NBFM chain besides the demod stage.
 //! `NbfmRxChain` and its blocks are not touched; this is an additive,
@@ -39,6 +46,14 @@ use crate::AUDIO_RATE;
 /// filter's real job is rejecting the negative-frequency image, so this
 /// only has to clear the suppressed-carrier line at DC.
 pub const DEFAULT_AUDIO_LOW_EDGE_HZ: f32 = 100.0;
+
+/// Widest SSB channel bandwidth the chain builds (Hz): the presets are
+/// 2200 / 2400 / 2700 (transceiver-like), 3600 and 5500 (SDR receiver
+/// with an RX audio shift). A wider request is clamped to it.
+pub const SSB_BANDWIDTH_MAX_HZ: f32 = 6000.0;
+
+/// SSB channel bandwidth presets (Hz) offered to the operator.
+pub const SSB_BANDWIDTH_PRESETS_HZ: [f32; 5] = [2200.0, 2400.0, 2700.0, 3600.0, 5500.0];
 
 /// Digital-AGC target for the analytic envelope `|z|`. SSB is a linear
 /// mode: unlike NBFM (whose discriminator is amplitude-independent and
@@ -79,10 +94,16 @@ pub struct SsbRxChainConfig {
     /// Input I/Q rate, Hz. Must be an integer multiple of [`AUDIO_RATE`]
     /// (same constraint as the NBFM chain).
     pub input_rate_hz: u32,
-    /// SSB channel bandwidth, Hz — the upper edge of the wanted sideband
-    /// (`f_hi` of the analytic band-pass). Target set 2200 / 2400 / 2700;
-    /// default 2700 (QO-100 allows 2.7 kHz anywhere).
+    /// SSB channel bandwidth, Hz — the upper audio edge of the wanted
+    /// sideband (`f_hi` of the analytic band-pass), at most
+    /// [`SSB_BANDWIDTH_MAX_HZ`] (clamped). Presets
+    /// [`SSB_BANDWIDTH_PRESETS_HZ`]; default 2700 (QO-100 allows 2.7 kHz
+    /// anywhere).
     pub ssb_bandwidth_hz: f32,
+    /// RX audio shift, Hz: the NCO sits this much below the suppressed
+    /// carrier, so a signal `f` above the carrier lands at audio
+    /// `f + audio_shift_hz`. 0 = transceiver-like audio.
+    pub audio_shift_hz: f32,
     /// LO-offset compensation, Hz. **Same sign convention as the NBFM
     /// chain**: positive when the hardware LO was programmed above the
     /// user's target; the NCO multiplies by `exp(+j·2π·lo_offset·n/fs)`
@@ -107,11 +128,18 @@ pub struct SsbRxChainConfig {
 
 impl SsbRxChainConfig {
     /// Build a USB config with the defaults filled in. The caller picks
-    /// the rate, bandwidth and LO offset (backend-dependent).
-    pub fn new(input_rate_hz: u32, ssb_bandwidth_hz: f32, lo_offset_hz: f32) -> Self {
+    /// the rate, bandwidth, LO offset (backend-dependent) and RX audio
+    /// shift (station setting).
+    pub fn new(
+        input_rate_hz: u32,
+        ssb_bandwidth_hz: f32,
+        lo_offset_hz: f32,
+        audio_shift_hz: f32,
+    ) -> Self {
         Self {
             input_rate_hz,
             ssb_bandwidth_hz,
+            audio_shift_hz,
             lo_offset_hz,
             sideband: Sideband::Usb,
             audio_low_edge_hz: DEFAULT_AUDIO_LOW_EDGE_HZ,
@@ -140,6 +168,8 @@ pub struct SsbRxChain {
     audio_scratch: Vec<f32>,
     /// Cached input rate for [`Self::set_channel_freq`].
     input_rate_hz: f32,
+    /// RX audio shift (Hz) the NCO sits below the tuned carrier.
+    audio_shift_hz: f32,
     /// Mean `|baseband|²` of the last `process` — the channel-selected
     /// power feeding the S-meter (identical semantics to the NBFM chain).
     last_channel_power: f32,
@@ -175,6 +205,8 @@ impl SsbRxChain {
             cfg.ssb_bandwidth_hz > 0.0,
             "ssb_bandwidth_hz must be positive"
         );
+        let mut cfg = cfg;
+        cfg.ssb_bandwidth_hz = cfg.ssb_bandwidth_hz.min(SSB_BANDWIDTH_MAX_HZ);
         assert!(
             cfg.audio_low_edge_hz >= 0.0 && cfg.audio_low_edge_hz < cfg.ssb_bandwidth_hz,
             "audio_low_edge_hz {} must be in [0, ssb_bandwidth_hz {})",
@@ -196,8 +228,14 @@ impl SsbRxChain {
             cfg.stopband_db,
         );
         // Same sign flip as nbfm_rx_chain: `lo_offset_hz` is "I offset my
-        // LO upward", so the wanted carrier sits at `−lo_offset_hz`.
-        let xlating = FreqXlatingFir::new(decim, taps, -cfg.lo_offset_hz, cfg.input_rate_hz as f32);
+        // LO upward", so the wanted carrier sits at `−lo_offset_hz`; the NCO
+        // sits `audio_shift_hz` below it.
+        let xlating = FreqXlatingFir::new(
+            decim,
+            taps,
+            -cfg.lo_offset_hz - cfg.audio_shift_hz,
+            cfg.input_rate_hz as f32,
+        );
 
         let analytic = ComplexFir::new(analytic_bandpass_taps(
             AUDIO_RATE as f32,
@@ -214,6 +252,7 @@ impl SsbRxChain {
             hpf,
             audio_scratch: Vec::new(),
             input_rate_hz: cfg.input_rate_hz as f32,
+            audio_shift_hz: cfg.audio_shift_hz,
             last_channel_power: 0.0,
             last_level_peak: 0.0,
             last_level_rms: 0.0,
@@ -227,10 +266,13 @@ impl SsbRxChain {
     }
 
     /// Live-retune the channel-select NCO (digital DDC fine-tune), same
-    /// semantics as [`NbfmRxChain::set_channel_freq`](crate::nbfm_rx_chain::NbfmRxChain::set_channel_freq).
+    /// semantics as [`NbfmRxChain::set_channel_freq`](crate::nbfm_rx_chain::NbfmRxChain::set_channel_freq):
+    /// `center_hz` is the suppressed carrier; the NCO sits the RX audio
+    /// shift below it.
     #[inline]
     pub fn set_channel_freq(&mut self, center_hz: f32) {
-        self.xlating.set_center_freq(center_hz, self.input_rate_hz);
+        self.xlating
+            .set_center_freq(center_hz - self.audio_shift_hz, self.input_rate_hz);
     }
 
     /// Mean `|baseband|²` of the last `process` — drives the S-meter.
@@ -360,7 +402,7 @@ mod tests {
     /// Config with the digital AGC disabled — for tests that measure the
     /// raw filter response (AGC would boost a near-silent rejected output).
     fn cfg_no_agc(input_rate_hz: u32, bw: f32, lo_offset: f32) -> SsbRxChainConfig {
-        let mut c = SsbRxChainConfig::new(input_rate_hz, bw, lo_offset);
+        let mut c = SsbRxChainConfig::new(input_rate_hz, bw, lo_offset, 0.0);
         c.agc = false;
         c
     }
@@ -401,7 +443,7 @@ mod tests {
     fn ssb_tone_tail_dbfs(amp: f32, agc: bool) -> f32 {
         let input_rate = 576_000u32;
         let n = 576_000usize * 2; // 2 s — lets the AGC settle
-        let mut cfg = SsbRxChainConfig::new(input_rate, 2700.0, 0.0);
+        let mut cfg = SsbRxChainConfig::new(input_rate, 2700.0, 0.0, 0.0);
         cfg.agc = agc;
         let mut chain = SsbRxChain::new(cfg);
         let iq: Vec<Complex32> = (0..n)
@@ -455,7 +497,7 @@ mod tests {
     fn lo_offset_recovers_same_audio() {
         let input_rate = 576_000.0_f32;
         let n = 576_000usize;
-        let mut chain = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 75_000.0));
+        let mut chain = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 75_000.0, 0.0));
         let usb = synth_usb_iq(1000.0, -75_000.0, input_rate, n);
         let audio = chain.process(&usb);
         let skip = 4_000usize;
@@ -465,14 +507,103 @@ mod tests {
         assert!(rms > 0.05, "LO-offset USB tone should pass, rms={rms}");
     }
 
+    /// Frequency (Hz) of the strongest bin of `x` at [`AUDIO_RATE`], from
+    /// a Hann-windowed DFT on a 1 Hz grid between `lo` and `hi`.
+    fn peak_hz(x: &[f32], lo: f32, hi: f32) -> f32 {
+        let n = x.len();
+        let w = |k: usize| 0.5 - 0.5 * (2.0 * PI * k as f32 / n as f32).cos();
+        let power = |f: f32| {
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for (k, &v) in x.iter().enumerate() {
+                let phi = 2.0 * std::f64::consts::PI * f as f64 * k as f64 / AUDIO_RATE as f64;
+                let a = (w(k) * v) as f64;
+                re += a * phi.cos();
+                im -= a * phi.sin();
+            }
+            re * re + im * im
+        };
+        let mut best = (lo, 0.0);
+        let mut f = lo;
+        while f <= hi {
+            let p = power(f);
+            if p > best.1 {
+                best = (f, p);
+            }
+            f += 1.0;
+        }
+        best.0
+    }
+
+    /// RX audio shift: a USB tone 1500 Hz above the tuned carrier lands at
+    /// 1500 + 1300 = 2800 Hz with a 1300 Hz shift (5.5 kHz filter), at
+    /// 1500 Hz without; a live retune keeps the shift.
+    #[test]
+    fn audio_shift_moves_the_tone_up() {
+        let input_rate = 576_000.0_f32;
+        let n = 576_000usize / 2; // 0.5 s
+        let usb = synth_usb_iq(1500.0, 20_000.0, input_rate, n);
+        let tail = |audio: Vec<f32>| audio[audio.len() / 2..].to_vec();
+
+        let mut plain = SsbRxChain::new(cfg_no_agc(576_000, 2700.0, 0.0));
+        plain.set_channel_freq(20_000.0);
+        let f0 = peak_hz(&tail(plain.process(&usb)), 500.0, 5000.0);
+        assert!((f0 - 1500.0).abs() <= 2.0, "no shift: tone at {f0} Hz");
+
+        let mut cfg = cfg_no_agc(576_000, 5500.0, 0.0);
+        cfg.audio_shift_hz = 1300.0;
+        let mut shifted = SsbRxChain::new(cfg);
+        shifted.set_channel_freq(20_000.0);
+        let f1 = peak_hz(&tail(shifted.process(&usb)), 500.0, 5000.0);
+        assert!((f1 - 2800.0).abs() <= 2.0, "shift 1300: tone at {f1} Hz");
+
+        // The same tone 300 Hz below the carrier (a -300 Hz CFO on a low
+        // band edge) is in the audio only with the shift: 1000 Hz.
+        let low = synth_usb_iq(-300.0, 20_000.0, input_rate, n);
+        let mut cfg = cfg_no_agc(576_000, 5500.0, 0.0);
+        cfg.audio_shift_hz = 1300.0;
+        let mut shifted = SsbRxChain::new(cfg);
+        shifted.set_channel_freq(20_000.0);
+        let f2 = peak_hz(&tail(shifted.process(&low)), 500.0, 5000.0);
+        assert!(
+            (f2 - 1000.0).abs() <= 2.0,
+            "shift 1300, -300 Hz: tone at {f2} Hz"
+        );
+    }
+
+    /// A 5 kHz tone passes the 5.5 kHz preset, not the 2.7 kHz one; a
+    /// request above [`SSB_BANDWIDTH_MAX_HZ`] builds the widest chain.
+    #[test]
+    fn wide_bandwidths_pass_high_tones() {
+        let input_rate = 576_000.0_f32;
+        let n = 576_000usize / 2;
+        let usb = synth_usb_iq(5000.0, 0.0, input_rate, n);
+        let rms = |bw: f32| {
+            let mut c = SsbRxChain::new(cfg_no_agc(576_000, bw, 0.0));
+            let a = c.process(&usb);
+            let t = &a[a.len() / 2..];
+            (t.iter().map(|s| s * s).sum::<f32>() / t.len() as f32).sqrt()
+        };
+        assert!(
+            rms(5500.0) > 0.5,
+            "5 kHz tone through 5.5 kHz: {}",
+            rms(5500.0)
+        );
+        assert!(
+            rms(2700.0) < 1e-3,
+            "5 kHz tone through 2.7 kHz: {}",
+            rms(2700.0)
+        );
+        assert!(rms(9000.0) > 0.5, "clamped to {SSB_BANDWIDTH_MAX_HZ}");
+    }
+
     /// Splitting input across two calls is bit-identical to one call.
     #[test]
     fn chunk_boundary_is_seamless() {
         let input_rate = 576_000.0_f32;
         let n = 120_000usize;
         let usb = synth_usb_iq(1200.0, 0.0, input_rate, n);
-        let mut a = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 0.0));
-        let mut b = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 0.0));
+        let mut a = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 0.0, 0.0));
+        let mut b = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 0.0, 0.0));
         let out_a = a.process(&usb);
         let mid = n / 2;
         let mut out_b = b.process(&usb[..mid]);

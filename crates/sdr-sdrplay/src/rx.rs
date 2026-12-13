@@ -207,6 +207,7 @@ pub fn start_on(
             host_iq_rate_hz as u32,
             session.config.rx_ssb_bandwidth_hz,
             DEFAULT_LO_OFFSET_HZ as f32,
+            session.config.rx_audio_shift_hz,
         )),
     };
 
@@ -225,6 +226,7 @@ pub fn start_on(
                 dc_tunable: false,
                 demod_mode: session.config.rx_demod_mode,
                 ssb_bandwidth_hz: session.config.rx_ssb_bandwidth_hz,
+                audio_shift_hz: session.config.rx_audio_shift_hz,
             };
             (
                 Some(RadioRuntime::new(w.telemetry_tx, init)),

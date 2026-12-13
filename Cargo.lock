@@ -6100,6 +6100,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rgb",
  "sdr-core",
+ "sdr-dsp",
  "sdr-pluto",
  "sdr-rtlsdr",
  "sdr-sdrplay",

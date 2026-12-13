@@ -278,6 +278,7 @@ fn capture_loop(
             rate,
             session.rx_ssb_bandwidth_hz,
             0.0,
+            session.rx_audio_shift_hz,
         )),
     };
 
@@ -299,6 +300,7 @@ fn capture_loop(
                 dc_tunable: true,
                 demod_mode: session.rx_demod_mode,
                 ssb_bandwidth_hz: session.rx_ssb_bandwidth_hz,
+                audio_shift_hz: session.rx_audio_shift_hz,
             };
             (
                 Some(RadioRuntime::new(w.telemetry_tx, init)),

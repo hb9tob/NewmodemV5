@@ -56,6 +56,9 @@ use crate::iiod::IiodClient;
 /// clocks every sample in the buffer to its DAC, padding included).
 const TX_CHUNK_AUDIO_SAMPLES: usize = 1024;
 
+/// Widest SSB TX filter (Hz): the 2.7 kHz QO-100 narrowband channel.
+pub const TX_SSB_BANDWIDTH_MAX_HZ: f32 = 2700.0;
+
 /// AD9361 / AD9363 TX path on Pluto consumes S16/16 LE — full int16
 /// range. We scale unit-amplitude `Complex32` PM output by this
 /// constant. PhaseMod is constant-envelope (|y| = 1) so peak input
@@ -698,7 +701,12 @@ fn run_tx_loop_ssb(
 
     let ratio = session.negotiated_rate.ratio;
     let if_rate = session.negotiated_rate.sample_rate_hz as u32;
-    let ssb_bw = session.config.rx_ssb_bandwidth_hz;
+    // The TX filter follows the RX preset up to the 2.7 kHz QO-100 channel:
+    // a receiver opened wider (RX audio shift) never widens the uplink.
+    let ssb_bw = session
+        .config
+        .rx_ssb_bandwidth_hz
+        .min(TX_SSB_BANDWIDTH_MAX_HZ);
     let chunk_iq_samples = TX_CHUNK_AUDIO_SAMPLES * ratio;
 
     // Analytic USB at audio rate over the whole burst — the SAME analytic

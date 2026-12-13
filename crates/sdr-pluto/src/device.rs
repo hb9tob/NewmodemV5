@@ -96,6 +96,8 @@ pub struct PlutoConfig {
     pub rx_demod_mode: DemodMode,
     /// SSB channel bandwidth in Hz (used in SSB-USB mode). Default 2700.
     pub rx_ssb_bandwidth_hz: f32,
+    /// SSB RX audio shift in Hz (`SdrConfig::rx_audio_shift_hz`). Default 0.
+    pub rx_audio_shift_hz: f32,
     /// Effective TX FM deviation in Hz (= preset + fine-tune offset
     /// already resolved by the caller). Drives the phase modulator's
     /// `k_p` so audio at unit amplitude produces ±tx_deviation_hz on
@@ -130,6 +132,7 @@ impl Default for PlutoConfig {
             rx_max_deviation_hz: 5000.0,
             rx_demod_mode: DemodMode::Nbfm,
             rx_ssb_bandwidth_hz: 2700.0,
+            rx_audio_shift_hz: 0.0,
             tx_deviation_hz: 5000.0,
             ctcss_freq_hz: 0.0,
             ctcss_level: 0.1,
@@ -224,6 +227,8 @@ pub struct PlutoSession {
     pub rx_demod_mode: DemodMode,
     /// SSB channel bandwidth copied from the [`PlutoConfig`] (SSB mode).
     pub rx_ssb_bandwidth_hz: f32,
+    /// SSB RX audio shift in Hz (`SdrConfig::rx_audio_shift_hz`). Default 0.
+    pub rx_audio_shift_hz: f32,
     /// TX FM deviation copied from the [`PlutoConfig`]. Read by
     /// `tx::run_tx` to scale the `PhaseMod`'s `k_p` from its 5 kHz
     /// calibration.
@@ -411,6 +416,7 @@ fn open_inner(config: &PlutoConfig, write_rx_lo: bool) -> Result<PlutoSession, P
         rx_max_deviation_hz: config.rx_max_deviation_hz,
         rx_demod_mode: config.rx_demod_mode,
         rx_ssb_bandwidth_hz: config.rx_ssb_bandwidth_hz,
+        rx_audio_shift_hz: config.rx_audio_shift_hz,
         tx_deviation_hz: config.tx_deviation_hz,
         ctcss_freq_hz: config.ctcss_freq_hz,
         ctcss_level: config.ctcss_level,

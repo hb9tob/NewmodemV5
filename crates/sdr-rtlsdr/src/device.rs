@@ -169,6 +169,8 @@ pub struct RtlsdrConfig {
     pub rx_demod_mode: DemodMode,
     /// SSB channel bandwidth in Hz (SSB-USB mode). Default 2700.
     pub rx_ssb_bandwidth_hz: f32,
+    /// SSB RX audio shift in Hz (`SdrConfig::rx_audio_shift_hz`). Default 0.
+    pub rx_audio_shift_hz: f32,
 }
 
 impl Default for RtlsdrConfig {
@@ -188,6 +190,7 @@ impl Default for RtlsdrConfig {
             max_deviation_hz: 5_000.0,
             rx_demod_mode: DemodMode::Nbfm,
             rx_ssb_bandwidth_hz: 2_700.0,
+            rx_audio_shift_hz: 0.0,
         }
     }
 }
