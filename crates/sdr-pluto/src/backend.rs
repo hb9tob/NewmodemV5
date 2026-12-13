@@ -30,7 +30,11 @@
 //! ## Pluto-specific keys recognized in [`SdrConfig::backend_extras`]
 //!
 //! - `tx_attenuation_db: f64` — AD9361 TX hardware-gain attenuation.
-//!   Range `[0.0, 89.75]` dB step 0.25. Default `10.0`.
+//!   Range `[0.0, 89.75]` dB step 0.25. Default `10.0`, never below the
+//!   floor set by `tx_power_max_db`.
+//! - `tx_power_max_db: f64` — highest TX power the operator allows, dB
+//!   relative to full output (`<= 0`). Default `-20.0`, so a wrong slider
+//!   cannot drive a QO-100 PA at full power.
 //! - `prefer_low_rate: bool` — try 576 kS/s first (true) vs go
 //!   directly to 2304 kS/s (false). Default `true`.
 //!
@@ -268,6 +272,30 @@ impl SdrDevice for PlutoDevice {
     }
 }
 
+/// `backend_extras` key of the highest TX power allowed, dB re full output.
+pub const TX_POWER_MAX_KEY: &str = "tx_power_max_db";
+/// Default of [`TX_POWER_MAX_KEY`]: 20 dB below full output.
+pub const DEFAULT_TX_POWER_MAX_DB: f64 = -20.0;
+/// AD9361 TX attenuation range, dB.
+const TX_ATTENUATION_MAX_DB: f64 = 89.75;
+
+/// Lowest TX attenuation (dB) `cfg` allows: minus its TX power limit,
+/// within the AD9361 range. Every TX path (burst, tune carrier, live
+/// power) clamps to it.
+pub fn min_tx_attenuation_db(cfg: &SdrConfig) -> f64 {
+    let max_db = cfg
+        .backend_extras
+        .get(TX_POWER_MAX_KEY)
+        .and_then(|v| v.as_f64())
+        .unwrap_or(DEFAULT_TX_POWER_MAX_DB);
+    (-max_db).clamp(0.0, TX_ATTENUATION_MAX_DB)
+}
+
+/// `atten_db` clamped to the AD9361 range and to the power limit of `cfg`.
+pub fn limit_tx_attenuation_db(cfg: &SdrConfig, atten_db: f64) -> f64 {
+    atten_db.clamp(min_tx_attenuation_db(cfg), TX_ATTENUATION_MAX_DB)
+}
+
 /// Translate a generic [`SdrConfig`] into the Pluto-specific
 /// [`PlutoConfig`].
 ///
@@ -307,11 +335,13 @@ pub fn build_pluto_config(
 
     // backend_extras — read with sane defaults that match
     // PlutoConfig::default() so the GUI behaves identically.
-    let tx_attenuation_db = cfg
-        .backend_extras
-        .get("tx_attenuation_db")
-        .and_then(|v| v.as_f64())
-        .unwrap_or(10.0);
+    let tx_attenuation_db = limit_tx_attenuation_db(
+        cfg,
+        cfg.backend_extras
+            .get("tx_attenuation_db")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(10.0),
+    );
     let prefer_low_rate = cfg
         .backend_extras
         .get("prefer_low_rate")

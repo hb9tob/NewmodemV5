@@ -70,7 +70,7 @@
   "radio.tune_tx_tip": "Transmit a CW carrier (max 30 s) at the live \"TX power\" level. Pluto only.",
   "radio.tx_freq": "TX frequency",
   "radio.tx_power": "TX power",
-  "radio.tx_power_tip": "Pluto TX RF attenuation (0 dB = full output). Applied on the next TX.",
+  "radio.tx_power_tip": "Pluto TX power, dB below full output (left = lowest). Capped by \"Max TX power\" (Settings). Rides live during a transmission or a Tune.",
   "radio.tx_shift": "TX shift",
   "radio.tx_shift_tip": "Transmit/receive shift in MHz: TX = RX + shift (QO-100 ≈ −8089.5 MHz)",
 
@@ -104,6 +104,8 @@
   "rx.state_idle": "idle",
   "rx.state_signal": "signal {profile}",
   "rx.dev_atten_tx": "TX attenuation (dB): ",
+  "rx.dev_tx_power_max": "Max TX power (dB): ",
+  "rx.dev_tx_power_max_tip": "Highest TX power allowed, dB below the Pluto full output (default −20 dB). The TX power slider, Tune and every transmission stay below it.",
   "rx.dev_dev_rx": "RX deviation:",
   "rx.dev_dev_tx": "TX deviation:",
   "rx.dev_freq_rx": "RX frequency (MHz): ",

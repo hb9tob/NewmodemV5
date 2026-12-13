@@ -1991,3 +1991,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   and tunes the saved channel (`rx_freq_hz`) digitally, so the QO-100
   beacon stays at the spectrum centre. It reopened with the LO on the
   channel. The QO-100 preset recentres the LO on the BPSK beacon.
+- TX power limit: Settings, SDR TX panel, "Puissance TX max" (dB below
+  the Pluto full output, default -20 dB, `backend_extras.tx_power_max_db`).
+  The Pluto backend never opens a TX with less attenuation than its
+  opposite (`min_tx_attenuation_db`); the tune carrier and the live power
+  command clamp to it too, and the Radio-tab slider stops there. The slider
+  label now reads power below full output (-30 dB).

@@ -5,7 +5,9 @@
 use sdr_core::{
     DeviceDescriptor, GainSetting, ManualGainShape, ManualGainValue, SdrBackend, SdrConfig,
 };
-use sdr_pluto::backend::{build_pluto_config, PlutoBackend, BACKEND_ID};
+use sdr_pluto::backend::{
+    build_pluto_config, limit_tx_attenuation_db, min_tx_attenuation_db, PlutoBackend, BACKEND_ID,
+};
 use sdr_pluto::device::RxGainMode;
 use serde_json::json;
 
@@ -63,8 +65,9 @@ fn build_pluto_config_maps_manual_gain() {
     assert_eq!(pcfg.rx_gain_mode, RxGainMode::Manual);
     assert_eq!(pcfg.rx_gain_db, 42);
     assert_eq!(pcfg.rf_bandwidth_hz, 250_000);
-    // Defaults from backend_extras when missing.
-    assert_eq!(pcfg.tx_attenuation_db, 10.0);
+    // Defaults from backend_extras when missing: 10 dB, raised to the
+    // 20 dB floor of the default -20 dB power limit.
+    assert_eq!(pcfg.tx_attenuation_db, 20.0);
     assert!(pcfg.prefer_low_rate);
 }
 
@@ -117,4 +120,39 @@ fn build_pluto_config_reads_backend_extras() {
     let pcfg = build_pluto_config(&descriptor, &cfg).unwrap();
     assert!((pcfg.tx_attenuation_db - 25.5).abs() < 1e-6);
     assert!(!pcfg.prefer_low_rate);
+}
+
+#[test]
+fn tx_power_limit_floors_the_attenuation() {
+    let descriptor = DeviceDescriptor::new("pluto", "usb:1.6.5", "x");
+    let mut cfg = SdrConfig {
+        backend_id: "pluto".into(),
+        gain: GainSetting::Manual(ManualGainValue::Db { db: 30 }),
+        ..SdrConfig::default()
+    };
+    cfg.backend_extras
+        .insert("tx_attenuation_db".into(), json!(5.0));
+    // Default limit -20 dB: 5 dB attenuation is raised to 20 dB.
+    assert_eq!(min_tx_attenuation_db(&cfg), 20.0);
+    assert_eq!(
+        build_pluto_config(&descriptor, &cfg)
+            .unwrap()
+            .tx_attenuation_db,
+        20.0
+    );
+    // A stricter limit raises it further; values above the floor pass.
+    cfg.backend_extras
+        .insert("tx_power_max_db".into(), json!(-35.0));
+    assert_eq!(limit_tx_attenuation_db(&cfg, 30.0), 35.0);
+    assert_eq!(limit_tx_attenuation_db(&cfg, 50.0), 50.0);
+    assert_eq!(limit_tx_attenuation_db(&cfg, 120.0), 89.75);
+    // Full power allowed when the limit is 0 dB.
+    cfg.backend_extras
+        .insert("tx_power_max_db".into(), json!(0.0));
+    assert_eq!(
+        build_pluto_config(&descriptor, &cfg)
+            .unwrap()
+            .tx_attenuation_db,
+        5.0
+    );
 }

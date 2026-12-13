@@ -196,7 +196,7 @@ export function makeDefaultSdrConfig(backendId) {
       // Radio tab (sky = displayed_rf + lnb_lo; TX = sky + shift). 9750 MHz =
       // standard universal LNB; off by default → terrestrial behaviour unchanged.
       backend_extras: {
-        tx_attenuation_db: 30.0, prefer_low_rate: true,
+        tx_attenuation_db: 30.0, tx_power_max_db: DEFAULT_TX_POWER_MAX_DB, prefer_low_rate: true,
         lnb_lo_hz: 9_750_000_000, lnb_enabled: false, tx_rx_shift_hz: 0,
       },
     };
@@ -312,6 +312,7 @@ export function renderSdrPanel(direction) {
     rowsEl.appendChild(buildCtcssRow(backendId, cfg));
   }
   if (direction === "tx") {
+    rowsEl.appendChild(buildTxPowerMaxRow(backendId, cfg));
     rowsEl.appendChild(buildTxAttenuationRow(backendId, cfg));
   }
   rowsEl.appendChild(buildBackendExtrasRow(direction, backendId, caps, cfg));
@@ -669,6 +670,59 @@ export function buildCtcssRow(backendId, cfg) {
   return row;
 }
 
+/// Default highest TX power, dB below full output (sdr-pluto
+/// DEFAULT_TX_POWER_MAX_DB): keeps a slip of the slider from driving a
+/// QO-100 PA at full power.
+export const DEFAULT_TX_POWER_MAX_DB = -20;
+const TX_ATTEN_MAX_DB = 89.75;
+
+/// Highest TX power the config allows, dB re full output (<= 0).
+export function txPowerMaxDb(cfg) {
+  const v = Number(cfg && cfg.backend_extras && cfg.backend_extras.tx_power_max_db);
+  return Number.isFinite(v) ? Math.max(-TX_ATTEN_MAX_DB, Math.min(0, v)) : DEFAULT_TX_POWER_MAX_DB;
+}
+
+/// TX attenuation (dB) clamped to the AD9361 range and the power limit;
+/// the backend applies the same clamp (sdr-pluto limit_tx_attenuation_db).
+export function limitTxAttenuationDb(cfg, attenDb) {
+  return Math.max(-txPowerMaxDb(cfg), Math.min(TX_ATTEN_MAX_DB, attenDb));
+}
+
+/// Settings: highest TX power the operator allows (dB re full output).
+/// Lowering it pulls the saved TX power down to it at once.
+export function buildTxPowerMaxRow(backendId, cfg) {
+  const row = makeRow();
+  const label = document.createElement("label");
+  label.className = "pluto-field";
+  label.textContent = t("rx.dev_tx_power_max");
+  label.title = t("rx.dev_tx_power_max_tip");
+  const input = document.createElement("input");
+  input.type = "number";
+  input.id = `sdr-tx-power-max-${backendId}`;
+  input.min = String(-TX_ATTEN_MAX_DB); input.max = "0"; input.step = "1";
+  input.value = String(txPowerMaxDb(cfg));
+  input.addEventListener("change", () => {
+    let v = parseFloat(input.value);
+    if (!Number.isFinite(v)) v = DEFAULT_TX_POWER_MAX_DB;
+    v = Math.max(-TX_ATTEN_MAX_DB, Math.min(0, v));
+    input.value = String(v);
+    if (!cfg.backend_extras) cfg.backend_extras = {};
+    cfg.backend_extras.tx_power_max_db = v;
+    const att = Number(cfg.backend_extras.tx_attenuation_db);
+    cfg.backend_extras.tx_attenuation_db = limitTxAttenuationDb(cfg, Number.isFinite(att) ? att : 30);
+    const attInput = document.getElementById(`sdr-tx-att-${backendId}`);
+    if (attInput) {
+      attInput.min = String(-v);
+      attInput.value = String(cfg.backend_extras.tx_attenuation_db);
+    }
+    emit("settings:persist");
+    emit("sdr:tx-power-limit");
+  });
+  label.appendChild(input);
+  row.appendChild(label);
+  return row;
+}
+
 export function buildTxAttenuationRow(backendId, cfg) {
   const row = makeRow();
   const label = document.createElement("label");
@@ -677,10 +731,10 @@ export function buildTxAttenuationRow(backendId, cfg) {
   const input = document.createElement("input");
   input.type = "number";
   input.id = `sdr-tx-att-${backendId}`;
-  input.min = "0"; input.max = "89.75"; input.step = "0.25";
+  input.min = String(-txPowerMaxDb(cfg)); input.max = "89.75"; input.step = "0.25";
   const cur = (cfg.backend_extras && cfg.backend_extras.tx_attenuation_db != null)
     ? cfg.backend_extras.tx_attenuation_db : 30.0;
-  input.value = String(cur);
+  input.value = String(limitTxAttenuationDb(cfg, cur));
   input.dataset.sdrField = "backend_extras.tx_attenuation_db";
   input.dataset.sdrTransform = "extras_float";
   input.dataset.backend = backendId;

@@ -1049,15 +1049,16 @@
           </label>
           <!-- TX RF power = Pluto TX attenuation (0 dB att = full output). The
                value stays attenuation in dB; dir="rtl" flips the slider so the
-               LEFT end is low power (max attenuation) and the RIGHT end is full
-               power (0 dB) — intuitive for a "power" control. Rides live during
-               a Tune (set_tune_power) and an image TX (set_tx_power), and is
-               persisted to the active backend config for the next TX. -->
+               LEFT end is low power (max attenuation) and the RIGHT end is the
+               highest power the Settings limit allows (min = -limit). The label
+               reads it as power below full output. Rides live during a Tune
+               (set_tune_power) and a TX (set_tx_power), and is persisted to the
+               active backend config for the next TX. -->
           <label class="radio-ctl">
             <span data-i18n="radio.tx_power" data-i18n-title="radio.tx_power_tip"
-                  title="Puissance d'émission Pluto (gauche = mini, droite = pleine puissance ; valeur = atténuation dB)">Puiss. TX</span>
-            <input type="range" id="radio-tx-att" min="0" max="89.75" step="0.25" value="30" dir="rtl" />
-            <span id="radio-tx-att-label">30 dB</span>
+                  title="Puissance d'émission du Pluto en dB sous la pleine puissance (gauche = mini). Limitée par « Puissance TX max » (Paramètres).">Puiss. TX</span>
+            <input type="range" id="radio-tx-att" min="20" max="89.75" step="0.25" value="30" dir="rtl" />
+            <span id="radio-tx-att-label">-30 dB</span>
             <!-- CW tune carrier: TX a steady carrier (max 30 s) at the live TX
                  power, for setting uplink level / SWR. Pluto only. -->
             <button id="radio-tune-tx" class="radio-tune-tx" type="button"

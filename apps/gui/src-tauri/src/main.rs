@@ -77,8 +77,9 @@ pub struct AppState {
     pub radio: Mutex<Option<RadioControl>>,
     /// Stop flag of the running Pluto CW tune carrier.
     pub tune_stop: Mutex<Option<Arc<AtomicBool>>>,
-    /// Live TX attenuation of the tune carrier, in 1/100 dB.
-    pub tune_atten: Mutex<Option<Arc<AtomicU32>>>,
+    /// Live TX attenuation of the tune carrier, in 1/100 dB, and the
+    /// lowest attenuation (dB) its config allows.
+    pub tune_atten: Mutex<Option<(Arc<AtomicU32>, f64)>>,
 }
 
 /// `EventSink` onto the Tauri event bus.
@@ -554,16 +555,21 @@ fn recenter_lo(state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::Recenter)
 }
 
-/// TX attenuation in 1/100 dB, clamped to the AD9361 range.
-fn tune_atten_centi_db(atten_db: f64) -> u32 {
-    (atten_db.clamp(0.0, 89.75) * 100.0) as u32
+/// TX attenuation in 1/100 dB, clamped to the AD9361 range and to `floor_db`
+/// (the TX power limit of the Pluto config).
+fn tune_atten_centi_db(atten_db: f64, floor_db: f64) -> u32 {
+    (atten_db.clamp(floor_db, 89.75) * 100.0) as u32
 }
 
 /// Start a CW tune carrier on the Pluto TX (uplink), full-duplex with a
 /// running RX; it stops by itself after 30 s. `atten_db` is the initial TX
 /// attenuation, `set_tune_power` rides it live. Pluto only.
 #[tauri::command]
-fn start_tune(device_name: String, atten_db: f64, state: State<'_, AppState>) -> Result<(), String> {
+fn start_tune(
+    device_name: String,
+    atten_db: f64,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
     state.exit.ensure_running()?;
     let (backend, device_id) = sdr_registry::parse_composite_name(&device_name)
         .ok_or_else(|| "Périphérique inconnu.".to_string())?;
@@ -578,7 +584,8 @@ fn start_tune(device_name: String, atten_db: f64, state: State<'_, AppState>) ->
         old.store(true, Ordering::Relaxed);
     }
     let stop = Arc::new(AtomicBool::new(false));
-    let atten = Arc::new(AtomicU32::new(tune_atten_centi_db(atten_db)));
+    let floor_db = sdr_pluto::backend::min_tx_attenuation_db(&cfg);
+    let atten = Arc::new(AtomicU32::new(tune_atten_centi_db(atten_db, floor_db)));
     let (uri, tx_lo) = (device_id.to_string(), cfg.tx_freq_hz);
     let (stop_t, atten_t) = (Arc::clone(&stop), Arc::clone(&atten));
     std::thread::spawn(move || {
@@ -594,7 +601,7 @@ fn start_tune(device_name: String, atten_db: f64, state: State<'_, AppState>) ->
         }
     });
     *state.tune_stop.lock().map_err(|e| e.to_string())? = Some(stop);
-    *state.tune_atten.lock().map_err(|e| e.to_string())? = Some(atten);
+    *state.tune_atten.lock().map_err(|e| e.to_string())? = Some((atten, floor_db));
     Ok(())
 }
 
@@ -611,19 +618,22 @@ fn stop_tune(state: State<'_, AppState>) -> Result<(), String> {
 /// Ride the tune-carrier TX attenuation live (dB). No-op when not tuning.
 #[tauri::command]
 fn set_tune_power(atten_db: f64, state: State<'_, AppState>) -> Result<(), String> {
-    if let Some(atten) = state.tune_atten.lock().map_err(|e| e.to_string())?.as_ref() {
-        atten.store(tune_atten_centi_db(atten_db), Ordering::Relaxed);
+    if let Some((atten, floor_db)) = state.tune_atten.lock().map_err(|e| e.to_string())?.as_ref() {
+        atten.store(tune_atten_centi_db(atten_db, *floor_db), Ordering::Relaxed);
     }
     Ok(())
 }
 
 /// Live Pluto TX power: write the AD9361 TX hardware gain on a side
 /// connection, so it applies at once to a TX in progress (the Radio-tab
-/// power slider rides this). No-op for other devices.
+/// power slider rides this), never above the TX power limit. No-op for
+/// other devices.
 #[tauri::command]
 fn set_tx_power(device_name: String, atten_db: f64) -> Result<(), String> {
     match sdr_registry::parse_composite_name(&device_name) {
         Some((backend, device_id)) if backend.id() == "pluto" => {
+            let cfg = settings::load().sdr_config_for("pluto", device_id);
+            let atten_db = sdr_pluto::backend::limit_tx_attenuation_db(&cfg, atten_db);
             sdr_pluto::tx::set_tx_hardwaregain(device_id, atten_db).map_err(|e| e.to_string())
         }
         _ => Ok(()),

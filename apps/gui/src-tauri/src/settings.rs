@@ -336,6 +336,10 @@ pub fn default_sdr_config_for(backend_id: &str) -> SdrConfig {
             };
             cfg.backend_extras
                 .insert("tx_attenuation_db".into(), serde_json::json!(30.0));
+            cfg.backend_extras.insert(
+                sdr_pluto::backend::TX_POWER_MAX_KEY.into(),
+                serde_json::json!(sdr_pluto::backend::DEFAULT_TX_POWER_MAX_DB),
+            );
             cfg.backend_extras
                 .insert("prefer_low_rate".into(), serde_json::json!(true));
             cfg

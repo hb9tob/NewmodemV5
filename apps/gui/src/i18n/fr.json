@@ -70,7 +70,7 @@
   "radio.tune_tx_tip": "Émettre une porteuse CW (max 30 s) au niveau « Puiss. TX » (réglable en direct). Pluto uniquement.",
   "radio.tx_freq": "Fréquence TX",
   "radio.tx_power": "Puiss. TX",
-  "radio.tx_power_tip": "Atténuation RF d'émission du Pluto (0 dB = pleine puissance). Appliquée à la prochaine TX.",
+  "radio.tx_power_tip": "Puissance d'émission du Pluto en dB sous la pleine puissance (gauche = mini). Limitée par « Puissance TX max » (Paramètres). Réglable en direct pendant une émission ou un Tune.",
   "radio.tx_shift": "Décalage TX",
   "radio.tx_shift_tip": "Décalage émission/réception en MHz : TX = RX + décalage (QO-100 ≈ −8089,5 MHz)",
 
@@ -104,6 +104,8 @@
   "rx.state_idle": "attente",
   "rx.state_signal": "signal {profile}",
   "rx.dev_atten_tx": "Atténuation TX (dB) : ",
+  "rx.dev_tx_power_max": "Puissance TX max (dB) : ",
+  "rx.dev_tx_power_max_tip": "Puissance d'émission la plus haute autorisée, en dB sous la pleine puissance du Pluto (défaut −20 dB). Le curseur Puiss. TX, Tune et les émissions ne la dépassent jamais.",
   "rx.dev_dev_rx": "Déviation RX :",
   "rx.dev_dev_tx": "Déviation TX :",
   "rx.dev_freq_rx": "Fréquence RX (MHz) : ",

@@ -9,7 +9,7 @@ import { currentSettings } from "../lib/state.js";
 import { getSelectedBackendId } from "../lib/dom.js";
 import { escapeHtml } from "../lib/format.js";
 import { on, emit } from "../lib/bus.js";
-import { sdrBackends, getCapsForSelected, ensureBackendConfig, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
+import { sdrBackends, getCapsForSelected, ensureBackendConfig, txPowerMaxDb, limitTxAttenuationDb, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
 import { startCapture, stopCapture } from "../lib/capture.js";
 
 export function ensureRadioSettings() {
@@ -423,41 +423,10 @@ export async function setupRadioTab() {
   // backend config; applies on the next TX. While a tune carrier is on, rides
   // the power live (set_tune_power) so the operator can level on the downlink.
   const txAtt = document.getElementById("radio-tx-att");
-  const txAttLabel = document.getElementById("radio-tx-att-label");
-  txAtt?.addEventListener("input", () => {
-    if (txAttLabel) txAttLabel.textContent = `${txAtt.value} dB`;
-    const v = Number(txAtt.value); // value is attenuation dB (slider is rtl-flipped)
-    if (!Number.isFinite(v)) return;
-    if (radioState.tuning) {
-      invoke("set_tune_power", { attenDb: v }).catch(() => {});
-    } else {
-      // Live-ride the AD9361 TX gain so an in-progress image/voice TX changes
-      // immediately. Throttled — each call opens a brief control connection.
-      const now = performance.now();
-      if (now - (radioState.lastTxPowerSend || 0) >= 120) {
-        radioState.lastTxPowerSend = now;
-        const deviceName = document.getElementById("rx-device-select")?.value;
-        if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
-      }
-    }
-  });
-  txAtt?.addEventListener("change", () => {
-    const cfg = activeRadioCfg();
-    if (!cfg) return;
-    cfg.backend_extras = cfg.backend_extras || {};
-    let v = Number(txAtt.value);
-    if (!Number.isFinite(v)) v = 30;
-    v = Math.max(0, Math.min(89.75, v));
-    cfg.backend_extras.tx_attenuation_db = v;
-    if (txAttLabel) txAttLabel.textContent = `${v} dB`;
-    // Apply the final value live too (the throttle may have dropped it), unless
-    // a Tune is on (that path rides set_tune_power already).
-    if (!radioState.tuning) {
-      const deviceName = document.getElementById("rx-device-select")?.value;
-      if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
-    }
-    emit("settings:persist");
-  });
+  txAtt?.addEventListener("input", () => setTxAttenuation(Number(txAtt.value), false));
+  txAtt?.addEventListener("change", () => setTxAttenuation(Number(txAtt.value), true));
+  // The Settings TX power limit moved: re-seed the slider range and value.
+  on("sdr:tx-power-limit", () => seedSatControls(activeRadioCfg()));
 
   // One-click QO-100 NB transponder: LNB on, SSB-USB, shift, center + band plan.
   document.getElementById("radio-qo100")?.addEventListener("click", goToQo100);
@@ -917,11 +886,11 @@ export function seedSatControls(cfg) {
     sh.value = (v / 1e6).toFixed(3);
   }
   const att = document.getElementById("radio-tx-att");
-  const attLabel = document.getElementById("radio-tx-att-label");
   if (att) {
+    // The slider never goes past the Settings TX power limit.
+    att.min = String(-txPowerMaxDb(cfg));
     const v = Number.isFinite(Number(ex.tx_attenuation_db)) ? Number(ex.tx_attenuation_db) : 30;
-    att.value = String(v);
-    if (attLabel) attLabel.textContent = `${v} dB`;
+    showTxAttenuation(limitTxAttenuationDb(cfg, v));
   }
   // RF bandwidth is a Pluto knob (SDRplay/RTL lock it) — show the row only there.
   const rfbwWrap = document.getElementById("radio-rfbw-wrap");
@@ -1255,6 +1224,41 @@ export function calibrateToBeacon() {
   updateRadioTuneDisplay();
 }
 
+/// Show a TX attenuation on the power slider; the label reads it as power
+/// below full output (-30 dB), like the Settings limit.
+export function showTxAttenuation(attenDb) {
+  const att = document.getElementById("radio-tx-att");
+  if (att) att.value = String(attenDb);
+  const label = document.getElementById("radio-tx-att-label");
+  if (label) label.textContent = `${attenDb > 0 ? "-" : ""}${attenDb} dB`;
+}
+
+/// Set the TX power (attenuation dB), clamped to the Settings limit, and ride
+/// it live: the tune carrier, else the AD9361 gain of a TX in progress
+/// (throttled while dragging: each call opens a brief control connection).
+/// `commit` saves it as the power of the next TX.
+export function setTxAttenuation(attenDb, commit) {
+  const cfg = activeRadioCfg();
+  if (!cfg || !Number.isFinite(attenDb)) return;
+  const v = limitTxAttenuationDb(cfg, attenDb);
+  showTxAttenuation(v);
+  if (radioState.tuning) {
+    invoke("set_tune_power", { attenDb: v }).catch(() => {});
+  } else {
+    const now = performance.now();
+    if (commit || now - (radioState.lastTxPowerSend || 0) >= 120) {
+      radioState.lastTxPowerSend = now;
+      const deviceName = document.getElementById("rx-device-select")?.value;
+      if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
+    }
+  }
+  if (commit) {
+    cfg.backend_extras = cfg.backend_extras || {};
+    cfg.backend_extras.tx_attenuation_db = v;
+    emit("settings:persist");
+  }
+}
+
 /// Reflect the TX-tune button state (idle vs transmitting).
 export function setTuneBtnState(on) {
   const btn = document.getElementById("radio-tune-tx");
@@ -1268,8 +1272,9 @@ export function setTuneBtnState(on) {
 export function startTuneTx() {
   const deviceName = document.getElementById("rx-device-select")?.value;
   if (!deviceName) return;
-  const attenDb = Number(document.getElementById("radio-tx-att")?.value);
-  invoke("start_tune", { deviceName, attenDb: Number.isFinite(attenDb) ? attenDb : 30 })
+  const v = Number(document.getElementById("radio-tx-att")?.value);
+  const attenDb = limitTxAttenuationDb(activeRadioCfg(), Number.isFinite(v) ? v : 30);
+  invoke("start_tune", { deviceName, attenDb })
     .then(() => {
       radioState.tuning = true;
       setTuneBtnState(true);
