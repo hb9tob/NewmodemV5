@@ -62,10 +62,11 @@ export function populateDeviceSelect(selectId, devices, savedName, backendDevice
     if (preferred === null && dev.supports_48k) preferred = dev;
     if (dev.is_default && dev.supports_48k) preferred = dev;
   }
-  // SDR sources are receivers only: the V5 TX plays on a sound card.
-  for (const [backendId, devs] of direction === "rx" ? backendDevices || [] : []) {
+  for (const [backendId, devs] of backendDevices || []) {
     const info = sdrBackends.get(backendId);
-    if (!info || !info.capabilities.rx_supported) continue;
+    if (!info) continue;
+    const supported = direction === "rx" ? info.capabilities.rx_supported : info.capabilities.tx_supported;
+    if (!supported) continue;
     for (const dev of devs) {
       const opt = document.createElement("option");
       opt.value = dev.composite_name;

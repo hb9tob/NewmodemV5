@@ -1963,3 +1963,5 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Radio tab: FM excursion / SSB zoom panel back as in NewModem, its
   canvas with `height: 0` + flex-grow like the S-meter and the audio
   spectrum.
+- Settings: the TX device list offers the SDRs whose backend can transmit
+  (Pluto), as in NewModem; it listed sound cards only.
