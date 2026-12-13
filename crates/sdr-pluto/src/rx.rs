@@ -5,9 +5,10 @@
 //! already uses for the soundcard. The capture thread owns its own
 //! [`IiodClient`] (one TCP connection per stream — iiod allocates one
 //! server thread per client, the AD9361 hardware itself serializes
-//! contention), runs the radio-faithful DSP chain straight after the
-//! buffer pump, and forwards 48 kHz mono `Vec<f32>` batches over an
-//! mpsc.
+//! contention). A reader thread only pumps READBUF blocks, so the
+//! Pluto's DMA is drained at the network pace; the capture thread runs
+//! the radio-faithful DSP chain on them and forwards 48 kHz mono
+//! `Vec<f32>` batches over an mpsc.
 //!
 //! Chain — delegates the DSP entirely to
 //! [`sdr_dsp::NbfmRxChain`]; this module owns transport (iiod
@@ -33,7 +34,7 @@
 //! returns a config snapshot. The streaming connection is then opened
 //! separately and lives for the duration of the capture.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -310,15 +311,19 @@ fn capture_loop(
         None => (None, None, None),
     };
 
-    // Pre-allocated I/Q wire-format scratch — one buffer worth of
-    // bytes. iiod's `read_buffer_into` writes here; we reinterpret
-    // i16 LE pairs after the fill.
-    let buffer_bytes = RX_BUFFER_SAMPLES * BYTES_PER_SCAN;
-    let mut wire_buf = vec![0u8; buffer_bytes];
-
-    let mut last_tick = std::time::Instant::now();
-    let mut refill_errors: u64 = 0;
-    let mut total_iq_samples: u64 = 0;
+    // The streaming connection goes to a reader thread that does nothing
+    // but READBUF, so the Pluto's DMA is drained at the network pace
+    // whatever the DSP / FFT below costs; blocks queue here in order.
+    let (block_tx, block_rx) = mpsc::channel::<Vec<u8>>();
+    let queued = Arc::new(AtomicUsize::new(0));
+    let reader = {
+        let stop = Arc::clone(&stop);
+        let queued = Arc::clone(&queued);
+        thread::Builder::new()
+            .name("pluto-rx-read".into())
+            .spawn(move || read_blocks(client, &block_tx, &stop, &queued))
+            .map_err(|e| PlutoError::Stream(format!("spawn RX reader: {e}")))?
+    };
 
     // Aggregation buffer between refills — one refill produces
     // ~RX_BUFFER_SAMPLES/ratio audio samples (~2730 at 576 kHz ÷12);
@@ -327,37 +332,25 @@ fn capture_loop(
     let mut pending: Vec<f32> = Vec::with_capacity(TARGET_CHUNK_SAMPLES * 2);
 
     while !stop.load(Ordering::Relaxed) {
-        let n = match client.read_buffer_into(crate::device::iio_names::RX_BUFFER, &mut wire_buf) {
-            Ok(n) => n,
-            Err(e) => {
-                refill_errors += 1;
-                if last_tick.elapsed() >= STATUS_TICK_PERIOD {
-                    eprintln!("[pluto-rx] refill error #{refill_errors}: {e}");
-                    last_tick = std::time::Instant::now();
-                }
-                if stop.load(Ordering::Relaxed) {
-                    break;
-                }
-                continue;
-            }
+        let block = match block_rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(b) => b,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
-        if n == 0 {
-            continue;
-        }
+        queued.fetch_sub(1, Ordering::Relaxed);
 
         // Reinterpret the wire bytes as (I, Q) i16 LE pairs. Pluto's
         // RX is S12 in S16 LE: sample bits in the low 12 with sign
         // extension to 16, peak ±2047. We scale to unit-amplitude
         // Complex32 by dividing by RX_S12_PEAK.
-        let n_pairs = n / BYTES_PER_SCAN;
-        total_iq_samples += n_pairs as u64;
-
-        let mut iq: Vec<Complex32> = Vec::with_capacity(n_pairs);
-        for pair in wire_buf[..n].chunks_exact(BYTES_PER_SCAN) {
-            let i = i16::from_le_bytes([pair[0], pair[1]]) as f32 / RX_S12_PEAK;
-            let q = i16::from_le_bytes([pair[2], pair[3]]) as f32 / RX_S12_PEAK;
-            iq.push(Complex32::new(i, q));
-        }
+        let iq: Vec<Complex32> = block
+            .chunks_exact(BYTES_PER_SCAN)
+            .map(|pair| {
+                let i = i16::from_le_bytes([pair[0], pair[1]]) as f32 / RX_S12_PEAK;
+                let q = i16::from_le_bytes([pair[2], pair[3]]) as f32 / RX_S12_PEAK;
+                Complex32::new(i, q)
+            })
+            .collect();
 
         // Radio control + wideband spectrum: drain any pending retune /
         // gain / squelch commands (may rebuild `chain`), then run the
@@ -408,21 +401,62 @@ fn capture_loop(
         if hung_up {
             break;
         }
+    }
 
+    // Dropping the block receiver ends the reader at its next send; it
+    // closes the stream itself.
+    drop(block_rx);
+    let _ = reader.join();
+    Ok(session.negotiated_rate)
+}
+
+/// Reader thread of the RX stream: READBUF after READBUF, each block sent
+/// raw (S12-in-S16 I/Q bytes) to the processing loop. Ends on `stop` or
+/// when the processing loop is gone, then closes the stream.
+fn read_blocks(
+    mut client: IiodClient,
+    block_tx: &Sender<Vec<u8>>,
+    stop: &AtomicBool,
+    queued: &AtomicUsize,
+) {
+    let buffer_bytes = RX_BUFFER_SAMPLES * BYTES_PER_SCAN;
+    let mut last_tick = std::time::Instant::now();
+    let mut refill_errors: u64 = 0;
+    let mut total_iq_samples: u64 = 0;
+    while !stop.load(Ordering::Relaxed) {
+        let mut block = vec![0u8; buffer_bytes];
+        match client.read_buffer_into(crate::device::iio_names::RX_BUFFER, &mut block) {
+            Ok(0) => continue,
+            Ok(n) => {
+                block.truncate(n);
+                total_iq_samples += (n / BYTES_PER_SCAN) as u64;
+                queued.fetch_add(1, Ordering::Relaxed);
+                if block_tx.send(block).is_err() {
+                    break;
+                }
+            }
+            Err(e) => {
+                refill_errors += 1;
+                if last_tick.elapsed() >= STATUS_TICK_PERIOD {
+                    eprintln!("[pluto-rx] refill error #{refill_errors}: {e}");
+                    last_tick = std::time::Instant::now();
+                }
+                continue;
+            }
+        }
         if last_tick.elapsed() >= STATUS_TICK_PERIOD {
             eprintln!(
-                "[pluto-rx] tick: {total_iq_samples} I/Q samples in, {refill_errors} refill errors"
+                "[pluto-rx] tick: {total_iq_samples} I/Q samples in, {refill_errors} refill errors, \
+                 {} blocks waiting for the DSP",
+                queued.load(Ordering::Relaxed)
             );
             last_tick = std::time::Instant::now();
         }
     }
-
     // Best-effort cleanup. If CLOSE fails (server already gone, e.g.
-    // user yanked the USB) we don't care — the connection drops on
-    // the next `client` deref-Drop.
+    // the cable was pulled) the connection drops with `client`.
     let _ = client.close_buffer(crate::device::iio_names::RX_BUFFER);
     let _ = client.close();
-    Ok(session.negotiated_rate)
 }
 
 /// Live-tuning hardware shim for the Radio tab: turns the backend-agnostic

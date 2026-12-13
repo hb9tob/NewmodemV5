@@ -1969,3 +1969,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   of slack, was ~4 x 14 ms). On air, full-duplex Pluto TX over ethernet:
   every other HIGH8 superframe damaged by sample slips with no level
   gap, the signature of silent RX DMA overflow.
+- Pluto RX: a reader thread does nothing but READBUF and hands the raw
+  blocks to the capture thread (conversion, Radio-tab FFT, DSP chain), so
+  the DMA is drained at the network pace whatever the processing costs.
+  The tick line reports the blocks waiting for the DSP.
