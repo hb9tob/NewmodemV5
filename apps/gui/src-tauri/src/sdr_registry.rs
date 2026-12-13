@@ -36,3 +36,34 @@ pub fn parse_composite_name(name: &str) -> Option<(Arc<dyn SdrBackend>, &str)> {
     let (backend_id, device_id) = name.split_once(':')?;
     backend_by_id(backend_id).ok().map(|b| (b, device_id))
 }
+
+/// Resolve `device_name` to a TX `SampleSink`. A composite SDR name
+/// (`<backend>:<device_id>`) opens the device and asks for its `tx_sink()`;
+/// any other name is a sound card, played through the persisted audio
+/// backend. An RX-only SDR is a clean error so the operator picks another
+/// TX device.
+pub fn resolve_tx_sink(
+    device_name: &str,
+    cfg: &crate::settings::Settings,
+) -> Result<Arc<dyn io_audio::SampleSink>, String> {
+    if let Some((backend, device_id)) = parse_composite_name(device_name) {
+        let sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
+        let descriptor = sdr_core::DeviceDescriptor::new(
+            backend.id(),
+            device_id,
+            format!("{}:{device_id}", backend.id()),
+        );
+        let device = backend
+            .open(&descriptor, &sdr_cfg)
+            .map_err(|e| format!("{}: {e}", backend.id()))?;
+        device
+            .tx_sink()
+            .ok_or_else(|| format!("{} est RX uniquement", backend.id()))
+    } else {
+        Ok(io_audio::make_sink(
+            io_audio::AudioBackend::from_setting(&cfg.audio_backend),
+            device_name,
+            cfg.audio_sound_server_fallback,
+        ))
+    }
+}

@@ -156,9 +156,8 @@ pub fn run(a: TxArgs) -> CliResult {
     let handle = spawn_tx_worker(
         req,
         TxOutput {
+            sink: io_audio::make_sink(a.audio.backend(), &device, a.audio.allow_sound_server),
             device,
-            backend: a.audio.backend(),
-            allow_sound_server: a.audio.allow_sound_server,
             preemphasis: a.preemphasis,
             wav_path: a
                 .save_wav

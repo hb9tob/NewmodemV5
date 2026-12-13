@@ -1928,3 +1928,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   FM waveform and FM acquisition unchanged (fingerprint tests): FM is
   interoperable with 5.2.0 both ways. The QO-100 test builds (test1-test7)
   used earlier QO-100 tables; only 5.3.0 matches the spec.
+
+## Pluto TX as in NewModem (2026-12-13)
+- TX on an SDR again: `TxOutput` carries the resolved `SampleSink`;
+  the GUI resolves the TX device as NewModem did (`resolve_tx_sink`: a
+  composite SDR name opens the device and takes its `tx_sink()`, any other
+  name is a sound card). File TX, TX more and the sounder probe use it; the
+  Pluto plays FM or, in SSB-USB demod mode, the QO-100 SSB uplink.

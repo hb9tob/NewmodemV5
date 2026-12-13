@@ -9,7 +9,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-use io_audio::AudioBackend;
+use io_audio::SampleSink;
 use v5_framing::payload_envelope::PayloadEnvelope;
 use v5_framing::raptorq_codec::k_from_payload;
 use v5_link::{prepare_burst, BurstSize, LinkError, LinkTxOptions};
@@ -33,14 +33,12 @@ pub struct TxRequest {
 }
 
 /// Where and how the burst is played.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TxOutput {
-    /// Sound-card name as listed by `io_audio::devices`.
+    /// Output device name (sound card or SDR), for events and the journal.
     pub device: String,
-    pub backend: AudioBackend,
-    /// Let the direct ALSA backend fall back to the sound server for the
-    /// `default` / `pulse` / `pipewire` aliases (Linux only).
-    pub allow_sound_server: bool,
+    /// Where the audio is played: a sound card or an SDR transmitter.
+    pub sink: Arc<dyn SampleSink>,
     /// Station property: a plain FM transceiver (no PM slope) needs the
     /// +6 dB/octave shelf painted on by the modem.
     pub preemphasis: bool,
@@ -148,7 +146,6 @@ pub fn spawn_tx_worker(
                     filename: req.link.filename.clone(),
                 },
             );
-            let tx_sink = io_audio::make_sink(out.backend, &out.device, out.allow_sound_server);
             run_playback(
                 &out.device,
                 burst.samples,
@@ -156,7 +153,7 @@ pub fn spawn_tx_worker(
                 burst.duration_s,
                 out.wav_path,
                 out.preemphasis,
-                tx_sink,
+                out.sink,
                 flag,
                 ptt,
                 sink,

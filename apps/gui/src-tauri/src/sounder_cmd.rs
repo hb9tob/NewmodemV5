@@ -109,8 +109,8 @@ pub fn sounding_tx_emit(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<SoundingTxResult, String> {
-    if tx_device.trim().is_empty() || sdr_registry::parse_composite_name(&tx_device).is_some() {
-        return Err("Choisir une carte son de sortie (Paramètres)".into());
+    if tx_device.trim().is_empty() {
+        return Err("Choisir un périphérique de sortie (Paramètres)".into());
     }
     let mut slot = state.tx_handle.lock().map_err(|e| e.to_string())?;
     state.exit.ensure_running()?;
@@ -130,11 +130,7 @@ pub fn sounding_tx_emit(
     std::fs::write(dir.join("schedule.json"), json).map_err(|e| e.to_string())?;
 
     let cfg = settings::load();
-    let sink = io_audio::make_sink(
-        io_audio::AudioBackend::from_setting(&cfg.audio_backend),
-        &tx_device,
-        cfg.audio_sound_server_fallback,
-    );
+    let sink = sdr_registry::resolve_tx_sink(&tx_device, &cfg)?;
     let events: Arc<dyn EventSink> = Arc::new(PrefixSink {
         prefix: "sounder_",
         inner: Arc::new(TauriEventSink(app)),

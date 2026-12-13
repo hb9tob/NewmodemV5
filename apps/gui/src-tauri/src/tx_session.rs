@@ -143,9 +143,6 @@ pub fn tx_start(
     if args.tx_device.trim().is_empty() {
         return Err("périphérique TX non sélectionné (Paramètres)".into());
     }
-    if crate::sdr_registry::parse_composite_name(&args.tx_device).is_some() {
-        return Err("TX : choisir une carte son (l'émission SDR n'existe pas en V5)".into());
-    }
     let profile = profile_by_name(station_family(), &args.mode)?;
     let payload_path = state
         .tx_payload_path
@@ -156,6 +153,7 @@ pub fn tx_start(
     let payload =
         std::fs::read(&payload_path).map_err(|e| format!("{} : {e}", payload_path.display()))?;
     let cfg = settings::load();
+    let tx_sink = crate::sdr_registry::resolve_tx_sink(&args.tx_device, &cfg)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     // The ESI never goes back: a payload already sent (same content, name,
     // callsign and profile, so same session) continues from one past its
@@ -216,8 +214,7 @@ pub fn tx_start(
     };
     let out = TxOutput {
         device: args.tx_device.clone(),
-        backend: io_audio::AudioBackend::from_setting(&cfg.audio_backend),
-        allow_sound_server: cfg.audio_sound_server_fallback,
+        sink: tx_sink,
         preemphasis: cfg.tx_preemphasis_enabled,
         wav_path,
     };
