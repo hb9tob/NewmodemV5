@@ -80,6 +80,39 @@ const TX_KERNEL_BUFFERS: usize = 16;
 /// Throttled-error tick.
 const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
 
+/// Silence kept on the air after the last data sample is due out of the DAC,
+/// before the PA is released.
+const TX_DRAIN_MARGIN: Duration = Duration::from_millis(300);
+
+/// Keep the DAC fed with `silence` until the burst has really left it.
+/// WRITEBUF returns once the Pluto has *accepted* a block: the iiod and kernel
+/// queues still hold up to seconds of it over ethernet. The DAC plays at a
+/// fixed rate from the first push, so the data is out at `first_push +
+/// data_duration`; releasing the PA when the last block is accepted cuts the
+/// end of the burst. Stops at once on `stop` (operator abort).
+fn drain_tx(
+    client: &mut IiodClient,
+    silence: &[u8],
+    first_push: Instant,
+    data_duration: Duration,
+    stop: &AtomicBool,
+) {
+    let deadline = first_push + data_duration + TX_DRAIN_MARGIN;
+    while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
+        if client
+            .write_buffer(device::iio_names::TX_BUFFER, silence)
+            .is_err()
+        {
+            break;
+        }
+    }
+}
+
+/// Duration of `chunks` full TX chunks at the IF rate.
+fn chunks_duration(chunks: usize, chunk_iq_samples: usize, if_rate_hz: f64) -> Duration {
+    Duration::from_secs_f64((chunks * chunk_iq_samples) as f64 / if_rate_hz)
+}
+
 /// `SampleSink`-shaped TX target for Pluto.
 ///
 /// Cheap to clone (just config). The actual iiod connection is opened
@@ -468,6 +501,10 @@ fn run_tx_loop(
     let buffer_bytes = chunk_iq_samples * BYTES_PER_SCAN;
     let mut wire_buf: Vec<u8> = vec![0u8; buffer_bytes];
 
+    let mut first_push: Option<Instant> = None;
+    let mut chunks_pushed = 0usize;
+    // `pos` reaches the end only once the burst has left the DAC (drain_tx).
+    let last_pos = audio.len().saturating_sub(1);
     let mut audio_idx = 0usize;
     while audio_idx < audio.len() && !stop.load(Ordering::Relaxed) {
         let end = (audio_idx + TX_CHUNK_AUDIO_SAMPLES).min(audio.len());
@@ -511,6 +548,8 @@ fn run_tx_loop(
         match client.write_buffer(crate::device::iio_names::TX_BUFFER, &wire_buf) {
             Ok(_n) => {
                 total_iq_pushed += iq.len() as u64;
+                first_push.get_or_insert_with(Instant::now);
+                chunks_pushed += 1;
             }
             Err(e) => {
                 push_errors += 1;
@@ -522,7 +561,7 @@ fn run_tx_loop(
         }
 
         audio_idx = end;
-        pos.store(audio_idx, Ordering::Relaxed);
+        pos.store(audio_idx.min(last_pos), Ordering::Relaxed);
 
         if last_tick.elapsed() >= STATUS_TICK_PERIOD {
             eprintln!(
@@ -532,6 +571,23 @@ fn run_tx_loop(
             );
             last_tick = std::time::Instant::now();
         }
+    }
+
+    if let Some(t0) = first_push {
+        // Silence for FM = the unmodulated carrier (PM of zero audio), as
+        // the padding of a short final chunk.
+        let carrier = i16::try_from(TX_S16_SCALE as i32).unwrap_or(i16::MAX);
+        let silence: Vec<u8> = (0..chunk_iq_samples)
+            .flat_map(|_| {
+                let [a, b] = carrier.to_le_bytes();
+                [a, b, 0, 0]
+            })
+            .collect();
+        let data = chunks_duration(chunks_pushed, chunk_iq_samples, if_rate as f64);
+        drain_tx(&mut client, &silence, t0, data, &stop);
+    }
+    if !stop.load(Ordering::Relaxed) {
+        pos.store(audio.len(), Ordering::Relaxed);
     }
 
     // Best-effort cleanup.
@@ -708,6 +764,10 @@ fn run_tx_loop_ssb(
     let mut total_iq_pushed: u64 = 0;
     let mut push_errors: u64 = 0;
 
+    let mut first_push: Option<Instant> = None;
+    let mut chunks_pushed = 0usize;
+    // `pos` reaches the end only once the burst has left the DAC (drain_tx).
+    let last_pos = z48.len().saturating_sub(1);
     let mut idx = 0usize;
     while idx < z48.len() && !stop.load(Ordering::Relaxed) {
         let end = (idx + TX_CHUNK_AUDIO_SAMPLES).min(z48.len());
@@ -740,7 +800,11 @@ fn run_tx_loop_ssb(
             .client()
             .write_buffer(crate::device::iio_names::TX_BUFFER, &wire_buf)
         {
-            Ok(_n) => total_iq_pushed += re_if.len() as u64,
+            Ok(_n) => {
+                total_iq_pushed += re_if.len() as u64;
+                first_push.get_or_insert_with(Instant::now);
+                chunks_pushed += 1;
+            }
             Err(e) => {
                 push_errors += 1;
                 if last_tick.elapsed() >= STATUS_TICK_PERIOD {
@@ -750,7 +814,7 @@ fn run_tx_loop_ssb(
             }
         }
         idx = end;
-        pos.store(idx, Ordering::Relaxed);
+        pos.store(idx.min(last_pos), Ordering::Relaxed);
         if last_tick.elapsed() >= STATUS_TICK_PERIOD {
             eprintln!(
                 "[pluto-tx ssb] tick: {idx}/{} audio samples, {total_iq_pushed} I/Q pushed, \
@@ -759,6 +823,16 @@ fn run_tx_loop_ssb(
             );
             last_tick = std::time::Instant::now();
         }
+    }
+
+    if let Some(t0) = first_push {
+        // SSB has no carrier: zeros radiate nothing.
+        let silence = vec![0u8; chunk_iq_samples * BYTES_PER_SCAN];
+        let data = chunks_duration(chunks_pushed, chunk_iq_samples, if_rate as f64);
+        drain_tx(tx.client(), &silence, t0, data, &stop);
+    }
+    if !stop.load(Ordering::Relaxed) {
+        pos.store(z48.len(), Ordering::Relaxed);
     }
 
     if total_iq_pushed == 0 {

@@ -1976,3 +1976,10 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Pluto TX: 1024-sample audio chunks (21 ms, 49 KB per WRITEBUF, was
   85 ms / 196 KB) and 16 kernel buffers: the same ~340 ms queued ahead of
   the DAC, but an RX READBUF no longer waits behind a 196 KB write.
+- Pluto TX (FM and SSB): the PA stays keyed until the burst has left the
+  DAC. WRITEBUF returns when the Pluto accepts a block, with up to ~2 s
+  still queued (iiod + kernel) over ethernet; the burst was un-keyed then,
+  so the last 4 codewords of every HIGH8 burst never went out. Silence
+  (zeros in SSB, the unmodulated carrier in FM) is fed until first push +
+  data duration + 300 ms; `pos` reaches the end only then. An operator
+  stop still cuts at once.
