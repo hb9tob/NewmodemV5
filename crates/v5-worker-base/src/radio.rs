@@ -100,6 +100,14 @@ impl RadioTuner {
         self.digital_window_hz = hz.clamp(default, max);
     }
 
+    /// RF frequency to open a capture at so that its hardware LO lands on
+    /// `lo_hz` (the inverse of the LO placement in [`Self::new`]). Used to
+    /// reopen the capture on the LO the operator left, e.g. the QO-100
+    /// beacon kept at the spectrum centre, before tuning the channel.
+    pub fn open_rf_for_lo(tuning: &RadioTuning, lo_hz: u64) -> u64 {
+        (lo_hz as f64 - tuning.lo_offset_hz).max(0.0) as u64
+    }
+
     pub fn displayed_rf_hz(&self) -> u64 {
         self.displayed_rf_hz
     }
@@ -399,6 +407,25 @@ mod tests {
             other => panic!("expected LO retune, got {other:?}"),
         }
         assert_eq!(t.lo_hz(), 146_000_000);
+    }
+
+    #[test]
+    fn reopen_on_saved_lo_keeps_it_and_tunes_channel_digitally() {
+        // QO-100: LO left on the BPSK beacon IF, channel 120 kHz below it.
+        for tuning in [pluto_tuning(), tuner_tuning()] {
+            let lo = 739_750_000;
+            let channel = 739_630_000;
+            let open = RadioTuner::open_rf_for_lo(&tuning, lo);
+            let mut t = RadioTuner::new(&tuning, open, 576_000);
+            t.set_digital_window_hz(280_000.0);
+            assert_eq!(t.lo_hz(), lo);
+            match t.tune_to(channel) {
+                RadioCommand::SetDigitalOffset(d) => assert!((d - (-120_000.0)).abs() < 1.0),
+                other => panic!("expected digital offset, got {other:?}"),
+            }
+            assert_eq!(t.lo_hz(), lo);
+            assert_eq!(t.displayed_rf_hz(), channel);
+        }
     }
 
     #[test]

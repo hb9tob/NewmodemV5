@@ -1983,3 +1983,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   (zeros in SSB, the unmodulated carrier in FM) is fed until first push +
   data duration + 300 ms; `pos` reaches the end only then. An operator
   stop still cuts at once.
+
+## Radio tab: restart, TX from the Radio tab, TX power limit (2026-12-13)
+
+- Restart on the frequency left, LO kept: the Radio tab saves the hardware
+  LO it reports (`backend_extras.rx_lo_hz`); a capture reopens on that LO
+  and tunes the saved channel (`rx_freq_hz`) digitally, so the QO-100
+  beacon stays at the spectrum centre. It reopened with the LO on the
+  channel. The QO-100 preset recentres the LO on the BPSK beacon.

@@ -35,6 +35,9 @@ const RX_POLL: Duration = Duration::from_millis(50);
 const REPLAY_CHUNK_MS: u64 = 100;
 /// Name of the RX history file under the save directory.
 pub const RX_HISTORY_FILE: &str = "rx_history.jsonl";
+/// `backend_extras` key of the hardware LO (Hz) the Radio tab last reported;
+/// `rx_freq_hz` stays the channel the operator listens to.
+const RX_LO_KEY: &str = "rx_lo_hz";
 
 /// Active RX source. Dropping or stopping it releases the hardware.
 pub enum CaptureKind {
@@ -219,12 +222,25 @@ pub fn start(
                 return Err("périphérique RX non sélectionné (Paramètres)".into());
             }
             if let Some((backend, device_id)) = sdr_registry::parse_composite_name(name) {
-                let sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
+                let mut sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
                 let descriptor = DeviceDescriptor::new(
                     backend.id(),
                     device_id,
                     format!("{}:{device_id}", backend.id()),
                 );
+                // Reopen on the hardware LO the operator left (QO-100: the
+                // beacon at the spectrum centre), then tune the channel
+                // they left digitally from there.
+                let channel_hz = sdr_cfg.rx_freq_hz;
+                let saved_lo = sdr_cfg
+                    .backend_extras
+                    .get(RX_LO_KEY)
+                    .and_then(Value::as_u64)
+                    .filter(|&lo| lo > 0);
+                if let Some(lo) = saved_lo {
+                    let tuning = &backend.capabilities_for(&descriptor).radio_tuning;
+                    sdr_cfg.rx_freq_hz = RadioTuner::open_rf_for_lo(tuning, lo);
+                }
                 let mut device = backend
                     .open(&descriptor, &sdr_cfg)
                     .map_err(|e| format!("{}: {e}", backend.id()))?;
@@ -242,6 +258,9 @@ pub fn start(
                     // transponder: widen the digital window toward Nyquist.
                     if sdr_cfg.rf_bandwidth_hz.is_some_and(|bw| bw >= 450_000) {
                         tuner.set_digital_window_hz(280_000.0);
+                    }
+                    if channel_hz != sdr_cfg.rx_freq_hz {
+                        let _ = control.send(tuner.tune_to(channel_hz));
                     }
                     radio_setup = Some(RadioSetup {
                         telemetry,

@@ -254,6 +254,18 @@ export function updateRadioTuneDisplay() {
   if (t) updateTxFreqDisplay(t.displayed_rf_hz + offset, activeRadioCfg());
 }
 
+/// Remember the hardware LO the capture sits on (backend_extras.rx_lo_hz):
+/// a restart reopens there and tunes the channel digitally, so the QO-100
+/// beacon stays at the spectrum centre (rx_session.rs, RX_LO_KEY).
+export function rememberRadioLo(t) {
+  const cfg = activeRadioCfg();
+  if (!cfg || !t || !(t.lo_hz > 0)) return;
+  cfg.backend_extras = cfg.backend_extras || {};
+  if (cfg.backend_extras.rx_lo_hz === t.lo_hz) return;
+  cfg.backend_extras.rx_lo_hz = t.lo_hz;
+  emit("settings:persist");
+}
+
 export function currentRadioHz() {
   if (radioState.tune) return radioState.tune.displayed_rf_hz + currentSkyOffsetHz();
   // The input field already holds the sky frequency.
@@ -314,6 +326,9 @@ export async function goToQo100() {
   // the uplink and the IF the SDR hardware actually receives).
   seedSatControls(cfg);
   tuneRadioTo(QO100_DOWNLINK_CENTER_HZ);
+  // LO on the BPSK beacon, live and saved (the restart below reopens there).
+  invokeRadio("recenter_lo");
+  cfg.backend_extras.rx_lo_hz = cfg.rx_freq_hz;
   // rf_bandwidth only takes effect on (re)open, and build_capture_session
   // reloads the SdrConfig from settings.json — so flush the config to disk
   // BEFORE restarting, otherwise the new capture reopens with the old 200 kHz.
