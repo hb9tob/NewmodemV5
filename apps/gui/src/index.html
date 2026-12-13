@@ -950,13 +950,23 @@
         </div>
         <!-- Top-right: audio spectrum + monitoring -->
         <div class="radio-card radio-audio-card">
-          <div class="radio-card-title" data-i18n="radio.audio_spectrum">Spectre audio</div>
-          <canvas id="radio-audio-fft" class="radio-audio-fft"></canvas>
-          <!-- Calibrate the LNB LO on the QO-100 BPSK beacon: shown only in
-               SSB within ±10 kHz of 10489.750 — see updateBeaconCalButton. -->
-          <button id="radio-beacon-cal" class="radio-beacon-cal" hidden
-                  data-i18n="radio.beacon_cal" data-i18n-title="radio.beacon_cal_tip"
-                  title="Caler l'OL LNB sur la balise BPSK (10489.750) et recentrer dessus">⌖ Caler sur balise</button>
+          <div class="radio-audio-graphs">
+            <div class="radio-graph-col">
+              <div class="radio-card-title" data-i18n="radio.audio_spectrum">Spectre audio</div>
+              <canvas id="radio-audio-fft" class="radio-audio-fft"></canvas>
+            </div>
+            <div class="radio-graph-col">
+              <div class="radio-card-title" id="radio-meter-title" data-i18n="radio.fm_excursion"
+                   data-i18n-title="radio.fm_excursion_tip"
+                   title="Déviation FM crête (avant dé-emphase) — rouge = surmodulation">Excursion FM</div>
+              <canvas id="radio-fm-excursion" class="radio-fm-excursion"></canvas>
+              <!-- Calibrate the LNB LO on the QO-100 BPSK beacon: shown only in
+                   SSB within ±10 kHz of 10489.750 — see updateBeaconCalButton. -->
+              <button id="radio-beacon-cal" class="radio-beacon-cal" hidden
+                      data-i18n="radio.beacon_cal" data-i18n-title="radio.beacon_cal_tip"
+                      title="Caler l'OL LNB sur la balise BPSK (10489.750) et recentrer dessus">⌖ Caler sur balise</button>
+            </div>
+          </div>
           <div class="radio-monitor-row">
             <select id="radio-monitor-out" data-i18n-title="radio.monitor_out"
                     title="Sortie audio de monitoring">

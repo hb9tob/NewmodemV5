@@ -1960,3 +1960,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Radio tab: audio spectrum back (alone in the right card, `height: 0` +
   flex-grow like the S-meter). Confirmed on air: with the panels removed
   the tab no longer grows at 150 % scaling.
+- Radio tab: FM excursion / SSB zoom panel back as in NewModem, its
+  canvas with `height: 0` + flex-grow like the S-meter and the audio
+  spectrum.
