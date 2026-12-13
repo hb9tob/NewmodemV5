@@ -1919,3 +1919,12 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   receiving. The longest analysis (~2.2 s on the Pi 5) is one superframe
   decode, the same with a forced profile; the 10 s ring absorbs it. Not
   measured on a Pi 5.
+
+## Version 5.3.0 (2026-12-13)
+- `v5-modem-gui` and `v5-modem` CLI at 5.3.0: QO-100 channel family
+  (station setting FM / QO-100) with 11 profiles (spec section 2.2):
+  carrier offset search, symbol-rate line, burst followed superframe by
+  superframe, carrier tracking. Validated on air (test1-test7, HB9TOB).
+  FM waveform and FM acquisition unchanged (fingerprint tests): FM is
+  interoperable with 5.2.0 both ways. The QO-100 test builds (test1-test7)
+  used earlier QO-100 tables; only 5.3.0 matches the spec.
