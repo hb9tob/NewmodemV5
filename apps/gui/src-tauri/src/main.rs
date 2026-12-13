@@ -25,7 +25,7 @@ mod tx_encode;
 mod tx_session;
 
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -75,6 +75,10 @@ pub struct AppState {
     pub ptt: SharedPtt,
     pub sounder_capture: Mutex<Option<SounderCapture>>,
     pub radio: Mutex<Option<RadioControl>>,
+    /// Stop flag of the running Pluto CW tune carrier.
+    pub tune_stop: Mutex<Option<Arc<AtomicBool>>>,
+    /// Live TX attenuation of the tune carrier, in 1/100 dB.
+    pub tune_atten: Mutex<Option<Arc<AtomicU32>>>,
 }
 
 /// `EventSink` onto the Tauri event bus.
@@ -550,6 +554,82 @@ fn recenter_lo(state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::Recenter)
 }
 
+/// TX attenuation in 1/100 dB, clamped to the AD9361 range.
+fn tune_atten_centi_db(atten_db: f64) -> u32 {
+    (atten_db.clamp(0.0, 89.75) * 100.0) as u32
+}
+
+/// Start a CW tune carrier on the Pluto TX (uplink), full-duplex with a
+/// running RX; it stops by itself after 30 s. `atten_db` is the initial TX
+/// attenuation, `set_tune_power` rides it live. Pluto only.
+#[tauri::command]
+fn start_tune(device_name: String, atten_db: f64, state: State<'_, AppState>) -> Result<(), String> {
+    state.exit.ensure_running()?;
+    let (backend, device_id) = sdr_registry::parse_composite_name(&device_name)
+        .ok_or_else(|| "Périphérique inconnu.".to_string())?;
+    if backend.id() != "pluto" {
+        return Err("La fonction Tune n'est disponible que sur le Pluto.".into());
+    }
+    let cfg = settings::load().sdr_config_for("pluto", device_id);
+    if cfg.tx_freq_hz == 0 {
+        return Err("Fréquence TX nulle — accordez d'abord (QO-100).".into());
+    }
+    if let Some(old) = state.tune_stop.lock().map_err(|e| e.to_string())?.take() {
+        old.store(true, Ordering::Relaxed);
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    let atten = Arc::new(AtomicU32::new(tune_atten_centi_db(atten_db)));
+    let (uri, tx_lo) = (device_id.to_string(), cfg.tx_freq_hz);
+    let (stop_t, atten_t) = (Arc::clone(&stop), Arc::clone(&atten));
+    std::thread::spawn(move || {
+        if let Err(e) = sdr_pluto::tx::run_tune_carrier(
+            &uri,
+            tx_lo,
+            sdr_pluto::PREFERRED_SAMPLE_RATE_HZ,
+            &stop_t,
+            &atten_t,
+            30,
+        ) {
+            eprintln!("[tune] {e}");
+        }
+    });
+    *state.tune_stop.lock().map_err(|e| e.to_string())? = Some(stop);
+    *state.tune_atten.lock().map_err(|e| e.to_string())? = Some(atten);
+    Ok(())
+}
+
+/// Stop the CW tune carrier, if any.
+#[tauri::command]
+fn stop_tune(state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(stop) = state.tune_stop.lock().map_err(|e| e.to_string())?.take() {
+        stop.store(true, Ordering::Relaxed);
+    }
+    *state.tune_atten.lock().map_err(|e| e.to_string())? = None;
+    Ok(())
+}
+
+/// Ride the tune-carrier TX attenuation live (dB). No-op when not tuning.
+#[tauri::command]
+fn set_tune_power(atten_db: f64, state: State<'_, AppState>) -> Result<(), String> {
+    if let Some(atten) = state.tune_atten.lock().map_err(|e| e.to_string())?.as_ref() {
+        atten.store(tune_atten_centi_db(atten_db), Ordering::Relaxed);
+    }
+    Ok(())
+}
+
+/// Live Pluto TX power: write the AD9361 TX hardware gain on a side
+/// connection, so it applies at once to a TX in progress (the Radio-tab
+/// power slider rides this). No-op for other devices.
+#[tauri::command]
+fn set_tx_power(device_name: String, atten_db: f64) -> Result<(), String> {
+    match sdr_registry::parse_composite_name(&device_name) {
+        Some((backend, device_id)) if backend.id() == "pluto" => {
+            sdr_pluto::tx::set_tx_hardwaregain(device_id, atten_db).map_err(|e| e.to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `agc_mode = "manual"` uses `gain_db`; anything else is an AGC mode id.
 #[tauri::command]
 fn set_rx_gain(agc_mode: String, gain_db: i32, state: State<'_, AppState>) -> Result<(), String> {
@@ -860,6 +940,8 @@ fn main() {
                 ptt,
                 sounder_capture: Mutex::new(None),
                 radio: Mutex::new(None),
+                tune_stop: Mutex::new(None),
+                tune_atten: Mutex::new(None),
             });
             setup_kiosk(app);
             Ok(())
@@ -929,6 +1011,10 @@ fn main() {
             overlays_logos_dir,
             set_radio_freq,
             recenter_lo,
+            start_tune,
+            stop_tune,
+            set_tune_power,
+            set_tx_power,
             set_rx_gain,
             set_radio_gain,
             set_antenna,

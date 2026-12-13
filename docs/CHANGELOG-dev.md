@@ -1935,3 +1935,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   composite SDR name opens the device and takes its `tx_sink()`, any other
   name is a sound card). File TX, TX more and the sounder probe use it; the
   Pluto plays FM or, in SSB-USB demod mode, the QO-100 SSB uplink.
+- GUI commands `start_tune` / `stop_tune` / `set_tune_power` (Pluto CW
+  tune carrier, 30 s max, power ridden live) and `set_tx_power` (AD9361
+  TX gain written live during a TX).
