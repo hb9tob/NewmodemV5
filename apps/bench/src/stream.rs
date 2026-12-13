@@ -46,6 +46,7 @@ pub fn run(
     let _ = std::fs::remove_dir_all(&out_dir);
     let cfg = RxConfig {
         out_dir: Some(out_dir),
+        audio_shift_hz: input.rx_audio_shift_hz,
         ..RxConfig::new(family)
     };
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));

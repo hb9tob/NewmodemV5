@@ -235,6 +235,7 @@ impl Modem for V5 {
         let input = RxInput {
             samples: &x,
             signal_start_s: 0.0,
+            rx_audio_shift_hz: 0.0,
         };
         let o = crate::stream::run(self.family, &input, &[], None, scratch)?;
         let output = std::fs::read_dir(scratch.join("files"))

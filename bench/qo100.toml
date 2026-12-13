@@ -35,6 +35,7 @@ Q1 = "clean, CFO 0"
 Q2 = "static carrier offset"
 Q3 = "CFO -280 Hz, drift +0.3 Hz/s, linewidth 1 Hz"
 Q4 = "Q3 + SFO -150 ppm, SNR 14 dB"
+Q5 = "Q3 received by an SDR with RX audio shift 1300 Hz, filter 5.5 kHz"
 
 [[case]]
 id = "Q1"
@@ -76,3 +77,11 @@ seed = 204
 payload = "p30k"
 snr_db = [14]
 sim = { family = "qo100", cfo-hz = -280.0, cfo-rate-hz-s = 0.3, linewidth-hz = 1.0, drift-ppm = -150.0 }
+
+[[case]]
+id = "Q5"
+group = "Q5"
+title = ""
+seed = 203
+payload = "p30k"
+sim = { family = "qo100", cfo-hz = -280.0, cfo-rate-hz-s = 0.3, linewidth-hz = 1.0, rx-shift-hz = 1300.0, rx-bw-hz = 5500 }

@@ -22,6 +22,9 @@ pub struct RxInput<'a> {
     pub samples: &'a [i16],
     /// Time (s, from the first sample) at which the burst becomes audible.
     pub signal_start_s: f64,
+    /// RX audio shift of the receiving station (Hz, spec section 1): the
+    /// channel's `rx-shift-hz`, known to the receiver as station data.
+    pub rx_audio_shift_hz: f64,
 }
 
 /// Metrics of one RX run.
@@ -233,6 +236,7 @@ mod tests {
         let input = RxInput {
             samples: &samples,
             signal_start_s: 1.0,
+            rx_audio_shift_hz: 0.0,
         };
         let dir = scratch("fast");
         let o = run_fast(&fake, &input, &[1, 2, 3], &dir, 0.05).unwrap();
@@ -258,6 +262,7 @@ mod tests {
         let input = RxInput {
             samples: &samples,
             signal_start_s: 0.2,
+            rx_audio_shift_hz: 0.0,
         };
         let dir = scratch("rt");
         let t0 = Instant::now();

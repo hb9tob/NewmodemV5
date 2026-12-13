@@ -202,6 +202,16 @@ impl Case {
         }
     }
 
+    /// RX audio shift of a QO-100 case (`sim.rx-shift-hz`, Hz, default 0):
+    /// the simulator shifts the received band, the V5 receiver is told.
+    pub fn rx_shift_hz(&self) -> f64 {
+        match self.sim.get("rx-shift-hz") {
+            Some(toml::Value::Integer(i)) => *i as f64,
+            Some(toml::Value::Float(f)) => *f,
+            _ => 0.0,
+        }
+    }
+
     /// SNRs this case is swept over.
     pub fn snrs(&self, settings: &Settings) -> Vec<f64> {
         self.snr_db
@@ -389,6 +399,8 @@ sim = { start-delay = 20.0 }
         assert_eq!(c.family().unwrap(), v5_phy::FamilyId::Qo100);
         assert_eq!(c.rx_bw_hz(), 5500);
         assert_eq!(f.case[0].rx_bw_hz(), QO100_RX_BW_HZ);
+        assert_eq!(c.rx_shift_hz(), 1300.0);
+        assert_eq!(f.case[0].rx_shift_hz(), 0.0);
         assert_eq!(c.true_ppm(), -150.0);
         let a = c.sim_args(&f.bench, &BTreeMap::new()).unwrap();
         assert_eq!(
@@ -404,6 +416,8 @@ sim = { start-delay = 20.0 }
                 "qo100",
                 "--rx-bw-hz",
                 "5500",
+                "--rx-shift-hz",
+                "1300",
                 "--start-delay",
                 "3"
             ]
@@ -411,7 +425,7 @@ sim = { start-delay = 20.0 }
     }
 
     const QO_SIM: &str = "sim = { family = \"qo100\", cfo-hz = -280.0, cfo-rate-hz-s = 0.3, \
-         drift-ppm = -150.0, rx-bw-hz = 5500 }";
+         drift-ppm = -150.0, rx-bw-hz = 5500, rx-shift-hz = 1300 }";
 
     #[test]
     fn rejects_unknown_references() {

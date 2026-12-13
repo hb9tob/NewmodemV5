@@ -458,6 +458,7 @@ fn main() -> BenchResult<()> {
         let input = RxInput {
             samples,
             signal_start_s: (info.burst_start_s - cut as f64 / FS as f64).max(0.0),
+            rx_audio_shift_hz: cap.case.rx_shift_hz(),
         };
         let dir = work.join("rx").join(format!(
             "{}-{}-{}-{pacing}",

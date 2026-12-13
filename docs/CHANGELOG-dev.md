@@ -2043,3 +2043,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   +- (Rs (1 + beta) / 2 + CFO search) of a searched profile leaves the
   300 Hz .. filter passband, or when a shift is set outside QO-100. The
   QO-100 button sets shift 1300 Hz, filter 5.5 kHz.
+- Bench: `sim.rx-shift-hz` reaches the V5 receiver as station data
+  (`RxInput::rx_audio_shift_hz`, `Case::rx_shift_hz`); scenario Q5 = Q3
+  with rx-shift-hz 1300 and rx-bw-hz 5500 in bench/qo100.toml and
+  bench/qo100-profiles.toml.
