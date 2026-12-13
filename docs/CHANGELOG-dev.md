@@ -1944,3 +1944,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   Settings TX device SDR panel (attenuation, deviation, CTCSS, extras).
   `radio.js` and `lib/sdr.js` are the NewModem files with the two V5
   edits kept (frequency entry tunes on `change`, `stopCapture("radio")`).
+- Test `estimate_rejects_unknown_profiles`: an unknown name in every
+  family ("TURBO" is a QO-100 profile since 5.3.0, the test failed on a
+  QO-100 station).

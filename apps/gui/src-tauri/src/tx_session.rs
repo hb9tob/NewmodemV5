@@ -626,7 +626,7 @@ mod tests {
 
     #[test]
     fn estimate_rejects_unknown_profiles() {
-        assert!(tx_estimate(1000, "TURBO".into(), "HB9TOB".into(), "a".into(), 30).is_err());
+        assert!(tx_estimate(1000, "NOPE".into(), "HB9TOB".into(), "a".into(), 30).is_err());
         let e = tx_estimate(1000, "high".into(), "HB9TOB".into(), "a".into(), 30).unwrap();
         assert!(e.k_source >= 1 && e.total_blocks >= e.k_source);
         assert!(e.duration_s_k <= e.duration_s);
