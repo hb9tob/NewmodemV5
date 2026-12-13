@@ -576,7 +576,10 @@ mod tests {
                     .iter()
                     .map(|v| {
                         let a = (v * Complex64::from_polar(1.0, -0.7 - slope * tc)).arg();
-                        Complex64::from_polar(1.0, PI / 4.0 + ((a - PI / 4.0) / (PI / 2.0)).round() * PI / 2.0)
+                        Complex64::from_polar(
+                            1.0,
+                            PI / 4.0 + ((a - PI / 4.0) / (PI / 2.0)).round() * PI / 2.0,
+                        )
                     })
                     .collect();
                 group_observation(tc, &y, &d, 0.005).unwrap().0

@@ -39,7 +39,9 @@ use v5_phy::ctrl::{FLAG_EOT, FLAG_LAST_SF, FLAG_META};
 use v5_phy::family::{family, CarrierPolicy};
 use v5_phy::rx::acquire::symbols_to_end;
 use v5_phy::rx::track::SfSearch;
-use v5_phy::rx::window::{CwSlot, KnownSf, Prior, SfResult, StageTimes, WindowDecoder, WindowResult};
+use v5_phy::rx::window::{
+    CwSlot, KnownSf, Prior, SfResult, StageTimes, WindowDecoder, WindowResult,
+};
 use v5_phy::{ChannelFamily, Profile};
 use v5_worker_base::{EventSink, WorkerHandle};
 
@@ -325,10 +327,7 @@ impl RxEngine {
         // New SFs cut by the window end: an extra window once they are in.
         for sf in res.sfs.iter().filter(|s| s.partial && s.start > a as f64) {
             let p = sf.profile;
-            let len = if sf
-                .ctrl
-                .is_some_and(|c| !c.has_flag(FLAG_META))
-            {
+            let len = if sf.ctrl.is_some_and(|c| !c.has_flag(FLAG_META)) {
                 p.l_sf()
             } else {
                 p.l_sf_meta()
@@ -496,9 +495,8 @@ impl RxEngine {
         let p = f.profile;
         let sfo_ppm = self.sfo_prior().unwrap_or(0.0);
         let period = |sfo_ppm: f64| p.sps as f64 * (1.0 + sfo_ppm * 1e-6);
-        let span_from = |start: f64| {
-            (start - (self.policy.track_reach_s + FOLLOW_LEAD_S) * FS).max(0.0) as u64
-        };
+        let span_from =
+            |start: f64| (start - (self.policy.track_reach_s + FOLLOW_LEAD_S) * FS).max(0.0) as u64;
         let span = (span_from(f.start), end);
         let advance_s = end.saturating_sub(self.done_to) as f64 / FS;
         let drift = self.policy.cfo_drift_hz_per_s * (f.start - f.cfo_at).abs() / FS;
@@ -579,9 +577,11 @@ impl RxEngine {
         if let Some(c) = sf.ctrl {
             f.counter = i64::from(c.sf_counter);
         }
-        if let Some(q) = f.pending.take().filter(|q| {
-            read && self.policy.retry_max >= 2 && q.counter + 1 == f.counter
-        }) {
+        if let Some(q) = f
+            .pending
+            .take()
+            .filter(|q| read && self.policy.retry_max >= 2 && q.counter + 1 == f.counter)
+        {
             let e = q.between(p, &here);
             let to = (e.start + f.len_of(q.counter) as f64 * period(e.sfo_ppm)) as u64
                 + samples(EARLY_MARGIN_S);

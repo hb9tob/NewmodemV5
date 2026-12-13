@@ -527,5 +527,4 @@ mod tests {
         tr.ingest(&[sf(p, again, Some(ctrl(p, 0, true)), true, 1)], 0);
         assert_eq!(tr.expected().len(), 2);
     }
-
 }

@@ -740,8 +740,9 @@ impl Acquirer {
                         });
                         let t_s = (1.0 + eps) / b.symbol_rate;
                         let tau_s = sel.clock_s[slot];
-                        let n = ((bb.y.len() as f64 / bb.rate - tau_s) / t_s).floor().max(0.0)
-                            as usize;
+                        let n = ((bb.y.len() as f64 / bb.rate - tau_s) / t_s)
+                            .floor()
+                            .max(0.0) as usize;
                         let z: Vec<Complex32> = (0..n)
                             .map(|k| {
                                 let v = interp_complex(&bb.y, (tau_s + k as f64 * t_s) * bb.rate);
@@ -762,9 +763,8 @@ impl Acquirer {
                 let stream = &streams[i];
                 let z = &stream.z;
                 let l_sf = p.l_sf();
-                let max_offset = span.min(
-                    self.policy.cfo_grid_span_hz + SFO_MAX_PPM * 1e-6 * p.centre_hz,
-                );
+                let max_offset =
+                    span.min(self.policy.cfo_grid_span_hz + SFO_MAX_PPM * 1e-6 * p.centre_hz);
                 let corr = KnownCorrelator::new(
                     &pa.known,
                     l_sf,
@@ -955,9 +955,7 @@ impl Acquirer {
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
         let cache = WindowCache::new(window);
-        let find = |sel: &Selection| {
-            arbitrate(self.find(&cache, sel, k, sfo_prior_ppm, expected))
-        };
+        let find = |sel: &Selection| arbitrate(self.find(&cache, sel, k, sfo_prior_ppm, expected));
         if let Some(cfo) = cfo_prior_hz.filter(|_| !self.policy.carrier_tied_to_clock) {
             let around = vec![cfo; self.profiles.len()];
             let dets = find(&self.select_around(&cache, around, self.policy.cfo_track_max_hz));

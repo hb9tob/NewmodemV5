@@ -66,7 +66,10 @@ impl KnownCorrelator {
         max_offset_hz: f64,
     ) -> Self {
         assert!(parts >= 1 && len >= parts, "bad template split");
-        assert!(known.iter().all(|k| k.0 < len), "known symbol outside the template");
+        assert!(
+            known.iter().all(|k| k.0 < len),
+            "known symbol outside the template"
+        );
         let part_s = len as f64 / parts as f64 / symbol_rate;
         let groups = ((max_offset_hz.abs() * part_s / GROUP_CYCLES).ceil() as usize).max(1);
         // Bin = groups / (n_fft T_part) <= the largest grid step.
@@ -170,7 +173,8 @@ impl KnownCorrelator {
                     if self.gains[p] == 0.0 {
                         continue;
                     }
-                    buf[..self.groups].copy_from_slice(&sums[p * self.groups..(p + 1) * self.groups]);
+                    buf[..self.groups]
+                        .copy_from_slice(&sums[p * self.groups..(p + 1) * self.groups]);
                     buf[self.groups..].fill(Complex32::new(0.0, 0.0));
                     self.fft.process_with_scratch(&mut buf, &mut scratch);
                     for (h, a) in acc.iter_mut().enumerate() {
@@ -193,7 +197,11 @@ impl KnownCorrelator {
                 })
                 .collect();
             let mut v = vec![run(0..chunk.min(n_lags))];
-            v.extend(handles.into_iter().map(|h| h.join().expect("correlation thread")));
+            v.extend(
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("correlation thread")),
+            );
             v
         });
         let mut out: Vec<Vec<f32>> = vec![Vec::with_capacity(n_lags); n_h];
@@ -244,7 +252,14 @@ mod tests {
     /// Stream of `n` symbols holding the template at `at` (random data
     /// between the known symbols), carrier offset `f` Hz, noise of
     /// standard deviation `sd` per symbol.
-    fn stream(k: &[(usize, Complex64)], n: usize, at: usize, f: f64, sd: f64, rng: &mut Rng) -> Vec<Complex32> {
+    fn stream(
+        k: &[(usize, Complex64)],
+        n: usize,
+        at: usize,
+        f: f64,
+        sd: f64,
+        rng: &mut Rng,
+    ) -> Vec<Complex32> {
         let mut x = vec![Complex64::new(0.0, 0.0); n];
         for i in at..(at + LEN).min(n) {
             x[i] = rng.qpsk();
@@ -287,7 +302,11 @@ mod tests {
             let m = c.correlate(&z, -3_500..16_500);
             let (h, j, v) = peak(&m);
             assert_eq!(j as isize - 3_500, 6_000, "offset {f}");
-            assert!((c.offset_hz(h) - f).abs() <= c.step_hz() / 2.0 + 1e-9, "offset {f}: {}", c.offset_hz(h));
+            assert!(
+                (c.offset_hz(h) - f).abs() <= c.step_hz() / 2.0 + 1e-9,
+                "offset {f}: {}",
+                c.offset_hz(h)
+            );
             // Ratio to the median of its own row, Es/N0 = -3 dB: above the
             // QO-100 detection threshold (3.5) with a margin.
             let mut row = m[h].clone();
@@ -321,6 +340,8 @@ mod tests {
         let c = KnownCorrelator::new(&k, LEN, 8, RS, 5.0);
         let m = c.correlate(&vec![Complex32::new(0.0, 0.0); 9_000], 0..100);
         assert_eq!(m.len(), 2 * c.n_hyp() + 1);
-        assert!(m.iter().all(|r| r.len() == 100 && r.iter().all(|&v| v == 0.0)));
+        assert!(m
+            .iter()
+            .all(|r| r.len() == 100 && r.iter().all(|&v| v == 0.0)));
     }
 }

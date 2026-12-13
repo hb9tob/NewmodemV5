@@ -25,8 +25,8 @@
 
 use std::f64::consts::PI;
 
-use crate::demodulator::get_or_build_plans;
 use super::fd_acquire::parabolic_peak;
+use crate::demodulator::get_or_build_plans;
 use crate::types::{Complex64, AUDIO_RATE};
 
 /// Reference cells, as fractions of the symbol rate away from the line.
@@ -256,7 +256,16 @@ mod tests {
     /// `secs` of QPSK at `rs` Bd (RRC beta), carrier `fc + cfo`, clock
     /// offset `sfo` (received period T (1 + sfo)), AWGN at `snr_db` in the
     /// occupied band.
-    fn signal(rs: f64, beta: f64, fc: f64, cfo: f64, sfo: f64, snr_db: f64, secs: f64, seed: u64) -> Vec<f32> {
+    fn signal(
+        rs: f64,
+        beta: f64,
+        fc: f64,
+        cfo: f64,
+        sfo: f64,
+        snr_db: f64,
+        secs: f64,
+        seed: u64,
+    ) -> Vec<f32> {
         let fs = AUDIO_RATE as f64;
         let sps = (fs / rs) as usize;
         let mut rng = Rng(seed);
@@ -316,7 +325,11 @@ mod tests {
     #[test]
     fn line_gives_the_clock_phase() {
         let fs = AUDIO_RATE as f64;
-        for (rs, sfo, snr) in [(2000.0, 0.0, 6.0), (2000.0, 150e-6, 3.0), (1000.0, -120e-6, 6.0)] {
+        for (rs, sfo, snr) in [
+            (2000.0, 0.0, 6.0),
+            (2000.0, 150e-6, 3.0),
+            (1000.0, -120e-6, 6.0),
+        ] {
             let x = signal(rs, 0.2, 1450.0, 37.0, sfo, snr, 7.0, 21);
             let band = RateBand {
                 center_hz: 1487.0,
@@ -331,7 +344,10 @@ mod tests {
             let want = ((5.0 * sps - 1.0) * (1.0 + sfo)).rem_euclid(period);
             let got = l.clock_s * fs;
             let err = (got - want + period / 2.0).rem_euclid(period) - period / 2.0;
-            assert!(err.abs() < 0.03 * sps, "{rs} Bd sfo {sfo}: clock {got:.2}, want {want:.2}");
+            assert!(
+                err.abs() < 0.03 * sps,
+                "{rs} Bd sfo {sfo}: clock {got:.2}, want {want:.2}"
+            );
         }
     }
 
@@ -346,7 +362,11 @@ mod tests {
             };
             let l = WindowSpectrum::new(&x).rate_line(&band, 250e-6);
             assert!(l.ratio > 100.0, "{rs} Bd: ratio {}", l.ratio);
-            assert!((l.sfo - 80e-6).abs() < 5e-6, "{rs} Bd: sfo {} ppm", l.sfo * 1e6);
+            assert!(
+                (l.sfo - 80e-6).abs() < 5e-6,
+                "{rs} Bd: sfo {} ppm",
+                l.sfo * 1e6
+            );
         }
     }
 
