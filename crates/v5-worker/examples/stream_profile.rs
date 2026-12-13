@@ -2,9 +2,10 @@
 //! chunks as fast as possible and prints the codewords, the duty, the
 //! longest analyses and the decoder stage times.
 //!
-//! `cargo run --release -p v5-worker --example stream_profile -- capture.wav [fm|qo100]`
+//! `cargo run --release -p v5-worker --example stream_profile -- capture.wav [fm|qo100] [PROFILE,...]`
 //!
-//! The channel family (default fm) selects the searched profiles.
+//! The channel family (default fm) selects the searched profiles; a comma
+//! list of profile names restricts them, as the station's RX profiles do.
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -26,7 +27,13 @@ fn main() {
         .unwrap_or_else(|| "fm".into())
         .parse()
         .expect("family: fm or qo100");
-    let cfg = RxConfig::new(family.family());
+    let mut cfg = RxConfig::new(family.family());
+    if let Some(names) = std::env::args().nth(3) {
+        cfg.profiles = names
+            .split(',')
+            .map(|n| family.family().profile_by_name(n).expect("profile name"))
+            .collect();
+    }
     let ring = Arc::new(AudioRing::new(cfg.ring_capacity()));
     let mut engine = RxEngine::new(cfg, Arc::clone(&ring));
     let t0 = Instant::now();
