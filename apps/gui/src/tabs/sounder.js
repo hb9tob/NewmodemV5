@@ -51,6 +51,7 @@ export async function runSounderTxEmit() {
   if (!currentSettings.full_duplex_enabled) rxPausedForProbe = await pauseRx();
   try {
     const res = await invoke("sounding_tx_emit", { txDevice });
+    emit("onair", "probe", true);
     setSounderStatus("sounder-tx-status", t("sounder.emitting_s", { s: res.duration_s.toFixed(0) }));
   } catch (err) {
     restoreEmitButton();
@@ -68,6 +69,7 @@ function restoreEmitButton() {
 
 // Probe playback events (sounder_ prefix, see sounder_cmd.rs).
 export function onSounderTxDone(ok, payload) {
+  emit("onair", "probe", false);
   restoreEmitButton();
   resumeRxAfterProbe();
   if (ok) {

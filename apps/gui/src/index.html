@@ -17,6 +17,7 @@
     <span id="v2-progress-mini" class="progress-meter" data-i18n-title="topbar.v2_progress_tip" title="Es/N0 du dernier CW (moyenne de la transmission) · dérive d'horloge · CW décodés de la transmission">
       <span id="v2-progress-text">—</span>
     </span>
+    <span id="onair-chip" class="onair-chip" hidden>● TX</span>
     <span id="status" class="status" data-i18n="topbar.status_ready">prêt</span>
   </header>
   <nav class="tab-bar">
@@ -1069,6 +1070,16 @@
                     data-i18n="radio.tune_tx" data-i18n-title="radio.tune_tx_tip"
                     title="Émettre une porteuse CW (max 30 s) au niveau Puiss. TX">Tune</button>
           </label>
+          <!-- The TX tab's TX / TX more / Stop, mirrored here to watch the
+               QO-100 downlink while transmitting. Stop also ends a Tune. -->
+          <span class="radio-ctl radio-tx-run">
+            <button id="radio-tx-start" class="radio-tx-btn" type="button" disabled>TX</button>
+            <button id="radio-tx-more" class="radio-tx-btn" type="button" disabled
+                    data-i18n="tx.btn_more">TX more</button>
+            <button id="radio-tx-stop" class="radio-tx-btn radio-tx-stop" type="button" disabled
+                    data-i18n="tx.btn_stop" data-i18n-title="radio.tx_stop_tip"
+                    title="Arrêter l'émission (TX et Tune)">Stop</button>
+          </span>
         </div>
         <div class="radio-spectrum-wrap">
           <canvas id="radio-rf-fft" class="radio-rf-fft"></canvas>

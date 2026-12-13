@@ -1,6 +1,8 @@
 {
   "app.title": "NBFM Modem RX",
 
+  "topbar.onair": "● TX",
+  "topbar.onair_pluto": "● TX Pluto",
   "topbar.save_dir": "Save folder",
   "topbar.rt": "RT",
   "topbar.rt_tip": "RX real-time load (share of compute time per window) — green = healthy, orange = loaded, red = overload and audio lost",
@@ -73,6 +75,7 @@
   "radio.tx_power_tip": "Pluto TX power, dB below full output (left = lowest). Capped by \"Max TX power\" (Settings). Rides live during a transmission or a Tune.",
   "radio.tx_power_down": "TX power down 1 dB",
   "radio.tx_power_up": "TX power up 1 dB (never above the Settings limit)",
+  "radio.tx_stop_tip": "Stop transmitting (TX and Tune)",
   "radio.tx_shift": "TX shift",
   "radio.tx_shift_tip": "Transmit/receive shift in MHz: TX = RX + shift (QO-100 ≈ −8089.5 MHz)",
 

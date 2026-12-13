@@ -127,6 +127,21 @@ body {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
 }
+/* On-air chip + red top bar while anything transmits (lib/onair.js). */
+.top-bar.on-air {
+  background: #4a0d0d;
+}
+.onair-chip {
+  font-family: ui-monospace, monospace;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.15rem 0.6rem;
+  border-radius: 3px;
+  border: 1px solid #ff5252;
+  background: #d32f2f;
+  color: #fff;
+  animation: ovd-pulse 1s ease-in-out infinite;
+}
 /* RT chip: real-time margin of the RX worker. Three states driven by
    `rx_realtime` events (see noteRxRealtime in main.js).
      off  : RX not running → muted grey
@@ -2891,6 +2906,21 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
 }
 .radio-tune-tx.tx-on {
   background: #d32f2f;
+  color: #fff;
+  font-weight: 600;
+}
+/* TX / TX more / Stop mirrored from the TX tab. */
+.radio-tx-run {
+  gap: 0.25rem;
+}
+.radio-tx-btn {
+  padding: 1px 6px;
+  font-size: 0.66rem;
+}
+.radio-tx-btn.tx-on,
+.radio-tx-stop:not(:disabled) {
+  background: #d32f2f;
+  border-color: #b71c1c;
   color: #fff;
   font-weight: 600;
 }

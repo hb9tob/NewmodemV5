@@ -6,6 +6,7 @@ import { MIME_TYPES, MIME_BINARY, MIME_TEXT, MIME_IMAGE_AVIF, MIME_IMAGE_JPEG, M
 import { invoke, listen, convertFileSrc, getCurrentWindow, openExternalUrl } from "./lib/ipc.js";
 import { makeRow, makeFieldLabel, rxIsRunning } from "./lib/dom.js";
 import { eventLogBuffer, logEvent } from "./lib/log.js";
+import { setupOnAir } from "./lib/onair.js";
 import { currentSettings, setSettings, modemProfiles, setModemProfiles } from "./lib/state.js";
 import { openLightbox, setupLightbox } from "./lib/lightbox.js";
 import { sdrBackends, EIA_CTCSS_TONES_HZ, loadSdrBackends, isBackendEnabled, renderSdrBackendsList, resolveDeviceCaps, prefetchCapsForSelected, getCapsForSelected, ensureBackendConfig, renderSdrPanel, refreshSdrPanels, hasFeatureToggles, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, onSdrFieldChange, isFreqInputId, backendIdForFreqInput, freqFavoritesArray, pushFreqMru } from "./lib/sdr.js";
@@ -483,6 +484,7 @@ async function init() {
   setupTabs();
   setupAppVersionChip();
   setupLightbox();
+  setupOnAir();
   setupTxTab();
   setupSettingsTab();
   setupOverlaysTab();

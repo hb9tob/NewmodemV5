@@ -12,6 +12,7 @@ import { currentSettings } from "../lib/state.js";
 import { logEvent } from "../lib/log.js";
 import { fmtSeconds, txFormatBytes, isImageFilename } from "../lib/format.js";
 import { rxIsRunning } from "../lib/dom.js";
+import { on, emit } from "../lib/bus.js";
 import { startCapture, tryAutoStartCapture } from "../lib/capture.js";
 import { getActiveOverlayPayload } from "./overlays.js";
 import { persistSettings, effectiveTxLevel, stationLevel } from "./settings.js";
@@ -199,6 +200,15 @@ export function refreshTxButtons() {
   if (document.body.classList.contains("kiosk-mode")) {
     btnTx.removeAttribute("title");
   }
+  emit("onair", "tx", !!txState.txActive);
+  // Mirrored by the Radio tab (TX / TX more / Stop there).
+  const look = (b) => ({ disabled: b.disabled, text: b.textContent, title: b.title || "" });
+  emit("tx:buttons", {
+    active: !!txState.txActive,
+    tx: look(btnTx),
+    more: look(btnMore),
+    stop: look(btnStop),
+  });
 }
 
 export function txButtonTitle(est, dur, longTx) {
@@ -994,6 +1004,10 @@ export function setupTxTab() {
   document.getElementById("tx-btn-tx").addEventListener("click", () => txStart());
   document.getElementById("tx-btn-stop").addEventListener("click", txStop);
   document.getElementById("tx-btn-more").addEventListener("click", txMore);
+  // The same actions from the Radio tab.
+  on("tx:start", () => txStart());
+  on("tx:more", () => txMore());
+  on("tx:stop", () => txStop());
   const moreCountEl = document.getElementById("tx-more-count");
   if (moreCountEl) {
     moreCountEl.value = String(txState.moreCount);

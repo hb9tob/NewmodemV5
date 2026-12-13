@@ -1999,3 +1999,11 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   label now reads power below full output (-30 dB).
 - Radio tab: ▼/▲ buttons beside the TX power slider, 1 dB per press,
   applied live (Tune or TX in progress) and saved; ▲ stops at the limit.
+- On-air indicator: while anything transmits (TX burst, Pluto Tune,
+  sounder probe) the top bar turns red with a pulsing "● TX Pluto" chip
+  ("● TX" for a sound card), seen from every tab (`lib/onair.js`, bus
+  event `onair`).
+- Radio tab: TX / TX more / Stop of the TX tab, mirrored (state, label,
+  duration) through the bus (`tx:buttons`, `tx:start`, `tx:more`,
+  `tx:stop`), to watch the QO-100 downlink while transmitting. Stop there
+  also ends a Tune.

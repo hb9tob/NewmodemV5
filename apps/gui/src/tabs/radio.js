@@ -47,6 +47,7 @@ export const radioState = {
   rfDisplayLastMs: 0, // performance.now() of the last hang/decay tick
   tuning: false, // CW tune carrier active (TX)
   tuneTimer: null, // client-side 30 s auto-stop timer id
+  txButtons: null, // TX tab TX / TX more / Stop state, mirrored (tx:buttons)
   waterfallInit: false,
   wfW: 0, // waterfall canvas dims last init'd at — re-init only when these change
   wfH: 0,
@@ -443,6 +444,18 @@ export async function setupRadioTab() {
   document.getElementById("radio-tune-tx")?.addEventListener("click", () => {
     if (radioState.tuning) stopTuneTx();
     else startTuneTx();
+  });
+  // TX / TX more / Stop of the TX tab, to watch the downlink while sending.
+  // Stop ends whatever transmits: the burst and a Tune.
+  document.getElementById("radio-tx-start")?.addEventListener("click", () => emit("tx:start"));
+  document.getElementById("radio-tx-more")?.addEventListener("click", () => emit("tx:more"));
+  document.getElementById("radio-tx-stop")?.addEventListener("click", () => {
+    if (radioState.txButtons?.active) emit("tx:stop");
+    if (radioState.tuning) stopTuneTx();
+  });
+  on("tx:buttons", (state) => {
+    radioState.txButtons = state;
+    refreshRadioTxButtons();
   });
   on("capture:stopped", () => {
     if (radioState.tuning) stopTuneTx();
@@ -1266,8 +1279,30 @@ export function setTxAttenuation(attenDb, commit) {
   }
 }
 
+/// Mirror the TX tab's TX / TX more / Stop state; Stop is also live during a
+/// Tune.
+export function refreshRadioTxButtons() {
+  const s = radioState.txButtons;
+  const apply = (id, look) => {
+    const b = document.getElementById(id);
+    if (!b || !look) return;
+    b.disabled = look.disabled;
+    b.textContent = look.text;
+    b.title = look.title;
+  };
+  if (s) {
+    apply("radio-tx-start", s.tx);
+    apply("radio-tx-more", s.more);
+    document.getElementById("radio-tx-start")?.classList.toggle("tx-on", s.active);
+  }
+  const stop = document.getElementById("radio-tx-stop");
+  if (stop) stop.disabled = !(s && s.active) && !radioState.tuning;
+}
+
 /// Reflect the TX-tune button state (idle vs transmitting).
 export function setTuneBtnState(on) {
+  emit("onair", "tune", on);
+  refreshRadioTxButtons();
   const btn = document.getElementById("radio-tune-tx");
   if (!btn) return;
   btn.classList.toggle("tx-on", on);
