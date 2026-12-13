@@ -15,7 +15,11 @@
 //! to 0 Hz, decimates, and reads a zero-padded spectrum. The line ratio is
 //! the peak power within the clock search range over the median power of
 //! reference cells 2..10 % of the rate away (a relative statistic: same
-//! window, same processing).
+//! window, same processing). The phase of the line gives the clock phase:
+//! `|y|^2` peaks at the symbol centres, so its component at the received
+//! rate is `cos(2 pi (t - t0) / T')` with `t0` a symbol centre.
+//! [`WindowSpectrum::baseband`] returns the matched-filter output itself,
+//! for a caller that reads it on the symbol grid.
 //!
 //! Pure DSP: no frame knowledge, no state.
 
@@ -48,6 +52,17 @@ pub struct RateLine {
     /// Clock offset read from the line position: the received symbol
     /// period is `(1 + sfo) / symbol_rate`.
     pub sfo: f64,
+    /// Clock phase: time (s) from the window start of a symbol centre, in
+    /// `[0, T')`.
+    pub clock_s: f64,
+}
+
+/// Matched-filter output of one band, moved to 0 Hz: `y[i]` is the window
+/// at `i / rate` seconds.
+pub struct Baseband {
+    pub y: Vec<Complex64>,
+    /// Sampling rate of `y` (Hz), at least 4 samples per symbol.
+    pub rate: f64,
 }
 
 /// Spectrum of one real window at [`AUDIO_RATE`], shared by every rate
@@ -100,14 +115,14 @@ impl WindowSpectrum {
         buf
     }
 
-    /// The symbol-rate line of `band`, searched over clock offsets within
-    /// +-`max_sfo`. Ratio 0 for a silent window.
-    pub fn rate_line(&self, band: &RateBand, max_sfo: f64) -> RateLine {
+    /// The band `band` moved to 0 Hz and matched-filtered by the root
+    /// raised cosine (frequency domain, zero phase), at >= 4 samples per
+    /// symbol, over the window length.
+    pub fn baseband(&self, band: &RateBand) -> Baseband {
         let fs = AUDIO_RATE as f64;
         let n = self.spec.len();
         let rs = band.symbol_rate;
         let bin = fs / n as f64;
-        // Matched-filtered baseband at >= 4 samples per symbol.
         let m = ((n as f64 * 4.0 * rs / fs).ceil() as usize).next_power_of_two();
         let fs1 = fs * m as f64 / n as f64;
         let half_bw = rs * (1.0 + band.beta) / 2.0;
@@ -126,7 +141,16 @@ impl WindowSpectrum {
         }
         get_or_build_plans(m).inverse.process(&mut y);
         let l1 = (self.len as f64 * m as f64 / n as f64).floor() as usize;
-        let e: Vec<f64> = y[..l1.min(m)].iter().map(|v| v.norm_sqr()).collect();
+        y.truncate(l1.min(m));
+        Baseband { y, rate: fs1 }
+    }
+
+    /// The symbol-rate line of `band`, searched over clock offsets within
+    /// +-`max_sfo`. Ratio 0 for a silent window.
+    pub fn rate_line(&self, band: &RateBand, max_sfo: f64) -> RateLine {
+        let rs = band.symbol_rate;
+        let Baseband { y, rate: fs1 } = self.baseband(band);
+        let e: Vec<f64> = y.iter().map(|v| v.norm_sqr()).collect();
         let mean = e.iter().sum::<f64>() / e.len().max(1) as f64;
         if mean <= 0.0 {
             return RateLine::default();
@@ -177,9 +201,19 @@ impl WindowSpectrum {
         let at = |k: isize| pow(k.rem_euclid(n2 as isize) as usize).sqrt();
         let frac = parabolic_peak(at(best_k - 1), at(best_k), at(best_k + 1));
         let f_line = (best_k as f64 + frac) * bin2;
+        // Clock phase: the line component, read at its own frequency.
+        let w_line = 2.0 * PI * (rs + f_line) / fs1;
+        let x: Complex64 = e
+            .iter()
+            .enumerate()
+            .map(|(j, &v)| Complex64::from_polar(v - mean, -w_line * j as f64))
+            .sum();
+        let period = 1.0 / (rs + f_line);
+        let clock_s = (-x.arg() / w_line / fs1).rem_euclid(period);
         RateLine {
             ratio: best / med,
             sfo: rs / (rs + f_line) - 1.0,
+            clock_s,
         }
     }
 }
@@ -276,6 +310,28 @@ mod tests {
                 l.sfo * 1e6,
                 sfo * 1e6
             );
+        }
+    }
+
+    #[test]
+    fn line_gives_the_clock_phase() {
+        let fs = AUDIO_RATE as f64;
+        for (rs, sfo, snr) in [(2000.0, 0.0, 6.0), (2000.0, 150e-6, 3.0), (1000.0, -120e-6, 6.0)] {
+            let x = signal(rs, 0.2, 1450.0, 37.0, sfo, snr, 7.0, 21);
+            let band = RateBand {
+                center_hz: 1487.0,
+                symbol_rate: rs,
+                beta: 0.2,
+            };
+            let l = WindowSpectrum::new(&x).rate_line(&band, 250e-6);
+            // Symbol k is centred on transmitted sample k sps + 5 sps (RRC
+            // span 10), received at (that - 1) (1 + sfo).
+            let sps = fs / rs;
+            let period = sps * (1.0 + sfo);
+            let want = ((5.0 * sps - 1.0) * (1.0 + sfo)).rem_euclid(period);
+            let got = l.clock_s * fs;
+            let err = (got - want + period / 2.0).rem_euclid(period) - period / 2.0;
+            assert!(err.abs() < 0.03 * sps, "{rs} Bd sfo {sfo}: clock {got:.2}, want {want:.2}");
         }
     }
 

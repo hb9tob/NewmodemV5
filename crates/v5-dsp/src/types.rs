@@ -2,6 +2,7 @@
 
 pub use num_complex::Complex;
 pub type Complex64 = Complex<f64>;
+pub type Complex32 = Complex<f32>;
 
 /// Audio sample rate of every TX/RX path (Hz).
 pub const AUDIO_RATE: u32 = 48_000;
