@@ -1840,3 +1840,41 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Open: the first windows of a burst (full grid, every mode of the symbol
   rate) still take 0.7..1.7 s each on the Ryzen and are more than half of
   the processing time left; not measured on a Raspberry Pi 5.
+
+## QO-100 search: known symbols correlated at the symbol rate (2026-12-13)
+- `v5-dsp` `acquisition::rate_line`: `WindowSpectrum::baseband` (matched-
+  filter output of a band at >= 4 samples per symbol, split out of
+  `rate_line`); `RateLine::clock_s`, the clock phase read from the line
+  (symbol centre within 3 % of a symbol, test at 3 dB and +-150 ppm).
+- `v5-dsp` `acquisition::known_symbols` (new): `KnownCorrelator`, the
+  correlation of a symbol-rate stream against sparse known symbols over
+  every lag and every carrier offset of a grid: partial sums over groups
+  short enough for the largest offset (0.25 cycle), then one small
+  zero-padded FFT per part (step <= 0.52 / T_part, same <= 1 dB rule as the
+  bank). A template costs its known symbols (464 in HIGH), not its length.
+- `v5-phy` `rx::acquire`, carrier not tied to the clock (QO-100), step 2:
+  the template bank on the raw 48 kHz window (88..3000 inverse FFTs of
+  131k points) is replaced by the known symbols read on the symbol grid of
+  the rate line (one point per symbol, clock phase and SFO of the line),
+  per rate and centre once, shared by the profiles of that rate. Each
+  candidate is then timed on the matched-filter output (+-half a symbol,
+  1/16 steps): on the SSB channel the line phase is off by up to a sixth
+  of a symbol. With the candidate that close and the SFO known, the
+  sub-block timing searches +-1 symbol instead of the whole SFO range: a
+  weak block of ROBUST at 14 dB locked on a sidelobe 72 samples away
+  (`qo100_link` Q4). FM: template bank unchanged.
+- Twelve on-air captures, Ryzen, every profile searched: longest analysis
+  1201 -> 186 ms, processing time 31.0 -> 16.7 s for 690 s of audio (duty
+  0.045 -> 0.024), same 6 files, codewords 680 -> 675: capture 9 (test3,
+  audio-seam defects, no file either way) -5 on one HIGH+ SF decoded at
+  15 dB, same SFs found; capture 3 -1, capture 1 +1.
+- Bench `qo100-profiles` (`results/bench/qo100-2026-12-13-symrate`), fast
+  pacing, against `qo100-2026-12-12-follow`: 34 cases identical, HIGH+ Q4
+  48 codewords instead of 43 (file still lost); 34/35 files.
+- `stream_profile` example: optional comma list of profiles (as the
+  station's RX profiles). Single profile measured on the captures before
+  this change: duty 0.029, longest 344 ms, 670 codewords; a wrong profile
+  of the same rate costs 5..7 times all profiles (the line is there, the
+  search never locks).
+- Spec section 8 step 2 still describes the template correlation; the code
+  evaluates the same correlation on the symbol grid. Not edited (rule 10).

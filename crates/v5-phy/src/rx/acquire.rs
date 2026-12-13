@@ -91,18 +91,20 @@
 //! part of `start`.
 
 use std::cell::OnceCell;
+use std::rc::Rc;
 use v5_dsp::acquisition::cfo::{coarse_psd, estimate_coarse_cfo_from_psd, CfoBand};
 
 use v5_dsp::acquisition::fd_acquire::{
     max_grid_step_hz, parabolic_peak, BandTemplate, CorrelationBank, CorrelationTrace,
     FractionalCorrelator, LoadedSegment,
 };
+use v5_dsp::acquisition::known_symbols::KnownCorrelator;
 use v5_dsp::acquisition::rate_line::{RateBand, RateLine, WindowSpectrum};
 use v5_dsp::constellation::qpsk_gray;
 use v5_dsp::demodulator::{downmix, matched_filter};
 use v5_dsp::farrow::{interp, interp_complex};
 use v5_dsp::rrc::rrc_taps;
-use v5_dsp::types::{Complex64, AUDIO_RATE};
+use v5_dsp::types::{Complex32, Complex64, AUDIO_RATE};
 
 use crate::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
 use crate::family::{family, CarrierPolicy};
@@ -409,6 +411,71 @@ struct Selection {
     /// SFO (ppm) the timing fit starts from when the carrier is not tied
     /// to the clock: the symbol-rate line.
     sfo_ppm: Vec<f64>,
+    /// Clock phase of the symbol-rate line (s from the window start of a
+    /// symbol centre) when the carrier is not tied to the clock.
+    clock_s: Vec<f64>,
+}
+
+/// A correlation trace and, when it was taken on the symbol grid (carrier
+/// not tied to the clock), that grid: the trace lags are then virtual,
+/// `l sps` for the SF whose symbol 0 is symbol `l` of the grid.
+struct Trace {
+    tr: CorrelationTrace,
+    grid: Option<SymbolGrid>,
+}
+
+/// Matched-filter output of a window around a carrier: `y[i]` is window
+/// sample `i fs / rate`, moved down by `centre_hz` (plus the profile
+/// centre).
+struct Stream {
+    /// Index of the rate band.
+    band: usize,
+    y: Vec<Complex64>,
+    rate: f64,
+    centre_hz: f64,
+    /// `y` read on the symbol grid of the rate line: `z[l]` at window
+    /// sample `tau + l t`.
+    z: Vec<Complex32>,
+    tau: f64,
+    t: f64,
+}
+
+/// Symbol grid of a window: symbol `l` centred on window sample
+/// `tau + l t`.
+#[derive(Clone)]
+struct SymbolGrid {
+    tau: f64,
+    t: f64,
+    sps: f64,
+    /// Template sample of symbol 0 times the clock ratio.
+    sym0_t: f64,
+    stream: Rc<Stream>,
+}
+
+impl SymbolGrid {
+    /// Window lag of template sample 0 for the virtual lag `v`.
+    fn real_lag(&self, v: f64) -> f64 {
+        self.tau + v / self.sps * self.t - self.sym0_t
+    }
+
+    /// Virtual lag of the window lag `lag` of template sample 0.
+    fn virtual_lag(&self, lag: f64) -> f64 {
+        (lag + self.sym0_t - self.tau) / self.t * self.sps
+    }
+}
+
+/// An empty trace (profile not correlated).
+fn empty_trace(decim: usize) -> CorrelationTrace {
+    CorrelationTrace {
+        first_lag: 0,
+        decim,
+        metric: Vec::new(),
+        offset: Vec::new(),
+        centre: 0,
+        step: 1,
+        bin_hz: 1.0,
+        hypotheses: Vec::new(),
+    }
 }
 
 /// Window sample `n`, 0 outside the window.
@@ -615,48 +682,225 @@ impl Acquirer {
                 coarse,
                 span: vec![Some(span_hz); n],
                 sfo_ppm: vec![0.0; n],
+                clock_s: vec![0.0; n],
             };
         }
-        let (span, sfo_ppm) = self
-            .lines_of(w, &coarse)
-            .iter()
-            .map(|l| {
-                let on = l.ratio >= self.policy.line_k;
-                (on.then_some(span_hz), l.sfo * 1e6)
-            })
-            .unzip();
+        let lines = self.lines_of(w, &coarse);
         Selection {
             coarse,
-            span,
-            sfo_ppm,
+            span: lines
+                .iter()
+                .map(|l| (l.ratio >= self.policy.line_k).then_some(span_hz))
+                .collect(),
+            sfo_ppm: lines.iter().map(|l| l.sfo * 1e6).collect(),
+            clock_s: lines.iter().map(|l| l.clock_s).collect(),
         }
     }
 
-    fn correlate_selection(&self, window: &[f32], sel: &Selection) -> Vec<CorrelationTrace> {
-        self.bank.correlate_selected(window, &sel.coarse, &sel.span)
+    /// Step 2 correlation of the selected profiles. Carrier tied to the
+    /// clock: the template bank on the raw window. Otherwise: the known
+    /// symbols on the symbol grid that the rate line gives (clock phase
+    /// and SFO), matched-filter output read once per symbol, every CFO
+    /// hypothesis of the grid from one small FFT per part (`v5-dsp`
+    /// `acquisition::known_symbols`).
+    fn correlate_selection(&self, w: &WindowCache, sel: &Selection) -> Vec<Trace> {
+        if self.policy.carrier_tied_to_clock {
+            return self
+                .bank
+                .correlate_selected(w.window, &sel.coarse, &sel.span)
+                .into_iter()
+                .map(|tr| Trace { tr, grid: None })
+                .collect();
+        }
+        let fs = AUDIO_RATE as f64;
+        // Symbol-rate stream per (rate, centre): profiles of one rate share it.
+        let mut streams: Vec<Rc<Stream>> = Vec::new();
+        self.profiles
+            .iter()
+            .enumerate()
+            .map(|(slot, pa)| {
+                let p = pa.profile;
+                let Some(span) = sel.span[slot] else {
+                    return Trace {
+                        tr: empty_trace(p.sps),
+                        grid: None,
+                    };
+                };
+                let r = self.rate_of[slot];
+                let centre = sel.coarse[slot];
+                let eps = sel.sfo_ppm[slot] * 1e-6;
+                let i = streams
+                    .iter()
+                    .position(|s| s.band == r && s.centre_hz == centre)
+                    .unwrap_or_else(|| {
+                        let b = self.rate_bands[r];
+                        let bb = w.spec().baseband(&RateBand {
+                            center_hz: b.center_hz + centre,
+                            ..b
+                        });
+                        let t_s = (1.0 + eps) / b.symbol_rate;
+                        let tau_s = sel.clock_s[slot];
+                        let n = ((bb.y.len() as f64 / bb.rate - tau_s) / t_s).floor().max(0.0)
+                            as usize;
+                        let z: Vec<Complex32> = (0..n)
+                            .map(|k| {
+                                let v = interp_complex(&bb.y, (tau_s + k as f64 * t_s) * bb.rate);
+                                Complex32::new(v.re as f32, v.im as f32)
+                            })
+                            .collect();
+                        streams.push(Rc::new(Stream {
+                            band: r,
+                            y: bb.y,
+                            rate: bb.rate,
+                            centre_hz: centre,
+                            z,
+                            tau: tau_s * fs,
+                            t: t_s * fs,
+                        }));
+                        streams.len() - 1
+                    });
+                let stream = &streams[i];
+                let z = &stream.z;
+                let l_sf = p.l_sf();
+                let max_offset = span.min(
+                    self.policy.cfo_grid_span_hz + SFO_MAX_PPM * 1e-6 * p.centre_hz,
+                );
+                let corr = KnownCorrelator::new(
+                    &pa.known,
+                    l_sf,
+                    self.policy.m_det,
+                    p.symbol_rate() / (1.0 + eps),
+                    max_offset,
+                );
+                let l0 = -((l_sf / 2) as isize);
+                let l1 = z.len() as isize - l_sf.div_ceil(2) as isize;
+                let hypotheses = corr.correlate(z, l0..(l1 + 1).max(l0));
+                let n_hyp = corr.n_hyp() as isize;
+                let len = hypotheses.first().map_or(0, Vec::len);
+                let (metric, offset): (Vec<f32>, Vec<i8>) = (0..len)
+                    .map(|j| {
+                        let (h, v) = hypotheses
+                            .iter()
+                            .enumerate()
+                            .map(|(h, row)| (h, row[j]))
+                            .max_by(|a, b| a.1.total_cmp(&b.1))
+                            .unwrap_or((n_hyp as usize, 0.0));
+                        (v, (h as isize - n_hyp) as i8)
+                    })
+                    .unzip();
+                let sps = p.sps;
+                Trace {
+                    tr: CorrelationTrace {
+                        first_lag: l0 * sps as isize,
+                        decim: sps,
+                        metric,
+                        offset,
+                        centre: 0,
+                        step: 1,
+                        bin_hz: corr.step_hz(),
+                        hypotheses,
+                    },
+                    grid: Some(SymbolGrid {
+                        tau: stream.tau,
+                        t: stream.t,
+                        sps: sps as f64,
+                        sym0_t: pa.sym0 * (1.0 + eps),
+                        stream: Rc::clone(stream),
+                    }),
+                }
+            })
+            .collect()
     }
 
     /// Correlation traces of `window`, one per profile in bank order, each
     /// on its hypothesis grid around [`coarse_cfo`](Self::coarse_cfo); empty
-    /// for a profile that step 1 did not select.
+    /// for a profile that step 1 did not select. On the symbol grid
+    /// (carrier not tied to the clock), the lags are virtual (see `Trace`).
     pub fn correlate(&self, window: &[f32]) -> Vec<CorrelationTrace> {
-        self.correlate_selection(window, &self.select(&WindowCache::new(window)))
+        let cache = WindowCache::new(window);
+        self.correlate_selection(&cache, &self.select(&cache))
+            .into_iter()
+            .map(|t| t.tr)
+            .collect()
     }
 
     /// Peaks of the traces whose peak/sidelobe ratio is at least
     /// `min_ratio`, before timing refinement and profile arbitration.
     pub fn candidates(&self, window: &[f32], min_ratio: f64) -> Vec<Candidate> {
-        let sel = self.select(&WindowCache::new(window));
+        let cache = WindowCache::new(window);
+        let sel = self.select(&cache);
         let sel = &sel;
-        self.correlate_selection(window, sel)
+        self.correlate_selection(&cache, sel)
             .iter()
             .enumerate()
-            .flat_map(|(slot, tr)| {
-                self.trace_candidates(&self.profiles[slot], tr, min_ratio, &[])
+            .flat_map(|(slot, t)| {
+                self.trace_candidates(&self.profiles[slot], &t.tr, min_ratio, &[])
                     .into_iter()
-                    .map(move |c| self.with_line_sfo(c, sel, slot))
+                    .map(move |c| self.on_window(slot, c, t.grid.as_ref(), sel))
             })
             .collect()
+    }
+
+    /// A candidate of profile `slot` in window coordinates, with its SFO
+    /// hint. On the symbol grid `grid`: the lag moved to the window and
+    /// refined on the matched-filter output (the clock phase of the rate
+    /// line is biased by the group delay at the band edges, where the line
+    /// comes from: up to a sixth of a symbol on the SSB channel), and the
+    /// carrier offset made absolute.
+    fn on_window(
+        &self,
+        slot: usize,
+        c: Candidate,
+        grid: Option<&SymbolGrid>,
+        sel: &Selection,
+    ) -> Candidate {
+        let mut c = self.with_line_sfo(c, sel, slot);
+        if let Some(g) = grid {
+            let pa = &self.profiles[slot];
+            // One lag away the correlation of a Nyquist pulse is ~0: a
+            // parabola on the whole lags fits noise.
+            let start = g.real_lag((c.lag / g.sps).round() * g.sps) + g.sym0_t;
+            let f = c.offset_hz;
+            c.lag = self.symbol_timing(pa, &g.stream, start, g.t, f) - g.sym0_t;
+            c.offset_hz += g.stream.centre_hz;
+        }
+        c
+    }
+
+    /// Start of the SF whose symbol 0 is near `start` (window samples,
+    /// symbol period `t`), its known symbols read on `s` within half a
+    /// symbol, carrier `f_hz` above the stream's centre: the peak of the
+    /// non-coherent sum over the `m_det` parts.
+    fn symbol_timing(&self, pa: &ProfileAcq, s: &Stream, start: f64, t: f64, f_hz: f64) -> f64 {
+        /// Steps per symbol, over +-half a symbol.
+        const STEPS: isize = 16;
+        let fs = AUDIO_RATE as f64;
+        let m = self.policy.m_det;
+        let l_sf = pa.profile.l_sf();
+        let h = t / STEPS as f64;
+        let w = -2.0 * std::f64::consts::PI * f_hz / fs;
+        let at = |u: f64| -> f64 {
+            let mut parts = vec![Complex64::default(); m];
+            for &(n, sym) in &pa.known {
+                let pos = start + u + n as f64 * t;
+                parts[n * m / l_sf] += sym.conj()
+                    * interp_complex(&s.y, pos * s.rate / fs)
+                    * Complex64::from_polar(1.0, w * pos);
+            }
+            parts.iter().map(|c| c.norm_sqr()).sum()
+        };
+        let vals: Vec<f64> = (-STEPS / 2 - 1..=STEPS / 2 + 1)
+            .map(|k| at(k as f64 * h))
+            .collect();
+        let i = (0..vals.len())
+            .max_by(|&a, &b| vals[a].total_cmp(&vals[b]))
+            .unwrap_or(0);
+        if i == 0 || i + 1 == vals.len() || vals[i] <= 0.0 {
+            return start;
+        }
+        let k = (i as isize - STEPS / 2 - 1) as f64
+            + parabolic_peak(vals[i - 1].sqrt(), vals[i].sqrt(), vals[i + 1].sqrt());
+        start + k * h
     }
 
     /// The SFO hint of a candidate whose hypothesis is a CFO: step 1's.
@@ -733,20 +977,21 @@ impl Acquirer {
         sfo_prior_ppm: Option<f64>,
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
-        self.correlate_selection(cache.window, sel)
-            .iter()
+        self.correlate_selection(cache, sel)
+            .into_iter()
             .enumerate()
-            .flat_map(|(slot, tr)| {
+            .flat_map(|(slot, t)| {
                 let pa = &self.profiles[slot];
                 // Expected template lags of this profile.
                 let lags: Vec<f64> = expected
                     .iter()
                     .filter(|e| e.profile_index == pa.profile.index)
                     .map(|e| e.start - pa.sym0)
+                    .map(|l| t.grid.as_ref().map_or(l, |g| g.virtual_lag(l)))
                     .collect();
-                self.trace_candidates(pa, tr, k, &lags)
+                self.trace_candidates(pa, &t.tr, k, &lags)
                     .into_iter()
-                    .map(move |c| self.with_line_sfo(c, sel, slot))
+                    .map(move |c| self.on_window(slot, c, t.grid.as_ref(), sel))
                     .filter_map(move |c| self.refine(slot, cache, &c, sfo_prior_ppm))
             })
             .collect()
@@ -953,9 +1198,13 @@ impl Acquirer {
         let u0 = (r + 4) as f64;
 
         // Envelope peak per block: coarse grid (sps/4), fine grid (sps/16),
-        // parabola.
+        // parabola. Carrier tied to the clock: over the whole SFO range.
+        // Otherwise the SFO is the line's and the candidate was timed on
+        // the symbol grid: within one symbol, so that a weak block cannot
+        // lock on a sidelobe of its envelope.
         let h1 = sps / 4.0;
-        let n1 = (pa.radius as f64 / h1).ceil() as isize;
+        let reach = if tied { pa.radius as f64 } else { sps };
+        let n1 = (reach / h1).ceil() as isize;
         let coarse: Vec<Vec<Complex64>> = (-n1..=n1)
             .map(|i| loaded.correlate_all(u0 + i as f64 * h1))
             .collect();
