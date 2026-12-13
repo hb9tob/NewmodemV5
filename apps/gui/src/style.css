@@ -2867,6 +2867,27 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   border-top: 1px solid #2a2d34;
 }
 
+/* Derived TX (uplink) frequency readout. */
+.radio-tx-freq {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+  color: #ffd479;
+  font-weight: 600;
+}
+/* CW tune carrier (TX) button — distinct, turns solid red while transmitting. */
+.radio-tune-tx {
+  padding: 1px 6px;
+  font-size: 0.66rem;
+  border: 1px solid #b71c1c;
+  background: #2a1414;
+  color: #ff8a80;
+}
+.radio-tune-tx.tx-on {
+  background: #d32f2f;
+  color: #fff;
+  font-weight: 600;
+}
+
 /* ============================================================
    Radio tab — Raspberry Pi 7" 800x480 kiosk compaction.
    The desktop radio layout sizes everything in rem (root 16px),

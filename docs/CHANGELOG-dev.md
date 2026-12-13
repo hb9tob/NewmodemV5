@@ -1938,3 +1938,9 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - GUI commands `start_tune` / `stop_tune` / `set_tune_power` (Pluto CW
   tune carrier, 30 s max, power ridden live) and `set_tx_power` (AD9361
   TX gain written live during a TX).
+- GUI front, back to NewModem: Radio tab derived TX frequency (sky RX +
+  TX shift, QO-100 preset sets the -8089.5 MHz shift), TX shift field in
+  the SDR popover, Pluto TX power slider (live) and CW Tune button;
+  Settings TX device SDR panel (attenuation, deviation, CTCSS, extras).
+  `radio.js` and `lib/sdr.js` are the NewModem files with the two V5
+  edits kept (frequency entry tunes on `change`, `stopCapture("radio")`).

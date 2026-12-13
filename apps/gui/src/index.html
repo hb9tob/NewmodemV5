@@ -464,6 +464,14 @@
             et niveau TX) à côté du fichier source archivé. Désactivé
             par défaut.
           </p>
+          <!-- Generic SDR TX panel — filled by `renderSdrPanel("tx")`.
+               Hidden when the selected TX device is RX-only or a cpal
+               soundcard; populated with freq / attenuation / deviation /
+               CTCSS rows when the backend's capabilities advertise them. -->
+          <fieldset id="sdr-tx-panel" class="pluto-subgroup" hidden>
+            <div class="sdr-panel-rows" id="sdr-tx-rows"></div>
+            <p class="tx-hint" id="sdr-tx-hint" style="margin: 0.4rem 0 0;"></p>
+          </fieldset>
         </fieldset>
         <fieldset>
           <legend data-i18n="settings.legend_ptt">PTT (RTS/DTR sur port série)</legend>
@@ -931,6 +939,14 @@
                     title="Recentrer l'oscillateur local">Recentrer OL</button>
           </div>
           <div id="radio-tune-info" class="radio-tune-info">—</div>
+          <!-- Derived TX (uplink) frequency readout = dialed sky + TX shift.
+               The LNB LO, TX shift and RF bandwidth inputs live in the SDR popover. -->
+          <div id="radio-sat" class="radio-sat">
+            <div class="radio-sat-line">
+              <span data-i18n="radio.tx_freq">Fréquence TX</span>
+              <span id="radio-tx-freq-display" class="radio-tx-freq">—</span>
+            </div>
+          </div>
         </div>
         <!-- Top-right: audio spectrum + monitoring -->
         <div class="radio-card radio-audio-card">
@@ -1031,6 +1047,23 @@
             <input type="range" id="radio-cal-trim" min="-40" max="40" value="0" />
             <span id="radio-cal-trim-label">0 dB</span>
           </label>
+          <!-- TX RF power = Pluto TX attenuation (0 dB att = full output). The
+               value stays attenuation in dB; dir="rtl" flips the slider so the
+               LEFT end is low power (max attenuation) and the RIGHT end is full
+               power (0 dB) — intuitive for a "power" control. Rides live during
+               a Tune (set_tune_power) and an image TX (set_tx_power), and is
+               persisted to the active backend config for the next TX. -->
+          <label class="radio-ctl">
+            <span data-i18n="radio.tx_power" data-i18n-title="radio.tx_power_tip"
+                  title="Puissance d'émission Pluto (gauche = mini, droite = pleine puissance ; valeur = atténuation dB)">Puiss. TX</span>
+            <input type="range" id="radio-tx-att" min="0" max="89.75" step="0.25" value="30" dir="rtl" />
+            <span id="radio-tx-att-label">30 dB</span>
+            <!-- CW tune carrier: TX a steady carrier (max 30 s) at the live TX
+                 power, for setting uplink level / SWR. Pluto only. -->
+            <button id="radio-tune-tx" class="radio-tune-tx" type="button"
+                    data-i18n="radio.tune_tx" data-i18n-title="radio.tune_tx_tip"
+                    title="Émettre une porteuse CW (max 30 s) au niveau Puiss. TX">Tune</button>
+          </label>
         </div>
         <div class="radio-spectrum-wrap">
           <canvas id="radio-rf-fft" class="radio-rf-fft"></canvas>
@@ -1065,6 +1098,13 @@
           <input type="number" id="radio-lnb-lo" step="0.001" min="0"
                  data-i18n-title="radio.lnb_lo_tip"
                  title="Oscillateur local du LNB en MHz (9750 = LNB universel standard)" />
+          <span class="radio-unit">MHz</span>
+        </label>
+        <label class="radio-sat-line">
+          <span data-i18n="radio.tx_shift">Décalage TX</span>
+          <input type="number" id="radio-tx-shift" step="0.001"
+                 data-i18n-title="radio.tx_shift_tip"
+                 title="Décalage émission/réception en MHz : TX = RX + décalage (QO-100 ≈ −8089,5)" />
           <span class="radio-unit">MHz</span>
         </label>
         <label class="radio-sat-line" id="radio-rfbw-wrap" hidden>
