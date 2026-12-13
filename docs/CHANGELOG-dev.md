@@ -1973,3 +1973,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   blocks to the capture thread (conversion, Radio-tab FFT, DSP chain), so
   the DMA is drained at the network pace whatever the processing costs.
   The tick line reports the blocks waiting for the DSP.
+- Pluto TX: 1024-sample audio chunks (21 ms, 49 KB per WRITEBUF, was
+  85 ms / 196 KB) and 16 kernel buffers: the same ~340 ms queued ahead of
+  the DAC, but an RX READBUF no longer waits behind a 196 KB write.

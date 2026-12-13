@@ -47,12 +47,14 @@ use crate::error::PlutoError;
 use crate::iiod::IiodClient;
 
 /// Audio batch size pulled from the input `Vec<f32>` per chain run.
-/// 4096 samples = ~85 ms of audio at 48 kHz. The IIO TX buffer is
+/// 1024 samples = ~21 ms of audio at 48 kHz (49 KB on the wire at
+/// 576 kHz), short enough that a full-duplex RX READBUF never waits long
+/// behind a WRITEBUF on the shared iiod link. The IIO TX buffer is
 /// sized to hold exactly `TX_CHUNK_AUDIO_SAMPLES * ratio` I/Q samples
 /// so each WRITEBUF sends only modulated audio — no zero-padding,
 /// which would otherwise inject silent gaps between chunks (the chip
 /// clocks every sample in the buffer to its DAC, padding included).
-const TX_CHUNK_AUDIO_SAMPLES: usize = 4096;
+const TX_CHUNK_AUDIO_SAMPLES: usize = 1024;
 
 /// AD9361 / AD9363 TX path on Pluto consumes S16/16 LE — full int16
 /// range. We scale unit-amplitude `Complex32` PM output by this
@@ -68,12 +70,12 @@ const BYTES_PER_SCAN: usize = 4;
 /// (I), bit 1 = voltage1 (Q). Both on for normal complex TX.
 const TX_CHANNEL_MASK: u32 = 0x0000_0003;
 
-/// Kernel-side TX buffer count (double/quad-buffering). The single-buffer
-/// default underruns the DAC DMA between WRITEBUF round-trips over a
-/// high-latency transport (Pluto over ethernet), silently dropping/repeating
-/// data — corrupt symbols with no audible gap, which kills decoding. 4 mirrors
-/// libiio (what SDR Console / GNU Radio use, hence why they don't drop).
-const TX_KERNEL_BUFFERS: usize = 4;
+/// Kernel-side TX buffer count. The single-buffer default underruns the DAC
+/// DMA between WRITEBUF round-trips over a high-latency transport (Pluto over
+/// ethernet), silently dropping/repeating data — corrupt symbols with no
+/// audible gap, which kills decoding. 16 x 21 ms ≈ 340 ms queued ahead of
+/// the DAC.
+const TX_KERNEL_BUFFERS: usize = 16;
 
 /// Throttled-error tick.
 const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
@@ -413,7 +415,7 @@ fn run_tx_loop(
     // because the AD9361 DAC clocks every sample in the buffer
     // regardless of whether it carries signal.
     let chunk_iq_samples = TX_CHUNK_AUDIO_SAMPLES * session.negotiated_rate.ratio;
-    // Quad-buffer the kernel TX so the DAC DMA stays fed across a high-latency
+    // Multi-buffer the kernel TX so the DAC DMA stays fed across a high-latency
     // transport (ethernet) — see TX_KERNEL_BUFFERS. Must precede OPEN.
     let _ = client.set_buffers_count(crate::device::iio_names::TX_BUFFER, TX_KERNEL_BUFFERS);
     client
@@ -660,7 +662,7 @@ fn run_tx_loop_ssb(
         0.0
     };
 
-    // Quad-buffer the kernel TX so the DAC DMA stays fed across a high-latency
+    // Multi-buffer the kernel TX so the DAC DMA stays fed across a high-latency
     // transport (ethernet) — the single-buffer default underruns between
     // WRITEBUF round-trips and silently drops/repeats data (corrupt symbols, no
     // audible gap). Mirrors libiio. Must precede OPEN.
