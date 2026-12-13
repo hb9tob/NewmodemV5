@@ -1902,3 +1902,20 @@ repeater. The RX tab could not be read during a transmission; fixed here.
 - Bench `qo100-profiles.toml`: the new list of profiles. Its cases still
   use the 2.7 kHz RX filter (`sim.rx-bw-hz` is per case, not per
   profile); not run.
+
+## QO-100 CPU with 11 profiles, forced profile, Pi 5 projection (2026-12-13)
+- `stream_profile` prints the profiles of the superframes decoded and the
+  median analysis time.
+- Ryzen, 12 on-air captures (690 s): 11 profiles duty 0.027, longest
+  187 ms, 6 files, 675 codewords; the capture's own profile only (forced
+  by the operator) duty 0.020, longest 191 ms, 6 files, 670 codewords.
+  180 s of noise: 0.027 vs 0.015 (median 26.4 vs 14.3 ms per 1 s hop).
+- On air, test7 journal (15 min, 11 profiles): duty 0.030, idle median
+  44 ms per hop (other stations on the segment trigger searches), longest
+  198 ms.
+- Pi 5 projection (x ~11, from the FM journals): 11 profiles 0.33 for the
+  session, 0.48 idle on air (the worst case, at the 0.5 target), forced
+  profile ~0.27 idle on air (derived from the noise ratio), 0.22
+  receiving. The longest analysis (~2.2 s on the Pi 5) is one superframe
+  decode, the same with a forced profile; the 10 s ring absorbs it. Not
+  measured on a Pi 5.

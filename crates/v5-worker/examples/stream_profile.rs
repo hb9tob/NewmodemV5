@@ -1,6 +1,7 @@
 //! CPU profile of the streaming worker over a capture: pushes 20 ms
-//! chunks as fast as possible and prints the codewords, the duty, the
-//! longest analyses and the decoder stage times.
+//! chunks as fast as possible and prints the codewords, the profiles of
+//! the superframes decoded, the duty, the longest and median analyses and
+//! the decoder stage times.
 //!
 //! `cargo run --release -p v5-worker --example stream_profile -- capture.wav [fm|qo100] [PROFILE,...]`
 //!
@@ -39,6 +40,7 @@ fn main() {
     let t0 = Instant::now();
     let (mut windows, mut files, mut cws) = (0, 0, 0);
     let mut walls: Vec<f64> = Vec::new();
+    let mut decoded: std::collections::BTreeSet<String> = Default::default();
     let mut count = |ev: Vec<RxEvent>| {
         for e in ev {
             match e {
@@ -50,6 +52,9 @@ fn main() {
                     cws = cws.max(cw_total);
                 }
                 RxEvent::FileComplete { .. } => files += 1,
+                RxEvent::Superframe { profile, .. } => {
+                    decoded.insert(profile);
+                }
                 _ => {}
             }
         }
@@ -65,7 +70,12 @@ fn main() {
     let audio = x.len() as f64 / v5_worker::FS;
     let t = engine.stage_times();
     println!("{path}: audio {audio:.1} s, {windows} windows, {files} files, {cws} codewords");
+    let decoded: Vec<String> = decoded.into_iter().collect();
+    println!("profiles decoded: {}", decoded.join(","));
     walls.sort_by(|a, b| b.total_cmp(a));
+    if !walls.is_empty() {
+        println!("median analysis (ms): {:.1}", walls[walls.len() / 2]);
+    }
     walls.truncate(4);
     println!("longest analyses (ms): {walls:.0?}");
     println!("wall {wall:.2} s, duty {:.3}", wall / audio);
