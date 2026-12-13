@@ -29,6 +29,7 @@ export function ensureRadioSettings() {
 
 export const radioState = {
   rf: null, // latest RF SpectrumFrame {bins_db, center_hz, span_hz, seq}
+  audio: null, // latest audio SpectrumFrame
   smeterDb: null, // EMA-smoothed channel power, dBFS
   tune: null, // latest TuneState
   demodMode: "nbfm", // "nbfm" | "ssb_usb" — selects the meter drawn
@@ -905,6 +906,10 @@ export function stopRadioRender() {
 
 export function renderRadio() {
   drawRadioSmeter();
+  // Audio spectrum cut at 4 kHz: NBFM useful audio is ~300-2700 Hz, so show
+  // only 0-4 kHz of the 0-24 kHz band (= 4000/24000 of the bins) — the voice
+  // band fills the panel and the dead high end is dropped.
+  drawRadioSpectrum("radio-audio-fft", radioState.audio, "#29B6F6", 4000 / 24000);
   updateBeaconCalButton();
   drawRadioRf();
 }

@@ -1957,3 +1957,6 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   did not stop it in WebView2, so it is dropped). The beacon-calibration
   button moves into the monitoring card. The S-meter canvas gets
   `height: 0` + flex-grow so its bitmap never sets the top-strip height.
+- Radio tab: audio spectrum back (alone in the right card, `height: 0` +
+  flex-grow like the S-meter). Confirmed on air: with the panels removed
+  the tab no longer grows at 150 % scaling.

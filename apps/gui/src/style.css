@@ -2762,6 +2762,16 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   padding-bottom: 0.5rem;
   border-bottom: 1px solid #2a2d34;
 }
+.radio-audio-fft {
+  width: 100%;
+  /* Same as .radio-smeter: the height comes from the card, never from the
+     bitmap (no growth loop at display scaling above 100 %). */
+  height: 0;
+  flex: 1 1 auto;
+  min-height: 48px;
+  background: #0a0a0a;
+  border-radius: 4px;
+}
 .radio-monitor-row {
   display: flex;
   align-items: center;
@@ -2921,6 +2931,7 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   .radio-sat-line { font-size: 8.5px; gap: 0.15rem; }
   .radio-sat-line input[type="number"] { font-size: 8.5px; padding: 1px 2px; }
 
+  .radio-audio-fft { min-height: 24px; }
   .radio-monitor-row { gap: 0.2rem; font-size: 9.5px; }
   .radio-monitor-row select { font-size: 9.5px; min-height: 22px; padding: 0 2px; }
   .radio-monitor-row input[type="range"] { min-height: 20px; }

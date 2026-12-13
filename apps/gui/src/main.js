@@ -346,6 +346,9 @@ function wireEvents() {
   listen("radio_spectrum", (event) => {
     radioState.rf = event.payload;
   });
+  listen("radio_audio_spectrum", (event) => {
+    radioState.audio = event.payload;
+  });
   listen("radio_smeter", (event) => {
     const p = event.payload || {};
     // EMA-smooth so the needle doesn't jitter.

@@ -27,6 +27,7 @@
   "radio.freq_input_tip": "Listening frequency in MHz",
   "radio.tune": "Tune",
   "radio.recenter": "Recenter LO",
+  "radio.audio_spectrum": "Audio spectrum",
   "radio.recenter_tip": "Recenter the local oscillator (digital offset → nominal)",
   "radio.monitor_out": "Monitor output",
   "radio.monitor_off": "— Monitoring off —",

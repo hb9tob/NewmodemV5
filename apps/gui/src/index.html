@@ -948,8 +948,10 @@
             </div>
           </div>
         </div>
-        <!-- Top-right: monitoring -->
+        <!-- Top-right: audio spectrum + monitoring -->
         <div class="radio-card radio-audio-card">
+          <div class="radio-card-title" data-i18n="radio.audio_spectrum">Spectre audio</div>
+          <canvas id="radio-audio-fft" class="radio-audio-fft"></canvas>
           <!-- Calibrate the LNB LO on the QO-100 BPSK beacon: shown only in
                SSB within ±10 kHz of 10489.750 — see updateBeaconCalButton. -->
           <button id="radio-beacon-cal" class="radio-beacon-cal" hidden
