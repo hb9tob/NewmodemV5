@@ -57,11 +57,16 @@ use crate::iiod::{ChanDir, IiodClient};
 pub const AUDIO_RATE: u32 = sdr_dsp::AUDIO_RATE;
 
 /// IIO buffer size, in scan cycles (= I/Q sample pairs). At 576 kHz,
-/// 8192 is ~14 ms per refill — small enough that the GUI feels
-/// responsive but big enough that USB scheduling jitter doesn't
-/// starve the buffer. Multiple of 16 to match the AD9361 driver's
-/// `length_align_bytes` on `cf-ad9361-lpc`.
-const RX_BUFFER_SAMPLES: usize = 8192;
+/// 32768 is ~57 ms per refill. Multiple of 16 to match the AD9361
+/// driver's `length_align_bytes` on `cf-ad9361-lpc`.
+const RX_BUFFER_SAMPLES: usize = 32768;
+
+/// Kernel-side RX buffer count. The DMA overwrites nothing: when every
+/// block is full it drops the incoming samples, silently. Over ethernet,
+/// with a full-duplex TX sharing the iiod server, a READBUF round trip can
+/// stall for tens of ms; 8 x 57 ms ≈ 455 ms of slack keeps the stream
+/// contiguous through such stalls.
+const RX_KERNEL_BUFFERS: usize = 8;
 
 /// Bytes per scan cycle on Pluto RX: I (i16 LE) + Q (i16 LE).
 const BYTES_PER_SCAN: usize = 4;
@@ -73,9 +78,9 @@ const RX_CHANNEL_MASK: u32 = 0x0000_0003;
 /// Audio samples per `Vec<f32>` pushed into the worker mpsc. 1200
 /// samples = 25 ms at 48 kHz, which matches what the cpal soundcard
 /// backend delivers per callback. One refill of [`RX_BUFFER_SAMPLES`]
-/// produces ~683 audio samples after ÷12 decimation, so we accumulate
-/// 2-3 refills' worth before flushing. Equalising the chunk shape
-/// between cpal and Pluto keeps the worker side homogeneous.
+/// produces ~2730 audio samples after ÷12 decimation, flushed as
+/// chunks of this size. Equalising the chunk shape between cpal and
+/// Pluto keeps the worker side homogeneous.
 const TARGET_CHUNK_SAMPLES: usize = 1200;
 
 /// AD9361 / AD9363 RX path on Pluto outputs S12 in S16 LE — a 12-bit
@@ -241,6 +246,8 @@ fn capture_loop(
     // Generous server-side timeout so a slow first refill (chip
     // calibration) doesn't trip a benign error.
     let _ = client.set_iiod_timeout(2000);
+    // Must precede OPEN.
+    let _ = client.set_buffers_count(crate::device::iio_names::RX_BUFFER, RX_KERNEL_BUFFERS);
 
     client
         .open_buffer(
@@ -314,9 +321,9 @@ fn capture_loop(
     let mut total_iq_samples: u64 = 0;
 
     // Aggregation buffer between refills — one refill produces
-    // ~RX_BUFFER_SAMPLES/ratio audio samples (~683 at 576 kHz ÷12),
-    // smaller than [`TARGET_CHUNK_SAMPLES`]. We accumulate until we
-    // have a full chunk, then flush.
+    // ~RX_BUFFER_SAMPLES/ratio audio samples (~2730 at 576 kHz ÷12);
+    // full chunks of [`TARGET_CHUNK_SAMPLES`] are flushed, the rest
+    // waits for the next refill.
     let mut pending: Vec<f32> = Vec::with_capacity(TARGET_CHUNK_SAMPLES * 2);
 
     while !stop.load(Ordering::Relaxed) {

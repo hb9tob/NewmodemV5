@@ -1965,3 +1965,7 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   spectrum.
 - Settings: the TX device list offers the SDRs whose backend can transmit
   (Pluto), as in NewModem; it listed sound cards only.
+- Pluto RX: 32768-sample refills (57 ms) and 8 kernel buffers (~455 ms
+  of slack, was ~4 x 14 ms). On air, full-duplex Pluto TX over ethernet:
+  every other HIGH8 superframe damaged by sample slips with no level
+  gap, the signature of silent RX DMA overflow.
