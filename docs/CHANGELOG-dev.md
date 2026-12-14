@@ -2081,3 +2081,11 @@ on its first launches. To see where:
   tab opens with a status message (`startup_status` command).
 - Checked on Windows: a killed launch is detected by the next one (RX
   not started, settings open), a window close removes the marker.
+
+## Version 5.3.1 (2026-12-14)
+- `v5-modem-gui` and `v5-modem` CLI at 5.3.1. Since 5.3.0: TX on a Pluto
+  SDR again (Radio-tab TX panel, tune carrier, live TX power, default
+  -20 dB, 1 dB arrows), Pluto RX/TX buffering fixes, SDR reopened on the
+  LO left, QO-100 RX audio shift and SSB filter up to 6 kHz, start-up
+  diagnostics (`newmodem.log`, fatal-error dialog, no RX auto-start after
+  a crashed launch). Waveforms unchanged: interoperable with 5.3.0.
