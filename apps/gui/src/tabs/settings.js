@@ -7,7 +7,7 @@
 import { invoke } from "../lib/ipc.js";
 import { t } from "../i18n.js";
 import { currentSettings, modemProfiles, setModemProfiles } from "../lib/state.js";
-import { logEvent } from "../lib/log.js";
+import { logEvent, appLog } from "../lib/log.js";
 import { on, emit } from "../lib/bus.js";
 import { sdrBackends, isBackendEnabled, refreshSdrPanels, prefetchCapsForSelected } from "../lib/sdr.js";
 import { now } from "../lib/format.js";
@@ -493,6 +493,7 @@ export async function persistSettings() {
     emit("tx:refresh-estimate");
   } catch (err) {
     if (statusEl) statusEl.textContent = t("status.error_prefix", { err });
+    appLog("settings", `save failed: ${err}`);
   }
 }
 

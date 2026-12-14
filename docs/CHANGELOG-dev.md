@@ -2089,3 +2089,15 @@ on its first launches. To see where:
   LO left, QO-100 RX audio shift and SSB filter up to 6 kHz, start-up
   diagnostics (`newmodem.log`, fatal-error dialog, no RX auto-start after
   a crashed launch). Waveforms unchanged: interoperable with 5.3.0.
+
+## Fix: Radio-tab TX power arrows not saved (2026-12-14)
+- The ▼/▲ TX power arrows (and the level Auto button) share the
+  `.radio-step` class of the frequency step buttons, so they also got the
+  frequency-step handler: `tuneRadioTo(f + Number(undefined))` set
+  `rx_freq_hz` / `tx_freq_hz` of the Pluto config to NaN. NaN is sent as
+  null, `save_settings` rejects it (u64), and every later save of the
+  session failed silently: power, frequency, everything since was lost at
+  the next start (on 2026-12-13 the last write was at 22:48, the session
+  ran to 23:00). The step handler now binds only `.radio-step[data-step]`,
+  `tuneRadioTo` ignores a non-finite frequency, and a failed settings save
+  goes to `newmodem.log`.

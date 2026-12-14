@@ -280,6 +280,9 @@ export function currentRadioHz() {
 // = sky − LNB LO; both the dialed sky value and the derived uplink are kept in
 // the active backend config.
 export function tuneRadioTo(skyHz) {
+  // A non-finite frequency would be saved as null and every later settings
+  // save would fail.
+  if (!Number.isFinite(skyHz)) return;
   const sky = Math.max(0, Math.round(skyHz));
   const cfg = activeRadioCfg();
   const offset = skyOffsetHz(cfg);
@@ -376,8 +379,10 @@ export async function setupRadioTab() {
     const v = parseFloat(e.target.value);
     if (isFinite(v)) tuneRadioTo(v * 1e6);
   });
-  // Step buttons (digital fine-tune in the common case).
-  for (const b of document.querySelectorAll(".radio-step")) {
+  // Frequency step buttons (digital fine-tune in the common case). Only those
+  // with a data-step: the TX power arrows and the level Auto button share the
+  // .radio-step look, and a NaN step would poison the saved frequencies.
+  for (const b of document.querySelectorAll(".radio-step[data-step]")) {
     b.addEventListener("click", () => {
       tuneRadioTo(currentRadioHz() + Number(b.dataset.step));
     });
