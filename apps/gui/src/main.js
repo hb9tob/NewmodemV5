@@ -221,7 +221,8 @@ async function loadSettings() {
 
   // SDR controls are built on demand by `renderSdrPanel` (called
   // from `loadDevices` once the dropdown selection is known). The
-  // per-backend config is kept in `currentSettings.sdr_settings.backends[id]`
+  // per-family config of each backend is kept in
+  // `currentSettings.sdr_settings.backends[id].configs[family]`
   // and surfaced through `data-sdr-field` inputs — no per-backend
   // load block here.
   applyTxSettingsToUI();

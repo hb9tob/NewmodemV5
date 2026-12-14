@@ -2,7 +2,8 @@
 //! V5 GUI never reads or rewrites another modem's settings.
 
 use crate::overlay::{default_overlay_slots, Overlay};
-use sdr_core::{GainSetting, ManualGainValue, SdrConfig};
+use sdr_core::{DemodMode, GainSetting, ManualGainValue, SdrConfig};
+use v5_phy::FamilyId;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -105,7 +106,7 @@ pub struct Settings {
     pub tx_save_wav: bool,
     /// Channel family of the station (spec section 2.1): selects the profile
     /// table of TX and RX; never signalled on air.
-    pub channel_family: v5_phy::FamilyId,
+    pub channel_family: FamilyId,
     /// Profiles the receiver searches (names from the family's profile
     /// table); empty = all of them.
     pub rx_profiles: Vec<String>,
@@ -159,7 +160,7 @@ impl Default for Settings {
             tx_history_max: 100,
             tx_image_max_min: 5,
             tx_save_wav: false,
-            channel_family: v5_phy::FamilyId::Fm,
+            channel_family: FamilyId::Fm,
             rx_profiles: Vec::new(),
             full_duplex_enabled: false,
             overlays: default_overlay_slots(),
@@ -248,8 +249,14 @@ pub struct BackendSettings {
     /// status next to the checkbox.
     #[serde(default)]
     pub enabled: bool,
+    /// SDR config of each channel family: FM and QO-100 keep their own
+    /// frequencies, demodulator, filters, LNB/shift and TX power.
     #[serde(default)]
-    pub config: SdrConfig,
+    pub configs: HashMap<FamilyId, SdrConfig>,
+    /// Single config of settings files written before the per-family split;
+    /// [`load`] moves it to the station's family.
+    #[serde(default, skip_serializing)]
+    config: Option<SdrConfig>,
     /// MRU list of recently-used frequencies, in Hz (most-recent
     /// first, capped at 6, deduplicated on insert).
     #[serde(default)]
@@ -258,18 +265,32 @@ pub struct BackendSettings {
 
 impl Settings {
     /// Build the [`SdrConfig`] to hand to a particular backend: the stored
-    /// config for `backend_id` if any, else [`default_sdr_config_for`]; the
-    /// `device_id` is overwritten with the live composite parse.
+    /// config of `backend_id` for the station's channel family if any, else
+    /// [`default_sdr_config_for`]; the `device_id` is overwritten with the
+    /// live composite parse. The demodulator follows the family.
     pub fn sdr_config_for(&self, backend_id: &str, device_id: &str) -> SdrConfig {
+        let family = self.channel_family;
         let mut cfg = self
             .sdr_settings
             .backends
             .get(backend_id)
-            .map(|bs| bs.config.clone())
-            .unwrap_or_else(|| default_sdr_config_for(backend_id));
+            .and_then(|bs| bs.configs.get(&family).cloned())
+            .unwrap_or_else(|| default_sdr_config_for(backend_id, family));
         cfg.backend_id = backend_id.to_string();
         cfg.device_id = device_id.to_string();
+        cfg.rx_demod_mode = demod_mode_of(family);
         cfg
+    }
+
+    /// Move the single config of an older settings file to the station's
+    /// channel family.
+    fn split_sdr_configs_by_family(&mut self) {
+        let family = self.channel_family;
+        for bs in self.sdr_settings.backends.values_mut() {
+            if let Some(cfg) = bs.config.take() {
+                bs.configs.entry(family).or_insert(cfg);
+            }
+        }
     }
 
     /// TX level of the current station (callsign, TX rig, relay), or the
@@ -311,10 +332,49 @@ impl Settings {
     }
 }
 
-/// Historical defaults for known backends. Keys come from the
+/// Demodulator of a channel family: NBFM for FM, SSB USB for QO-100.
+pub fn demod_mode_of(family: FamilyId) -> DemodMode {
+    match family {
+        FamilyId::Fm => DemodMode::Nbfm,
+        FamilyId::Qo100 => DemodMode::SsbUsb,
+    }
+}
+
+/// QO-100 narrowband transponder: middle BPSK beacon (sky), universal LNB
+/// LO and uplink shift (TX = sky + shift).
+pub const QO100_BEACON_HZ: u64 = 10_489_750_000;
+pub const QO100_LNB_LO_HZ: u64 = 9_750_000_000;
+pub const QO100_SHIFT_HZ: i64 = -8_089_500_000;
+
+/// Default config of a backend for a channel family. QO-100 starts on the
+/// middle beacon with the LNB, the uplink shift, the 5.5 kHz SSB filter
+/// and the 1300 Hz RX audio shift (spec section 1), and on a Pluto an RF
+/// filter that passes the whole transponder.
+pub fn default_sdr_config_for(backend_id: &str, family: FamilyId) -> SdrConfig {
+    let mut cfg = default_fm_sdr_config_for(backend_id);
+    cfg.rx_demod_mode = demod_mode_of(family);
+    if family == FamilyId::Qo100 {
+        let if_hz = QO100_BEACON_HZ - QO100_LNB_LO_HZ;
+        cfg.rx_freq_hz = if_hz;
+        cfg.tx_freq_hz = (QO100_BEACON_HZ as i64 + QO100_SHIFT_HZ) as u64;
+        cfg.ssb_bandwidth_hz = 5_500.0;
+        cfg.rx_audio_shift_hz = 1_300.0;
+        if backend_id == "pluto" {
+            cfg.rf_bandwidth_hz = Some(540_000);
+        }
+        let ex = &mut cfg.backend_extras;
+        ex.insert("lnb_enabled".into(), serde_json::json!(true));
+        ex.insert("lnb_lo_hz".into(), serde_json::json!(QO100_LNB_LO_HZ));
+        ex.insert("tx_rx_shift_hz".into(), serde_json::json!(QO100_SHIFT_HZ));
+        ex.insert("rx_lo_hz".into(), serde_json::json!(if_hz));
+    }
+    cfg
+}
+
+/// FM defaults of the known backends. Keys come from the
 /// `SdrBackend::id()` of each compiled-in impl. Unknown IDs get a
 /// barely-useful blank config; the GUI's first save replaces it.
-pub fn default_sdr_config_for(backend_id: &str) -> SdrConfig {
+fn default_fm_sdr_config_for(backend_id: &str) -> SdrConfig {
     match backend_id {
         "pluto" => {
             let mut cfg = SdrConfig {
@@ -425,10 +485,12 @@ fn settings_path() -> PathBuf {
 }
 
 pub fn load() -> Settings {
-    std::fs::read_to_string(settings_path())
+    let mut s: Settings = std::fs::read_to_string(settings_path())
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    s.split_sdr_configs_by_family();
+    s
 }
 
 /// True when the operator chose an empty collector URL ("no submission").
@@ -485,6 +547,56 @@ mod tests {
         assert_eq!(s.effective_tx_level_dbfs(), -10.0);
         s.relay = "Simplex".into();
         assert_eq!(s.effective_tx_level_dbfs(), -7.0);
+    }
+
+    #[test]
+    fn single_sdr_config_moves_to_the_station_family() {
+        let mut s: Settings = serde_json::from_str(
+            r#"{"channel_family": "qo100",
+                "sdr_settings": {"backends": {"pluto": {"enabled": true,
+                  "config": {"rx_freq_hz": 739800000}}}}}"#,
+        )
+        .unwrap();
+        s.split_sdr_configs_by_family();
+        let bs = &s.sdr_settings.backends["pluto"];
+        assert!(bs.config.is_none());
+        assert_eq!(bs.configs[&FamilyId::Qo100].rx_freq_hz, 739_800_000);
+        assert!(!bs.configs.contains_key(&FamilyId::Fm));
+        let json = serde_json::to_value(&s).unwrap();
+        assert!(json["sdr_settings"]["backends"]["pluto"].get("config").is_none());
+        assert!(json["sdr_settings"]["backends"]["pluto"]["configs"]["qo100"].is_object());
+    }
+
+    #[test]
+    fn each_family_keeps_its_own_sdr_config() {
+        let mut s = Settings::default();
+        let mut fm = default_sdr_config_for("pluto", FamilyId::Fm);
+        fm.rx_freq_hz = 433_500_000;
+        let mut qo = default_sdr_config_for("pluto", FamilyId::Qo100);
+        qo.rx_freq_hz = 739_900_000;
+        let bs = s.sdr_settings.backends.entry("pluto".into()).or_default();
+        bs.configs.insert(FamilyId::Fm, fm);
+        bs.configs.insert(FamilyId::Qo100, qo);
+        assert_eq!(s.sdr_config_for("pluto", "usb:1").rx_freq_hz, 433_500_000);
+        assert_eq!(s.sdr_config_for("pluto", "usb:1").rx_demod_mode, DemodMode::Nbfm);
+        s.channel_family = FamilyId::Qo100;
+        let cfg = s.sdr_config_for("pluto", "usb:1");
+        assert_eq!(cfg.rx_freq_hz, 739_900_000);
+        assert_eq!(cfg.rx_demod_mode, DemodMode::SsbUsb);
+        assert_eq!(cfg.device_id, "usb:1");
+    }
+
+    #[test]
+    fn qo100_default_sits_on_the_beacon_with_lnb_and_shift() {
+        let cfg = default_sdr_config_for("pluto", FamilyId::Qo100);
+        assert_eq!(cfg.rx_freq_hz + QO100_LNB_LO_HZ, QO100_BEACON_HZ);
+        assert_eq!(cfg.tx_freq_hz, 2_400_250_000);
+        assert_eq!(cfg.rx_demod_mode, DemodMode::SsbUsb);
+        assert_eq!(cfg.rf_bandwidth_hz, Some(540_000));
+        assert_eq!(cfg.backend_extras["lnb_enabled"], serde_json::json!(true));
+        let fm = default_sdr_config_for("pluto", FamilyId::Fm);
+        assert_eq!(fm.rx_freq_hz, 145_500_000);
+        assert_eq!(fm.rx_demod_mode, DemodMode::Nbfm);
     }
 
     #[test]

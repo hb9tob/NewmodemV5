@@ -2114,3 +2114,18 @@ on its first launches. To see where:
   SNR; 10 % sufficed. Saved settings keep their value.
 - The RaptorQ loss tests in `raptorq_codec` keep an explicit 30 % margin
   (`TEST_REPAIR_PCT`): they test recovery, not the default.
+
+## SDR config per channel family (2026-12-14)
+- Each SDR backend keeps one config per channel family
+  (`BackendSettings.configs`, keyed `fm` / `qo100`): frequencies,
+  demodulator, filters, RX audio shift, LNB / uplink shift and TX power
+  are remembered separately for FM and QO-100. `sdr_config_for` and the
+  GUI's `ensureBackendConfig` return the config of the station's family;
+  the demodulator follows the family (NBFM / SSB USB).
+- A family's first config is its default: FM as before; QO-100 on the
+  middle beacon, LNB 9750 MHz, shift -8089.5 MHz, SSB 5.5 kHz, RX audio
+  shift 1300 Hz, Pluto RF filter 540 kHz.
+- A settings file with the single `config` of each backend is moved to the
+  station's current family on load.
+- Changing the family re-renders the SDR panels and the Radio tab from the
+  new family's config.

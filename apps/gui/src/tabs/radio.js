@@ -368,6 +368,8 @@ export async function setupRadioTab() {
   on("capture:started", () => pushRadioControlsLive());
   // Settings emits this when the RX device changes (Radio tab is SDR-only).
   on("rx-device:changed", () => refreshRadioTabVisibility());
+  // FM and QO-100 keep their own SDR config: show the new family's.
+  on("family:changed", () => reseedRadioForFamily());
   // Frequency entry + tune button.
   document.getElementById("radio-freq-set")?.addEventListener("click", () => {
     const v = parseFloat(document.getElementById("radio-freq-input").value);
@@ -947,6 +949,17 @@ export function seedRadioFreqInput() {
   applyDemodModeUi(mode);
   // LNB / TX-shift / TX-power controls reflect the persisted backend config.
   seedSatControls(cfg);
+}
+
+/// Show the SDR config of the station's (new) channel family: the dial,
+/// demodulator, filters, LNB/shift and TX power all come from it. The live
+/// tune state belongs to the previous family until the RX restarts.
+export function reseedRadioForFamily() {
+  radioState.tune = null;
+  const input = document.getElementById("radio-freq-input");
+  if (input) input.value = "";
+  renderRadioGain();
+  seedRadioFreqInput();
 }
 
 /// Reflect the persisted LNB / TX-shift / TX-power values into their controls

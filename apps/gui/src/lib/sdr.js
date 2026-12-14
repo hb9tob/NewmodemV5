@@ -162,17 +162,21 @@ export function getCapsForSelected(selectId) {
   return family ? family.capabilities : null;
 }
 
+/// Config of `backendId` for the station's channel family: FM and QO-100
+/// each keep their own (settings.rs, BackendSettings.configs).
 export function ensureBackendConfig(backendId) {
   if (!currentSettings.sdr_settings) currentSettings.sdr_settings = { backends: {} };
   if (!currentSettings.sdr_settings.backends) currentSettings.sdr_settings.backends = {};
   let entry = currentSettings.sdr_settings.backends[backendId];
   if (!entry) {
-    entry = { config: makeDefaultSdrConfig(backendId), freq_favorites: [] };
+    entry = { configs: {}, freq_favorites: [] };
     currentSettings.sdr_settings.backends[backendId] = entry;
   }
-  if (!entry.config) entry.config = makeDefaultSdrConfig(backendId);
+  if (!entry.configs) entry.configs = {};
   if (!entry.freq_favorites) entry.freq_favorites = [];
-  return entry.config;
+  const family = currentSettings.channel_family || "fm";
+  if (!entry.configs[family]) entry.configs[family] = makeDefaultSdrConfig(backendId, family);
+  return entry.configs[family];
 }
 
 export function ensureBackendEntry(backendId) {
@@ -180,7 +184,33 @@ export function ensureBackendEntry(backendId) {
   return currentSettings.sdr_settings.backends[backendId];
 }
 
-export function makeDefaultSdrConfig(backendId) {
+// QO-100 narrowband transponder: middle BPSK beacon (sky), universal LNB LO
+// and uplink shift (TX = sky + shift). Mirrors settings.rs.
+export const QO100_BEACON_HZ = 10_489_750_000;
+export const QO100_LNB_LO_HZ = 9_750_000_000;
+export const QO100_SHIFT_HZ = -8_089_500_000;
+
+/// Default config of a backend for a channel family. Mirrors
+/// `default_sdr_config_for` in settings.rs: QO-100 starts on the middle
+/// beacon, SSB USB, LNB on, uplink shift, 5.5 kHz filter, 1300 Hz RX audio
+/// shift, and a Pluto RF filter passing the whole transponder.
+export function makeDefaultSdrConfig(backendId, family) {
+  const cfg = makeDefaultFmSdrConfig(backendId);
+  if (family !== "qo100") return cfg;
+  const ifHz = QO100_BEACON_HZ - QO100_LNB_LO_HZ;
+  cfg.rx_freq_hz = ifHz;
+  cfg.tx_freq_hz = QO100_BEACON_HZ + QO100_SHIFT_HZ;
+  cfg.rx_demod_mode = "ssb_usb";
+  cfg.ssb_bandwidth_hz = 5500.0;
+  cfg.rx_audio_shift_hz = 1300;
+  if (backendId === "pluto") cfg.rf_bandwidth_hz = 540_000;
+  Object.assign(cfg.backend_extras, {
+    lnb_enabled: true, lnb_lo_hz: QO100_LNB_LO_HZ, tx_rx_shift_hz: QO100_SHIFT_HZ, rx_lo_hz: ifHz,
+  });
+  return cfg;
+}
+
+function makeDefaultFmSdrConfig(backendId) {
   if (backendId === "pluto") {
     return {
       backend_id: "pluto", device_id: "",

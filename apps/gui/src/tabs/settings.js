@@ -197,8 +197,9 @@ export function applyChannelFamilyToUI() {
 }
 
 // A new family: reload its profile table, search all of its profiles,
-// re-select the TX profile, and restart a running reception (its decoder
-// and acquirer are built for one family at RX start).
+// re-select the TX profile, show the family's own SDR config, and restart a
+// running reception (its decoder and acquirer are built for one family at
+// RX start, the SDR opens with the family's config).
 async function onChannelFamilyChange(ev) {
   const family = ev.target.value;
   if (family === (currentSettings.channel_family || "fm")) return;
@@ -208,6 +209,8 @@ async function onChannelFamilyChange(ev) {
   await persistSettings();
   await loadModemProfiles();
   applyRxProfilesToUI();
+  refreshSdrPanels();
+  emit("family:changed");
   logEvent("channel_family", { family });
   // The TX tab takes the (possibly new) profile of the new table and
   // starts a new session.
@@ -480,7 +483,7 @@ export async function persistSettings() {
   }
 
   // SDR-specific config is mutated directly on
-  // `currentSettings.sdr_settings.backends[id].config` by the
+  // `currentSettings.sdr_settings.backends[id].configs[family]` by the
   // `data-sdr-field` listeners (`onSdrFieldChange`) before
   // `persistSettings` runs — no per-backend reading block here.
   const statusEl = document.getElementById("settings-status");
