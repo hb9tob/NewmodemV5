@@ -33,7 +33,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use io_audio::devices::{list_input_devices, list_output_devices, DeviceInfo};
-use sdr_core::{DemodMode, DeviceDescriptor, GainSetting, ManualGainValue};
+use sdr_core::{DeviceDescriptor, GainSetting, ManualGainValue};
 use tauri::{AppHandle, Emitter, Manager, State};
 use v5_worker::journal::Journal;
 use v5_worker_base::radio::RadioUiCommand;
@@ -714,16 +714,6 @@ fn set_deviation(hz: f32, state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_demod_mode(mode: String, state: State<'_, AppState>) -> Result<(), String> {
-    let m = if mode == "ssb_usb" {
-        DemodMode::SsbUsb
-    } else {
-        DemodMode::Nbfm
-    };
-    send_radio_cmd(&state, RadioUiCommand::SetDemodMode(m))
-}
-
-#[tauri::command]
 fn set_ssb_bandwidth(hz: f32, state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::SetSsbBandwidth(hz))
 }
@@ -1076,7 +1066,6 @@ fn main() {
             set_radio_gain,
             set_antenna,
             set_deviation,
-            set_demod_mode,
             set_ssb_bandwidth,
             set_squelch,
             set_monitor_output,

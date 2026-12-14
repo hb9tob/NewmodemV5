@@ -9,7 +9,7 @@ import { currentSettings } from "../lib/state.js";
 import { getSelectedBackendId } from "../lib/dom.js";
 import { escapeHtml } from "../lib/format.js";
 import { on, emit } from "../lib/bus.js";
-import { sdrBackends, getCapsForSelected, ensureBackendConfig, txPowerMaxDb, limitTxAttenuationDb, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
+import { sdrBackends, getCapsForSelected, ensureBackendConfig, QO100_BEACON_HZ, QO100_LNB_LO_HZ, txPowerMaxDb, limitTxAttenuationDb, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
 import { startCapture, stopCapture } from "../lib/capture.js";
 
 export function ensureRadioSettings() {
@@ -35,12 +35,11 @@ export const radioState = {
   excursion: null, // latest FM-excursion frame {peak_hz, rms_hz, max_dev_hz, seq}
   excHist: [], // rolling history of {peak, rms} (Hz) for the scrolling graph
   excLastSeq: -1, // last ingested excursion seq (dedup vs the 60 Hz RAF)
-  demodMode: "nbfm", // "nbfm" | "ssb_usb" — selects the meter drawn
+  demodMode: "nbfm", // "nbfm" | "ssb_usb", from the channel family — selects the meter drawn
   audioLevel: null, // latest SSB level frame {peak, rms, seq} (linear, 1.0 = full scale)
   levelHist: [], // rolling history of {peak, rms} (linear) for the SSB level graph
   levelLastSeq: -1, // last ingested SSB-level seq
   rafId: null,
-  bandPlanQo100: false, // QO-100 NB transponder band-plan overlay active
   rfSmoothed: null, // EMA-averaged copy of the latest RF frame (display only)
   rfSmoothSeq: -1, // last RF seq folded into rfSmoothed
   rfHeld: null, // peak hang/decay envelope of the RF line spectrum (display only)
@@ -53,17 +52,21 @@ export const radioState = {
   wfH: 0,
 };
 
-// QO-100 (Es'hail-2) narrowband transponder reference frequencies (sky/downlink),
-// the standard universal-LNB local oscillator, and the constant uplink shift.
-// Beacons are the firm anchors (AMSAT-DL band plan); TX = sky_RX + shift.
-export const QO100_DOWNLINK_CENTER_HZ = 10_489_750_000; // middle BPSK beacon = passband centre
+// QO-100 (Es'hail-2) narrowband transponder edge beacons (sky/downlink); the
+// middle BPSK beacon and the LNB LO come from lib/sdr.js.
 export const QO100_BEACON_LOWER_HZ = 10_489_500_000; // lower CW beacon (lower edge)
-export const QO100_BEACON_UPPER_HZ = 10_490_000_000; // upper CW beacon (upper edge)
-export const QO100_LNB_LO_HZ = 9_750_000_000; // standard universal LNB local oscillator
-export const QO100_SHIFT_HZ = -8_089_500_000; // uplink = downlink − 8089.5 MHz
-export const QO100_RF_BANDWIDTH_HZ = 540_000; // analog RF filter to pass the full ~500 kHz transponder
-export const QO100_RX_AUDIO_SHIFT_HZ = 1300; // SDR LO this much low: modem audio higher (spec section 1)
-export const QO100_SSB_BANDWIDTH_HZ = 5500; // SSB RX filter holding the shifted band + CFO search
+export const QO100_BEACON_UPPER_HZ = 10_490_000_000; // upper experimental beacon (upper edge)
+
+/// True when the station works the QO-100 family (station setting).
+export function isQo100() {
+  return currentSettings.channel_family === "qo100";
+}
+
+/// Demodulator of the station's channel family: SSB USB for QO-100, NBFM
+/// for FM. Not a choice: the family forces it (settings.rs, demod_mode_of).
+export function familyDemodMode() {
+  return isQo100() ? "ssb_usb" : "nbfm";
+}
 
 /// The active RX backend's persisted config, or null when no SDR is selected.
 export function activeRadioCfg() {
@@ -301,53 +304,6 @@ export function tuneRadioTo(skyHz) {
   updateTxFreqDisplay(sky, cfg);
 }
 
-// One-click QO-100 narrowband transponder setup: enable the LNB display offset,
-// set the standard uplink shift, switch to SSB-USB, show the band-plan overlay,
-// and tune the sky centre (10489.750 MHz, the middle BPSK beacon).
-export async function goToQo100() {
-  const cfg = activeRadioCfg();
-  if (!cfg) return;
-  cfg.backend_extras = cfg.backend_extras || {};
-  cfg.backend_extras.lnb_enabled = true;
-  // Keep a previously-entered LO; otherwise seed the standard universal LNB.
-  const lo = Number(cfg.backend_extras.lnb_lo_hz);
-  if (!Number.isFinite(lo) || lo <= 0) cfg.backend_extras.lnb_lo_hz = QO100_LNB_LO_HZ;
-  cfg.backend_extras.tx_rx_shift_hz = QO100_SHIFT_HZ;
-  // Widen the analog RF filter so the whole ~500 kHz transponder (both edge
-  // beacons) is passed — the 200 kHz NBFM default hides everything past ±100 kHz.
-  // rf_bandwidth is an open-time parameter, hence the restart below.
-  cfg.rf_bandwidth_hz = QO100_RF_BANDWIDTH_HZ;
-  // SSB-USB demod (the transponder is linear; FM is meaningless here).
-  cfg.rx_demod_mode = "ssb_usb";
-  radioState.demodMode = "ssb_usb";
-  const modeSel = document.getElementById("radio-demod-mode");
-  if (modeSel) modeSel.value = "ssb_usb";
-  invokeRadio("set_demod_mode", { mode: "ssb_usb" });
-  applyDemodModeUi("ssb_usb");
-  // SDR receiver plan: LO 1300 Hz low, 5.5 kHz filter, so the +-300 Hz CFO
-  // search never pushes the modem band under the low audio edge. Both are
-  // applied by the restart below (the shift is an open-time parameter).
-  cfg.ssb_bandwidth_hz = QO100_SSB_BANDWIDTH_HZ;
-  cfg.rx_audio_shift_hz = QO100_RX_AUDIO_SHIFT_HZ;
-  seedRxAudioPlan(cfg);
-  invokeRadio("set_ssb_bandwidth", { hz: QO100_SSB_BANDWIDTH_HZ });
-  radioState.bandPlanQo100 = true;
-  // Reflect the satellite controls, then tune the centre (also derives + persists
-  // the uplink and the IF the SDR hardware actually receives).
-  seedSatControls(cfg);
-  tuneRadioTo(QO100_DOWNLINK_CENTER_HZ);
-  // LO on the BPSK beacon, live and saved (the restart below reopens there).
-  invokeRadio("recenter_lo");
-  cfg.backend_extras.rx_lo_hz = cfg.rx_freq_hz;
-  // rf_bandwidth only takes effect on (re)open, and build_capture_session
-  // reloads the SdrConfig from settings.json — so flush the config to disk
-  // BEFORE restarting, otherwise the new capture reopens with the old 200 kHz.
-  if (isCapturing()) {
-    await saveSettingsNow();
-    restartRadioCapture().catch((e) => console.error("[radio] qo100 restart", e));
-  }
-}
-
 /// Await a synchronous flush of the in-memory settings to disk (settings.json),
 /// so a capture (re)start that reloads the config from disk sees the latest
 /// values. The bus `settings:persist` is fire-and-forget and would race a restart.
@@ -389,7 +345,7 @@ export async function setupRadioTab() {
       tuneRadioTo(currentRadioHz() + Number(b.dataset.step));
     });
   }
-  // Amateur-band presets.
+  // Amateur-band presets (FM family only, see applyFamilyUi).
   for (const b of document.querySelectorAll(".radio-band")) {
     b.addEventListener("click", () => tuneRadioTo(Number(b.dataset.freq)));
   }
@@ -408,7 +364,6 @@ export async function setupRadioTab() {
     cfg.backend_extras.lnb_enabled = !!(en && en.checked);
     const loMhz = parseFloat(document.getElementById("radio-lnb-lo")?.value);
     if (Number.isFinite(loMhz)) cfg.backend_extras.lnb_lo_hz = Math.round(loMhz * 1e6);
-    if (!cfg.backend_extras.lnb_enabled) radioState.bandPlanQo100 = false;
     reseedRadioSkyInput(cfg);
     updateRadioTuneDisplay();
     // The sky frequency for the fixed IF changed → recompute the derived uplink.
@@ -449,8 +404,6 @@ export async function setupRadioTab() {
   // The Settings TX power limit moved: re-seed the slider range and value.
   on("sdr:tx-power-limit", () => seedSatControls(activeRadioCfg()));
 
-  // One-click QO-100 NB transponder: LNB on, SSB-USB, shift, center + band plan.
-  document.getElementById("radio-qo100")?.addEventListener("click", goToQo100);
   // Calibrate the LNB LO on the BPSK beacon (shown only near it, in SSB).
   document.getElementById("radio-beacon-cal")?.addEventListener("click", calibrateToBeacon);
   // CW tune carrier (TX) — toggle. Safety: stop it if the RX capture stops.
@@ -484,7 +437,8 @@ export async function setupRadioTab() {
     if (!Number.isFinite(khz)) return;
     cfg.rf_bandwidth_hz = Math.round(khz * 1000);
     if (isCapturing()) {
-      // Flush to disk before the restart reloads the config (see goToQo100).
+      // Flush to disk before the restart: build_capture_session reloads the
+      // SdrConfig from settings.json.
       await saveSettingsNow();
       restartRadioCapture().catch((e) => console.error("[radio] rfbw restart", e));
     } else {
@@ -546,29 +500,8 @@ export async function setupRadioTab() {
     }
   });
 
-  // Demod mode (NBFM ↔ SSB-USB) + SSB bandwidth. Applied live and persisted
-  // into the active RX backend's config. The deviation control (NBFM) and the
-  // SSB-bandwidth control are mutually exclusive in the UI.
-  document.getElementById("radio-demod-mode")?.addEventListener("change", (e) => {
-    const mode = e.target.value === "ssb_usb" ? "ssb_usb" : "nbfm";
-    radioState.demodMode = mode;
-    // The QO-100 band plan is an SSB-mode overlay; leaving SSB hides it.
-    if (mode !== "ssb_usb") radioState.bandPlanQo100 = false;
-    invokeRadio("set_demod_mode", { mode });
-    applyDemodModeUi(mode);
-    if (mode === "ssb_usb") {
-      // Make sure the running chain matches the dropdown's bandwidth.
-      const bw = Number(document.getElementById("radio-ssb-bw")?.value);
-      if (Number.isFinite(bw) && bw > 0) invokeRadio("set_ssb_bandwidth", { hz: bw });
-    }
-    const backendId = getSelectedBackendId("rx-device-select");
-    if (backendId) {
-      const cfg = ensureBackendConfig(backendId);
-      cfg.rx_demod_mode = mode;
-      emit("settings:persist");
-      refreshRxPlanWarning(cfg);
-    }
-  });
+  // SSB bandwidth (QO-100). Applied live and persisted into the active RX
+  // backend's config.
   document.getElementById("radio-ssb-bw")?.addEventListener("change", (e) => {
     const hz = Number(e.target.value);
     invokeRadio("set_ssb_bandwidth", { hz });
@@ -881,7 +814,7 @@ export function seedRxAudioPlan(cfg) {
 export async function refreshRxPlanWarning(cfg) {
   const warn = document.getElementById("radio-rx-plan-warn");
   if (!warn) return;
-  if (!cfg || cfg.rx_demod_mode !== "ssb_usb") {
+  if (!cfg || familyDemodMode() !== "ssb_usb") {
     warn.hidden = true;
     return;
   }
@@ -898,9 +831,14 @@ export async function refreshRxPlanWarning(cfg) {
   }
 }
 
-/// Show the deviation control in NBFM, the SSB-bandwidth control in SSB.
-export function applyDemodModeUi(mode) {
+/// Show the controls of the station's channel family: FM band presets and
+/// the deviation in FM (NBFM); the SSB bandwidth, RX shift and band plan in
+/// QO-100 (SSB USB).
+export function applyFamilyUi() {
+  const mode = familyDemodMode();
+  radioState.demodMode = mode;
   const ssb = mode === "ssb_usb";
+  for (const b of document.querySelectorAll(".radio-band")) b.hidden = ssb;
   const devWrap = document.getElementById("radio-deviation-wrap");
   const bwWrap = document.getElementById("radio-ssb-bw-wrap");
   if (devWrap) devWrap.hidden = ssb;
@@ -939,14 +877,9 @@ export function seedRadioFreqInput() {
   if (dev && Number.isFinite(cfg.max_deviation_hz)) {
     dev.value = String(Math.round(cfg.max_deviation_hz));
   }
-  // Demod mode + SSB bandwidth: reflect the persisted backend config and set
-  // the matching control visibility.
-  const mode = cfg.rx_demod_mode === "ssb_usb" ? "ssb_usb" : "nbfm";
-  radioState.demodMode = mode;
-  const modeSel = document.getElementById("radio-demod-mode");
-  if (modeSel) modeSel.value = mode;
+  // Demodulator from the family, SSB bandwidth and RX shift from the config.
   seedRxAudioPlan(cfg);
-  applyDemodModeUi(mode);
+  applyFamilyUi();
   // LNB / TX-shift / TX-power controls reflect the persisted backend config.
   seedSatControls(cfg);
 }
@@ -1295,7 +1228,7 @@ export function updateBeaconCalButton() {
   const btn = document.getElementById("radio-beacon-cal");
   if (!btn) return;
   const ssb = radioState.demodMode === "ssb_usb";
-  const near = Math.abs(currentRadioHz() - QO100_DOWNLINK_CENTER_HZ) <= 10_000;
+  const near = Math.abs(currentRadioHz() - QO100_BEACON_HZ) <= 10_000;
   btn.hidden = !(ssb && near);
 }
 
@@ -1308,10 +1241,10 @@ export function calibrateToBeacon() {
   cfg.backend_extras = cfg.backend_extras || {};
   const sky = currentRadioHz();
   const loOld = Number(cfg.backend_extras.lnb_lo_hz);
-  const delta = QO100_DOWNLINK_CENTER_HZ - sky;
+  const delta = QO100_BEACON_HZ - sky;
   cfg.backend_extras.lnb_lo_hz =
     Math.round((Number.isFinite(loOld) ? loOld : QO100_LNB_LO_HZ) + delta);
-  tuneRadioTo(QO100_DOWNLINK_CENTER_HZ); // relabel the channel + persist
+  tuneRadioTo(QO100_BEACON_HZ); // relabel the channel + persist
   invokeRadio("recenter_lo"); // centre the LO on the beacon
   seedSatControls(cfg);
   updateRadioTuneDisplay();
@@ -1787,7 +1720,7 @@ export function radioSnapHz(canvas, clientX) {
 // the LNB offset; anything off-screen is clipped.
 export const QO100_BAND_MARKERS = [
   { hz: QO100_BEACON_LOWER_HZ, label: "Bal. CW", color: "#ff7043" },
-  { hz: QO100_DOWNLINK_CENTER_HZ, label: "Bal. BPSK", color: "#7fd1ff" },
+  { hz: QO100_BEACON_HZ, label: "Bal. BPSK", color: "#7fd1ff" },
   { hz: QO100_BEACON_UPPER_HZ, label: "Bal. CW", color: "#ff7043" },
 ];
 
@@ -1798,7 +1731,7 @@ export const QO100_BAND_SEGMENTS = [
 ];
 
 export function drawQo100BandPlan(canvasId) {
-  if (!radioState.bandPlanQo100) return;
+  if (!isQo100()) return;
   const canvas = document.getElementById(canvasId);
   const ctx = sizeRadioCanvas(canvas);
   if (!ctx) return;

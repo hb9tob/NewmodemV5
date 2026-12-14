@@ -2129,3 +2129,11 @@ on its first launches. To see where:
   station's current family on load.
 - Changing the family re-renders the SDR panels and the Radio tab from the
   new family's config.
+
+## Radio tab follows the channel family (2026-12-14)
+- The demodulator is no longer a choice: NBFM in the FM family, SSB USB in
+  QO-100 (the "Mode" select and the `set_demod_mode` command are removed).
+- FM shows the 2 m / 70 cm / 23 cm presets and the deviation; QO-100 shows
+  the SSB filter, the RX audio shift and the band-plan overlay (always on
+  in QO-100). The "QO-100" button is removed: its setup is the QO-100
+  family's default SDR config.

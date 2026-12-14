@@ -2752,10 +2752,6 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   min-width: 0;
   font-size: 0.68rem;
 }
-.radio-qo100 {
-  background: #1b2a3a;
-  color: #9fd0ff;
-}
 .radio-num-sm {
   width: 46px;
 }

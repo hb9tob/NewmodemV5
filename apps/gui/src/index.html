@@ -932,9 +932,6 @@
             <button class="radio-band" data-freq="145500000">2 m</button>
             <button class="radio-band" data-freq="433500000">70 cm</button>
             <button class="radio-band" data-freq="1296000000">23 cm</button>
-            <button id="radio-qo100" class="radio-band radio-qo100"
-                    data-i18n="radio.qo100" data-i18n-title="radio.qo100_tip"
-                    title="Centrer sur le transpondeur bande étroite QO-100 (SSB, OL LNB + décalage)">QO-100</button>
             <button id="radio-recenter" data-i18n="radio.recenter"
                     data-i18n-title="radio.recenter_tip"
                     title="Recentrer l'oscillateur local">Recentrer OL</button>
@@ -992,13 +989,6 @@
           <div class="radio-ctl radio-gain-host" id="radio-gain-host">
             <span data-i18n="radio.gain">Gain RX</span>
           </div>
-          <label class="radio-ctl">
-            <span data-i18n="radio.mode">Mode</span>
-            <select id="radio-demod-mode" title="Démodulation : NBFM (FM bande étroite) ou SSB USB data (xAPSK linéaire, sans FM)">
-              <option value="nbfm" selected>NBFM</option>
-              <option value="ssb_usb">SSB USB</option>
-            </select>
-          </label>
           <label class="radio-ctl" id="radio-deviation-wrap">
             <span data-i18n="radio.width">Largeur</span>
             <select id="radio-deviation">
