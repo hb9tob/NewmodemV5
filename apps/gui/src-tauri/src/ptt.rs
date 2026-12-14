@@ -46,7 +46,11 @@ pub fn refresh(slot: &SharedPtt, settings: &Settings) -> Result<Option<String>, 
         return Ok(None);
     };
     let port_name = cfg.port.clone();
-    match PttController::open(cfg) {
+    let what = format!(
+        "opening PTT port {port_name} (RTS {}, DTR {})",
+        cfg.use_rts, cfg.use_dtr
+    );
+    match crate::app_log::step("ptt", &what, || PttController::open(cfg)) {
         Ok(ctrl) => {
             if let Ok(mut g) = slot.lock() {
                 *g = Some(ctrl);

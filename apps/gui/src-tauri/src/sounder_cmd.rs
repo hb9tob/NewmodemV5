@@ -192,17 +192,25 @@ pub fn sounding_rx_start_capture(
                 device_id,
                 format!("{}:{device_id}", backend.id()),
             );
-            let mut device = backend
-                .open(&descriptor, &sdr_cfg)
-                .map_err(|e| format!("{}: {e}", backend.id()))?;
-            let (handle, rx) = device
-                .start_rx()
-                .map_err(|e| format!("{}: {e}", backend.id()))?;
+            let mut device =
+                crate::app_log::step("sounder", &format!("opening SDR {device_name}"), || {
+                    backend
+                        .open(&descriptor, &sdr_cfg)
+                        .map_err(|e| format!("{}: {e}", backend.id()))
+                })?;
+            let (handle, rx) = crate::app_log::step("sounder", "starting the SDR stream", || {
+                device
+                    .start_rx()
+                    .map_err(|e| format!("{}: {e}", backend.id()))
+            })?;
             (CaptureKind::Sdr(device, handle), rx)
         } else {
             let backend = io_audio::AudioBackend::from_setting(&cfg.audio_backend);
-            let (h, rx) =
-                io_audio::start_capture(backend, &device_name, cfg.audio_sound_server_fallback)?;
+            let (h, rx) = crate::app_log::step(
+                "sounder",
+                &format!("opening sound card {device_name:?}"),
+                || io_audio::start_capture(backend, &device_name, cfg.audio_sound_server_fallback),
+            )?;
             (CaptureKind::Audio(h), rx)
         };
     let ts = SystemTime::now()

@@ -6118,6 +6118,7 @@ dependencies = [
  "v5-phy",
  "v5-worker",
  "v5-worker-base",
+ "windows-sys 0.59.0",
  "zstd",
 ]
 

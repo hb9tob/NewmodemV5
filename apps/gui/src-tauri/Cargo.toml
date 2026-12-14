@@ -52,6 +52,16 @@ flacenc = "0.5.1"
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
+# Fatal-error dialog and the native crash filter (`app_log`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 tempfile = "3"
 

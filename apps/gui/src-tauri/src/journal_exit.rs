@@ -140,6 +140,7 @@ impl ExitControl {
 /// Close button, Alt+F4 and the kiosk exit button all land here, on the
 /// main thread.
 pub fn on_close_requested(app: &AppHandle, api: &CloseRequestApi) {
+    crate::app_log::log("exit", "window close requested");
     let Some(state) = app.try_state::<AppState>() else {
         return;
     };
@@ -180,6 +181,7 @@ fn exit_now(app: AppHandle, handled: bool) {
     std::thread::spawn(|| {
         std::thread::sleep(WATCHDOG);
         eprintln!("[journal] event loop did not exit, ending the process");
+        crate::app_log::clean_exit("watchdog after close");
         std::process::exit(0);
     });
     std::thread::spawn(move || {

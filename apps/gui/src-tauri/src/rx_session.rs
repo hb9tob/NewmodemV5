@@ -256,12 +256,18 @@ pub fn start(
                     let tuning = &backend.capabilities_for(&descriptor).radio_tuning;
                     sdr_cfg.rx_freq_hz = RadioTuner::open_rf_for_lo(tuning, lo);
                 }
-                let mut device = backend
-                    .open(&descriptor, &sdr_cfg)
-                    .map_err(|e| format!("{}: {e}", backend.id()))?;
-                let (mut handle, rx) = device
-                    .start_rx()
-                    .map_err(|e| format!("{}: {e}", backend.id()))?;
+                let mut device =
+                    crate::app_log::step("rx", &format!("opening SDR {name}"), || {
+                        backend
+                            .open(&descriptor, &sdr_cfg)
+                            .map_err(|e| format!("{}: {e}", backend.id()))
+                    })?;
+                let (mut handle, rx) =
+                    crate::app_log::step("rx", &format!("starting the SDR stream {name}"), || {
+                        device
+                            .start_rx()
+                            .map_err(|e| format!("{}: {e}", backend.id()))
+                    })?;
                 if let (Some(telemetry), Some(control)) =
                     (handle.take_telemetry(), handle.control().cloned())
                 {
@@ -291,8 +297,11 @@ pub fn start(
                 )
             } else {
                 let backend = io_audio::AudioBackend::from_setting(&cfg.audio_backend);
-                let (h, rx) =
-                    io_audio::start_capture(backend, name, cfg.audio_sound_server_fallback)?;
+                let (h, rx) = crate::app_log::step(
+                    "rx",
+                    &format!("opening sound card {name:?} ({})", cfg.audio_backend),
+                    || io_audio::start_capture(backend, name, cfg.audio_sound_server_fallback),
+                )?;
                 (
                     CaptureKind::Audio(h),
                     rx,

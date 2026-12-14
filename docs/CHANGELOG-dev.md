@@ -2047,3 +2047,37 @@ repeater. The RX tab could not be read during a transmission; fixed here.
   (`RxInput::rx_audio_shift_hz`, `Case::rx_shift_hz`); scenario Q5 = Q3
   with rx-shift-hz 1300 and rx-bw-hz 5500 in bench/qo100.toml and
   bench/qo100-profiles.toml.
+
+## GUI start-up diagnostics and crash handling (2026-12-14)
+
+Operators report that a freshly installed version closes without a word
+on its first launches. To see where:
+
+- `app_log` (GUI): local log `newmodem.log` next to the received files
+  (`Downloads/newmodem-v5`, or `<exe>/data/rx` when portable), rotated to
+  `newmodem.log.1` past 2 MiB. One unbuffered line per event (UTC time,
+  thread, tag), so the last line survives a process that dies. It names
+  devices, ports and paths and is never published (the modem journal
+  stays the publishable record). `step()` logs an action before and after
+  with its duration: a launch that dies inside it leaves only the first
+  line.
+- Logged: process start (version, commit, exe, args, portable), each
+  start-up stage (overlay seed, Tauri build, setup, settings, PTT open,
+  journal), audio input/output and SDR enumeration with the device
+  lists, SDR library loads, serial port enumeration, the PTT port open,
+  every sound-card and SDR open (RX, TX, sounder), window close and exit;
+  and from the frontend each init step and every uncaught JS error.
+- Fatal errors: a panic (release aborts) logs message, location and
+  backtrace and shows a Windows error dialog with the log path; a native
+  exception (access violation in a driver or vendor DLL) does the same
+  with its code and module (`SetUnhandledExceptionFilter`); a Tauri/WebView
+  build failure is a dialog instead of a bare `expect`. `panic.log` is
+  folded into `newmodem.log`. Linux: stderr and the log only.
+- Frontend: uncaught errors and rejections show a red banner (French
+  text, log path) instead of a silently half-built window.
+- Crash marker `running.marker` in the application's local data: written
+  at start, removed on an orderly exit. Found at start-up, the previous
+  launch crashed or was killed: RX does not auto-start and the settings
+  tab opens with a status message (`startup_status` command).
+- Checked on Windows: a killed launch is detected by the next one (RX
+  not started, settings open), a window close removes the marker.

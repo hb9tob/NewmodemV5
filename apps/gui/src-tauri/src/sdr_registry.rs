@@ -53,13 +53,19 @@ pub fn resolve_tx_sink(
             device_id,
             format!("{}:{device_id}", backend.id()),
         );
-        let device = backend
-            .open(&descriptor, &sdr_cfg)
-            .map_err(|e| format!("{}: {e}", backend.id()))?;
+        let device = crate::app_log::step("tx", &format!("opening SDR {device_name}"), || {
+            backend
+                .open(&descriptor, &sdr_cfg)
+                .map_err(|e| format!("{}: {e}", backend.id()))
+        })?;
         device
             .tx_sink()
             .ok_or_else(|| format!("{} est RX uniquement", backend.id()))
     } else {
+        crate::app_log::log(
+            "tx",
+            format!("sound card {device_name:?} ({})", cfg.audio_backend),
+        );
         Ok(io_audio::make_sink(
             io_audio::AudioBackend::from_setting(&cfg.audio_backend),
             device_name,

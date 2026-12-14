@@ -11,6 +11,7 @@
 //! Command-line argument: `--kiosk` forces the borderless fullscreen layout
 //! (screens of at most 900x600 logical pixels get it anyway).
 
+mod app_log;
 mod collector_client;
 mod journal_exit;
 mod loss_capture;
@@ -92,7 +93,7 @@ impl EventSink for TauriEventSink {
     }
 }
 
-fn default_save_dir() -> PathBuf {
+pub(crate) fn default_save_dir() -> PathBuf {
     if let Some(root) = settings::portable_root() {
         return root.join("rx");
     }
@@ -113,12 +114,28 @@ fn now_unix() -> u64 {
 
 #[tauri::command]
 fn list_audio_devices() -> Result<Vec<DeviceInfo>, String> {
-    list_input_devices().map_err(|e| e.to_string())
+    let devices = app_log::step("audio", "enumerating input devices", || {
+        list_input_devices().map_err(|e| e.to_string())
+    })?;
+    log_devices("input", &devices);
+    Ok(devices)
 }
 
 #[tauri::command]
 fn list_output_audio_devices() -> Result<Vec<DeviceInfo>, String> {
-    list_output_devices().map_err(|e| e.to_string())
+    let devices = app_log::step("audio", "enumerating output devices", || {
+        list_output_devices().map_err(|e| e.to_string())
+    })?;
+    log_devices("output", &devices);
+    Ok(devices)
+}
+
+fn log_devices(kind: &str, devices: &[DeviceInfo]) {
+    let names: Vec<&str> = devices.iter().map(|d| d.name.as_str()).collect();
+    app_log::log(
+        "audio",
+        format!("{} {kind} devices: {names:?}", names.len()),
+    );
 }
 
 /// Hardware playback level of an ALSA TX card (0..=100 %), `None` when the
@@ -170,7 +187,15 @@ fn list_sdr_devices(backend_id: String) -> Result<Vec<DeviceDescriptor>, String>
         return Ok(Vec::new());
     }
     let backend = sdr_registry::backend_by_id(&backend_id).map_err(|e| e.to_string())?;
-    backend.list_devices().map_err(|e| e.to_string())
+    let devices = app_log::step("sdr", &format!("enumerating {backend_id} devices"), || {
+        backend.list_devices().map_err(|e| e.to_string())
+    })?;
+    let ids: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
+    app_log::log(
+        "sdr",
+        format!("{backend_id}: {} devices {ids:?}", ids.len()),
+    );
+    Ok(devices)
 }
 
 #[derive(serde::Serialize)]
@@ -182,6 +207,7 @@ struct BackendLibraryStatus {
 /// Whether the runtime library of a backend loads on this host.
 #[tauri::command]
 fn get_backend_library_status(backend_id: String) -> BackendLibraryStatus {
+    app_log::log("sdr", format!("loading the {backend_id} library"));
     let (available, missing) = match backend_id.as_str() {
         "pluto" => (true, ""),
         "sdrplay" => (
@@ -199,6 +225,10 @@ fn get_backend_library_status(backend_id: String) -> BackendLibraryStatus {
             }
         }
     };
+    app_log::log(
+        "sdr",
+        format!("{backend_id} library available: {available}"),
+    );
     BackendLibraryStatus {
         available,
         message: (!available).then(|| missing.to_string()),
@@ -213,18 +243,18 @@ fn get_sdr_device_capabilities(
 ) -> Result<sdr_core::BackendCapabilities, String> {
     let (backend, device_id) = sdr_registry::parse_composite_name(&composite_name)
         .ok_or_else(|| format!("nom de périphérique invalide : {composite_name}"))?;
-    let descriptor = backend
-        .list_devices()
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|d| d.id == device_id)
-        .unwrap_or_else(|| {
-            DeviceDescriptor::new(
-                backend.id(),
-                device_id,
-                format!("{}:{device_id}", backend.id()),
-            )
-        });
+    let descriptor = app_log::step("sdr", &format!("capabilities of {composite_name}"), || {
+        backend.list_devices().map_err(|e| e.to_string())
+    })?
+    .into_iter()
+    .find(|d| d.id == device_id)
+    .unwrap_or_else(|| {
+        DeviceDescriptor::new(
+            backend.id(),
+            device_id,
+            format!("{}:{device_id}", backend.id()),
+        )
+    });
     Ok(backend.capabilities_for(&descriptor).clone())
 }
 
@@ -322,7 +352,10 @@ fn save_settings(
 
 #[tauri::command]
 fn list_serial_ports() -> Vec<String> {
-    ptt::list_ports()
+    app_log::log("ptt", "enumerating serial ports");
+    let ports = ptt::list_ports();
+    app_log::log("ptt", format!("serial ports: {ports:?}"));
+    ports
 }
 
 #[tauri::command]
@@ -389,10 +422,10 @@ fn start_capture(
     {
         return Err("capture sondeur en cours".into());
     }
-    *guard = Some(rx_session::start(
-        Source::Device(&device_name),
-        &app,
-        &state,
+    *guard = Some(app_log::step(
+        "rx",
+        &format!("starting RX on {device_name:?}"),
+        || rx_session::start(Source::Device(&device_name), &app, &state),
     )?);
     Ok(())
 }
@@ -810,33 +843,15 @@ fn set_save_dir(path: String, state: State<'_, AppState>) -> Result<(), String> 
 
 // ------------------------------------------------------------ start-up
 
-/// Write panics with a backtrace to stderr and `<save_dir>/panic.log`:
-/// the release profile aborts on panic and a desktop launch has no stderr.
+/// Panics go to the journal (location only) and to the local log with a
+/// backtrace and a dialog: the release profile aborts on panic and a
+/// desktop launch has no stderr.
 fn install_panic_hook() {
     let prior = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         prior(info);
         modem_journal::on_panic(info);
-        let backtrace = std::backtrace::Backtrace::force_capture();
-        let dir = default_save_dir();
-        let _ = std::fs::create_dir_all(&dir);
-        let log_path = dir.join("panic.log");
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&log_path)
-        {
-            use std::io::Write;
-            let _ = writeln!(
-                f,
-                "==== panic @ unix={} ====\n{info}\nBacktrace:\n{backtrace}\n",
-                now_unix()
-            );
-        }
-        eprintln!(
-            "Backtrace:\n{backtrace}\n(also written to {})",
-            log_path.display()
-        );
+        app_log::on_panic(info);
     }));
 }
 
@@ -902,7 +917,9 @@ fn setup_kiosk(app: &tauri::App) {
 }
 
 fn main() {
+    app_log::init();
     install_panic_hook();
+    app_log::install_native_crash_handler();
 
     // WebKitGTK on the Pi: the DMA-BUF renderer corrupts the surface after a
     // fullscreen switch, and native Wayland drops the compositor link; both
@@ -926,9 +943,12 @@ fn main() {
 
     let save_dir = default_save_dir();
     let _ = std::fs::create_dir_all(&save_dir);
+    app_log::log("start", format!("save dir {}", save_dir.display()));
+    app_log::log("start", "seeding the default overlay");
     seed_default_overlay();
 
-    tauri::Builder::default()
+    app_log::log("start", "building the Tauri application (WebView)");
+    let built = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -938,13 +958,27 @@ fn main() {
             }
         })
         .setup(move |app| {
+            app_log::log("setup", "window created, loading settings");
             let ptt: SharedPtt = Arc::new(Mutex::new(None));
             let startup = settings::load();
+            app_log::log(
+                "setup",
+                format!(
+                    "settings: family {}, rx_device {:?}, tx_device {:?}, audio backend {:?}, PTT {} on {:?}",
+                    startup.channel_family.as_str(),
+                    startup.rx_device,
+                    startup.tx_device,
+                    startup.audio_backend,
+                    if startup.ptt_enabled { "on" } else { "off" },
+                    startup.ptt_port
+                ),
+            );
             let status = compute_ptt_status(&ptt, &startup);
             if status.state == "error" {
                 eprintln!("[ptt] {}", status.message);
             }
             let _ = app.handle().emit("ptt_status", status);
+            app_log::log("setup", "opening the modem journal");
             let journal = modem_journal::open(app.handle(), &startup);
             app.manage(AppState {
                 journal,
@@ -965,6 +999,7 @@ fn main() {
                 tune_atten: Mutex::new(None),
             });
             setup_kiosk(app);
+            app_log::log("setup", "done, loading the interface");
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1046,12 +1081,49 @@ fn main() {
             set_squelch,
             set_monitor_output,
             set_monitor_volume,
+            frontend_log,
+            startup_status,
         ])
-        .build(tauri::generate_context!())
-        .expect("error while running tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                journal_exit::on_exit(app);
-            }
-        });
+        .build(tauri::generate_context!());
+    let app = match built {
+        Ok(app) => app,
+        Err(e) => {
+            app_log::fatal(
+                "Impossible de démarrer l'interface (WebView2 / fenêtre)",
+                &e.to_string(),
+            );
+            std::process::exit(1);
+        }
+    };
+    app_log::log("start", "event loop starting");
+    app.run(|app, event| match event {
+        tauri::RunEvent::Ready => app_log::log("start", "event loop ready"),
+        tauri::RunEvent::Exit => {
+            journal_exit::on_exit(app);
+            app_log::clean_exit("event loop exit");
+        }
+        _ => {}
+    });
+}
+
+/// A line from the frontend into the local log (init steps, JS errors).
+#[tauri::command]
+fn frontend_log(tag: String, message: String) {
+    app_log::log(&format!("ui/{tag}"), message);
+}
+
+#[derive(serde::Serialize)]
+struct StartupStatus {
+    /// The previous launch crashed or was killed: no RX auto-start, the
+    /// settings tab opens.
+    previous_crashed: bool,
+    log_path: String,
+}
+
+#[tauri::command]
+fn startup_status() -> StartupStatus {
+    StartupStatus {
+        previous_crashed: app_log::previous_crashed(),
+        log_path: app_log::log_path().display().to_string(),
+    }
 }
