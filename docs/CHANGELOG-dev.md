@@ -2137,3 +2137,20 @@ on its first launches. To see where:
   the SSB filter, the RX audio shift and the band-plan overlay (always on
   in QO-100). The "QO-100" button is removed: its setup is the QO-100
   family's default SDR config.
+
+## QO-100: TX only in the digimodes and mixed segments (2026-12-14)
+- New `qo100_band` module (GUI backend): the AMSAT-DL NB band plan of
+  December 2020, with the broadcast / emergency frequencies (10489.850-.865)
+  and the multimedia HSmodem beacon (10489.990-.995) taken out of the mixed
+  segment. A QO-100 TX is allowed only when its whole channel (dial to
+  dial + 3 kHz, USB) lies in digimodes 10489.580-.650 or mixed
+  10489.865-.990: never near a beacon, on the HSmodem beacon, on
+  broadcast / emergency, or in the SSB (voice) segments.
+- Checked by the backend before any QO-100 transmission (`resolve_tx_sink`:
+  TX, TX more, sounder; `start_tune`). The downlink frequency is the uplink
+  of an SDR TX minus the shift, else the dial of an SDR RX; with sound
+  cards only it is unknown and not checked.
+- The Radio tab asks `qo100_tx_refusal` at each dial change: the reason is
+  shown under the TX frequency, TX / TX more / Tune are disabled with it as
+  tooltip (TX tab too). The band-plan overlay draws the backend's plan
+  (`qo100_band_plan`), open segments in green.

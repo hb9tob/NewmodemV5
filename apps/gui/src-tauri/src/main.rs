@@ -18,6 +18,7 @@ mod loss_capture;
 mod modem_journal;
 mod overlay;
 mod ptt;
+mod qo100_band;
 mod rx_plan;
 mod rx_session;
 mod sdr_registry;
@@ -620,7 +621,9 @@ fn start_tune(
     if backend.id() != "pluto" {
         return Err("La fonction Tune n'est disponible que sur le Pluto.".into());
     }
-    let cfg = settings::load().sdr_config_for("pluto", device_id);
+    let settings = settings::load();
+    qo100_band::check_station_tx(&settings, &device_name)?;
+    let cfg = settings.sdr_config_for("pluto", device_id);
     if cfg.tx_freq_hz == 0 {
         return Err("Fréquence TX nulle — accordez d'abord (QO-100).".into());
     }
@@ -647,6 +650,22 @@ fn start_tune(
     *state.tune_stop.lock().map_err(|e| e.to_string())? = Some(stop);
     *state.tune_atten.lock().map_err(|e| e.to_string())? = Some((atten, floor_db));
     Ok(())
+}
+
+/// The QO-100 NB band plan, for the Radio-tab overlay.
+#[tauri::command]
+fn qo100_band_plan() -> Vec<qo100_band::Segment> {
+    qo100_band::BAND_PLAN.to_vec()
+}
+
+/// Why a QO-100 transmission dialed at `sky_hz` (downlink) is refused
+/// (French), or `None` when it may go.
+#[tauri::command]
+fn qo100_tx_refusal(sky_hz: f64) -> Option<String> {
+    if !sky_hz.is_finite() || sky_hz < 0.0 {
+        return Some("Fréquence TX inconnue.".into());
+    }
+    qo100_band::tx_refusal(sky_hz.round() as u64)
 }
 
 /// Stop the CW tune carrier, if any.
@@ -1066,6 +1085,8 @@ fn main() {
             set_radio_gain,
             set_antenna,
             set_deviation,
+            qo100_band_plan,
+            qo100_tx_refusal,
             set_ssb_bandwidth,
             set_squelch,
             set_monitor_output,

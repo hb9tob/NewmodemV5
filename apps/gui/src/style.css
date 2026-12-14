@@ -2755,6 +2755,12 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
 .radio-num-sm {
   width: 46px;
 }
+/* QO-100 TX refused at the dialed frequency (band plan). */
+.radio-tx-band {
+  font-size: 0.64rem;
+  color: #ff8a80;
+  line-height: 1.2;
+}
 /* Beacon-calibration button under the SSB spectrum-zoom panel. */
 .radio-beacon-cal {
   margin-top: 2px;

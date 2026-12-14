@@ -61,6 +61,11 @@ export let currentSettings = {
 
 export let modemProfiles = [];
 
+/// QO-100 TX gate: French reason why a TX at the dialed frequency is refused
+/// (band plan, qo100_band.rs), or null. Set by the Radio tab, read by the TX
+/// buttons; the backend refuses the same TX on its own.
+export const txBand = { refusal: null };
+
 // Reassign the store bindings. Other modules import `currentSettings` /
 // `modemProfiles` as live read-only bindings and must call these to REPLACE the
 // object (property mutation `currentSettings.x = y` stays direct everywhere).

@@ -5,7 +5,7 @@
 // capture:started on the bus so it never imports Settings/RX directly.
 import { invoke } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings } from "../lib/state.js";
+import { currentSettings, txBand } from "../lib/state.js";
 import { getSelectedBackendId } from "../lib/dom.js";
 import { escapeHtml } from "../lib/format.js";
 import { on, emit } from "../lib/bus.js";
@@ -44,6 +44,7 @@ export const radioState = {
   rfSmoothSeq: -1, // last RF seq folded into rfSmoothed
   rfHeld: null, // peak hang/decay envelope of the RF line spectrum (display only)
   rfDisplayLastMs: 0, // performance.now() of the last hang/decay tick
+  bandPlan: [], // QO-100 NB band plan segments (qo100_band_plan), for the overlay
   tuning: false, // CW tune carrier active (TX)
   tuneTimer: null, // client-side 30 s auto-stop timer id
   txButtons: null, // TX tab TX / TX more / Stop state, mirrored (tx:buttons)
@@ -121,6 +122,45 @@ export function updateTxFreqDisplay(skyHz, cfg) {
   }
   const tx = skyHz + txShiftHz(cfg);
   el.textContent = tx >= 0 ? `${(tx / 1e6).toFixed(6)} MHz` : "—";
+  refreshTxBand(skyHz);
+}
+
+let txBandSky = null; // sky frequency txBand was computed for (null: none, undefined: stale)
+
+/// QO-100: ask the backend whether a TX dialed at `skyHz` (downlink) lies in
+/// a segment open to the modem, show the reason when not, and let the TX
+/// buttons follow. Other families, or no known dial: no refusal.
+export async function refreshTxBand(skyHz) {
+  const sky = isQo100() && Number.isFinite(skyHz) ? Math.round(skyHz) : null;
+  if (sky === txBandSky) return;
+  txBandSky = sky;
+  let refusal = null;
+  if (sky !== null) {
+    try {
+      refusal = await invoke("qo100_tx_refusal", { skyHz: sky });
+    } catch (err) {
+      console.warn("[radio] qo100_tx_refusal", err);
+    }
+    if (txBandSky !== sky) return; // a newer dial superseded this answer
+  }
+  txBand.refusal = refusal || null;
+  const el = document.getElementById("radio-tx-band");
+  if (el) {
+    el.hidden = !txBand.refusal;
+    el.textContent = txBand.refusal ? `⛔ ${txBand.refusal}` : "";
+  }
+  refreshTuneBtn();
+  emit("tx:band-changed");
+}
+
+/// Tune is a transmission too: refused where TX is.
+function refreshTuneBtn() {
+  const btn = document.getElementById("radio-tune-tx");
+  if (!btn) return;
+  btn.disabled = !radioState.tuning && !!txBand.refusal;
+  btn.title = txBand.refusal && !radioState.tuning
+    ? txBand.refusal
+    : t("radio.tune_tx_tip");
 }
 
 export const RADIO_WF_PALETTE = (() => {
@@ -323,7 +363,16 @@ export async function setupRadioTab() {
   on("sdr:refresh-radio-sdr-params", () => renderRadioSdrParams());
   on("capture:started", () => pushRadioControlsLive());
   // Settings emits this when the RX device changes (Radio tab is SDR-only).
-  on("rx-device:changed", () => refreshRadioTabVisibility());
+  on("rx-device:changed", () => {
+    refreshRadioTabVisibility();
+    // Without an SDR receiver the dial is unknown here (the backend still
+    // checks an SDR TX).
+    if (getSelectedBackendId("rx-device-select") === null) refreshTxBand(NaN);
+  });
+  // QO-100 band plan for the overlay (single source: qo100_band.rs).
+  invoke("qo100_band_plan")
+    .then((plan) => { radioState.bandPlan = plan || []; })
+    .catch((err) => console.warn("[radio] qo100_band_plan", err));
   // FM and QO-100 keep their own SDR config: show the new family's.
   on("family:changed", () => reseedRadioForFamily());
   // Frequency entry + tune button.
@@ -889,6 +938,8 @@ export function seedRadioFreqInput() {
 /// tune state belongs to the previous family until the RX restarts.
 export function reseedRadioForFamily() {
   radioState.tune = null;
+  txBandSky = undefined; // force a fresh answer for the new family
+  refreshTxBand(NaN);
   const input = document.getElementById("radio-freq-input");
   if (input) input.value = "";
   renderRadioGain();
@@ -1313,6 +1364,7 @@ export function setTuneBtnState(on) {
   if (!btn) return;
   btn.classList.toggle("tx-on", on);
   btn.textContent = on ? "■ TX" : "Tune";
+  refreshTuneBtn();
 }
 
 /// Start the CW tune carrier (TX). Pluto only, full-duplex; auto-stops after
@@ -1712,23 +1764,24 @@ export function radioSnapHz(canvas, clientX) {
   return Math.round(clickHz / 1000) * 1000 + offset;
 }
 
-// QO-100 NB transponder band-plan overlay, drawn on the RF spectrum when the
-// QO-100 preset is active. Beacons are the firm anchors (lower/upper CW edges +
-// central BPSK); the CW/SSB/digital segment shading reflects the conventional
-// AMSAT-DL usage zones (indicative). Markers are sky frequencies, mapped to the
-// IF-domain pixel axis via `ifHz = sky − skyOffset` so they track the tuning and
-// the LNB offset; anything off-screen is clipped.
+// QO-100 NB transponder band-plan overlay, drawn on the RF spectrum in the
+// QO-100 family. Segments come from the backend (qo100_band.rs, AMSAT-DL plan
+// of December 2020): the ones open to this modem's TX are green, beacons and
+// reserved frequencies red, voice (SSB) blue. Sky frequencies are mapped to
+// the IF-domain pixel axis via `ifHz = sky − skyOffset` so they track the
+// tuning and the LNB offset; anything off-screen is clipped.
 export const QO100_BAND_MARKERS = [
   { hz: QO100_BEACON_LOWER_HZ, label: "Bal. CW", color: "#ff7043" },
   { hz: QO100_BEACON_HZ, label: "Bal. BPSK", color: "#7fd1ff" },
-  { hz: QO100_BEACON_UPPER_HZ, label: "Bal. CW", color: "#ff7043" },
+  { hz: QO100_BEACON_UPPER_HZ, label: "Bal. exp.", color: "#ff7043" },
 ];
 
-export const QO100_BAND_SEGMENTS = [
-  { lo: 10_489_500_000, hi: 10_489_550_000, color: "rgba(255,112,67,0.10)" }, // CW
-  { lo: 10_489_550_000, hi: 10_489_990_000, color: "rgba(120,200,120,0.07)" }, // SSB
-  { lo: 10_489_990_000, hi: 10_490_000_000, color: "rgba(120,160,200,0.12)" }, // digital
-];
+function bandSegmentColor(seg) {
+  if (seg.tx) return "rgba(90,220,110,0.16)";
+  if (seg.kind === "beacon" || seg.kind === "reserved") return "rgba(255,90,70,0.14)";
+  if (seg.kind === "ssb") return "rgba(110,160,230,0.08)";
+  return "rgba(180,180,180,0.06)";
+}
 
 export function drawQo100BandPlan(canvasId) {
   if (!isQo100()) return;
@@ -1744,13 +1797,13 @@ export function drawQo100BandPlan(canvasId) {
   const loEdge = frame.center_hz - frame.span_hz / 2;
   const xOf = (skyHz) => ((skyHz - offset - loEdge) / frame.span_hz) * w;
   // Faint usage-segment bands.
-  for (const s of QO100_BAND_SEGMENTS) {
-    let x0 = xOf(s.lo);
-    let x1 = xOf(s.hi);
+  for (const s of radioState.bandPlan) {
+    let x0 = xOf(s.lo_hz);
+    let x1 = xOf(s.hi_hz);
     if (x1 < 0 || x0 > w) continue;
     x0 = Math.max(0, x0);
     x1 = Math.min(w, x1);
-    ctx.fillStyle = s.color;
+    ctx.fillStyle = bandSegmentColor(s);
     ctx.fillRect(x0, 0, Math.max(1, x1 - x0), h);
   }
   // Beacon markers (dashed verticals) + labels at the top.

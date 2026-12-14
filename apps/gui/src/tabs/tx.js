@@ -8,7 +8,7 @@
 // setupSdrBusHandlers, mirroring the rx.js extraction.
 import { invoke, listen, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings } from "../lib/state.js";
+import { currentSettings, txBand } from "../lib/state.js";
 import { logEvent } from "../lib/log.js";
 import { fmtSeconds, txFormatBytes, isImageFilename } from "../lib/format.js";
 import { rxIsRunning } from "../lib/dom.js";
@@ -160,16 +160,18 @@ export function refreshTxButtons() {
   const tooLong = dur > hardSeconds;
   const warn = dur > warnSeconds && !tooLong;
 
+  const refusal = txBand.refusal;
   const canTx = hasSource
     && hasCompressed
     && !txState.compressing
     && !txState.txActive
-    && !tooLong;
+    && !tooLong
+    && !refusal;
   btnTx.disabled = !canTx;
   const hasPriorTx =
     txState.lastTx != null && txState.lastTx.mode === txState.mode;
-  btnMore.disabled = !hasSource || txState.txActive || !hasPriorTx;
-  btnMore.title = moreButtonTitle();
+  btnMore.disabled = !hasSource || txState.txActive || !hasPriorTx || !!refusal;
+  btnMore.title = refusal && !txState.txActive ? refusal : moreButtonTitle();
   if (moreCountEl) moreCountEl.disabled = btnMore.disabled;
   btnStop.disabled = !txState.txActive;
   if (repairPct) repairPct.disabled = !hasSource || txState.txActive;
@@ -178,6 +180,9 @@ export function refreshTxButtons() {
   if (txState.txActive) {
     btnTx.textContent = t("tx.btn_running");
     btnTx.title = t("status.tx_in_progress");
+  } else if (refusal) {
+    btnTx.textContent = "TX ⛔";
+    btnTx.title = refusal;
   } else if (tooLong) {
     btnTx.textContent = t("tx.btn_too_long", { limit: limMin });
     btnTx.title = t("status.tx_oversize_time", { dur: fmtSeconds(dur), limit: limMin });
@@ -1008,6 +1013,8 @@ export function setupTxTab() {
   on("tx:start", () => txStart());
   on("tx:more", () => txMore());
   on("tx:stop", () => txStop());
+  // QO-100: the dialed frequency moved in or out of the TX segments.
+  on("tx:band-changed", () => refreshTxButtons());
   const moreCountEl = document.getElementById("tx-more-count");
   if (moreCountEl) {
     moreCountEl.value = String(txState.moreCount);

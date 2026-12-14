@@ -41,11 +41,13 @@ pub fn parse_composite_name(name: &str) -> Option<(Arc<dyn SdrBackend>, &str)> {
 /// (`<backend>:<device_id>`) opens the device and asks for its `tx_sink()`;
 /// any other name is a sound card, played through the persisted audio
 /// backend. An RX-only SDR is a clean error so the operator picks another
-/// TX device.
+/// TX device. A QO-100 station outside the segments open to the modem is
+/// refused before anything opens (qo100_band).
 pub fn resolve_tx_sink(
     device_name: &str,
     cfg: &crate::settings::Settings,
 ) -> Result<Arc<dyn io_audio::SampleSink>, String> {
+    crate::qo100_band::check_station_tx(cfg, device_name)?;
     if let Some((backend, device_id)) = parse_composite_name(device_name) {
         let sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
         let descriptor = sdr_core::DeviceDescriptor::new(
