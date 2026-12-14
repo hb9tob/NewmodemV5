@@ -2154,3 +2154,11 @@ on its first launches. To see where:
   shown under the TX frequency, TX / TX more / Tune are disabled with it as
   tooltip (TX tab too). The band-plan overlay draws the backend's plan
   (`qo100_band_plan`), open segments in green.
+
+## Version 5.4.0 (2026-12-14)
+- `v5-modem-gui` and `v5-modem` CLI at 5.4.0. Since 5.3.2: SDR config per
+  channel family (FM and QO-100 remembered separately), Radio tab driven by
+  the family (NBFM / SSB USB forced, QO-100 button and demod select gone),
+  QO-100 TX only in the digimodes and mixed segments of the AMSAT-DL band
+  plan, default RaptorQ repair 10 %. Waveforms unchanged: interoperable
+  with 5.3.x.
