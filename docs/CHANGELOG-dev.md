@@ -2101,3 +2101,8 @@ on its first launches. To see where:
   ran to 23:00). The step handler now binds only `.radio-step[data-step]`,
   `tuneRadioTo` ignores a non-finite frequency, and a failed settings save
   goes to `newmodem.log`.
+
+## Version 5.3.2 (2026-12-14)
+- `v5-modem-gui` and `v5-modem` CLI at 5.3.2: Radio-tab TX power arrows
+  (and level Auto button) no longer break every later settings save.
+  Waveforms unchanged: interoperable with 5.3.x.
