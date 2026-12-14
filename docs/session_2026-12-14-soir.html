@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Essais du 14 décembre au soir par HB9MM : 9 stations, HB9SHF coupé à chaque émission longue</title>
+<style>
+/* VOICE an on-air session report, read like a lab note: facts first, then what they show
+   PICTURE the same station (HB9HFJ) losing whole superframes in the morning, nothing in the evening
+   COLOUR the project's report palette (docs/*.html); green / orange / red only for the file outcome
+   LAYOUT finding + key figures, morning, evening, side by side, bench, CPU, what the day shows, sources */
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f7f5,#15171a);--card:light-dark(#fff,#1e2126);--ink:light-dark(#1d1f23,#e8e9eb);--muted:light-dark(#62666d,#9aa0a8);
+--line:light-dark(#e3e3df,#2f343b);
+--ok:light-dark(#1f8a4c,#5fd08f);--part:light-dark(#c77700,#f0b040);--bad:light-dark(#c62828,#ff7070);
+--ok-bg:light-dark(#e3f4ea,#1d3527);--part-bg:light-dark(#fff1d6,#3a2f18);--bad-bg:light-dark(#fde4e4,#3b1f21);--warn-bg:light-dark(#fff4e5,#3a2c1a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:0 auto;padding:36px max(16px,3vw) 72px}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:80ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px clamp(16px,2.5vw,26px);margin-top:24px}
+h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:15px;margin:14px 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px;max-width:92ch}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin-top:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .v{font-size:clamp(26px,3vw,32px);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .l{color:var(--muted);font-size:13.5px}
+.kpi.hot{background:var(--warn-bg);border-color:transparent}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:6px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c{white-space:nowrap;font-variant-numeric:tabular-nums}
+td.m{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;border-left:2px solid var(--card)}
+td.m small{display:block;font-size:11.5px;color:var(--muted)}
+td.ok{background:var(--ok-bg)}td.part{background:var(--part-bg)}td.bad{background:var(--bad-bg)}td.na{color:var(--muted)}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:999px;background:var(--line);color:var(--ink);white-space:nowrap}
+.note{background:var(--warn-bg);border-radius:8px;padding:10px 14px;margin:12px 0 0;font-size:14.5px}
+code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
+footer{color:var(--muted);font-size:13px;margin-top:28px}
+</style>
+</head>
+<body>
+<main>
+<h1>Essais du 14 décembre au soir par HB9MM : 9 stations, HB9SHF coupé à chaque émission longue</h1>
+<p class="lead">Séance de 20:33 à 22:12 par le relais HB9MM (FM), presque tout en INSANE8. Neuf récepteurs ont envoyé leur journal au collecteur : HB9TOB (trois postes), HB9MBP, HB9RZN, HB9DBB, HB3YNJ, HB9HFJ et HB9SHF. Toutes les heures sont en heure locale (CET). Les chiffres viennent des journaux ; les remarques sur l'installation de HB9SHF viennent aussi de l'audio joint à ses journaux.</p>
+<div class="kpis">
+<div class="kpi"><div class="v">21</div><div class="l">émissions sur l'air par 7 stations (plus 5 lancements arrêtés en quelques secondes et 5 refusés par la carte son chez HB9RZN)</div></div>
+<div class="kpi"><div class="v">10 / 10</div><div class="l">images envoyées, reçues complètes par tous les récepteurs qui tournaient ; HB9SHF n'a pas eu la plus grosse (148 kB)</div></div>
+<div class="kpi hot"><div class="v">11 / 12</div><div class="l">émissions de plus de 45 s coupées chez HB9SHF, 22 à 48 s après leur début ; les autres stations les reçoivent jusqu'au bout</div></div>
+<div class="kpi"><div class="v">+4 dB</div><div class="l">en réception directe sur le Ryzen (15,7 dB) contre 10,7 à 11,9 dB par le relais pour la dernière émission de HB3YNJ</div></div>
+</div>
+<section>
+<h2>Stations</h2>
+<p class="sub">Un journal par poste. SNR : médiane des supertrames décodées sur toute la séance (elle dépend des émetteurs entendus). CPU : part du temps réel prise par le décodeur, médiane / 99ᵉ centile. File : retard maximal de l'analyse. Interface : plus long blocage du fil principal de l'interface.</p>
+<div class="scroll"><table>
+<thead><tr><th>Poste</th><th>Version</th><th>Machine</th><th>Source RX</th><th>Chemin</th><th>Journal</th><th class="n">Fichiers reçus</th><th class="n">SNR méd.</th><th class="n">CPU</th><th class="n">File max</th><th class="n">Interface</th></tr></thead>
+<tbody>
+<tr><td>HB9TOB Ryzen</td><td>5.3.0</td><td>Windows, Ryzen 16 cœurs</td><td>soundcard</td><td>relais, puis direct pour la dernière réception (22:00)</td><td class='c'>20:46 – 22:11</td><td class='n'>12</td><td class='n'>20,2 dB</td><td class='n'>5 % / 17 %</td><td class='n'>0,3 s</td><td class='n'>0,4 s</td></tr>
+<tr><td>HB9TOB i5</td><td>5.4.0</td><td>Linux, i5-1035G4</td><td>soundcard</td><td>relais</td><td class='c'>20:33 – 22:11</td><td class='n'>16</td><td class='n'>20,6 dB</td><td class='n'>7 % / 11 %</td><td class='n'>0,3 s</td><td class='n'>—</td></tr>
+<tr><td>HB9XXX</td><td>5.2.0</td><td>Windows, SDRplay</td><td>sdrplay</td><td>relais</td><td class='c'>20:37 – 22:12</td><td class='n'>16</td><td class='n'>—</td><td class='n'>8 % / 13 %</td><td class='n'>6,8 s</td><td class='n'>10,6 s</td></tr>
+<tr><td>HB9MBP</td><td>5.3.0</td><td>Windows, 4 cœurs</td><td>soundcard</td><td>relais</td><td class='c'>20:34 – 22:11</td><td class='n'>13</td><td class='n'>16,8 dB</td><td class='n'>25 % / 35 %</td><td class='n'>1,3 s</td><td class='n'>0,7 s</td></tr>
+<tr><td>HB9RZN</td><td>5.3.2</td><td>Windows, 8 cœurs</td><td>soundcard</td><td>relais</td><td class='c'>21:05 – 22:07</td><td class='n'>10</td><td class='n'>17,5 dB</td><td class='n'>17 % / 28 %</td><td class='n'>0,7 s</td><td class='n'>0,5 s</td></tr>
+<tr><td>HB9DBB</td><td>5.3.0</td><td>Windows, 8 cœurs</td><td>soundcard</td><td>relais</td><td class='c'>21:03 – 22:05</td><td class='n'>10</td><td class='n'>22,1 dB</td><td class='n'>13 % / 21 %</td><td class='n'>0,5 s</td><td class='n'>0,3 s</td></tr>
+<tr><td>HB3YNJ</td><td>5.3.0</td><td>Windows, 8 cœurs</td><td>soundcard</td><td>relais (champ relais vide)</td><td class='c'>20:45 – 22:05</td><td class='n'>12</td><td class='n'>15,1 dB</td><td class='n'>12 % / 34 %</td><td class='n'>0,6 s</td><td class='n'>3,3 s</td></tr>
+<tr><td>HB9HFJ</td><td>5.3.0</td><td>Windows, Ryzen 32 cœurs</td><td>soundcard</td><td>relais</td><td class='c'>20:34 – 21:51</td><td class='n'>11</td><td class='n'>12,3 dB</td><td class='n'>3 % / 5 %</td><td class='n'>0,2 s</td><td class='n'>1,0 s</td></tr>
+<tr><td>HB9SHF</td><td>5.3.0</td><td>Windows, Ryzen 12 cœurs</td><td>soundcard</td><td>relais</td><td class='c'>20:35 – 22:06</td><td class='n'>8</td><td class='n'>18,6 dB</td><td class='n'>9 % / 29 %</td><td class='n'>0,5 s</td><td class='n'>0,1 s</td></tr>
+</tbody></table></div>
+<ul>
+<li>HB9XXX tourne encore en 5.2.0 : son journal n'enregistre pas les supertrames (pas de SNR), mais tous ses fichiers sont complets. Sa file monte une fois à 6,8 s et l'interface s'est figée 10,6 s, sans perte.</li>
+<li>HB3YNJ : un blocage de l'interface de 3,3 s, sans effet sur la réception.</li>
+<li>La charge CPU n'est en cause nulle part : 39 % du temps réel au pire, sur le portable 4 cœurs de HB9MBP.</li>
+</ul>
+</section>
+<section>
+<h2>Émissions et réceptions</h2>
+<p class="sub">Une ligne par émission, une colonne par récepteur. Cellule verte : fichier complet (heure de fin) ou déjà reçu par un envoi précédent ; orange : reçu mais signal coupé avant la fin de l'émission ; rouge : fichier non reconstruit, blocs différents reçus depuis le premier envoi / k (blocs source). Sous la cellule : SNR médian, CW ratés, et l'instant de la coupure compté depuis le début de l'émission. « — » : le poste ne tournait pas. Les lancements arrêtés en moins de 8 s ne sont pas listés.</p>
+<div class="scroll"><table>
+<thead><tr><th>#</th><th>Heure</th><th>Émetteur</th><th>Profil</th><th class="n">Fichier</th><th class="n">Blocs / durée</th><th>HB9TOB<br>Ryzen</th><th>HB9TOB<br>i5 Linux</th><th>HB9XXX<br>SDRplay</th><th>HB9MBP</th><th>HB9RZN</th><th>HB9DBB</th><th>HB3YNJ</th><th>HB9HFJ</th><th>HB9SHF</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class='c'>20:40:38</td><td>HB9MBP</td><td>INSANE8</td><td class='n'>30 560 o</td><td class='n'>156 / 51,1 s</td><td class='m ok'>complet 20:41:26<small>18,7 dB</small></td><td class='m ok'>complet 20:41:25<small>17,8 dB</small></td><td class='m ok'>complet 20:41:25</td><td class='m na'>émet</td><td class='m na'>—</td><td class='m na'>—</td><td class='m na'>—</td><td class='m ok'>complet 20:41:26<small>11,1 dB</small></td><td class='m ok'>complet 20:41:27<small>16,9 dB</small></td></tr>
+<tr><td>2</td><td class='c'>20:47:28</td><td>HB9TOB</td><td>INSANE8</td><td class='n'>59 409 o</td><td class='n'>312 / 100,7 s</td><td class='m na'>émet</td><td class='m ok'>complet 20:48:58<small>22,2 dB</small></td><td class='m ok'>complet 20:48:58</td><td class='m ok'>complet 20:48:59<small>19,1 dB</small></td><td class='m na'>—</td><td class='m na'>—</td><td class='m ok'>complet 20:48:59<small>17,3 dB</small></td><td class='m ok'>complet 20:49:07<small>13,1 dB · 5 CW ratés</small></td><td class='m bad'>96 / 276<small>21,4 dB · coupé à +34 s</small></td></tr>
+<tr><td>3</td><td class='c'>20:50:53</td><td>HB9TOB</td><td>INSANE8</td><td class='n'>même fichier que #2</td><td class='n'>180 / 58,5 s</td><td class='m na'>émet</td><td class='m ok'>complet 20:50:58<small>22,3 dB</small></td><td class='m ok'>complet 20:50:59</td><td class='m ok'>complet 20:50:59<small>19,0 dB</small></td><td class='m na'>—</td><td class='m na'>—</td><td class='m ok'>complet 20:50:58<small>17,8 dB</small></td><td class='m ok'>complet 20:51:00<small>13,1 dB · 2 CW ratés</small></td><td class='m bad'>223 / 276<small>21,0 dB · 5 CW ratés · coupé à +45 s</small></td></tr>
+<tr><td>4</td><td class='c'>20:52:13</td><td>HB9TOB</td><td>INSANE8</td><td class='n'>même fichier que #2</td><td class='n'>84 / 27,8 s</td><td class='m na'>émet</td><td class='m ok'>déjà reçu<small>22,2 dB</small></td><td class='m ok'>déjà reçu</td><td class='m ok'>déjà reçu<small>19,1 dB</small></td><td class='m na'>—</td><td class='m na'>—</td><td class='m ok'>déjà reçu<small>18,2 dB</small></td><td class='m ok'>déjà reçu<small>12,9 dB</small></td><td class='m ok'>complet 20:52:36<small>23,0 dB</small></td></tr>
+<tr><td>5</td><td class='c'>20:59:44</td><td>HB9SHF</td><td>HIGH</td><td class='n'>4 445 o</td><td class='n'>36 / 12,7 s</td><td class='m ok'>complet 20:59:52<small>26,1 dB</small></td><td class='m ok'>complet 20:59:51<small>27,2 dB</small></td><td class='m ok'>complet 20:59:52</td><td class='m ok'>complet 20:59:52<small>21,1 dB</small></td><td class='m na'>—</td><td class='m na'>—</td><td class='m ok'>complet 20:59:51<small>22,9 dB</small></td><td class='m ok'>complet 20:59:52<small>16,2 dB</small></td><td class='m na'>émet</td></tr>
+<tr><td>6</td><td class='c'>21:05:45</td><td>HB9HFJ</td><td>HIGH</td><td class='n'>26 482 o</td><td class='n'>144 / 47,5 s</td><td class='m bad'>0 / 123<small>6,7 dB · 12 CW ratés · coupé à +36 s</small></td><td class='m bad'>59 / 123<small>16,4 dB · 13 CW ratés · coupé à +35 s</small></td><td class='m bad'>59 / 123</td><td class='m bad'>59 / 123<small>12,3 dB · 13 CW ratés · coupé à +36 s</small></td><td class='m bad'>59 / 123<small>15,2 dB · 13 CW ratés · coupé à +36 s</small></td><td class='m bad'>59 / 123<small>17,0 dB · 13 CW ratés · coupé à +35 s</small></td><td class='m bad'>59 / 123<small>15,7 dB · 13 CW ratés · coupé à +36 s</small></td><td class='m na'>émet</td><td class='m bad'>59 / 123<small>16,3 dB · 1 CW ratés · coupé à +22 s</small></td></tr>
+<tr><td>7</td><td class='c'>21:07:53</td><td>HB9HFJ</td><td>HIGH</td><td class='n'>même fichier que #6</td><td class='n'>72 / 24,5 s</td><td class='m bad'>61 / 123<small>19,6 dB · 11 CW ratés</small></td><td class='m bad'>120 / 123<small>18,1 dB · 11 CW ratés</small></td><td class='m bad'>120 / 123</td><td class='m bad'>120 / 123<small>16,5 dB · 11 CW ratés</small></td><td class='m bad'>114 / 123<small>19,9 dB · 5 CW ratés</small></td><td class='m bad'>120 / 123<small>19,0 dB · 11 CW ratés</small></td><td class='m bad'>120 / 123<small>17,9 dB · 11 CW ratés</small></td><td class='m na'>émet</td><td class='m bad'>120 / 123<small>18,7 dB · 11 CW ratés</small></td></tr>
+<tr><td>8</td><td class='c'>21:09:21</td><td>HB9HFJ</td><td>INSANE8</td><td class='n'>26 482 o</td><td class='n'>144 / 46,9 s</td><td class='m ok'>complet 21:10:04<small>19,9 dB · 9 CW ratés</small></td><td class='m ok'>complet 21:10:04<small>18,0 dB · 25 CW ratés</small></td><td class='m ok'>complet 21:10:08</td><td class='m ok'>complet 21:10:04<small>15,8 dB · 9 CW ratés</small></td><td class='m ok'>complet 21:10:08<small>17,8 dB · 1 CW ratés</small></td><td class='m ok'>complet 21:10:04<small>20,1 dB · 9 CW ratés</small></td><td class='m ok'>complet 21:10:08<small>16,7 dB · 1 CW ratés</small></td><td class='m na'>émet</td><td class='m bad'>84 / 123<small>18,3 dB · coupé à +33 s</small></td></tr>
+<tr><td>9</td><td class='c'>21:11:49</td><td>HB9HFJ</td><td>INSANE8</td><td class='n'>même fichier que #8</td><td class='n'>60 / 20,4 s</td><td class='m ok'>complet 21:11:53<small>20,2 dB</small></td><td class='m ok'>complet 21:11:53<small>18,1 dB</small></td><td class='m ok'>complet 21:11:54</td><td class='m ok'>complet 21:11:54<small>15,9 dB</small></td><td class='m ok'>complet 21:11:54<small>18,0 dB</small></td><td class='m ok'>complet 21:11:53<small>20,3 dB</small></td><td class='m ok'>complet 21:11:53<small>16,6 dB</small></td><td class='m na'>émet</td><td class='m ok'>complet 21:12:07<small>19,0 dB</small></td></tr>
+<tr><td>10</td><td class='c'>21:16:03</td><td>HB9RZN</td><td>INSANE8</td><td class='n'>44 424 o</td><td class='n'>228 / 73,9 s</td><td class='m ok'>complet 21:17:14<small>23,1 dB</small></td><td class='m ok'>complet 21:17:13<small>21,2 dB</small></td><td class='m ok'>complet 21:17:13</td><td class='m ok'>complet 21:17:14<small>16,2 dB</small></td><td class='m na'>émet</td><td class='m ok'>complet 21:17:14<small>22,7 dB</small></td><td class='m ok'>complet 21:17:14<small>15,6 dB</small></td><td class='m bad'>198 / 206<small>11,5 dB · 6 CW ratés</small></td><td class='m bad'>108 / 206<small>20,3 dB · coupé à +37 s</small></td></tr>
+<tr><td>11</td><td class='c'>21:20:39</td><td>HB9RZN</td><td>INSANE8</td><td class='n'>même fichier que #10</td><td class='n'>228 / 73,8 s</td><td class='m ok'>complet 21:20:48<small>23,1 dB</small></td><td class='m ok'>complet 21:20:47<small>20,2 dB</small></td><td class='m ok'>complet 21:20:47</td><td class='m ok'>complet 21:20:48<small>16,1 dB</small></td><td class='m na'>émet</td><td class='m ok'>complet 21:20:47<small>23,0 dB</small></td><td class='m part'>complet 21:20:48<small>14,9 dB · 4 CW ratés · coupé à +62 s</small></td><td class='m ok'>complet 21:20:48<small>13,0 dB</small></td><td class='m bad'>192 / 206<small>19,5 dB · coupé à +34 s</small></td></tr>
+<tr><td>12</td><td class='c'>21:22:27</td><td>HB9RZN</td><td>INSANE8</td><td class='n'>même fichier que #10</td><td class='n'>228 / 73,9 s</td><td class='m ok'>déjà reçu<small>23,1 dB</small></td><td class='m ok'>déjà reçu<small>20,9 dB</small></td><td class='m ok'>déjà reçu</td><td class='m ok'>déjà reçu<small>16,2 dB</small></td><td class='m na'>émet</td><td class='m ok'>déjà reçu<small>22,9 dB</small></td><td class='m part'>déjà reçu<small>14,6 dB · 3 CW ratés · coupé à +58 s</small></td><td class='m ok'>déjà reçu<small>11,8 dB · 3 CW ratés</small></td><td class='m part'>complet 21:22:38<small>19,1 dB · coupé à +34 s</small></td></tr>
+<tr><td>13</td><td class='c'>21:29:14</td><td>HB3YNJ</td><td>INSANE8</td><td class='n'>35 807 o</td><td class='n'>192 / 14,1 s<small>arrêtée à 14,1 s</small></td><td class='m bad'>36 / 166<small>8,9 dB</small></td><td class='m bad'>36 / 166<small>8,6 dB</small></td><td class='m bad'>36 / 166</td><td class='m bad'>36 / 166<small>8,1 dB</small></td><td class='m bad'>36 / 166<small>8,2 dB</small></td><td class='m bad'>36 / 166<small>8,7 dB</small></td><td class='m na'>émet</td><td class='m bad'>36 / 166<small>7,5 dB</small></td><td class='m bad'>36 / 166<small>8,5 dB</small></td></tr>
+<tr><td>14</td><td class='c'>21:30:38</td><td>HB3YNJ</td><td>INSANE8</td><td class='n'>même fichier que #13</td><td class='n'>192 / 62,3 s</td><td class='m ok'>complet 21:31:22<small>8,4 dB</small></td><td class='m ok'>complet 21:31:21<small>8,2 dB</small></td><td class='m ok'>complet 21:31:22</td><td class='m ok'>complet 21:31:22<small>7,8 dB</small></td><td class='m ok'>complet 21:31:23<small>7,8 dB</small></td><td class='m ok'>complet 21:31:22<small>8,3 dB</small></td><td class='m na'>émet</td><td class='m ok'>complet 21:31:34<small>6,9 dB · 51 CW ratés</small></td><td class='m bad'>106 / 166<small>8,1 dB · 2 CW ratés · coupé à +27 s</small></td></tr>
+<tr><td>15</td><td class='c'>21:34:44</td><td>HB3YNJ</td><td>INSANE8</td><td class='n'>même fichier que #13</td><td class='n'>84 / 27,8 s</td><td class='m ok'>complet 21:34:50<small>8,1 dB</small></td><td class='m ok'>complet 21:34:50<small>7,9 dB</small></td><td class='m ok'>complet 21:34:50</td><td class='m ok'>complet 21:34:50<small>7,5 dB · 4 CW ratés</small></td><td class='m ok'>complet 21:34:51<small>7,3 dB</small></td><td class='m ok'>complet 21:34:50<small>7,9 dB</small></td><td class='m na'>émet</td><td class='m ok'>complet 21:34:51<small>6,7 dB · 4 CW ratés</small></td><td class='m ok'>complet 21:35:08<small>7,5 dB</small></td></tr>
+<tr><td>16</td><td class='c'>21:39:18</td><td>HB9DBB</td><td>INSANE8</td><td class='n'>35 728 o</td><td class='n'>216 / 69,8 s</td><td class='m ok'>complet 21:40:13<small>20,1 dB</small></td><td class='m ok'>complet 21:40:13<small>21,3 dB</small></td><td class='m ok'>complet 21:40:17</td><td class='m ok'>complet 21:40:13<small>18,9 dB</small></td><td class='m ok'>complet 21:40:14<small>18,7 dB</small></td><td class='m na'>émet</td><td class='m ok'>complet 21:40:24<small>14,5 dB</small></td><td class='m ok'>complet 21:40:14<small>16,9 dB · 4 CW ratés</small></td><td class='m bad'>108 / 166<small>18,3 dB · coupé à +38 s</small></td></tr>
+<tr><td>17</td><td class='c'>21:43:03</td><td>HB9DBB</td><td>INSANE8</td><td class='n'>même fichier que #16</td><td class='n'>72 / 23,8 s</td><td class='m ok'>complet 21:43:08<small>21,2 dB</small></td><td class='m ok'>complet 21:43:08<small>20,2 dB</small></td><td class='m ok'>complet 21:43:08</td><td class='m ok'>complet 21:43:08<small>17,1 dB</small></td><td class='m ok'>complet 21:43:09<small>18,5 dB</small></td><td class='m na'>émet</td><td class='m ok'>complet 21:43:08<small>17,4 dB</small></td><td class='m ok'>complet 21:43:09<small>14,2 dB</small></td><td class='m ok'>complet 21:43:26<small>19,8 dB</small></td></tr>
+<tr><td>18</td><td class='c'>21:46:58</td><td>HB9MBP</td><td>INSANE8</td><td class='n'>30 584 o</td><td class='n'>156 / 51,1 s</td><td class='m ok'>complet 21:47:46<small>18,6 dB</small></td><td class='m ok'>complet 21:47:45<small>17,7 dB</small></td><td class='m ok'>complet 21:47:46</td><td class='m na'>émet</td><td class='m ok'>complet 21:47:46<small>16,1 dB</small></td><td class='m ok'>complet 21:47:46<small>18,8 dB</small></td><td class='m ok'>complet 21:47:46<small>14,2 dB</small></td><td class='m ok'>complet 21:47:51<small>13,2 dB · 1 CW ratés</small></td><td class='m bad'>108 / 142<small>17,1 dB · coupé à +38 s</small></td></tr>
+<tr><td>19</td><td class='c'>21:49:19</td><td>HB9MBP</td><td>INSANE8</td><td class='n'>même fichier que #18</td><td class='n'>60 / 20,4 s</td><td class='m ok'>complet 21:49:24<small>18,6 dB</small></td><td class='m ok'>complet 21:49:24<small>17,7 dB</small></td><td class='m ok'>complet 21:49:24</td><td class='m na'>émet</td><td class='m ok'>complet 21:49:25<small>16,4 dB</small></td><td class='m ok'>complet 21:49:24<small>18,8 dB</small></td><td class='m ok'>complet 21:49:24<small>14,5 dB</small></td><td class='m ok'>complet 21:49:25<small>14,0 dB · 2 CW ratés</small></td><td class='m ok'>complet 21:49:34<small>17,1 dB</small></td></tr>
+<tr><td>20</td><td class='c'>21:53:00</td><td>HB9TOB</td><td>INSANE+</td><td class='n'>147 744 o</td><td class='n'>760 / 152,6 s</td><td class='m na'>émet</td><td class='m ok'>complet 21:55:20<small>21,8 dB</small></td><td class='m ok'>complet 21:55:21</td><td class='m ok'>complet 21:55:21<small>17,6 dB</small></td><td class='m ok'>complet 21:55:21<small>17,8 dB</small></td><td class='m ok'>complet 21:55:21<small>25,8 dB</small></td><td class='m ok'>complet 21:55:29<small>12,7 dB · 2 CW ratés</small></td><td class='m na'>—</td><td class='m bad'>220 / 684<small>20,0 dB · coupé à +48 s</small></td></tr>
+<tr><td>21</td><td class='c'>21:59:41</td><td>HB3YNJ</td><td>INSANE8</td><td class='n'>10 522 o</td><td class='n'>60 / 20,3 s</td><td class='m ok'>complet 22:00:02<small>15,7 dB</small></td><td class='m ok'>complet 22:00:02<small>11,7 dB</small></td><td class='m ok'>complet 22:00:02</td><td class='m ok'>complet 22:00:02<small>10,7 dB</small></td><td class='m ok'>complet 22:00:03<small>11,2 dB</small></td><td class='m ok'>complet 22:00:02<small>11,9 dB</small></td><td class='m na'>émet</td><td class='m na'>—</td><td class='m ok'>complet 22:00:04<small>11,4 dB</small></td></tr>
+</tbody></table></div>
+</section>
+<section>
+<h2>HB9SHF : coupé à chaque émission longue</h2>
+<p class="sub">Toutes les émissions de plus de 45 s, quel que soit l'émetteur. Coupure : dernière supertrame décodée chez HB9SHF,
+comptée depuis le début de l'émission. Les émissions de 28 s ou moins (#4, #9, #15, #17, #19, #21) arrivent entières.</p>
+<div class="scroll"><table>
+<thead><tr><th>#</th><th>Heure</th><th>Émetteur</th><th class="n">Durée</th><th class="n">Coupure HB9SHF</th><th>Autres récepteurs</th></tr></thead>
+<tbody>
+<tr><td>1</td><td class="c">20:40:38</td><td>HB9MBP</td><td class="n">51,1 s</td><td class="n">perd les 3 dernières s</td><td>13 supertrames sur 13 (HB9TOB Ryzen, i5, HB9HFJ)</td></tr>
+<tr><td>2</td><td class="c">20:47:28</td><td>HB9TOB</td><td class="n">100,7 s</td><td class="n">+34 s</td><td>complet partout</td></tr>
+<tr><td>3</td><td class="c">20:50:53</td><td>HB9TOB</td><td class="n">58,5 s</td><td class="n">+45 s</td><td>complet partout</td></tr>
+<tr><td>6</td><td class="c">21:05:45</td><td>HB9HFJ</td><td class="n">47,5 s</td><td class="n">+22 s</td><td>tous coupés à +35 / +36 s (évènement commun, voir plus bas)</td></tr>
+<tr><td>8</td><td class="c">21:09:21</td><td>HB9HFJ</td><td class="n">46,9 s</td><td class="n">+33 s</td><td>complet partout</td></tr>
+<tr><td>10</td><td class="c">21:16:03</td><td>HB9RZN</td><td class="n">73,9 s</td><td class="n">+37 s</td><td>complet partout sauf HB9HFJ (198 / 206)</td></tr>
+<tr><td>11</td><td class="c">21:20:39</td><td>HB9RZN</td><td class="n">73,8 s</td><td class="n">+34 s</td><td>complet partout</td></tr>
+<tr><td>12</td><td class="c">21:22:27</td><td>HB9RZN</td><td class="n">73,9 s</td><td class="n">+34 s</td><td>reçu jusqu'au bout (HB3YNJ : perd les 15 dernières s)</td></tr>
+<tr><td>14</td><td class="c">21:30:38</td><td>HB3YNJ</td><td class="n">62,3 s</td><td class="n">+27 s</td><td>complet partout</td></tr>
+<tr><td>16</td><td class="c">21:39:18</td><td>HB9DBB</td><td class="n">69,8 s</td><td class="n">+38 s</td><td>complet partout</td></tr>
+<tr><td>18</td><td class="c">21:46:58</td><td>HB9MBP</td><td class="n">51,1 s</td><td class="n">+38 s</td><td>complet partout</td></tr>
+<tr><td>20</td><td class="c">21:53:00</td><td>HB9TOB</td><td class="n">152,6 s</td><td class="n">+48 s</td><td>complet partout</td></tr>
+</tbody></table></div>
+<h3>Faits</h3>
+<ul>
+<li>Les coupures ne dépendent ni de l'émetteur (7 stations différentes) ni du profil : elles tombent entre 22 et 48 s après le début
+de l'émission, et seulement chez HB9SHF.</li>
+<li>Juste avant, le décodage est propre : aucun CW raté, SNR de 17 à 23 dB. Mais le SNR de HB9SHF baisse de 2 à 5 dB au fil de
+l'émission (par exemple #20 : 22,0 → 17,1 dB ; #18 : 17,4 → 15,5 dB), alors que sur le même signal l'i5 de HB9TOB reste stable
+(21,6 → 21,5 dB ; 17,6 → 17,3 dB).</li>
+<li>L'audio joint aux journaux de HB9SHF montre la même chose à chaque coupure : le niveau descend en 0,5 s environ, puis la
+carte son ne livre plus que des zéros exacts pendant 15 à 30 s. Après la coupure, on n'entend plus que de courts passages qui
+ressemblent à de la voix, alors que les données continuent sur le relais.</li>
+<li>Pas de surcharge : le décodeur prend 9 % du temps réel en médiane (39 % au pire), la file d'analyse reste sous 0,6 s, aucune
+coupure du flux audio côté logiciel.</li>
+<li>André écoute le relais au haut-parleur pendant une émission longue : pas de coupure. Le récepteur reçoit ; c'est entre le poste
+et le modem que le signal disparaît.</li>
+<li>Niveau d'entrée bas : environ −54 dBFS RMS pendant les données. Le décodage n'en souffre pas, mais il reste 20 à 30 dB de marge.</li>
+</ul>
+<p class="note">Piste principale, non vérifiée : un traitement du son à la capture sous Windows (suppression de bruit, Voice
+Clarity, effets du pilote) qui apprend le signal stable du modem et l'efface au bout de quelques dizaines de secondes, en laissant
+passer la voix. Le décrochage progressif du SNR puis l'extinction en douceur vont dans ce sens. HB9TOB passe chez André pour
+vérifier sur place : interface entre le poste et le PC, améliorations audio et effets sur l'entrée, économie d'énergie USB,
+gain d'entrée.</p>
+</section>
+
+<section>
+<h2>Évènements communs à tous les récepteurs</h2>
+<ul>
+<li><strong>#6, HB9HFJ en HIGH, 21:05:45.</strong> Tous les récepteurs perdent le signal à +35 / +36 s, avec 13 CW ratés sur la
+dernière supertrame : 59 blocs sur 123. Le journal de HB9HFJ montre son émission jusqu'au bout (47,5 s). Le complément #7
+(72 blocs) a lui aussi une supertrame ratée chez tout le monde (21:08:16, SNR 1,4 à 2,0 dB), et le total s'arrête à 120 / 123 :
+il manquait 3 blocs. HB9HFJ est passé en INSANE8 (#8, nouvelle session), où tout le monde voit encore un trou à 21:09:36
+(9 à 25 CW ratés) mais reconstruit le fichier. Le signal de HB9HFJ au relais a des trous, comme le matin du 9 décembre.</li>
+<li><strong>#13, HB3YNJ, 21:29:14.</strong> Émission arrêtée par l'opérateur après 14 s : 36 blocs sur 166 partout. Ce n'est pas une
+perte. Renvoyée à 21:30:38 (#14), complète partout sauf chez HB9SHF.</li>
+<li><strong>#6 sur le Ryzen de HB9TOB : 0 / 123.</strong> La réception a été relancée à la main à 21:06:13, au milieu de
+l'émission ; le récepteur a raté le début.</li>
+</ul>
+</section>
+
+<section>
+<h2>Réception directe et par le relais</h2>
+<p class="sub">Pour la dernière émission (#21, HB3YNJ, 21:59:41), le Ryzen de HB9TOB écoutait en direct, sans passer par le
+relais ; l'i5 et le SDRplay (HB9XXX) restaient sur le relais.</p>
+<div class="scroll"><table>
+<thead><tr><th>Récepteur</th><th>Chemin</th><th class="n">SNR #21</th><th class="n">SNR #19 (HB9MBP, relais)</th></tr></thead>
+<tbody>
+<tr><td>HB9TOB Ryzen</td><td>direct</td><td class="n">15,7 dB</td><td class="n">18,6 dB</td></tr>
+<tr><td>HB9TOB i5</td><td>relais</td><td class="n">11,7 dB</td><td class="n">17,7 dB</td></tr>
+<tr><td>HB9DBB</td><td>relais</td><td class="n">11,9 dB</td><td class="n">18,8 dB</td></tr>
+<tr><td>HB9SHF</td><td>relais</td><td class="n">11,4 dB</td><td class="n">17,1 dB</td></tr>
+<tr><td>HB9RZN</td><td>relais</td><td class="n">11,2 dB</td><td class="n">16,4 dB</td></tr>
+<tr><td>HB9MBP</td><td>relais</td><td class="n">10,7 dB</td><td class="n">émet</td></tr>
+</tbody></table></div>
+<ul>
+<li>Par le relais, le Ryzen et l'i5 sont à moins de 1 dB l'un de l'autre (#19 : 18,6 et 17,7 dB). En direct, le Ryzen gagne
+4 dB sur l'i5 pour l'émission de HB3YNJ : le passage par le relais coûte environ 4 dB sur ce signal.</li>
+<li>HB3YNJ émet à −20 dBFS depuis 21:12:55, 12 dB sous le niveau par défaut. Ses émissions de 21:29 à 21:35 arrivent autour de
+8 dB partout ; celle de 22:00, au même niveau, autour de 11 dB par le relais. Le niveau bas explique probablement le SNR bas.</li>
+</ul>
+</section>
+
+<section>
+<h2>Autres stations</h2>
+<ul>
+<li><strong>HB9HFJ</strong> (journal jusqu'à 21:51) a le SNR le plus bas du groupe sur les mêmes émissions (11 à 14 dB quand les
+autres sont à 16 – 23 dB) et des CW ratés dispersés : 198 / 206 sur #10 (complété par #11), 51 CW ratés sur #14, mais tous ses
+fichiers ont fini complets.</li>
+<li><strong>HB3YNJ</strong> perd les 12 à 15 dernières secondes des deux émissions de 74 s de HB9RZN (#11 à +62 s, #12 à +58 s),
+sans conséquence : le fichier était déjà là. À surveiller sur des émissions plus longues.</li>
+<li><strong>HB9RZN</strong> : 5 émissions refusées entre 21:14:06 et 21:15:24 (image de 76 kB, qualité 53, 396 blocs, 127 s en
+INSANE8). À chaque fois le burst est construit (<code>tx_plan</code>), puis l'ouverture de la sortie son échoue 0,4 s plus tard
+(<code>tx_error</code>). Le texte de l'erreur n'est pas gardé dans le journal. Ce n'est pas une limite de durée : le logiciel n'en
+applique pas côté émission, et la limite de l'interface (5 min par défaut pour une image) n'était pas atteinte. L'émission passe
+à 21:16:03 après une recompression en qualité 28 (228 blocs, 74 s). Le message affiché dans l'onglet TX de HB9RZN dirait la cause.</li>
+<li><strong>HB9XXX</strong> (SDRplay de HB9TOB, encore en 5.2.0) : tous les fichiers complets ; une fois l'interface figée 10,6 s
+et la file à 6,8 s, sans perte. Son journal 5.2.0 n'enregistre pas les supertrames.</li>
+</ul>
+</section>
+
+<section>
+<h2>Ce que la soirée montre</h2>
+<ol>
+<li>Par le relais HB9MM, INSANE8 passe chez tout le monde : 10 images sur 10, souvent dès le premier envoi, avec 7 à 26 dB de SNR.
+Les renvois courts (60 à 84 blocs) suffisent à compléter.</li>
+<li>Le problème de HB9SHF est local et régulier : une coupure 22 à 48 s après le début de chaque émission, que le haut-parleur ne
+montre pas. Il se règle chez André, pas dans le modem.</li>
+<li>Le signal de HB9HFJ au relais a encore des trous qui touchent tous les récepteurs en même temps (#6 à #8).</li>
+<li>La réception directe gagne environ 4 dB sur la réception par le relais pour le signal de HB3YNJ.</li>
+<li>Le CPU n'est un facteur nulle part.</li>
+</ol>
+<h3>À faire</h3>
+<ul>
+<li>HB9SHF : visite sur place (traitements audio de Windows sur l'entrée, interface, USB, gain).</li>
+<li>HB9RZN : relever le message d'erreur de l'onglet TX si les refus reviennent.</li>
+<li>Journal : garder la nature de l'erreur de <code>tx_error</code> (sans chemin de fichier), pour que ce genre de refus se
+diagnostique à distance.</li>
+<li>Journal : une perte de signal après un fichier déjà complet ne devrait pas joindre d'audio ni compter comme incident (cas de
+#1 chez HB9SHF).</li>
+<li>HB9XXX : passer en 5.4.0.</li>
+</ul>
+</section>
+
+<section>
+<h2>Sources</h2>
+<p class="sub">Journaux envoyés au collecteur (https://hb9tob.duckdns.org/journals), dossiers du 2026-12-14 :
+<code>HB9TOB_194630_201854d3</code>, <code>HB9TOB_211123_1923b2d7</code>, <code>HB9TOB_211133_11230681</code>,
+<code>HB9XXX_211236_256669ce</code>, <code>HB9MBP_211152_889563b9</code>, <code>HB9RZN_210733_5840ef95</code>,
+<code>HB9DBB_210535_a23760ed</code>, <code>HB3YNJ_210534_888afdd6</code>, <code>HB9HFJ_205121_b2df5431</code>,
+<code>HB9SHF_210652_dc212266</code> (et ses envois intermédiaires <code>HB9SHF_194317_bd61bd44</code>,
+<code>HB9SHF_195039_72aef69b</code>, <code>HB9SHF_195212_5f949e47</code>, avec l'audio des coupures).
+Heures des journaux : horloge de chaque PC, alignées à 1 – 2 s près.</p>
+</section>
+
+<footer>Rapport généré le 14 décembre 2026 à partir des journaux du collecteur.</footer>
+</main>
+</body>
+</html>
