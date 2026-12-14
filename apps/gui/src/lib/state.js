@@ -31,7 +31,7 @@ export let currentSettings = {
   /// Offer to send the modem journal on exit (see tabs/journal.js).
   journal_prompt_on_exit: true,
   tx_quality: 10,
-  tx_repair_pct: 30,
+  tx_repair_pct: 10,
   tx_mode: "HIGH",
   tx_resize: "800x600",
   tx_free_w: 800,

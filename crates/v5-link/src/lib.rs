@@ -176,7 +176,7 @@ mod tests {
         let prep = prepare_burst(p, &[7u8; 5000], &LinkTxOptions::default()).unwrap();
         let k = prep.header.k_symbols as usize;
         assert_eq!(prep.packets.len() % p.n_cw(), 0);
-        assert!(prep.packets.len() >= k + k * 30 / 100);
+        assert!(prep.packets.len() >= k + k * REPAIR_PCT_DEFAULT as usize / 100);
         assert!(prep.packets.iter().all(|pk| pk.len() == p.k_bytes()));
         assert_eq!(prep.header.t_bytes as usize, p.k_bytes());
         assert_eq!(prep.content().session_id, prep.header.session_id as u16);

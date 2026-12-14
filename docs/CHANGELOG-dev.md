@@ -2106,3 +2106,11 @@ on its first launches. To see where:
 - `v5-modem-gui` and `v5-modem` CLI at 5.3.2: Radio-tab TX power arrows
   (and level Auto button) no longer break every later settings save.
   Waveforms unchanged: interoperable with 5.3.x.
+
+## TX default repair rate 10 % (2026-12-14)
+- `REPAIR_PCT_DEFAULT` goes from 30 % to 10 % (CLI `--repair-pct`, link
+  default, GUI settings, TX-tab field and its fallback). On-air sessions
+  of 2026-12-06/07 showed 30 % wasted a quarter of the burst at the usual
+  SNR; 10 % sufficed. Saved settings keep their value.
+- The RaptorQ loss tests in `raptorq_codec` keep an explicit 30 % margin
+  (`TEST_REPAIR_PCT`): they test recovery, not the default.

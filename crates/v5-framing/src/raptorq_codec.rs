@@ -24,7 +24,7 @@ use raptorq::{Decoder, Encoder, EncodingPacket, ObjectTransmissionInformation, P
 
 /// Default repair-symbols percentage on top of K when building the initial
 /// TX burst (additional "More" bursts are sized from the GUI combo).
-pub const REPAIR_PCT_DEFAULT: u32 = 30;
+pub const REPAIR_PCT_DEFAULT: u32 = 10;
 
 /// Minimum number of source symbols. Payloads that would yield K < MIN_K are
 /// zero-padded in the encoder so K = MIN_K ; the RX truncates to `file_size`
@@ -135,11 +135,14 @@ pub fn try_decode(
 mod tests {
     use super::*;
 
+    /// Repair rate of the loss tests: enough margin for the drops they apply.
+    const TEST_REPAIR_PCT: u32 = 30;
+
     #[test]
     fn roundtrip_small() {
         let data = b"Hello RaptorQ !".to_vec();
         let t: u16 = 16;
-        let packets = encode_packets(&data, t, REPAIR_PCT_DEFAULT);
+        let packets = encode_packets(&data, t, TEST_REPAIR_PCT);
         // K = max(MIN_K, ceil(15/16)) = 4, repair = 4 * 30 / 100 = 1, total ≥ 5
         assert!(packets.len() >= 5);
 
@@ -157,7 +160,7 @@ mod tests {
             .map(|i| (i as u32).wrapping_mul(2654435761) as u8)
             .collect();
         let t: u16 = 108;
-        let packets = encode_packets(&data, t, REPAIR_PCT_DEFAULT);
+        let packets = encode_packets(&data, t, TEST_REPAIR_PCT);
         // Drop every 10th packet.
         let mut map = HashMap::new();
         for (esi, p) in packets.iter().enumerate() {
@@ -174,7 +177,7 @@ mod tests {
     fn too_few_packets_returns_none() {
         let data: Vec<u8> = (0..1000).map(|i| i as u8).collect();
         let t: u16 = 108;
-        let packets = encode_packets(&data, t, REPAIR_PCT_DEFAULT);
+        let packets = encode_packets(&data, t, TEST_REPAIR_PCT);
         // Keep only 2 packets — far below K.
         let mut map = HashMap::new();
         for (esi, p) in packets.iter().take(2).enumerate() {
@@ -193,8 +196,8 @@ mod tests {
         let k = k_from_payload(data.len(), t as usize) as u32;
 
         // Burst 1 : packets 0..K + K*30%
-        let b1 = encode_packets(&data, t, REPAIR_PCT_DEFAULT);
-        let b1_end = k + n_repair_default(k);
+        let b1 = encode_packets(&data, t, TEST_REPAIR_PCT);
+        let b1_end = k + k * TEST_REPAIR_PCT / 100;
         assert_eq!(b1.len() as u32, b1_end);
 
         // Burst 2 : 20% more, starting right after burst 1.

@@ -45,7 +45,7 @@ export const txState = {
   speed: 6,
   // % of RaptorQ repair packets added to every burst (K + repair).
   // Persisted across sessions.
-  repairPct: 30,
+  repairPct: 10,
   // True when the source is already an AVIF: we emit the bytes as-is,
   // with no decoding or re-encoding (no loss, no CPU cycles).
   avifPassthrough: false,
@@ -1023,7 +1023,7 @@ export function setupTxTab() {
     repairPctEl.addEventListener("change", (ev) => {
       txState.repairPct = parseInt(ev.target.value, 10);
       if (!Number.isFinite(txState.repairPct) || txState.repairPct < 0) {
-        txState.repairPct = 30;
+        txState.repairPct = 10;
       }
       currentSettings.tx_repair_pct = txState.repairPct;
       persistSettings();

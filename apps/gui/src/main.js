@@ -179,7 +179,7 @@ async function loadSettings() {
       tx_level_dbfs: -8, tx_rig: "", rx_rig: "", relay: "", repeaters: ["HB9MM"], station_levels: [],
       tx_preemphasis_enabled: false, tx_save_wav: false, audio_backend: "alsa", audio_sound_server_fallback: false,
       collector_url: "", journal_prompt_on_exit: true,
-      tx_quality: 10, tx_repair_pct: 30,
+      tx_quality: 10, tx_repair_pct: 10,
       tx_mode: "HIGH", tx_resize: "800x600",
       tx_free_w: 800, tx_free_h: 600,
       tx_speed: 6, tx_history_max: 100, tx_image_max_min: 5, channel_family: "fm", rx_profiles: [],
@@ -233,7 +233,7 @@ async function loadSettings() {
 function applyTxSettingsToUI() {
   const intOr = (v, def) => Number.isFinite(v) ? v : def;
   const q = intOr(currentSettings.tx_quality, 10);
-  const r = intOr(currentSettings.tx_repair_pct, 30);
+  const r = intOr(currentSettings.tx_repair_pct, 10);
   const sp = intOr(currentSettings.tx_speed, 6);
   const fw = intOr(currentSettings.tx_free_w, 800);
   const fh = intOr(currentSettings.tx_free_h, 600);
