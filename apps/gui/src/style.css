@@ -3246,3 +3246,24 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
 .tx-pano-badge {
   right: 44px;
 }
+
+/* Unexpected frontend error (main.js showErrorBanner). */
+.error-banner {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 10000;
+  padding: 10px 14px;
+  border: 1px solid #ef5350;
+  border-radius: 6px;
+  background: #3a1212;
+  color: #ffdede;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.error-banner button {
+  float: right;
+  margin-left: 12px;
+}

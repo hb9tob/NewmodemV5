@@ -5,7 +5,7 @@ import { initI18n, setLang, getLang, supportedLangs, t, applyI18n } from "./i18n
 import { MIME_TYPES, MIME_BINARY, MIME_TEXT, MIME_IMAGE_AVIF, MIME_IMAGE_JPEG, MIME_IMAGE_PNG, MIME_ZSTD, mimeToExt, isImageMime, now, escapeHtml, numOr, fmtSeconds, txFormatBytes, IMAGE_EXTS, isImageFilename, formatTimestamp, formatBytes, fmtNumOrDash } from "./lib/format.js";
 import { invoke, listen, convertFileSrc, getCurrentWindow, openExternalUrl } from "./lib/ipc.js";
 import { makeRow, makeFieldLabel, rxIsRunning } from "./lib/dom.js";
-import { eventLogBuffer, logEvent } from "./lib/log.js";
+import { eventLogBuffer, logEvent, appLog } from "./lib/log.js";
 import { setupOnAir } from "./lib/onair.js";
 import { currentSettings, setSettings, modemProfiles, setModemProfiles } from "./lib/state.js";
 import { openLightbox, setupLightbox } from "./lib/lightbox.js";
@@ -24,6 +24,76 @@ import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStart
 import { setupJournal, applyJournalSettingsToUI, offerCrashedJournal } from "./tabs/journal.js";
 import { setupLoss } from "./tabs/loss.js";
 import { txState, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, refreshTxRxWarn, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
+
+// ─────────────────────────────────────────────────────── Diagnostics
+// Every uncaught error goes to the backend log (newmodem.log) and to a
+// banner, so a failure is seen instead of leaving a half-built window.
+let diagLogPath = "";
+
+function tr(key, params, fallback) {
+  try {
+    const s = t(key, params);
+    if (s && s !== key) return s;
+  } catch (_) {}
+  return fallback;
+}
+
+function showErrorBanner(message) {
+  let banner = document.getElementById("error-banner");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "error-banner";
+    banner.className = "error-banner";
+    banner.setAttribute("role", "alert");
+    const close = document.createElement("button");
+    close.textContent = tr("error.banner_close", null, "Fermer");
+    close.addEventListener("click", () => banner.remove());
+    const title = document.createElement("strong");
+    title.textContent = tr("error.banner_title", null, "Erreur inattendue");
+    const body = document.createElement("div");
+    body.className = "error-banner-body";
+    const hint = document.createElement("div");
+    hint.className = "error-banner-hint";
+    banner.append(close, title, body, hint);
+    document.body.appendChild(banner);
+  }
+  const body = banner.querySelector(".error-banner-body");
+  // Keep the first errors: the later ones are usually consequences.
+  if (body.childElementCount < 3) {
+    const line = document.createElement("div");
+    line.textContent = message;
+    body.appendChild(line);
+  }
+  banner.querySelector(".error-banner-hint").textContent = diagLogPath
+    ? tr("error.banner_hint", { path: diagLogPath }, `Détails dans le journal : ${diagLogPath}`)
+    : "";
+}
+
+function reportError(where, err) {
+  const text = err && err.stack ? err.stack : String(err);
+  console.error(where, err);
+  appLog("error", `${where}: ${text}`);
+  try {
+    showErrorBanner(`${where}: ${err && err.message ? err.message : String(err)}`);
+  } catch (_) {}
+}
+
+window.addEventListener("error", (ev) => reportError("error", ev.error || ev.message));
+window.addEventListener("unhandledrejection", (ev) => reportError("promise", ev.reason));
+
+// One init step, logged before and after: a launch that dies inside it
+// leaves the first line only. A synchronous step stays synchronous.
+function step(name, fn) {
+  appLog("init", `${name} ...`);
+  const ok = (r) => { appLog("init", `${name}: ok`); return r; };
+  const fail = (err) => {
+    appLog("init", `${name}: FAILED: ${err && err.stack ? err.stack : err}`);
+    throw err;
+  };
+  let r;
+  try { r = fn(); } catch (err) { fail(err); }
+  return r && typeof r.then === "function" ? r.then(ok, fail) : ok(r);
+}
 
 // ────────────────────────────────────────────────────────── Language
 // The <select id="lang-select"> in the Settings panel persists across
@@ -469,40 +539,50 @@ function setupSdrBusHandlers() {
 }
 
 async function init() {
+  appLog("init", `interface loaded (${navigator.userAgent})`);
   // Load translations first so every subsequent setup* that reads
   // a `t(...)` (or HTML data-i18n) gets the right language out of
   // the gate — avoids a visible FR→EN flicker on EN-first launches.
-  try { await initI18n(); } catch (err) { console.error("i18n", err); }
+  try { await initI18n(); } catch (err) { console.error("i18n", err); appLog("init", `i18n: ${err}`); }
   // Before any await that can hang: closing asks this module.
-  setupJournal();
-  setupLoss();
-  setupSdrBusHandlers();
-  setupLangSelect();
-  setupKioskMode();
-  setupSelectPicker();
-  setupVirtKeyboard();
-  setupTabs();
-  setupAppVersionChip();
-  setupLightbox();
-  setupOnAir();
-  setupTxTab();
-  setupSettingsTab();
-  setupOverlaysTab();
-  setupCaptureSubmitPanel();
-  setupHistoryTab();
-  await loadSettings();
+  step("setupJournal", setupJournal);
+  step("setupLoss", setupLoss);
+  step("setupSdrBusHandlers", setupSdrBusHandlers);
+  step("setupLangSelect", setupLangSelect);
+  step("setupKioskMode", setupKioskMode);
+  step("setupSelectPicker", setupSelectPicker);
+  step("setupVirtKeyboard", setupVirtKeyboard);
+  step("setupTabs", setupTabs);
+  step("setupAppVersionChip", setupAppVersionChip);
+  step("setupLightbox", setupLightbox);
+  step("setupOnAir", setupOnAir);
+  step("setupTxTab", setupTxTab);
+  step("setupSettingsTab", setupSettingsTab);
+  step("setupOverlaysTab", setupOverlaysTab);
+  step("setupCaptureSubmitPanel", setupCaptureSubmitPanel);
+  step("setupHistoryTab", setupHistoryTab);
+  // The previous launch crashed or was killed: no RX auto-start, the
+  // settings open instead.
+  let boot = null;
+  try {
+    boot = await invoke("startup_status");
+    diagLogPath = boot.log_path || "";
+  } catch (err) {
+    appLog("init", `startup_status: FAILED: ${err}`);
+  }
+  await step("loadSettings", loadSettings);
   offerCrashedJournal();
-  await loadSdrBackends();
-  await renderSdrBackendsList();
-  applyOverlaysToUI();
-  setupChannelTab();
-  setupSounderTab();
-  await loadDevices();
-  setupRadioTab();
-  setupRadioSdrModal();
-  refreshRadioTabVisibility();
-  await loadSerialPorts();
-  await loadSaveDir();
+  await step("loadSdrBackends", loadSdrBackends);
+  await step("renderSdrBackendsList (SDR libraries)", renderSdrBackendsList);
+  step("applyOverlaysToUI", applyOverlaysToUI);
+  step("setupChannelTab", setupChannelTab);
+  step("setupSounderTab", setupSounderTab);
+  await step("loadDevices (audio and SDR enumeration)", loadDevices);
+  step("setupRadioTab", setupRadioTab);
+  step("setupRadioSdrModal", setupRadioSdrModal);
+  step("refreshRadioTabVisibility", refreshRadioTabVisibility);
+  await step("loadSerialPorts", loadSerialPorts);
+  await step("loadSaveDir", loadSaveDir);
   // Display the initial PTT state (computed by the backend at setup).
   try {
     const st = await invoke("ptt_status");
@@ -510,7 +590,7 @@ async function init() {
   } catch (err) {
     console.error("ptt_status", err);
   }
-  wireEvents();
+  step("wireEvents", wireEvents);
   document.getElementById("btn-start").addEventListener("click", startCapture);
   // Stopping the RX makes the station deaf: confirmed, and meant only for
   // changing a parameter.
@@ -518,18 +598,31 @@ async function init() {
     if (confirm(t("rx.stop_confirm"))) stopCapture("button");
   });
   document.getElementById("btn-raw").addEventListener("click", toggleRawRecording);
-  setupWavPlayback();
+  step("setupWavPlayback", setupWavPlayback);
   window.addEventListener("resize", redrawAll);
-  await refreshRawRecordingState();
+  await step("refreshRawRecordingState", refreshRawRecordingState);
   renderSessionsTable();
   resetRxVisuals();
   setRxState("idle");
-  // Auto-start RX capture if a device is configured.
-  await tryAutoStartCapture();
+  if (boot && boot.previous_crashed) {
+    appLog("init", "previous launch crashed: RX not started, settings tab opened");
+    document.querySelector('.tab-bar .tab[data-tab="settings"]')?.click();
+    const status = document.getElementById("status");
+    status.textContent = t("status.previous_crash", { path: diagLogPath });
+    status.style.color = "#ffb74d";
+  } else {
+    // Auto-start RX capture if a device is configured.
+    await step("auto-start RX", tryAutoStartCapture);
+  }
+  appLog("init", "interface ready");
+}
+
+function start() {
+  init().catch((err) => reportError("init", err));
 }
 
 if (document.readyState === "loading") {
-  window.addEventListener("DOMContentLoaded", init);
+  window.addEventListener("DOMContentLoaded", start);
 } else {
-  init();
+  start();
 }

@@ -4,6 +4,14 @@ import { now } from "./format.js";
 
 export const eventLogBuffer = [];
 
+// A line into the local diagnostic log of the backend (newmodem.log).
+// Never throws: logging must not break what it observes.
+export function appLog(tag, message) {
+  const core = window.__TAURI__ && window.__TAURI__.core;
+  if (!core) return;
+  core.invoke("frontend_log", { tag, message: String(message) }).catch(() => {});
+}
+
 export function logEvent(name, data) {
   const tsMs = Date.now();
   eventLogBuffer.push({ ts_ms: tsMs, name, data: data ?? null });
