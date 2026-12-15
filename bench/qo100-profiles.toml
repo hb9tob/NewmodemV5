@@ -22,7 +22,7 @@ seed = 1
 
 [modem.v5]
 family = "qo100"
-profiles = ["ULTRA", "ROBUST", "NORMAL", "HIGH8", "HIGH", "HIGH+", "HIGH4", "TURBO4", "TURBO8", "TURBO", "TURBO+"]
+profiles = ["ULTRA", "ROBUST", "NORMAL", "HIGH8", "HIGH", "HIGH+", "HIGH4", "TURBO4", "TURBO8", "TURBO", "TURBO+", "TURBO++"]
 repair_pct = 10
 callsign = "BENCH"
 

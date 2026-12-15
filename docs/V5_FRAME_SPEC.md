@@ -94,6 +94,7 @@ The same ratios apply to the 3/4 and 5/6 variants of a constellation.
 | 9   | TURBO8 | 8PSK    | 3/4  | 2400    | 20  | 0.15 | 32/2       | 1500      |
 | 10  | TURBO  | 16APSK  | 3/4  | 2400    | 20  | 0.15 | 32/2       | 1500      |
 | 11  | TURBO+ | 32APSK  | 3/4  | 2400    | 20  | 0.15 | 32/2       | 1500      |
+| 12  | TURBO++| 64APSK  | 3/4  | 2400    | 20  | 0.15 | 16/2       | 1500      |
 profile_index = idx (CTRL, 1 byte), numbered within the QO-100 family.
 Index 5 is not assigned (former HIGH56, 16APSK 5/6, removed: too fragile
 on air) and is never reused. LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps.
@@ -107,7 +108,8 @@ section 1.
 - HIGH4 and TURBO4 (QPSK 3/4) follow the naming of HIGH8 / TURBO8: the
   digit is the constellation order.
 - HIGH+, the TURBO profiles and their 2400 Bd band are in the table to be
-  evaluated on air; the operator may exclude them from the searched subset
+  evaluated on air (TURBO++: 64APSK with the 16/2 pilot pattern of the FM
+  64APSK profiles); the operator may exclude them from the searched subset
   (section 2.1).
 - Rationale for beta 0.15 at 2000 Bd: AWGN waterfalls identical to beta
   0.20 within 0.5 dB, 100 Hz less band, +0.35..+0.49 dB passband PAPR

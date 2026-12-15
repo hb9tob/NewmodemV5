@@ -122,8 +122,9 @@ fn run(p: &'static Profile, link: &Qo100Link, n_sf: usize) -> Run {
     }
 }
 
-/// Every profile through `link`; all but the 32APSK ones (HIGH+, TURBO+:
-/// reported only) must decode every codeword.
+/// Every profile through `link`; all but the 32APSK and 64APSK ones (HIGH+,
+/// TURBO+, TURBO++: reported only, they need more than the 14 dB of Q4) must
+/// decode every codeword. None may decode a wrong codeword.
 fn check(name: &str, link: Qo100Link, n_sf: usize) {
     let idx: Vec<usize> = (0..QO100_FAMILY.profiles.len()).collect();
     let out = common::parallel(&idx, 4, |&i| {
@@ -143,7 +144,11 @@ fn check(name: &str, link: Qo100Link, n_sf: usize) {
             p.name, r.cw_ok, r.cw_sent, r.wrong, r.cfo_err
         );
         println!("{line}");
-        if r.wrong > 0 || (p.constellation != ConstellationType::Apsk32 && r.cw_ok < r.cw_sent) {
+        let reported_only = matches!(
+            p.constellation,
+            ConstellationType::Apsk32 | ConstellationType::Apsk64
+        );
+        if r.wrong > 0 || (!reported_only && r.cw_ok < r.cw_sent) {
             fails.push(line);
         }
     }

@@ -157,7 +157,7 @@ pub(crate) static FM_PROFILES: [Profile; 15] = [
 
 /// The QO-100 family table of spec section 2.2, in `profile_index` order.
 /// Index 5 is not assigned (removed profile, never reused).
-pub(crate) static QO100_PROFILES: [Profile; 11] = [
+pub(crate) static QO100_PROFILES: [Profile; 12] = [
     row(QO, 0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.20, 16, 2, 1450.0),
     row(QO, 1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.20, 32, 2, 1450.0),
     row(QO, 2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1450.0),
@@ -177,6 +177,18 @@ pub(crate) static QO100_PROFILES: [Profile; 11] = [
         20,
         0.15,
         32,
+        2,
+        1500.0,
+    ),
+    row(
+        QO,
+        12,
+        "TURBO++",
+        C::Apsk64,
+        R::R3_4,
+        20,
+        0.15,
+        16,
         2,
         1500.0,
     ),
@@ -326,7 +338,7 @@ mod tests {
         };
         assert_eq!(idx(&FM_FAMILY), (0..15).collect::<Vec<u8>>());
         // Spec section 2.2: index 5 (former HIGH56) is not assigned.
-        assert_eq!(idx(&QO100_FAMILY), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11]);
+        assert_eq!(idx(&QO100_FAMILY), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12]);
     }
 
     #[test]
@@ -363,7 +375,7 @@ mod tests {
             qo,
             [
                 500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, 2400.0,
-                2400.0
+                2400.0, 2400.0
             ]
         );
         for p in all_profiles() {
@@ -410,6 +422,7 @@ mod tests {
             (300.0, 2600.0),
             (300.0, 2600.0),
             (300.0, 2600.0),
+            (120.0, 2880.0),
             (120.0, 2880.0),
             (120.0, 2880.0),
             (120.0, 2880.0),
@@ -482,6 +495,8 @@ mod tests {
         // TURBO8 816: 11.61 -> 11; 128 + 8976 = 9104.
         // TURBO  612: 15.48 -> 15; 128 + 9180 = 9308.
         // TURBO+ 510: 18.57 -> 18; 128 + 9180 = 9308.
+        // TURBO++ 64APSK 384 data, 16/2: 24 * 18 = 432;
+        //        9472 / 432 = 21.93 -> 21; 128 + 9072 = 9200.
         check_geometry(
             QO100_FAMILY.profiles,
             &[
@@ -496,6 +511,7 @@ mod tests {
                 (816, 11, 9104),
                 (612, 15, 9308),
                 (510, 18, 9308),
+                (432, 21, 9200),
             ],
         );
     }
@@ -510,6 +526,7 @@ mod tests {
         assert_eq!(q("HIGH8"), 216);
         assert_eq!(q("HIGH4"), 216);
         assert_eq!(q("TURBO+"), 216);
+        assert_eq!(q("TURBO++"), 216);
     }
 
     #[test]
