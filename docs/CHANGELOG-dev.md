@@ -2163,9 +2163,10 @@ on its first launches. To see where:
   plan, default RaptorQ repair 10 %. Waveforms unchanged: interoperable
   with 5.3.x.
 
-## QO-100: TURBO++ profile, test branch (2026-12-15)
-- Branch `test/qo100-turbo-pp`: QO-100 profile index 12, TURBO++ (64APSK
+## QO-100: TURBO++ profile (2026-12-15)
+- QO-100 profile index 12, TURBO++ (64APSK
   3/4, 2400 Bd, sps 20, beta 0.15, pilots 16/2 like the FM 64APSK
   profiles, centre 1500 Hz, band 120-2880 Hz like the other TURBO
   profiles). Geometry L_CW 432, N 21, L_SF 9200; 216 bytes per codeword.
-  Spec section 2.2 gets the row. For on-air evaluation; not on main.
+  Spec section 2.2 gets the row. First on-air test: decodes at 16.7 dB.
+  On main, not released yet.
