@@ -2222,3 +2222,8 @@ on its first launches. To see where:
   `beacon_ddc` + `SquaredLine` measure the residual in a 4.8 kHz baseband
   for tracking. Tests: within 2 Hz at 45 and 38 dBHz, 10 Hz/s drift, DC
   spike on the beacon, no detection on noise, carrier, CW, BPSK, QPSK.
+- `sdr-radio`, every SDR backend: RIT (`SetRit`) added to the channel NCO
+  and to a second NCO placed on the beacon (`SetBeaconTap`), phase
+  continuous, kept across a chain rebuild and an LO change. The dial leaves
+  it out and the RF spectrum is labelled LO - RIT, so signals read (and
+  click-tune) at the corrected frequency.

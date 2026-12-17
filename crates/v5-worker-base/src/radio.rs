@@ -297,6 +297,7 @@ fn forward_telemetry(sink: &dyn EventSink, t: RadioTelemetry) {
                 "seq": seq,
             }),
         ),
+        RadioTelemetry::BeaconIq(_) => {}
     }
 }
 
