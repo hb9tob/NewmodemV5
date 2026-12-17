@@ -2187,3 +2187,7 @@ on its first launches. To see where:
   ignored (and those collected by tag before META are dropped once META
   gives T), so a 16-bit tag shared by two sessions never feeds RaptorQ
   symbols of the wrong size.
+- Worker test `more_burst_in_another_profile_of_the_same_rate`: HIGH+ burst
+  of one superframe (< K), then a HIGH8 "more" burst (< K) continuing its
+  ESIs, through the NBFM channel at 25 dB / +40 ppm: one session, the file
+  decodes from the union only.

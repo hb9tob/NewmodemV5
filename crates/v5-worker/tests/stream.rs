@@ -345,3 +345,88 @@ fn worker_thread_delivers_events() {
     check_file(&ev, &sent.content);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A file started in HIGH+ and completed by a "more" burst in HIGH8 (same
+/// LDPC rate, same T): one session, the second burst continues the ESIs of
+/// the first, and the file needs the codewords of both.
+#[test]
+fn more_burst_in_another_profile_of_the_same_rate() {
+    let (high_plus, high8) = (&FM_FAMILY.profiles[5], &FM_FAMILY.profiles[12]);
+    assert_eq!((high_plus.name, high8.name), ("HIGH+", "HIGH8"));
+    let ch = Channel {
+        snr_db: 25.0,
+        drift_ppm: 40.0,
+        seed: 11,
+        hops: 1,
+    };
+    let mut g = Xorshift64Star::from_state(0x40BE);
+    let content: Vec<u8> = (0..6000)
+        .map(|_| (0..4).fold(0u8, |b, _| (b << 2) | g.next_quarter()))
+        .collect();
+    let part = |p: &Profile, first_esi: u32, count: u32| {
+        let opts = LinkTxOptions {
+            filename: "photo.bin".into(),
+            callsign: "HB9TST".into(),
+            size: BurstSize::Packets(count),
+            first_esi,
+            ..LinkTxOptions::default()
+        };
+        prepare_burst(p, &content, &opts).unwrap()
+    };
+    // First burst: one superframe, fewer than K codewords.
+    let a = part(high_plus, 0, high_plus.n_cw() as u32);
+    let k = usize::from(a.header.k_symbols);
+    assert!(a.packets.len() < k, "{} packets for K = {k}", a.packets.len());
+    // "More": what is missing plus 2, neither burst decodes alone.
+    let b = part(high8, a.packets.len() as u32, (k - a.packets.len() + 2) as u32);
+    assert!(b.packets.len() < k, "{} packets for K = {k}", b.packets.len());
+    assert_eq!(a.header.session_id, b.header.session_id);
+
+    let mut audio = Vec::new();
+    let mut second_at_s = 0.0;
+    for (p, prep) in [(high_plus, &a), (high8, &b)] {
+        let burst = build_burst(p, &prep.content());
+        let tx = modulate_symbols(p, &burst.symbols, &TxOptions::default());
+        if audio.is_empty() {
+            audio = ch.run(&vec![0.0; (LEAD_S * FS) as usize], &tx);
+        } else {
+            second_at_s = audio.len() as f64 / FS;
+            audio.extend(ch.run(&[], &tx));
+        }
+        audio.extend(std::iter::repeat_n(0.0, FS as usize));
+    }
+
+    let dir = out_dir("more-profile");
+    let cfg = RxConfig {
+        out_dir: Some(dir.clone()),
+        ..RxConfig::new(&FM_FAMILY)
+    };
+    let ev = stream(cfg, &audio);
+    check_file(&ev, &content);
+    let done_at = ev
+        .iter()
+        .find_map(|e| match e {
+            RxEvent::FileComplete { at_s, .. } => Some(*at_s),
+            _ => None,
+        })
+        .unwrap();
+    assert!(done_at > second_at_s, "complete at {done_at:.1} s, before the second burst");
+    let n1 = a.packets.len() as u32;
+    let esis: Vec<u32> = ev
+        .iter()
+        .filter_map(|e| match e {
+            RxEvent::CwDecoded { esi, .. } => Some(*esi),
+            _ => None,
+        })
+        .collect();
+    assert!(esis.iter().any(|&e| e < n1) && esis.iter().any(|&e| e >= n1));
+    let ids: HashSet<u32> = ev
+        .iter()
+        .filter_map(|e| match e {
+            RxEvent::MetaRecovered { session_id, .. } => Some(*session_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, HashSet::from([a.header.session_id]));
+    let _ = std::fs::remove_dir_all(dir);
+}
