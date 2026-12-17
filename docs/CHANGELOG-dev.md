@@ -2264,3 +2264,22 @@ on its first launches. To see where:
 - Like every FM profile they are searched by default in broadcast reception.
   TX and acquisition fingerprints of the 15 earlier profiles unchanged with
   the three new ones in the bank.
+
+## 2026-12-17: connected mode, superframe burst (branch feat/winlink-tnc)
+
+- `v5-phy::ctrl`: `CtrlPayload.format` tells the broadcast superframes
+  (fmt_version 5) from the connected ones (fmt_version 6, number of
+  codewords in the reserved byte). Each receiver rejects the superframes of
+  the other.
+- `v5-phy::connected`: `BurstPlan`, the geometry of a burst (superframes of N
+  codewords, the last one with what is left, fewer than N_MIN joining the
+  last full one), and the transmitter `[LEAD-IN][S][GAP][burst]`.
+- `v5-phy::rx::connected`: `BurstDecoder`. The S frame gives the plan and the
+  place of the first superframe, each superframe predicts the next one. The
+  CTRL of every superframe is known from the plan, so its 96 payload symbols
+  train the equaliser from the first pass. Same decoder and acquisition code
+  as broadcast, with the template cut to the superframe.
+- Tests `tests/connected.rs`: the 13 transfer profiles with a last superframe
+  of 4 codewords at -105 and +200 ppm, HIGH4 superframes of 4 to 9 codewords
+  through 2 hops, decoding as soon as a superframe is complete, broadcast and
+  connected superframes ignored by the other receiver.

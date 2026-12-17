@@ -367,6 +367,7 @@ fn walk(n: &SfTrack, start: f64) -> Option<(Placement, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use v5_phy::ctrl::CtrlFormat;
     use v5_phy::rx::symbols::LlrStats;
     use v5_phy::rx::window::DecodedCw;
     use v5_phy::FM_FAMILY;
@@ -422,6 +423,7 @@ mod tests {
             session_id: 0x4242,
             base_esi: 100 + counter as u32 * p.n_cw() as u32,
             sf_counter: counter,
+            format: CtrlFormat::Broadcast,
         }
     }
 

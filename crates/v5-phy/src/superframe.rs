@@ -5,7 +5,8 @@
 //!   CW = groups of (d data symbols, p pilots); last group padded to d
 //! ```
 //! With META, CW 0 is the META codeword (QPSK, the profile's pilot pattern)
-//! and the N DATA codewords follow it.
+//! and the N DATA codewords follow it. A superframe of the connected mode has
+//! no META and any number of codewords; the pilot sequence runs on.
 //!
 //! [`superframe_map`] is the single description of the grid: the TX fills
 //! it ([`build_superframe`]) and the RX builds its templates from it.
@@ -18,7 +19,7 @@
 use v5_dsp::profile_types::ConstellationType;
 use v5_dsp::types::Complex64;
 
-use crate::ctrl::{CtrlPayload, FLAG_META};
+use crate::ctrl::{CtrlFormat, CtrlPayload, FLAG_META};
 use crate::pn::{ctrl_sync, pilot_sequence, Xorshift64Star, PAD_TAG};
 use crate::profile::{
     constellation_of, cw_data_syms, cw_groups, Profile, CTRL_PAYLOAD_SYMS, CTRL_SYNC_SYMS,
@@ -121,7 +122,16 @@ fn push_codeword(
 
 /// The symbol grid of one superframe of `profile`, with or without META.
 pub fn superframe_map(profile: &Profile, has_meta: bool) -> SymbolMap {
-    let mut kinds = Vec::with_capacity(profile.l_sf_meta());
+    grid(profile, profile.n_cw(), has_meta)
+}
+
+/// The symbol grid of a superframe of `n_cw` codewords without META.
+pub fn connected_map(profile: &Profile, n_cw: usize) -> SymbolMap {
+    grid(profile, n_cw, false)
+}
+
+fn grid(profile: &Profile, n_cw: usize, has_meta: bool) -> SymbolMap {
+    let mut kinds = Vec::new();
     kinds.extend((0..CTRL_SYNC_SYMS as u8).map(SymbolKind::CtrlSync));
     kinds.extend((0..CTRL_PAYLOAD_SYMS as u8).map(SymbolKind::CtrlPayload));
     let (mut pilot_k, mut pad_k) = (0u32, 0u32);
@@ -135,7 +145,7 @@ pub fn superframe_map(profile: &Profile, has_meta: bool) -> SymbolMap {
             &mut pad_k,
         );
     }
-    for cw in 0..profile.n_cw() as u16 {
+    for cw in 0..n_cw as u16 {
         push_codeword(
             &mut kinds,
             profile,
@@ -156,9 +166,10 @@ pub struct Superframe {
 }
 
 /// Build one superframe: CTRL block, then the codewords with their pilots
-/// and padding inserted per the grid of [`superframe_map`].
+/// and padding inserted per the grid of [`superframe_map`] or
+/// [`connected_map`], after the CTRL format.
 ///
-/// `data_cws` are the N mapped DATA codewords (`CwEncoder::data`),
+/// `data_cws` are the mapped DATA codewords (`CwEncoder::data`),
 /// `meta_cw` the mapped META codeword (`CwEncoder::meta`) when the CTRL
 /// META flag is set.
 pub fn build_superframe(
@@ -173,12 +184,15 @@ pub fn build_superframe(
         meta_cw.is_some(),
         "CTRL META flag must match the META codeword"
     );
+    let map = match ctrl.format {
+        CtrlFormat::Broadcast => superframe_map(profile, meta_cw.is_some()),
+        CtrlFormat::Connected { n_cw } => connected_map(profile, n_cw as usize),
+    };
     assert_eq!(
         data_cws.len(),
-        profile.n_cw(),
+        map.n_data_cws(),
         "DATA codewords per superframe"
     );
-    let map = superframe_map(profile, meta_cw.is_some());
 
     let sync = ctrl_sync(profile);
     let payload = ctrl.payload_symbols(profile);
@@ -229,6 +243,7 @@ mod tests {
             session_id: 0x1234,
             base_esi: 40,
             sf_counter: 3,
+            format: CtrlFormat::Broadcast,
         }
     }
 

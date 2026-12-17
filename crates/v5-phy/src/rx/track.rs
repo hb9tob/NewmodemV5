@@ -196,7 +196,7 @@ impl Acquirer {
     ) -> Option<Detection> {
         let eps = sfo_ppm * 1e-6;
         let ctrl = self.ctrl_check(pa, window, start, eps, cfo_hz);
-        if ctrl.is_some_and(|c| c.profile_index != pa.profile.index) {
+        if ctrl.is_some_and(|c| !self.accepts(pa.profile, &c)) {
             return None;
         }
         let first = start - pa.sym0 * (1.0 + eps);

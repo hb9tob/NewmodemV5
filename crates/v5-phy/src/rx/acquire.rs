@@ -86,8 +86,11 @@
 //! 6. CTRL check. The CTRL block is derotated by the CFO and sampled on
 //!    the fitted symbol grid (matched filter, cubic interpolation), gain and phase taken from the
 //!    32 sync symbols, hard QPSK decisions, Golay + CRC. A CTRL that decodes
-//!    with another `profile_index` rejects the detection; a CTRL that does
-//!    not decode leaves it in place with `ctrl = None` (no equaliser here).
+//!    with another `profile_index` or another format (broadcast, connected)
+//!    rejects the detection; a CTRL that does not decode leaves it in place with `ctrl = None` (no equaliser here).
+//!
+//! [`Acquirer::connected`] runs the same steps for one superframe of the
+//! connected mode, its template cut to the superframe when that is shorter.
 //!
 //! Conventions: window sample `n` is `window[n]`. `start` is the position
 //! of the centre of CTRL sync symbol 0; symbol `n` of the SF is centred at
@@ -110,12 +113,12 @@ use v5_dsp::farrow::{interp, interp_complex};
 use v5_dsp::rrc::rrc_taps;
 use v5_dsp::types::{Complex32, Complex64, AUDIO_RATE};
 
-use crate::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
+use crate::ctrl::{CtrlFormat, CtrlPayload, FLAG_EOT, FLAG_META};
 use crate::family::{family, CarrierPolicy};
 use crate::modulate::{shape_symbols, symbol0_sample};
 use crate::pn::{ctrl_sync, pilot_sequence};
 use crate::profile::{Profile, CTRL_SYMS, CTRL_SYNC_SYMS, RRC_SPAN_SYM};
-use crate::superframe::{superframe_map, SymbolKind};
+use crate::superframe::{connected_map, superframe_map, SymbolKind, SymbolMap};
 
 /// SFO search range (ppm, each side).
 pub const SFO_MAX_PPM: f64 = 200.0;
@@ -194,7 +197,11 @@ pub fn correlation_band(profile: &Profile) -> (f64, f64) {
 /// Symbols of the detection template: CTRL sync and pilots of one SF
 /// without META, every other symbol 0.
 pub fn template_symbols(profile: &Profile) -> Vec<Complex64> {
-    let map = superframe_map(profile, false);
+    known_only(profile, &superframe_map(profile, false))
+}
+
+/// The CTRL sync and pilots of `map`, every other symbol 0.
+fn known_only(profile: &Profile, map: &SymbolMap) -> Vec<Complex64> {
     let sync = ctrl_sync(profile);
     let pilots = pilot_sequence(profile, map.n_pilots());
     map.kinds
@@ -288,7 +295,7 @@ pub(super) struct ProfileAcq {
     pub(super) len: usize,
     /// Template sample of the centre of CTRL sync symbol 0.
     pub(super) sym0: f64,
-    /// L_SF in samples (without META).
+    /// Superframe (template) length in samples, without META.
     l_sf: usize,
     blocks: FractionalCorrelator,
     /// Energy centroid of each sub-block (template samples).
@@ -303,8 +310,8 @@ pub(super) struct ProfileAcq {
 }
 
 impl ProfileAcq {
-    fn new(profile: &'static Profile) -> (Self, Vec<f32>) {
-        let known = template_symbols(profile);
+    /// Tables of `profile` for the template symbols `known`.
+    fn new(profile: &'static Profile, known: Vec<Complex64>) -> (Self, Vec<f32>) {
         let full = shape_symbols(profile, &known);
         let m = sub_block_count(profile);
         let l = known.len();
@@ -344,7 +351,7 @@ impl ProfileAcq {
             profile,
             len: full.len(),
             sym0: symbol0_sample(profile) as f64,
-            l_sf: profile.l_sf() * profile.sps,
+            l_sf: l * profile.sps,
             blocks: FractionalCorrelator::new(&refs, f_lo, f_hi, 2 * radius + 8),
             centres,
             radius,
@@ -380,6 +387,9 @@ pub struct Acquirer {
     /// frequency f is expected at f + shift. 0 when the policy searches no
     /// CFO.
     audio_shift_hz: f64,
+    /// Format of the superframes looked for: a CTRL of the other one
+    /// rejects the detection.
+    format: CtrlFormat,
 }
 
 /// Per-window data computed once, on first use: the window spectrum
@@ -530,8 +540,31 @@ impl Acquirer {
     /// family's table (spec section 2.1: a receiver searches only the
     /// profiles of its family; `profile_index` is resolved in that family).
     pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
-        let (profiles, templates): (Vec<ProfileAcq>, Vec<Vec<f32>>) =
-            profiles.into_iter().map(ProfileAcq::new).unzip();
+        Self::with_templates(
+            profiles.into_iter().map(|p| (p, template_symbols(p))),
+            CtrlFormat::Broadcast,
+        )
+    }
+
+    /// Acquirer of the superframes of `n_cw` codewords of the connected
+    /// mode (`docs/V5_CONNECTED_SPEC.md` section 5). The template is the
+    /// broadcast one, cut to the superframe when that is shorter.
+    pub fn connected(profile: &'static Profile, n_cw: u8) -> Self {
+        let map = connected_map(profile, profile.n_cw().min(n_cw as usize));
+        Self::with_templates(
+            [(profile, known_only(profile, &map))],
+            CtrlFormat::Connected { n_cw },
+        )
+    }
+
+    fn with_templates(
+        templates: impl IntoIterator<Item = (&'static Profile, Vec<Complex64>)>,
+        format: CtrlFormat,
+    ) -> Self {
+        let (profiles, templates): (Vec<ProfileAcq>, Vec<Vec<f32>>) = templates
+            .into_iter()
+            .map(|(p, known)| ProfileAcq::new(p, known))
+            .unzip();
         assert!(!profiles.is_empty(), "no profile");
         assert!(
             profiles
@@ -603,6 +636,7 @@ impl Acquirer {
             rate_bands,
             rate_of,
             audio_shift_hz: 0.0,
+            format,
         }
     }
 
@@ -1306,7 +1340,7 @@ impl Acquirer {
             f0 + self.fine_cfo(pa, window, start, slope, f0)?
         };
         let ctrl = self.ctrl_check(pa, window, start, slope, cfo_hz);
-        if ctrl.is_some_and(|c| c.profile_index != pa.profile.index) {
+        if ctrl.is_some_and(|c| !self.accepts(pa.profile, &c)) {
             return None;
         }
         Some(Detection {
@@ -1322,6 +1356,11 @@ impl Acquirer {
             template_inside: intercept >= 0.0
                 && intercept + pa.len as f64 * (1.0 + slope) <= window.len() as f64,
         })
+    }
+
+    /// The CTRL is one of the superframes looked for.
+    pub(super) fn accepts(&self, profile: &Profile, c: &CtrlPayload) -> bool {
+        c.profile_index == profile.index && c.format == self.format
     }
 
     /// Decode the CTRL payload on the symbol grid `start + n sps (1 + eps)`,

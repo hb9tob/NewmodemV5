@@ -55,6 +55,11 @@
 //! [`WindowDecoder::decode_at`] decodes one superframe of a burst the caller
 //! follows, at its predicted place ([`SfSearch`]), by the same steps.
 //!
+//! [`WindowDecoder::connected`] decodes the superframes of one size of a
+//! connected burst ([`connected`](super::connected)) by the same steps. Its
+//! CTRL is announced by the S frame ahead of the burst: its 96 payload
+//! symbols are known symbols from the first pass.
+//!
 //! No state survives a call. The caller may pass hints from earlier
 //! windows (CLAUDE.md rule 5), none of them a commitment:
 //! - [`Prior`]: an SFO that seeds the acquisition's timing refinement when
@@ -79,13 +84,13 @@ use crate::codeword::CwEncoder;
 use crate::ctrl::{CtrlPayload, FLAG_EOT, FLAG_META};
 use crate::pn::{ctrl_sync, pilot_sequence};
 use crate::profile::{Profile, CTRL_SYMS, CTRL_SYNC_SYMS};
-use crate::rx::acquire::{Acquirer, Detection, ExpectedStart};
+use crate::rx::acquire::{expected_tolerance, Acquirer, Detection, ExpectedStart};
 use crate::rx::symbols::{
     CwAttempt, CwRx, Equalised, FrameGrid, LlrStats, RingModel, StageTimes, SymbolRx,
     SymbolSamples, DA_PASSES_MAX,
 };
 use crate::rx::track::SfSearch;
-use crate::superframe::{superframe_map, SymbolKind, SymbolMap};
+use crate::superframe::{connected_map, superframe_map, SymbolKind, SymbolMap};
 
 /// Absolute sample index of a stream (48 kHz).
 pub type SampleIndex = u64;
@@ -143,10 +148,10 @@ impl KnownSf {
             .map(|(_, b)| b.as_slice())
     }
 
-    /// Every codeword slot of the SF is known.
-    fn complete(&self, p: &Profile) -> bool {
+    /// Every codeword slot of the SF, of `n_cw` DATA codewords, is known.
+    fn complete(&self, n_cw: u16) -> bool {
         let meta_ok = !self.has_meta || self.payload(CwSlot::Meta).is_some();
-        meta_ok && (0..p.n_cw() as u16).all(|j| self.payload(CwSlot::Data(j)).is_some())
+        meta_ok && (0..n_cw).all(|j| self.payload(CwSlot::Data(j)).is_some())
     }
 }
 
@@ -265,34 +270,49 @@ struct ProfileRx {
     profile: &'static Profile,
     rx: SymbolRx,
     data: CwRx,
+    /// DATA codewords per superframe.
+    n_cw: u16,
     map: SymbolMap,
-    map_meta: SymbolMap,
+    /// Grid with META; `None` for the connected superframes.
+    map_meta: Option<SymbolMap>,
     sync: Vec<Complex64>,
     pilots: Vec<Complex64>,
 }
 
 impl ProfileRx {
-    fn new(profile: &'static Profile) -> Self {
-        let map_meta = superframe_map(profile, true);
+    fn broadcast(profile: &'static Profile) -> Self {
+        Self::new(
+            profile,
+            superframe_map(profile, false),
+            Some(superframe_map(profile, true)),
+        )
+    }
+
+    fn new(profile: &'static Profile, map: SymbolMap, map_meta: Option<SymbolMap>) -> Self {
+        let n_pilots = map_meta.as_ref().unwrap_or(&map).n_pilots();
         Self {
             profile,
             rx: SymbolRx::new(profile),
             data: CwRx::new(CwEncoder::data(profile)),
-            map: superframe_map(profile, false),
-            pilots: pilot_sequence(profile, map_meta.n_pilots()),
+            n_cw: map.n_data_cws() as u16,
+            map,
+            pilots: pilot_sequence(profile, n_pilots),
             map_meta,
             sync: ctrl_sync(profile),
         }
     }
 
-    /// (position, value) of the CTRL sync and pilot symbols of `map`.
-    fn known(&self, map: &SymbolMap) -> Vec<(isize, Complex64)> {
+    /// (position, value) of the CTRL sync and pilot symbols of `map`, and
+    /// of the CTRL payload symbols when `ctrl` is known beforehand.
+    fn known(&self, map: &SymbolMap, ctrl: Option<&CtrlPayload>) -> Vec<(isize, Complex64)> {
+        let payload = ctrl.map(|c| c.payload_symbols(self.profile));
         map.kinds
             .iter()
             .enumerate()
             .filter_map(|(n, k)| match *k {
                 SymbolKind::CtrlSync(i) => Some((n as isize, self.sync[i as usize])),
                 SymbolKind::Pilot(k) => Some((n as isize, self.pilots[k as usize])),
+                SymbolKind::CtrlPayload(i) => payload.as_ref().map(|c| (n as isize, c[i as usize])),
                 _ => None,
             })
             .collect()
@@ -352,7 +372,21 @@ impl WindowDecoder {
         let profiles: Vec<&'static Profile> = profiles.into_iter().collect();
         Self {
             acquirer: Acquirer::new(profiles.iter().copied()),
-            profiles: profiles.into_iter().map(ProfileRx::new).collect(),
+            profiles: profiles.into_iter().map(ProfileRx::broadcast).collect(),
+            meta: CwRx::new(CwEncoder::meta()),
+        }
+    }
+
+    /// Decoder of the connected superframes of `n_cw` codewords of
+    /// `profile` ([`decode_announced`](Self::decode_announced)).
+    pub fn connected(profile: &'static Profile, n_cw: u8) -> Self {
+        Self {
+            acquirer: Acquirer::connected(profile, n_cw),
+            profiles: vec![ProfileRx::new(
+                profile,
+                connected_map(profile, n_cw as usize),
+                None,
+            )],
             meta: CwRx::new(CwEncoder::meta()),
         }
     }
@@ -401,7 +435,7 @@ impl WindowDecoder {
                 k.profile_index == det.profile.index
                     && (k.start - (det.start + t0 as f64)).abs() < tq
             });
-            if let Some(mut sf) = self.decode_sf(samples, det, k, &mut diag) {
+            if let Some(mut sf) = self.decode_sf(samples, det, None, k, &mut diag) {
                 sf.start += t0 as f64;
                 diag.partial += usize::from(sf.partial);
                 sfs.push(sf);
@@ -431,7 +465,7 @@ impl WindowDecoder {
         diag.times.acquire = t.elapsed();
         diag.detections = usize::from(det.is_some());
         let sfs: Vec<SfResult> = det
-            .and_then(|d| self.decode_sf(samples, &d, known, &mut diag))
+            .and_then(|d| self.decode_sf(samples, &d, None, known, &mut diag))
             .map(|sf| SfResult {
                 start: sf.start + t0 as f64,
                 ..sf
@@ -443,6 +477,69 @@ impl WindowDecoder {
             sfs,
             diagnostics: diag,
         }
+    }
+
+    /// Connected decoder: samples from the centre of symbol 0 of a
+    /// superframe to the last one its decoding needs.
+    pub(super) fn reach_samples(&self, sfo_ppm: f64) -> f64 {
+        let pr = &self.profiles[0];
+        let at = FrameGrid {
+            start: 0.0,
+            sfo_ppm,
+            cfo_hz: 0.0,
+        };
+        // `fits` wants the sample after the span; one symbol covers the
+        // timing found around the prediction.
+        pr.rx.span(&at, pr.map.len()).1 + 2.0 + pr.profile.sps as f64
+    }
+
+    /// The superframe whose CTRL is `ctrl`, announced to start at `start`
+    /// (window position) with the clock offset `sfo_ppm`. Where the known
+    /// symbols are found within [`expected_tolerance`] of there, their own
+    /// timing and clock offset are used, else the announced ones: the
+    /// parity checks of the codewords decide. `None` when the CTRL read
+    /// there is another one.
+    pub(super) fn decode_announced(
+        &self,
+        samples: &[f32],
+        start: f64,
+        sfo_ppm: f64,
+        ctrl: &CtrlPayload,
+        known: Option<&KnownSf>,
+        diag: &mut WindowDiagnostics,
+    ) -> Option<SfResult> {
+        let profile = self.profiles[0].profile;
+        let t = Instant::now();
+        let expected = [ExpectedStart {
+            profile_index: ctrl.profile_index,
+            start,
+        }];
+        let found = self
+            .acquirer
+            .acquire_with_prior(samples, Some(sfo_ppm), None, &expected)
+            .into_iter()
+            .filter(|d| (d.start - start).abs() <= expected_tolerance(profile))
+            .min_by(|a, b| (a.start - start).abs().total_cmp(&(b.start - start).abs()));
+        diag.detections += usize::from(found.is_some());
+        let det = match found {
+            Some(d) => d,
+            None => self.acquirer.locate(
+                samples,
+                ctrl.profile_index,
+                &SfSearch::Exact {
+                    start,
+                    sfo_ppm,
+                    cfo_hz: 0.0,
+                },
+            )?,
+        };
+        diag.times.acquire += t.elapsed();
+        if det.ctrl.is_some_and(|c| c != *ctrl) {
+            return None;
+        }
+        let sf = self.decode_sf(samples, &det, Some(*ctrl), known, diag)?;
+        diag.partial += usize::from(sf.partial);
+        Some(sf)
     }
 
     fn profile_rx(&self, index: u8) -> Option<&ProfileRx> {
@@ -472,15 +569,19 @@ impl WindowDecoder {
             .map(|(c, _)| c)
     }
 
+    /// Decode the superframe at `det`. `announced`: its CTRL, when known
+    /// beforehand.
     fn decode_sf(
         &self,
         samples: &[f32],
         det: &Detection,
+        announced: Option<CtrlPayload>,
         prev: Option<&KnownSf>,
         diag: &mut WindowDiagnostics,
     ) -> Option<SfResult> {
         let pr = self.profile_rx(det.profile.index)?;
         let p = pr.profile;
+        let read = announced.or(det.ctrl);
         let grid = FrameGrid {
             start: det.start,
             sfo_ppm: det.sfo_ppm,
@@ -503,21 +604,20 @@ impl WindowDecoder {
             ring_mer_db: Vec::new(),
             scope: None,
         };
-        let meta_known = det
-            .ctrl
+        let meta_known = read
             .map(|c| c.has_flag(FLAG_META))
             .or(prev.map(|k| k.has_meta));
-        if !det.template_inside || !pr.rx.fits(samples, &grid, p.l_sf()) {
-            return Some(partial(det.ctrl, meta_known.unwrap_or(false)));
+        if !det.template_inside || !pr.rx.fits(samples, &grid, pr.map.len()) {
+            return Some(partial(read, meta_known.unwrap_or(false)));
         }
         // Every codeword already known: nothing to demodulate.
-        if let Some(k) = prev.filter(|k| k.complete(p) && meta_known == Some(k.has_meta)) {
-            let esi = |j: u16| det.ctrl.map(|c| c.base_esi + j as u32);
-            let mut skipped: Vec<CwKind> = Vec::with_capacity(p.n_cw() + 1);
+        if let Some(k) = prev.filter(|k| k.complete(pr.n_cw) && meta_known == Some(k.has_meta)) {
+            let esi = |j: u16| read.map(|c| c.base_esi + j as u32);
+            let mut skipped: Vec<CwKind> = Vec::with_capacity(pr.n_cw as usize + 1);
             if k.has_meta {
                 skipped.push(CwKind::Meta);
             }
-            skipped.extend((0..p.n_cw() as u16).map(|j| CwKind::Data {
+            skipped.extend((0..pr.n_cw).map(|j| CwKind::Data {
                 index: j,
                 esi: esi(j),
             }));
@@ -526,22 +626,29 @@ impl WindowDecoder {
             return Some(SfResult {
                 partial: false,
                 skipped,
-                ..partial(det.ctrl, k.has_meta)
+                ..partial(read, k.has_meta)
             });
         }
         let t = Instant::now();
-        let len = if pr.rx.fits(samples, &grid, p.l_sf_meta()) {
-            p.l_sf_meta()
-        } else {
-            p.l_sf()
-        };
+        let with_meta = pr
+            .map_meta
+            .as_ref()
+            .filter(|m| pr.rx.fits(samples, &grid, m.len()));
+        let len = with_meta.unwrap_or(&pr.map).len();
         let s = pr.rx.resample(samples, &grid, len);
         diag.times.resample += t.elapsed();
 
         // Pass A: known symbols common to both grids.
-        let eq_a = Self::equalise(pr, &s, &pr.known(&pr.map), &mut diag.times)?;
-        let ctrl = Self::decode_ctrl(pr, &eq_a).or(det.ctrl);
-        if ctrl.is_some_and(|c| c.profile_index != p.index) {
+        let eq_a = Self::equalise(
+            pr,
+            &s,
+            &pr.known(&pr.map, announced.as_ref()),
+            &mut diag.times,
+        )?;
+        let ctrl = announced
+            .or_else(|| Self::decode_ctrl(pr, &eq_a))
+            .or(det.ctrl);
+        if ctrl.is_some_and(|c| !self.acquirer.accepts(p, &c)) {
             return None;
         }
         let mut result = SfResult {
@@ -567,12 +674,15 @@ impl WindowDecoder {
 
         // Grid: from CTRL, else from an earlier window, else try the META
         // slot.
-        let meta_pos = pr.map_meta.meta_positions();
+        let meta_pos = pr
+            .map_meta
+            .as_ref()
+            .map_or_else(Vec::new, SymbolMap::meta_positions);
         let mut meta_first: Option<CwAttempt> = None;
         let has_meta = match (ctrl, prev) {
             (Some(c), _) => c.has_flag(FLAG_META),
             (None, Some(k)) => k.has_meta,
-            (None, None) if len == p.l_sf_meta() => {
+            (None, None) if with_meta.is_some() => {
                 let y = eq_a.symbols(&meta_pos);
                 let model = RingModel::estimate(&self.meta.constellation, &y, eq_a.sigma2);
                 let a = self.meta.decode(&model, &y, &mut diag.times);
@@ -583,11 +693,14 @@ impl WindowDecoder {
             (None, None) => false,
         };
         result.has_meta = has_meta;
-        let map = if has_meta { &pr.map_meta } else { &pr.map };
+        let map = match &pr.map_meta {
+            Some(m) if has_meta => m,
+            _ => &pr.map,
+        };
         if !pr.rx.fits(samples, &grid, map.len()) {
             return Some(partial(ctrl, has_meta));
         }
-        let known = pr.known(map);
+        let known = pr.known(map, announced.as_ref());
         let eq = if has_meta {
             Self::equalise(pr, &s, &known, &mut diag.times)?
         } else {
@@ -600,7 +713,7 @@ impl WindowDecoder {
         if has_meta {
             slots.push((CwKind::Meta, meta_pos, &self.meta));
         }
-        for j in 0..p.n_cw() as u16 {
+        for j in 0..pr.n_cw {
             let esi = ctrl.map(|c| c.base_esi + j as u32);
             slots.push((
                 CwKind::Data { index: j, esi },
@@ -653,7 +766,7 @@ impl WindowDecoder {
                 break;
             }
             let mut known2 = known.clone();
-            if let Some(c) = ctrl {
+            if let Some(c) = ctrl.filter(|_| announced.is_none()) {
                 known2.extend(
                     c.payload_symbols(p)
                         .into_iter()

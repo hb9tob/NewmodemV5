@@ -13,6 +13,7 @@
 
 pub mod burst;
 pub mod codeword;
+pub mod connected;
 pub mod ctrl;
 pub mod family;
 pub mod modulate;
@@ -24,6 +25,7 @@ pub mod short;
 pub mod superframe;
 
 pub use burst::{build_burst, Burst, BurstContent};
+pub use connected::{BurstPlan, ConnectedBurst};
 pub use family::{family, CarrierPolicy, ChannelFamily, FamilyId, FM_FAMILY, QO100_FAMILY};
 pub use modulate::TxOptions;
 pub use profile::Profile;
