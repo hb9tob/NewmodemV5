@@ -926,8 +926,8 @@ export function applyFamilyUi() {
       ? "Zoom du spectre RF autour du point de réception (±15 kHz) — pour affiner l'accord"
       : "Déviation FM crête (avant dé-emphase) — rouge = surmodulation";
   }
-  // The beacon-cal button is SSB-only; updateBeaconCalButton gates it on the
-  // ±10 kHz proximity, but hide it outright when leaving SSB.
+  // The beacon-cal button is SSB-only; updateBeaconCalButton shows it there,
+  // but hide it outright when leaving SSB.
   if (!ssb) {
     const btn = document.getElementById("radio-beacon-cal");
     if (btn) btn.hidden = true;
@@ -1298,16 +1298,19 @@ export function drawFmExcursion() {
 // Half-width of the SSB fine-tuning zoom around the tuned point.
 export const ZOOM_HALF_HZ = 10000; // ±10 kHz
 
-/// Show the QO-100 beacon-calibration button only in SSB and within ±10 kHz of
-/// the BPSK beacon (10489.750 MHz sky). Only the running lock can do it, and it
-/// has nothing to do while the beacon is locked.
+/// Show the QO-100 beacon-calibration button in SSB: at any tuned point while
+/// the beacon is not locked, as the LNB may be off by more than the search
+/// reaches; within ±10 kHz of the BPSK beacon (10489.750 MHz sky) otherwise.
+/// Only the running lock can do it, and it has nothing to do while the beacon
+/// is locked.
 export function updateBeaconCalButton() {
   const btn = document.getElementById("radio-beacon-cal");
   if (!btn) return;
   const ssb = radioState.demodMode === "ssb_usb";
   const near = Math.abs(currentRadioHz() - QO100_BEACON_HZ) <= 10_000;
-  btn.hidden = !(ssb && near);
-  btn.disabled = !radioState.beacon || radioState.beacon.state === "locked";
+  const unlocked = !!radioState.beacon && radioState.beacon.state !== "locked";
+  btn.hidden = !(ssb && (near || unlocked));
+  btn.disabled = !unlocked;
 }
 
 /// State line of the beacon lock, under the spectrum zoom.

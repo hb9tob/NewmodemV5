@@ -415,8 +415,10 @@ pub fn spawn_session(
                         let sky = tuner.displayed_rf_hz() + b.lnb_lo_hz;
                         b.realign(lnb, sky, &mut tuner, &control, sink.as_ref());
                     }
-                    // The place of the LO is the beacon's, not the channel's.
-                    (RadioUiCommand::Recenter, Some(b)) => {
+                    // Locked: the place of the LO is the beacon's, not the
+                    // channel's. Else the operator may be looking for it
+                    // anywhere, and the LO goes to the dial.
+                    (RadioUiCommand::Recenter, Some(b)) if b.state == BeaconState::Locked => {
                         let lo = b.setup.rx_lo_hz(b.lnb_lo_hz);
                         let _ = control.send(tuner.place(lo, tuner.displayed_rf_hz()));
                     }
@@ -674,8 +676,10 @@ mod tests {
         assert_eq!(t.lo_hz(), 739_825_000);
     }
 
-    /// Calibrating on the tuned point: the dial becomes the beacon, the
-    /// receiver LO follows, and a typed LNB LO leaves the dial alone.
+    /// Without a lock the receiver goes wherever the operator looks for the
+    /// beacon, past the captured band too. Calibrating there: the dial becomes
+    /// the beacon, the receiver LO follows, and a typed LNB LO leaves the dial
+    /// alone.
     #[test]
     fn lnb_set_by_the_operator_moves_the_receiver() {
         use crate::beacon::Activity;
@@ -728,6 +732,22 @@ mod tests {
         assert_eq!(retune(), (SKY - LNB + 7_100, 0.0));
         ui_tx
             .send(RadioUiCommand::SetFreq(SKY - LNB + 7_100 + 120_000))
+            .unwrap();
+        ui_tx.send(RadioUiCommand::SetLnb(LNB)).unwrap();
+        assert_eq!(retune(), (SKY - LNB, 120_000.0));
+        // LNB off by 650 kHz: recentring follows the dial, step by step
+        // inside the captured band, then the dial becomes the beacon.
+        for off in [200_000, 400_000, 600_000, 650_000] {
+            ui_tx
+                .send(RadioUiCommand::SetFreq(SKY - LNB + off))
+                .unwrap();
+            ui_tx.send(RadioUiCommand::Recenter).unwrap();
+            assert_eq!(retune(), (SKY - LNB + off, 0.0));
+        }
+        ui_tx.send(RadioUiCommand::CalibrateBeacon).unwrap();
+        assert_eq!(retune(), (SKY - LNB + 650_000, 0.0));
+        ui_tx
+            .send(RadioUiCommand::SetFreq(SKY - LNB + 650_000 + 120_000))
             .unwrap();
         ui_tx.send(RadioUiCommand::SetLnb(LNB)).unwrap();
         assert_eq!(retune(), (SKY - LNB, 120_000.0));

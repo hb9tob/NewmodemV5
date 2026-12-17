@@ -2262,3 +2262,12 @@ on its first launches. To see where:
   to the lock and is greyed while locked. An LNB LO typed in QO-100 keeps
   the dial and moves the receiver. "Recentrer OL" puts the LO back on the
   beacon's place. A restart waits for the end of a transmission.
+
+## 2026-12-17: beacon far from its place (branch feat/beacon-lock)
+
+- On air with the Pluto the lock works; a beacon more than 200 kHz off was
+  hard to bring back. While it is not locked, "Caler sur balise" is now
+  offered at any tuned point (it was hidden beyond 10 kHz from 10489.750) and
+  "Recentrer OL" puts the LO on the dial (it went back to the computed place
+  of the beacon). Locked, both are as before. The automatic search still
+  covers +-200 kHz.
