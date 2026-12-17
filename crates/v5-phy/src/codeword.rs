@@ -13,7 +13,7 @@ use v5_dsp::profile_types::{ConstellationType, LdpcRate};
 use v5_dsp::scrambler::scramble;
 use v5_dsp::types::Complex64;
 
-use crate::profile::{constellation_of, Profile, LDPC_N};
+use crate::profile::{constellation_of, Profile};
 
 /// Bytes carried by the META codeword (QPSK, LDPC 1/2).
 pub const META_BYTES: usize = 1152 / 8;
@@ -27,24 +27,24 @@ pub struct CwEncoder {
 }
 
 impl CwEncoder {
-    fn new(constellation_type: ConstellationType, rate: LdpcRate) -> Self {
-        let n_padded = padded_cw_bits(LDPC_N, constellation_type);
+    fn new(constellation_type: ConstellationType, ldpc: LdpcEncoder) -> Self {
+        let n_padded = padded_cw_bits(ldpc.n(), constellation_type);
         Self {
             constellation_type,
             constellation: constellation_of(constellation_type),
-            ldpc: LdpcEncoder::new(rate),
+            ldpc,
             interleave: interleave_table(n_padded, constellation_type),
         }
     }
 
     /// Encoder of the DATA codewords of `profile`.
     pub fn data(profile: &Profile) -> Self {
-        Self::new(profile.constellation, profile.ldpc_rate)
+        Self::new(profile.constellation, LdpcEncoder::new(profile.ldpc_rate))
     }
 
     /// Encoder of the META codeword (any profile).
     pub fn meta() -> Self {
-        Self::new(ConstellationType::Qpsk, LdpcRate::R1_2)
+        Self::new(ConstellationType::Qpsk, LdpcEncoder::new(LdpcRate::R1_2))
     }
 
     /// Payload bytes per codeword.
@@ -52,11 +52,20 @@ impl CwEncoder {
         self.ldpc.k() / 8
     }
 
+    /// Coded bits per codeword, before padding.
+    pub fn n(&self) -> usize {
+        self.ldpc.n()
+    }
+
+    pub fn rate(&self) -> LdpcRate {
+        self.ldpc.rate()
+    }
+
     pub fn constellation_type(&self) -> ConstellationType {
         self.constellation_type
     }
 
-    /// Encode one codeword payload into `ceil(2304 / bps)` symbols.
+    /// Encode one codeword payload into `ceil(n / bps)` symbols.
     pub fn encode(&self, payload: &[u8]) -> Vec<Complex64> {
         assert_eq!(payload.len(), self.k_bytes(), "codeword payload length");
         let scrambled = scramble(payload);
@@ -75,6 +84,7 @@ impl CwEncoder {
 mod tests {
     use super::*;
     use crate::family::FM_FAMILY;
+    use crate::profile::LDPC_N;
     use v5_dsp::interleaver::{apply_permutation_f32, deinterleave_table};
     use v5_dsp::ldpc::decoder::LdpcDecoder;
     use v5_dsp::scrambler::descramble;

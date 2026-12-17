@@ -59,7 +59,7 @@ use v5_phy::burst::{build_burst, Burst, BurstContent, SfLayout};
 use v5_phy::codeword::META_BYTES;
 use v5_phy::pn::{ctrl_sync, pilot_sequence, Xorshift64Star};
 use v5_phy::profile::{constellation_of, Profile, LDPC_N, RRC_SPAN_SYM};
-use v5_phy::rx::window::{ffe_taps, FFE_RIDGE_REL, LDPC_MAX_ITER, RING_MIN_SYMBOLS};
+use v5_phy::rx::symbols::{ffe_taps, FFE_RIDGE_REL, LDPC_MAX_ITER, RING_MIN_SYMBOLS};
 use v5_phy::superframe::SymbolKind;
 use v5_phy::FM_FAMILY;
 

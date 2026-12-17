@@ -38,10 +38,9 @@ use v5_framing::app_header::decode_meta_payload;
 use v5_phy::ctrl::{FLAG_EOT, FLAG_LAST_SF, FLAG_META};
 use v5_phy::family::{family, CarrierPolicy};
 use v5_phy::rx::acquire::symbols_to_end;
+use v5_phy::rx::symbols::StageTimes;
 use v5_phy::rx::track::SfSearch;
-use v5_phy::rx::window::{
-    CwSlot, KnownSf, Prior, SfResult, StageTimes, WindowDecoder, WindowResult,
-};
+use v5_phy::rx::window::{CwSlot, KnownSf, Prior, SfResult, WindowDecoder, WindowResult};
 use v5_phy::{ChannelFamily, Profile};
 use v5_worker_base::{EventSink, WorkerHandle};
 

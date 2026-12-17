@@ -367,7 +367,8 @@ fn walk(n: &SfTrack, start: f64) -> Option<(Placement, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use v5_phy::rx::window::{DecodedCw, LlrStats};
+    use v5_phy::rx::symbols::LlrStats;
+    use v5_phy::rx::window::DecodedCw;
     use v5_phy::FM_FAMILY;
 
     fn sf(
