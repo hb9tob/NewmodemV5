@@ -2178,3 +2178,8 @@ on its first launches. To see where:
   same ESI, so a "more" burst may use another profile of the same rate
   (e.g. HIGH+ then HIGH8) and its codewords add up at the RX. Different T
   stay different sessions.
+- `v5-framing::compute_session_id(content, t_bytes)` hashes T instead of
+  the profile index; `v5-link` passes `k_bytes`. Test: HIGH+ and HIGH8
+  give the same session_id and the same packet at the same ESI, NORMAL
+  another CTRL tag. Not interoperable with 5.4.0 for merging sessions
+  (each burst still decodes on its own).

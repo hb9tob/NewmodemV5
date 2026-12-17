@@ -20,17 +20,19 @@
 
 use crate::crc::crc16;
 
-/// Deterministic 32-bit session identifier of `content` sent with profile
-/// `profile_index`. Same (content, profile) → same session_id, so
-/// retransmissions merge; another content or profile → another session.
+/// Deterministic 32-bit session identifier of `content` cut into RaptorQ
+/// symbols of `t_bytes` bytes. Same (content, T) → same session_id, so
+/// retransmissions merge, also across profiles of the same LDPC rate (they
+/// carry the same bytes at the same ESI); another content or T → another
+/// session.
 ///
-/// FNV-1a 32-bit over the profile byte followed by the content: the profile
-/// goes through the hash, so every bit depends on it, the low 16 bits (the
-/// CTRL tag) included. The same file sent with two profiles therefore gets
-/// two CTRL tags, and their codewords (of different sizes) never merge.
-pub fn compute_session_id(content: &[u8], profile_index: u8) -> u32 {
+/// FNV-1a 32-bit over the T byte followed by the content: T goes through
+/// the hash, so every bit depends on it, the low 16 bits (the CTRL tag)
+/// included. The same file sent with two symbol sizes therefore gets two
+/// CTRL tags, and their codewords (of different sizes) never merge.
+pub fn compute_session_id(content: &[u8], t_bytes: u8) -> u32 {
     let mut h: u32 = 0x811C_9DC5;
-    for &b in std::iter::once(&profile_index).chain(content) {
+    for &b in std::iter::once(&t_bytes).chain(content) {
         h ^= b as u32;
         h = h.wrapping_mul(0x0100_0193);
     }
@@ -145,26 +147,27 @@ pub fn decode_meta_payload(payload: &[u8]) -> Option<AppHeader> {
 mod tests {
     use super::*;
 
-    /// Same (content, profile) gives the same id; for one content, the eight
-    /// profiles give eight different CTRL tags (low 16 bits), for any of a
-    /// set of contents.
+    /// Same (content, T) gives the same id; for one content, the three
+    /// symbol sizes (LDPC 1/2, 3/4, 5/6) give three different CTRL tags
+    /// (low 16 bits), for any of a set of contents.
     #[test]
-    fn session_id_ctrl_tag_follows_the_profile() {
+    fn session_id_ctrl_tag_follows_the_symbol_size() {
         for n in [0usize, 1, 100, 6225, 60_000] {
             let content: Vec<u8> = (0..n).map(|i| (i * 31 + n) as u8).collect();
             assert_eq!(
-                compute_session_id(&content, 3),
-                compute_session_id(&content, 3)
+                compute_session_id(&content, 216),
+                compute_session_id(&content, 216)
             );
-            let mut tags: Vec<u16> = (0..8)
-                .map(|p| compute_session_id(&content, p) as u16)
+            let mut tags: Vec<u16> = [144u8, 216, 240]
+                .iter()
+                .map(|&t| compute_session_id(&content, t) as u16)
                 .collect();
             tags.sort_unstable();
             tags.dedup();
-            assert_eq!(tags.len(), 8, "content of {n} bytes");
+            assert_eq!(tags.len(), 3, "content of {n} bytes");
         }
-        let a = compute_session_id(b"file A", 2);
-        assert_ne!(a, compute_session_id(b"file B", 2));
+        let a = compute_session_id(b"file A", 144);
+        assert_ne!(a, compute_session_id(b"file B", 144));
     }
 
     fn sample_header() -> AppHeader {

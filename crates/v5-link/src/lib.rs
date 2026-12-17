@@ -10,9 +10,10 @@
 //! other.
 //!
 //! Field choices:
-//! - `AppHeader.session_id` = FNV-1a of the profile index and the envelope
-//!   bytes (`compute_session_id`); CTRL carries its low 16 bits, which
-//!   differ between profiles for the same envelope.
+//! - `AppHeader.session_id` = FNV-1a of T (`k_bytes`) and the envelope
+//!   bytes (`compute_session_id`); CTRL carries its low 16 bits. Profiles
+//!   of the same LDPC rate share it, so a session may continue in any of
+//!   them; profiles of different T never do.
 //! - `AppHeader.mode_code` = `profile_index`.
 //! - `AppHeader.t_bytes` = `k_bytes` of the profile (144, 216 or 240).
 //! - `AppHeader.hash_short` = low 16 bits of the CRC-32 of the envelope.
@@ -106,6 +107,7 @@ impl PreparedBurst {
 
 /// AppHeader.session_id of `payload` sent with `profile`, `filename` and
 /// `callsign`: the key under which a sender continues a session's ESIs.
+/// The same for every profile of the same `k_bytes`.
 pub fn session_id_of(
     profile: &Profile,
     payload: &[u8],
@@ -115,7 +117,7 @@ pub fn session_id_of(
     let envelope = PayloadEnvelope::new(filename, callsign, payload.to_vec())
         .ok_or(LinkError::Envelope)?
         .encode();
-    Ok(compute_session_id(&envelope, profile.index))
+    Ok(compute_session_id(&envelope, profile.k_bytes() as u8))
 }
 
 /// Envelope, AppHeader and RaptorQ packets of `payload` for `profile`.
@@ -133,7 +135,7 @@ pub fn prepare_burst(
         return Err(LinkError::TooLarge(k));
     }
     let header = AppHeader {
-        session_id: compute_session_id(&envelope, profile.index),
+        session_id: compute_session_id(&envelope, t as u8),
         file_size: envelope.len() as u32,
         k_symbols: k as u16,
         t_bytes: t as u8,
@@ -194,6 +196,27 @@ mod tests {
         let prep = prepare_burst(p, &[3u8; 2000], &opts).unwrap();
         let id = session_id_of(p, &[3u8; 2000], "a.jpg", "HB9TOB").unwrap();
         assert_eq!(id, prep.header.session_id);
+    }
+
+    /// Two profiles of the same LDPC rate continue one session: same
+    /// session_id, same bytes at the same ESI. Another rate is another
+    /// session.
+    #[test]
+    fn profiles_of_the_same_rate_share_the_session() {
+        let fm = &FM_FAMILY.profiles;
+        let (high_plus, high8, normal) = (&fm[5], &fm[12], &fm[2]);
+        assert_eq!(high_plus.k_bytes(), high8.k_bytes());
+        let opts = LinkTxOptions {
+            first_esi: 30,
+            ..Default::default()
+        };
+        let a = prepare_burst(high_plus, &[9u8; 4000], &opts).unwrap();
+        let b = prepare_burst(high8, &[9u8; 4000], &opts).unwrap();
+        assert_eq!(a.header.session_id, b.header.session_id);
+        assert_eq!(a.packets[0], b.packets[0]);
+        assert_ne!(a.header.mode_code, b.header.mode_code);
+        let c = prepare_burst(normal, &[9u8; 4000], &opts).unwrap();
+        assert_ne!(a.header.session_id as u16, c.header.session_id as u16);
     }
 
     #[test]
