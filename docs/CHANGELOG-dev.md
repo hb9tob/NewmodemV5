@@ -2293,3 +2293,10 @@ on its first launches. To see where:
 - Test `tests/object.rs`: a 5000-byte object loses part of its HIGH+ burst to
   a dropout and is completed by a HIGH4 burst of the missing packets plus two,
   through 2 hops at -105 ppm.
+
+## 2026-12-17: LDPC encoder tables built ten times faster
+
+- `v5-dsp::ldpc::encoder`: the Gaussian elimination works on 64-bit words.
+  Same tables, same codewords (TX fingerprints unchanged). The decoder of a
+  connected superframe size takes 9 to 30 ms to build instead of 130 to 150
+  (PC); it is built while the burst is being received.
