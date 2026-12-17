@@ -2170,3 +2170,11 @@ on its first launches. To see where:
   profiles). Geometry L_CW 432, N 21, L_SF 9200; 216 bytes per codeword.
   Spec section 2.2 gets the row. First on-air test: decodes at 16.7 dB.
   On main, not released yet.
+
+## Session continued in another profile of the same LDPC rate (2026-12-17)
+- Spec section 6: the session_id is mixed with T = k_bytes (the RaptorQ
+  symbol size: 144 B at LDPC 1/2, 216 B at 3/4, 240 B at 5/6) instead of
+  the profile index. Profiles of the same T carry the same bytes at the
+  same ESI, so a "more" burst may use another profile of the same rate
+  (e.g. HIGH+ then HIGH8) and its codewords add up at the RX. Different T
+  stay different sessions.

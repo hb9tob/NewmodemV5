@@ -190,10 +190,15 @@ section 1.
 - sf_counter = index of the SF in its burst, starting at 0.
 - base_esi = RaptorQ ESI of the first DATA codeword of this SF.
 - session_id (CTRL) = AppHeader.session_id & 0xFFFF. The full 32-bit
-  session_id (FNV-1a over the content, mixed with the profile) is carried
-  only by the META AppHeader and is the session key of the session store;
-  the 16-bit CTRL value tags every SF so the RX can attribute codewords to a
-  session and detect a session change without waiting for META.
+  session_id (FNV-1a over the content, mixed with T = k_bytes, the RaptorQ
+  symbol size of section 7) is carried only by the META AppHeader and is
+  the session key of the session store; the 16-bit CTRL value tags every SF
+  so the RX can attribute codewords to a session and detect a session change
+  without waiting for META.
+- Profiles with the same T carry the same bytes at the same ESI for a given
+  content: a session may continue in another profile of the same LDPC rate
+  (e.g. a later burst in a more robust profile) and its codewords add up.
+  Profiles of different T give different sessions, never merged.
 
 ## 7. Codewords
 - DATA CW: one RaptorQ encoding packet of k_bytes = K_LDPC/8 bytes, scrambled
