@@ -9,6 +9,9 @@
 //! ESIs) and the frame-agnostic `v5-framing`; neither of those imports the
 //! other.
 //!
+//! [`object`] is the connected mode: RaptorQ packets of an object, no envelope
+//! and no AppHeader.
+//!
 //! Field choices:
 //! - `AppHeader.session_id` = FNV-1a of T (`k_bytes`) and the envelope
 //!   bytes (`compute_session_id`); CTRL carries its low 16 bits. Profiles
@@ -21,6 +24,8 @@
 //!   decode alone, or a given count for a "more" burst continuing a
 //!   session; either is rounded up to whole superframes with further repair
 //!   packets.
+
+pub mod object;
 
 use thiserror::Error;
 use v5_framing::app_header::{compute_session_id, encode_meta_payload, AppHeader};

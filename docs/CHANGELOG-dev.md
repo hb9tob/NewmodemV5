@@ -2283,3 +2283,13 @@ on its first launches. To see where:
   of 4 codewords at -105 and +200 ppm, HIGH4 superframes of 4 to 9 codewords
   through 2 hops, decoding as soon as a superframe is complete, broadcast and
   connected superframes ignored by the other receiver.
+
+## 2026-12-17: connected mode, objects (branch feat/winlink-tnc)
+
+- `v5-link::object`: RaptorQ packets of a connected object (T = 216, no
+  envelope, no AppHeader) and `ObjectReceiver`, which collects them from any
+  burst in any profile, says how many are missing and checks size and CRC-32
+  before it hands the object over. A wrong CRC drops every packet.
+- Test `tests/object.rs`: a 5000-byte object loses part of its HIGH+ burst to
+  a dropout and is completed by a HIGH4 burst of the missing packets plus two,
+  through 2 hops at -105 ppm.
