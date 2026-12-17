@@ -2227,3 +2227,12 @@ on its first launches. To see where:
   continuous, kept across a chain rebuild and an LO change. The dial leaves
   it out and the RF spectrum is labelled LO - RIT, so signals read (and
   click-tune) at the corrected frequency.
+- `v5-worker-base::beacon`: the lock logic, counted in samples. Search of
+  at most 30 s: two agreeing blocks (~1.9 s) set the RIT at once up to
+  5 kHz, else correct the LNB LO and ask for an RX restart; nothing found
+  keeps the last session's values. Tracking: second-order filter (10 s),
+  the RIT follows the LNB slope and catches the remaining error up at
+  0.2 Hz/s under a burst (5 Hz/s idle), never a jump; measured residual
+  drift under 0.25 Hz/s at 0..2 Hz/s of LNB drift (the decoder follows
+  0.5 Hz/s). RIT past 20 kHz: moved to the LNB LO once the station neither
+  receives a burst nor transmits. Beacon lost: RIT held, search +-5 kHz.

@@ -6,6 +6,7 @@
 //! No frame knowledge lives here (`v5-dsp` for `AUDIO_RATE` and the sounder
 //! probes, `v5-framing` for MIME codes); frame-aware orchestration is `v5-worker`.
 
+pub mod beacon;
 pub mod event_sink;
 pub mod ptt;
 pub mod radio;
