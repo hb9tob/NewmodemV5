@@ -51,7 +51,7 @@ use sdr_core::{
 };
 
 use crate::device::{PlutoConfig, RxGainMode};
-use crate::iiod::target::IIOD_DEFAULT_PORT;
+use crate::iiod::{connect_stream, IIOD_DEFAULT_PORT};
 use crate::rx;
 use crate::tx::PlutoSink;
 
@@ -204,16 +204,8 @@ impl SdrBackend for PlutoBackend {
 /// handshake: anything listening on port 30431 is iiod by convention,
 /// and the full handshake happens later in `device::open`.
 fn probe_iiod(host: &str) -> bool {
-    use std::net::ToSocketAddrs;
-    let addr_str = format!("{host}:{IIOD_DEFAULT_PORT}");
-    let mut addrs = match addr_str.to_socket_addrs() {
-        Ok(a) => a,
-        Err(_) => return false,
-    };
-    let Some(addr) = addrs.next() else {
-        return false;
-    };
-    std::net::TcpStream::connect_timeout(&addr, DISCOVERY_PROBE_TIMEOUT).is_ok()
+    let host_port = format!("{host}:{IIOD_DEFAULT_PORT}");
+    connect_stream(&host_port, DISCOVERY_PROBE_TIMEOUT).is_ok()
 }
 
 /// Open Pluto — owns its [`PlutoConfig`] until dropped.

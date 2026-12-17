@@ -2330,3 +2330,11 @@ on its first launches. To see where:
   transmitting.
 - `settings.json` keeps its flat form for the family in use; the other one is
   under `other_channels`.
+
+## 2026-12-17: Pluto latency, kept address (branch feat/pluto-latency)
+
+- `sdr-pluto`: the address behind a Pluto name is resolved once and kept for
+  the life of the program. `pluto.local` takes 2.7 s to resolve on Windows
+  and the OS forgets it within seconds, so every TX paid it at the start and
+  again before the PA was released. The name is resolved again only when the
+  address stops answering.
