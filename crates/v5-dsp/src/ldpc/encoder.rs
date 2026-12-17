@@ -20,12 +20,17 @@ pub struct LdpcEncoder {
 }
 
 impl LdpcEncoder {
+    /// Encoder of the N = 2304 code.
     pub fn new(rate: LdpcRate) -> Self {
-        let bm = wimax::base_matrix(rate);
-        let h = wimax::expand(&bm);
-        let k = rate.k();
-        let n = rate.n();
-        let m = n - k;
+        Self::with_expansion(rate, wimax::Z)
+    }
+
+    /// Encoder of the code of length 24 `z`.
+    pub fn with_expansion(rate: LdpcRate, z: usize) -> Self {
+        let h = wimax::expand(&wimax::base_matrix(rate, z));
+        let n = h.n_cols;
+        let m = h.n_rows;
+        let k = n - m;
 
         let (parity_from_syndrome, rank) = precompute_encoding(&h, k, m);
         debug_assert_eq!(rank, m, "H_p must have full rank");
@@ -40,7 +45,7 @@ impl LdpcEncoder {
         }
     }
 
-    /// Encode info bits (length = k) into a codeword (length = n = 2304).
+    /// Encode info bits (length = k) into a codeword (length = n).
     pub fn encode(&self, info: &[u8]) -> Vec<u8> {
         assert_eq!(info.len(), self.k, "info length must be {}", self.k);
 
@@ -204,7 +209,10 @@ mod tests {
     use super::*;
 
     fn check_codeword(rate: LdpcRate, info: &[u8]) {
-        let enc = LdpcEncoder::new(rate);
+        check_codeword_of(&LdpcEncoder::new(rate), info);
+    }
+
+    fn check_codeword_of(enc: &LdpcEncoder, info: &[u8]) {
         let cw = enc.encode(info);
         assert_eq!(cw.len(), enc.n());
 
@@ -217,7 +225,7 @@ mod tests {
             for &j in &enc.h.row_indices[i] {
                 s ^= cw[j];
             }
-            assert_eq!(s, 0, "Parity check {i} failed for rate {:?}", rate);
+            assert_eq!(s, 0, "Parity check {i} failed for rate {:?}", enc.rate());
         }
     }
 
@@ -287,13 +295,30 @@ mod tests {
             LdpcRate::R3_4,
             LdpcRate::R5_6,
         ] {
-            let h = wimax::expand(&wimax::base_matrix(rate));
+            let h = wimax::expand(&wimax::base_matrix(rate, wimax::Z));
             let (k, m) = (rate.k(), rate.n() - rate.k());
+            assert_eq!((h.n_cols - h.n_rows, h.n_rows), (k, m));
             assert_eq!(
                 precompute_encoding(&h, k, m).1,
                 m,
                 "{rate:?} rank should be full (m)"
             );
         }
+    }
+
+    #[test]
+    fn encode_r1_2_n576() {
+        let h = wimax::expand(&wimax::base_matrix(LdpcRate::R1_2, 24));
+        assert_eq!(precompute_encoding(&h, 288, 288).1, 288, "full rank");
+        let enc = LdpcEncoder::with_expansion(LdpcRate::R1_2, 24);
+        assert_eq!((enc.k(), enc.n()), (288, 576));
+        let mut state: u32 = 0xF00D;
+        let info: Vec<u8> = (0..288)
+            .map(|_| {
+                state = state.wrapping_mul(1103515245).wrapping_add(12345);
+                ((state >> 16) & 1) as u8
+            })
+            .collect();
+        check_codeword_of(&enc, &info);
     }
 }

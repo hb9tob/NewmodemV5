@@ -6,52 +6,72 @@
 //! - Rate 3/4A:  Table 576a ( 6 x 24)
 //! - Rate 5/6:   Table 576c ( 4 x 24) — RPTU alist `wimax_2304_0.83.alist`
 //!
-//! Expansion factor z = 96, giving N = 24 * 96 = 2304.
-//! Entry -1 means zero z×z block. Entry s (0..z-1) means
-//! z×z identity matrix cyclically shifted right by s positions.
+//! The tables are written for z = 96, N = 24 * 96 = 2304. Entry -1 means
+//! zero z×z block. Entry p means z×z identity matrix cyclically shifted
+//! right by p positions. A smaller expansion factor z (N = 24 z) scales the
+//! shifts to floor(p z / 96), the rule of the standard for every rate but
+//! 2/3A (table 2/3B is used here).
 
 use crate::profile_types::LdpcRate;
 
 /// A base matrix entry: -1 = zero block, 0..95 = cyclic shift of I_z.
 pub type BaseEntry = i16;
 
-/// Base matrix for a given rate.
+/// Base matrix for a given rate and expansion factor.
 pub struct BaseMatrix {
+    /// Expansion factor.
+    pub z: usize,
     pub n_rows: usize, // m_b (check nodes)
     pub n_cols: usize, // n_b (always 24)
-    pub data: &'static [BaseEntry],
+    data: &'static [BaseEntry],
 }
 
-/// Expansion factor.
+/// Expansion factor the tables are written for (the largest).
 pub const Z: usize = 96;
-/// Codeword length.
-pub const N: usize = 24 * Z; // 2304
+/// Block columns of every base matrix.
+pub const N_BASE_COLS: usize = 24;
 
 impl BaseMatrix {
+    /// Shift of block `(row, col)` at this expansion factor, -1 for a zero
+    /// block.
     pub fn get(&self, row: usize, col: usize) -> BaseEntry {
-        self.data[row * self.n_cols + col]
+        let p = self.data[row * self.n_cols + col];
+        if p <= 0 {
+            p
+        } else {
+            (p as usize * self.z / Z) as BaseEntry
+        }
     }
 }
 
-/// Get the base matrix for a given LDPC rate.
-pub fn base_matrix(rate: LdpcRate) -> BaseMatrix {
+/// Base matrix of an LDPC rate at expansion factor `z` (24..=96 in steps
+/// of 4, the factors of the standard).
+pub fn base_matrix(rate: LdpcRate, z: usize) -> BaseMatrix {
+    assert!(
+        (24..=Z).contains(&z) && z.is_multiple_of(4),
+        "expansion factor {z}"
+    );
     match rate {
         LdpcRate::R1_2 => BaseMatrix {
+            z,
             n_rows: 12,
             n_cols: 24,
             data: &BASE_R1_2,
         },
         LdpcRate::R2_3 => BaseMatrix {
+            z,
             n_rows: 8,
             n_cols: 24,
             data: &BASE_R2_3,
         },
         LdpcRate::R3_4 => BaseMatrix {
+            z,
             n_rows: 6,
             n_cols: 24,
             data: &BASE_R3_4,
         },
         LdpcRate::R5_6 => BaseMatrix {
+            z,
             n_rows: 4,
             n_cols: 24,
             data: &BASE_R5_6,
@@ -72,8 +92,8 @@ pub struct SparseH {
 
 /// Expand a base matrix into a full sparse H matrix.
 pub fn expand(bm: &BaseMatrix) -> SparseH {
-    let n_rows = bm.n_rows * Z;
-    let n_cols = bm.n_cols * Z;
+    let n_rows = bm.n_rows * bm.z;
+    let n_cols = bm.n_cols * bm.z;
     let mut row_indices = vec![Vec::new(); n_rows];
     let mut col_indices = vec![Vec::new(); n_cols];
 
@@ -86,9 +106,9 @@ pub fn expand(bm: &BaseMatrix) -> SparseH {
             let s = shift as usize;
             // This base entry expands to a z×z identity shifted right by s.
             // Row i of the sub-block has a 1 at column (i + s) mod z.
-            for i in 0..Z {
-                let row = br * Z + i;
-                let col = bc * Z + (i + s) % Z;
+            for i in 0..bm.z {
+                let row = br * bm.z + i;
+                let col = bc * bm.z + (i + s) % bm.z;
                 row_indices[row].push(col);
                 col_indices[col].push(row);
             }
@@ -124,12 +144,12 @@ pub fn expand(bm: &BaseMatrix) -> SparseH {
 /// `layers[br]` lists the base-row's non-zero edges as `(base_col, shift)`,
 /// sorted by `base_col` ascending. That order matches the per-row column order
 /// of [`SparseH::row_indices`] (which `expand` sorts by absolute column index):
-/// because each base column lands in its own length-`Z` block, ascending
+/// because each base column lands in its own length-`z` block, ascending
 /// absolute column ⇔ ascending base column, identically for every lane. Keeping
 /// the same edge order preserves the scalar decoder's first-minimum tie-break,
 /// so the grouped decode is byte-for-byte identical to the scalar one.
 pub struct GroupedH {
-    /// Circulant expansion factor (z = 96).
+    /// Circulant expansion factor.
     pub z: usize,
     /// Number of base rows (layers).
     pub n_base_rows: usize,
@@ -159,11 +179,11 @@ pub fn group(bm: &BaseMatrix) -> GroupedH {
             }
         }
         layer_offsets.push(off);
-        off += edges.len() * Z;
+        off += edges.len() * bm.z;
         layers.push(edges);
     }
     GroupedH {
-        z: Z,
+        z: bm.z,
         n_base_rows: bm.n_rows,
         n_base_cols: bm.n_cols,
         layers,
@@ -242,27 +262,27 @@ mod tests {
 
     #[test]
     fn base_matrix_dimensions() {
-        let bm = base_matrix(LdpcRate::R1_2);
+        let bm = base_matrix(LdpcRate::R1_2, Z);
         assert_eq!(bm.n_rows, 12);
         assert_eq!(bm.n_cols, 24);
         assert_eq!(bm.data.len(), 12 * 24);
 
-        let bm = base_matrix(LdpcRate::R2_3);
+        let bm = base_matrix(LdpcRate::R2_3, Z);
         assert_eq!(bm.n_rows, 8);
         assert_eq!(bm.n_cols, 24);
 
-        let bm = base_matrix(LdpcRate::R3_4);
+        let bm = base_matrix(LdpcRate::R3_4, Z);
         assert_eq!(bm.n_rows, 6);
         assert_eq!(bm.n_cols, 24);
 
-        let bm = base_matrix(LdpcRate::R5_6);
+        let bm = base_matrix(LdpcRate::R5_6, Z);
         assert_eq!(bm.n_rows, 4);
         assert_eq!(bm.n_cols, 24);
     }
 
     #[test]
     fn expand_r1_2_dimensions() {
-        let bm = base_matrix(LdpcRate::R1_2);
+        let bm = base_matrix(LdpcRate::R1_2, Z);
         let h = expand(&bm);
         assert_eq!(h.n_rows, 12 * 96);
         assert_eq!(h.n_cols, 24 * 96);
@@ -271,7 +291,7 @@ mod tests {
     #[test]
     fn expand_row_degree() {
         // Each row should have degree = number of non-(-1) entries in that base row
-        let bm = base_matrix(LdpcRate::R1_2);
+        let bm = base_matrix(LdpcRate::R1_2, Z);
         let h = expand(&bm);
         for br in 0..bm.n_rows {
             let expected_degree: usize = (0..bm.n_cols).filter(|&bc| bm.get(br, bc) >= 0).count();
@@ -290,7 +310,7 @@ mod tests {
     #[test]
     fn expand_symmetry() {
         // H[r][c] = 1 iff c is in row_indices[r] iff r is in col_indices[c]
-        let bm = base_matrix(LdpcRate::R1_2);
+        let bm = base_matrix(LdpcRate::R1_2, Z);
         let h = expand(&bm);
         for r in 0..h.n_rows {
             for &c in &h.row_indices[r] {
@@ -310,13 +330,24 @@ mod tests {
             LdpcRate::R3_4,
             LdpcRate::R5_6,
         ] {
-            let bm = base_matrix(rate);
-            for r in 0..bm.n_rows {
-                for c in 0..bm.n_cols {
-                    let v = bm.get(r, c);
-                    assert!(v >= -1 && v < Z as i16, "Out of range: {v} at ({r},{c})");
+            for z in (24..=Z).step_by(4) {
+                let bm = base_matrix(rate, z);
+                for r in 0..bm.n_rows {
+                    for c in 0..bm.n_cols {
+                        let v = bm.get(r, c);
+                        assert!(v >= -1 && v < z as i16, "{v} at ({r},{c}), z {z}");
+                    }
                 }
             }
         }
+    }
+    #[test]
+    fn shifts_scale_with_the_expansion_factor() {
+        // Row 0 of rate 1/2: 94, 73, 55, 83, 7, 0 at z = 96.
+        let bm = base_matrix(LdpcRate::R1_2, 24);
+        let row: Vec<BaseEntry> = (0..24).map(|c| bm.get(0, c)).filter(|&v| v >= 0).collect();
+        assert_eq!(row, vec![23, 18, 13, 20, 1, 0]);
+        let h = expand(&bm);
+        assert_eq!((h.n_rows, h.n_cols), (288, 576));
     }
 }
