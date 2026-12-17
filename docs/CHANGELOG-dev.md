@@ -2191,3 +2191,11 @@ on its first launches. To see where:
   of one superframe (< K), then a HIGH8 "more" burst (< K) continuing its
   ESIs, through the NBFM channel at 25 dB / +40 ppm: one session, the file
   decodes from the union only.
+- GUI, TX more: `list_modem_profiles` gives `k_bytes`. Changing the TX
+  profile no longer forgets the last transmission: TX more stays enabled
+  in any profile of the same codeword size (the session and its ESIs
+  continue) and greys out in a profile of another size, with a tooltip
+  (`tx.more_incompatible`, fr + en) naming the profile and block size of
+  the last transmission; it is enabled again when a compatible profile is
+  selected. A plain TX in an incompatible profile starts its own session.
+  A channel-family change forgets the last transmission.

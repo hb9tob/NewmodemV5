@@ -156,8 +156,9 @@ pub fn tx_start(
     let tx_sink = crate::sdr_registry::resolve_tx_sink(&args.tx_device, &cfg)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     // The ESI never goes back: a payload already sent (same content, name,
-    // callsign and profile, so same session) continues from one past its
-    // last packet ever sent, whatever the frontend knows.
+    // callsign and bytes per codeword, so same session, whichever profile
+    // of that rate sent it) continues from one past its last packet ever
+    // sent, whatever the frontend knows.
     let session_id = v5_link::session_id_of(profile, &payload, &args.filename, &callsign)
         .map_err(|e| e.to_string())?;
     let first_esi = args

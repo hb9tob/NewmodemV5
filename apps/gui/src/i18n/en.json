@@ -168,6 +168,7 @@
   "tx.level_default": "TX level: {db} dBFS (default)",
   "tx.level_calibrated": "TX level: {db} dBFS (calibrated for this station)",
   "tx.emit_more": "TX more: {n} further blocks after the last transmission (rounded up to a superframe)",
+  "tx.more_incompatible": "Profile incompatible with the last transmission ({mode}, {bytes}-byte blocks): select a profile of the same LDPC rate to complete it",
 
   "overlays.legend_slot": "Active slot",
   "overlays.slot_none": "None",

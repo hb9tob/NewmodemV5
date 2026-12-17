@@ -168,6 +168,7 @@
   "tx.level_default": "Niveau TX : {db} dBFS (par défaut)",
   "tx.level_calibrated": "Niveau TX : {db} dBFS (calibré pour cette station)",
   "tx.emit_more": "TX more : {n} blocs supplémentaires à la suite de la dernière émission (arrondi à la superframe)",
+  "tx.more_incompatible": "Mode incompatible avec la dernière émission ({mode}, blocs de {bytes} octets) : choisir un profil de même taux LDPC pour la compléter",
 
   "overlays.legend_slot": "Slot actif",
   "overlays.slot_none": "Aucun",

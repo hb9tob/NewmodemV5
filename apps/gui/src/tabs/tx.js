@@ -8,7 +8,7 @@
 // setupSdrBusHandlers, mirroring the rx.js extraction.
 import { invoke, listen, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings, txBand } from "../lib/state.js";
+import { currentSettings, txBand, modemProfiles } from "../lib/state.js";
 import { logEvent } from "../lib/log.js";
 import { fmtSeconds, txFormatBytes, isImageFilename } from "../lib/format.js";
 import { rxIsRunning } from "../lib/dom.js";
@@ -92,6 +92,26 @@ export function clearTxSessionRef() {
   txState.archivePath = null;
 }
 
+// Bytes per codeword of profile `name` (RaptorQ symbol size), null if unknown.
+function cwBytes(name) {
+  const p = modemProfiles.find((q) => q.name === name);
+  return p ? p.k_bytes : null;
+}
+
+// Two profiles carry the same codewords (same bytes at the same ESI) when
+// their codewords have the same size: a session started in one continues in
+// the other.
+export function sameCw(a, b) {
+  const ka = cwBytes(a);
+  return ka != null && ka === cwBytes(b);
+}
+
+// The last transmission of the current file can be continued in the
+// selected profile.
+function continuesLastTx() {
+  return txState.lastTx != null && sameCw(txState.lastTx.mode, txState.mode);
+}
+
 export let _compressChain = Promise.resolve();
 
 export const TX_WARN_SECONDS = 2 * 60;
@@ -168,10 +188,16 @@ export function refreshTxButtons() {
     && !tooLong
     && !refusal;
   btnTx.disabled = !canTx;
-  const hasPriorTx =
-    txState.lastTx != null && txState.lastTx.mode === txState.mode;
+  const hasPriorTx = continuesLastTx();
+  // A previous transmission in a profile of another codeword size: TX more
+  // greys out until a compatible profile is selected again.
+  const incompatible = txState.lastTx != null && !hasPriorTx;
   btnMore.disabled = !hasSource || txState.txActive || !hasPriorTx || !!refusal;
-  btnMore.title = refusal && !txState.txActive ? refusal : moreButtonTitle();
+  btnMore.title = refusal && !txState.txActive
+    ? refusal
+    : incompatible
+      ? t("tx.more_incompatible", { mode: txState.lastTx.mode, bytes: cwBytes(txState.lastTx.mode) })
+      : moreButtonTitle();
   if (moreCountEl) moreCountEl.disabled = btnMore.disabled;
   btnStop.disabled = !txState.txActive;
   if (repairPct) repairPct.disabled = !hasSource || txState.txActive;
@@ -900,10 +926,15 @@ export function setupTxTab() {
     if (path) openImage(path, txState.sourceFile ? txState.sourceFile.name : "");
   });
 
+  // Another channel family: its profiles are another table, nothing sent
+  // before continues.
+  on("family:changed", () => clearTxSessionRef());
+
   document.getElementById("tx-mode").addEventListener("change", (ev) => {
     txState.mode = ev.target.value;
-    // New mode -> new session (RaptorQ session_id depends on the mode).
-    clearTxSessionRef();
+    // The last transmission is kept: a profile of the same codeword size
+    // continues its session (TX more enabled), another one greys TX more
+    // until a compatible profile is selected again.
     currentSettings.tx_mode = txState.mode;
     persistSettings();
     refreshTxPreview();
@@ -1140,7 +1171,7 @@ async function startBurst(moreCount) {
 // One burst of K + repair packets (or `moreCount` packets): a first burst
 // (ESI 0, archived) or a continuation from the session's next ESI.
 async function emitBurst(callsign, txDevice, moreCount) {
-  const cont = txState.lastTx && txState.lastTx.mode === txState.mode ? txState.lastTx.nextEsi : null;
+  const cont = continuesLastTx() ? txState.lastTx.nextEsi : null;
   const args = {
     mode: txState.mode,
     callsign,
@@ -1181,8 +1212,8 @@ export async function persistNextEsi() {
 // "TX more": the given number of further packets of the current session,
 // from its next ESI (the backend rounds up to whole superframes).
 export async function txMore() {
-  if (!txState.lastTx || txState.lastTx.mode !== txState.mode || !(txState.lastTx.nextEsi > 0)) {
-    logEvent("tx_more_skipped", { reason: "pas de TX initial pour ce mode" });
+  if (!continuesLastTx() || !(txState.lastTx.nextEsi > 0)) {
+    logEvent("tx_more_skipped", { reason: "no previous TX with this codeword size" });
     return;
   }
   txState.moreCount = computeMoreCount();
@@ -1378,7 +1409,7 @@ export async function resumeTxFromHistory(archivePath) {
   txState.compressDirty = false;
   txState.repairPct = Number.isFinite(info.repair_pct) ? info.repair_pct : txState.repairPct;
   // Continuation state: the ESI high-water of the archived session (the
-  // session_id depends only on the payload and the profile).
+  // session_id depends only on the payload and the codeword size).
   txState.archivePath = info.archive_path || archivePath;
   txState.lastTx = info.next_esi > 0 ? { mode: info.mode, nextEsi: info.next_esi } : null;
   // UI restore.
