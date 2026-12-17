@@ -2365,3 +2365,12 @@ on its first launches. To see where:
 - `SampleSink::play_buffer` takes the end of the PTT guard time: the sound
   cards open during it. Journal: `tx_stages`, time from the order to the
   first sample of the burst and the steps of the sink.
+
+## Version 5.5.0 (2026-12-17)
+- `v5-modem-gui` and `v5-modem` CLI at 5.5.0. Since 5.4.0: QO-100 TURBO++
+  profile; session_id keyed by the codeword size, so TX more may switch to
+  another profile of the same LDPC rate; LDPC 5/6 out of the default RX
+  set; lock on the QO-100 beacon with its messages; QO-100 tuning steps,
+  SSB filters as true widths, settings per channel family; Pluto TX starts
+  in ~0.4 s instead of ~5 s. Interoperable with 5.4.x (see the session_id
+  entry); TURBO++ needs 5.5.0 at both ends.
