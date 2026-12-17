@@ -2212,3 +2212,13 @@ on its first launches. To see where:
   reception, refreshed when the checkboxes change; a saved or archived
   profile no longer offered falls back to the first offered one. Hint
   `settings.rx_profiles_hint` updated in fr + en.
+
+## 2026-12-17: lock on the QO-100 BPSK beacon (branch feat/beacon-lock)
+
+- `sdr-dsp::beacon`: measurement of the middle QO-100 beacon (400 Bd
+  Manchester BPSK) on raw I/Q. `BeaconFinder` searches +-200 kHz in a 0.9 s
+  block: spectrum shape (two balanced lobes, dip at the carrier, quiet
+  guard band), then the squared line at twice the carrier over its median.
+  `beacon_ddc` + `SquaredLine` measure the residual in a 4.8 kHz baseband
+  for tracking. Tests: within 2 Hz at 45 and 38 dBHz, 10 Hz/s drift, DC
+  spike on the beacon, no detection on noise, carrier, CW, BPSK, QPSK.
