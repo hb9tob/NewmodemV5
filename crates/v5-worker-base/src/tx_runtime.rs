@@ -55,6 +55,18 @@ pub struct TxCompleteEvent {
     pub stopped_early: bool,
 }
 
+/// Where the time went between the order to play a burst and its first
+/// sample, from a sink that can tell.
+#[derive(Serialize, Clone)]
+pub struct TxStagesEvent {
+    /// Order to play -> first sample of the burst out of the device, ms.
+    pub signal_ms: f64,
+    /// Names of the steps of the sink before that, in order.
+    pub stages: String,
+    /// Their durations, ms.
+    pub stages_ms: Vec<f64>,
+}
+
 #[derive(Serialize, Clone)]
 pub struct TxErrorEvent {
     pub message: String,
@@ -207,9 +219,9 @@ fn ptt_release(ptt: &SharedPtt) {
 /// applied first; the processed buffer is also what is written to
 /// `wav_path` (non-empty), so the file is the on-air audio.
 ///
-/// PTT discipline: switch to TX, wait `PTT_GUARD_MS`, play, wait
-/// `PTT_GUARD_MS`, switch back to RX. A failed `play_buffer` flashes the
-/// PTT briefly before `tx_error`.
+/// PTT discipline: switch to TX, play no sooner than `PTT_GUARD_MS` later
+/// (the sink opens meanwhile), wait `PTT_GUARD_MS`, switch back to RX. A
+/// failed `play_buffer` flashes the PTT briefly before `tx_error`.
 pub fn run_playback(
     device_name: &str,
     mut samples: Vec<f32>,
@@ -232,17 +244,15 @@ pub fn run_playback(
     }
     let total_samples = samples.len();
 
-    // PTT: switch to TX BEFORE opening the audio stream, then wait
-    // 200 ms for the transceiver to commute. The single-step
-    // SampleSink::play_buffer combines lookup+build+play, so a missing
-    // device now flashes the PTT briefly before tx_error — accepted
-    // trade-off for a simpler trait surface.
+    let ordered = Instant::now();
     let ptt_engaged = ptt_engage(&ptt);
-    if ptt_engaged {
-        thread::sleep(Duration::from_millis(PTT_GUARD_MS));
-    }
+    let not_before = if ptt_engaged {
+        Instant::now() + Duration::from_millis(PTT_GUARD_MS)
+    } else {
+        ordered
+    };
 
-    let handle = match tx_sink.play_buffer(device_name, AUDIO_RATE, samples) {
+    let handle = match tx_sink.play_buffer(device_name, AUDIO_RATE, samples, not_before) {
         Ok(h) => h,
         Err(e) => {
             if ptt_engaged {
@@ -257,6 +267,19 @@ pub fn run_playback(
             return;
         }
     };
+
+    if let Some(s) = handle.start() {
+        let ms = |d: Duration| (d.as_secs_f64() * 1e4).round() / 10.0;
+        let names: Vec<&str> = s.stages.iter().map(|(name, _)| *name).collect();
+        sink.emit(
+            "tx_stages",
+            TxStagesEvent {
+                signal_ms: ms(s.signal_at.saturating_duration_since(ordered)),
+                stages: names.join(" "),
+                stages_ms: s.stages.iter().map(|(_, d)| ms(*d)).collect(),
+            },
+        );
+    }
 
     let start = Instant::now();
     let mut last_tick = Instant::now() - Duration::from_millis(300);

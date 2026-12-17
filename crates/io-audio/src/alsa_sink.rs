@@ -14,11 +14,12 @@
 //! worker before each burst.)
 
 use crate::alsa_pcm::{self, TARGET_RATE};
-use crate::traits::{IoError, PlaybackHandle, SampleSink};
+use crate::traits::{sleep_until, IoError, PlaybackHandle, SampleSink};
 use alsa::pcm::PCM;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Instant;
 
 /// Output period / kernel-buffer depth. Same rationale as the cpal sink's
 /// `TX_BUFFER_MS = 100`: a large period gives the OS audio path slack to
@@ -36,6 +37,7 @@ impl SampleSink for AlsaSink {
         device_name: &str,
         sample_rate: u32,
         samples: Vec<f32>,
+        not_before: Instant,
     ) -> Result<PlaybackHandle, IoError> {
         if sample_rate != TARGET_RATE {
             return Err(IoError::UnsupportedSampleRate {
@@ -63,6 +65,7 @@ impl SampleSink for AlsaSink {
 
         let pos_w = pos.clone();
         let stop_w = stop.clone();
+        sleep_until(not_before);
         let join = thread::spawn(move || {
             run_writer(pcm, channels, period_frames, samples, pos_w, stop_w);
         });

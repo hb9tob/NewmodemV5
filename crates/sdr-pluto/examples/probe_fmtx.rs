@@ -41,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,
         ctcss_level: 0.1,
+        tx_chain_delay_ms: sdr_pluto::device::DEFAULT_TX_CHAIN_DELAY_MS,
     };
 
     println!(
@@ -50,7 +51,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sink = PlutoSink::new(config);
     // Zeros at 48 kHz → constant phase → CW carrier. Enough samples for `secs`.
     let zeros = vec![0.0f32; 48_000 * secs as usize];
-    let job = sink.play_buffer(zeros)?;
+    let job = sink.play_buffer(zeros, Instant::now())?;
     println!(
         "playing ({} samples)... read the analyzer at ~{:.4} MHz",
         job.total_samples(),

@@ -392,7 +392,21 @@ fn store_settings(settings: &Settings, app: &AppHandle, state: &AppState) -> Res
     if (ptt_changed || needs_recovery) && !state.exit.is_quitting() {
         let _ = app.emit("ptt_status", compute_ptt_status(&state.ptt, settings));
     }
+    follow_tx_dial(settings);
     Ok(())
+}
+
+/// Keep the TX LO of a Pluto used for TX on the frequency dialed, so that a
+/// transmission finds it tuned.
+fn follow_tx_dial(settings: &Settings) {
+    if let Some((backend, device_id)) =
+        sdr_registry::parse_composite_name(&settings.channel.tx_device)
+    {
+        let tx_hz = settings.sdr_config_for(backend.id(), device_id).tx_freq_hz;
+        if backend.id() == "pluto" && tx_hz > 0 {
+            sdr_pluto::follow_tx_dial(device_id, tx_hz);
+        }
+    }
 }
 
 #[tauri::command]

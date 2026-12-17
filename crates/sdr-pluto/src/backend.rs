@@ -50,7 +50,7 @@ use sdr_core::{
     SdrCaptureHandle, SdrConfig, SdrDevice, SdrError,
 };
 
-use crate::device::{PlutoConfig, RxGainMode};
+use crate::device::{PlutoConfig, RxGainMode, DEFAULT_TX_CHAIN_DELAY_MS};
 use crate::iiod::{connect_stream, IIOD_DEFAULT_PORT};
 use crate::rx;
 use crate::tx::PlutoSink;
@@ -340,6 +340,12 @@ pub fn build_pluto_config(
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 
+    let tx_chain_delay_ms = cfg
+        .backend_extras
+        .get("tx_chain_delay_ms")
+        .and_then(|v| v.as_u64())
+        .map_or(DEFAULT_TX_CHAIN_DELAY_MS, |ms| ms.min(1000) as u32);
+
     Ok(PlutoConfig {
         uri: descriptor.id.clone(),
         rx_freq_hz: cfg.rx_freq_hz,
@@ -356,5 +362,6 @@ pub fn build_pluto_config(
         tx_deviation_hz: cfg.tx_deviation_hz,
         ctcss_freq_hz: cfg.ctcss_freq_hz,
         ctcss_level: cfg.ctcss_level,
+        tx_chain_delay_ms,
     })
 }

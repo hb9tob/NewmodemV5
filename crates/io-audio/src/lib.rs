@@ -25,7 +25,7 @@ pub mod traits;
 pub use backend::{make_sink, start_capture, AudioBackend};
 pub use cpal_sink::CpalSink;
 pub use monitor::AudioMonitor;
-pub use traits::{IoError, PlaybackHandle, SampleSink};
+pub use traits::{IoError, PlaybackHandle, PlaybackStart, SampleSink};
 
 #[cfg(target_os = "linux")]
 pub use alsa_sink::AlsaSink;

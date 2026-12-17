@@ -1,73 +1,27 @@
-//! Pluto TX path: 48 kHz mono audio `Vec<f32>` → iiod-TCP I/Q at 576 / 2304 kSa/s.
+//! Pluto TX path: a whole burst of 48 kHz audio to the AD9361 over iiod.
 //!
-//! The contract mirrors `io_audio::traits::SampleSink` (one-shot full
-//! buffer submit, returns a progress handle). The TX worker owns its
-//! own [`IiodClient`] (one TCP connection per stream — cleanly
-//! independent of any concurrent RX worker), runs the radio-faithful
-//! upsample + PM chain, packs the result to S16 I/Q, and pushes it
-//! into the AD9361 over WRITEBUF.
+//! The burst goes through [`Modulator`] block by block, FM or SSB, and each
+//! block through one WRITEBUF on `cf-ad9361-dds-core-lpc`: five minutes of
+//! I/Q at 576 kS/s would not fit in memory. WRITEBUF blocks once the
+//! Pluto's queue is full, so the loop runs at the pace of the DAC.
 //!
-//! Chain (matches `sdr_dsp`'s integration test layout):
-//!
-//! ```text
-//! Vec<f32> @ 48 kHz audio
-//!   → PolyphaseInterpolator (×N to AD9361 IF rate)
-//!   → PhaseMod (radio-faithful PM, +6 dB/oct preemph for free)
-//!   → pack to S16/16 LE interleaved (peak ±32000 — leaves headroom
-//!     under the AD9361 DAC ceiling so PM peaks don't clip)
-//!   → iiod WRITEBUF on cf-ad9361-dds-core-lpc
-//! ```
-//!
-//! ## Why chunked streaming and not one big upload
-//!
-//! Worst-case math: 5 minutes of audio at 48 kHz = 14.4 M f32 samples
-//! (57.6 MB). Interpolated to 576 kHz Complex<f32> that's 173 M
-//! samples (1.4 GB). Packed S16 I/Q is 691 MB. We can't allocate that
-//! up front. The TX worker loops over the input audio in
-//! [`TX_CHUNK_AUDIO_SAMPLES`]-sized batches, runs each batch through
-//! the chain, packs it to S16 I/Q, and pushes it via `write_buffer`.
-//! WRITEBUF blocks until the previous batch has been clocked out
-//! kernel-side, which gives natural backpressure against the DAC.
+//! One TX job is: program the chip if it is not ready, open the buffer, key
+//! the PA, silence while the amplifier chain closes its relays, the burst,
+//! silence until it has left the DAC, un-key. [`PlutoTxGuard`] frees the
+//! buffer and releases the PA on every way out.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use num_complex::Complex32;
-
-use sdr_core::telemetry::DemodMode;
-use sdr_dsp::ctcss_gen::CtcssToneGen;
-use sdr_dsp::interpolator::PolyphaseInterpolator;
-use sdr_dsp::pm_mod::PhaseMod;
-use sdr_dsp::{ssb_tx_analytic_taps, ssb_tx_interp_taps, ComplexFir, Sideband};
-
-use crate::device::{self, PlutoConfig, PlutoSession};
+use crate::device::{self, iio_names, PlutoConfig, PlutoSession, TX_REST_GAIN_DB};
 use crate::error::PlutoError;
-use crate::iiod::IiodClient;
+use crate::iiod::{ChanDir, IiodClient};
+use crate::tx_modulator::{Modulator, BLOCK_AUDIO_SAMPLES, BYTES_PER_SCAN, FM_SCALE};
+use crate::uplink::{self, OnAir};
 
-/// Audio batch size pulled from the input `Vec<f32>` per chain run.
-/// 1024 samples = ~21 ms of audio at 48 kHz (49 KB on the wire at
-/// 576 kHz), short enough that a full-duplex RX READBUF never waits long
-/// behind a WRITEBUF on the shared iiod link. The IIO TX buffer is
-/// sized to hold exactly `TX_CHUNK_AUDIO_SAMPLES * ratio` I/Q samples
-/// so each WRITEBUF sends only modulated audio — no zero-padding,
-/// which would otherwise inject silent gaps between chunks (the chip
-/// clocks every sample in the buffer to its DAC, padding included).
-const TX_CHUNK_AUDIO_SAMPLES: usize = 1024;
-
-/// Widest SSB TX filter (Hz): the 2.7 kHz QO-100 narrowband channel.
-pub const TX_SSB_BANDWIDTH_MAX_HZ: f32 = 2700.0;
-
-/// AD9361 / AD9363 TX path on Pluto consumes S16/16 LE — full int16
-/// range. We scale unit-amplitude `Complex32` PM output by this
-/// constant. PhaseMod is constant-envelope (|y| = 1) so peak input
-/// is exactly 1.0; we leave a safety margin below `i16::MAX` so any
-/// quantization noise doesn't clip.
-const TX_S16_SCALE: f32 = 32_000.0;
-
-/// Bytes per scan cycle on Pluto TX: I (i16 LE) + Q (i16 LE).
-const BYTES_PER_SCAN: usize = 4;
+pub use crate::tx_modulator::TX_SSB_BANDWIDTH_MAX_HZ;
 
 /// Channel-enable mask for `cf-ad9361-dds-core-lpc`. Bit 0 = voltage0
 /// (I), bit 1 = voltage1 (Q). Both on for normal complex TX.
@@ -80,48 +34,18 @@ const TX_CHANNEL_MASK: u32 = 0x0000_0003;
 /// the DAC.
 const TX_KERNEL_BUFFERS: usize = 16;
 
-/// Throttled-error tick.
-const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
-
 /// Silence kept on the air after the last data sample is due out of the DAC,
 /// before the PA is released.
 const TX_DRAIN_MARGIN: Duration = Duration::from_millis(300);
 
-/// Keep the DAC fed with `silence` until the burst has really left it.
-/// WRITEBUF returns once the Pluto has *accepted* a block: the iiod and kernel
-/// queues still hold up to seconds of it over ethernet. The DAC plays at a
-/// fixed rate from the first push, so the data is out at `first_push +
-/// data_duration`; releasing the PA when the last block is accepted cuts the
-/// end of the burst. Stops at once on `stop` (operator abort).
-fn drain_tx(
-    client: &mut IiodClient,
-    silence: &[u8],
-    first_push: Instant,
-    data_duration: Duration,
-    stop: &AtomicBool,
-) {
-    let deadline = first_push + data_duration + TX_DRAIN_MARGIN;
-    while Instant::now() < deadline && !stop.load(Ordering::Relaxed) {
-        if client
-            .write_buffer(device::iio_names::TX_BUFFER, silence)
-            .is_err()
-        {
-            break;
-        }
-    }
-}
+/// Time between two push errors reported on stderr.
+const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
 
-/// Duration of `chunks` full TX chunks at the IF rate.
-fn chunks_duration(chunks: usize, chunk_iq_samples: usize, if_rate_hz: f64) -> Duration {
-    Duration::from_secs_f64((chunks * chunk_iq_samples) as f64 / if_rate_hz)
-}
+/// Durations of the steps before the first sample of a burst, in order.
+pub type TxStages = Vec<(&'static str, Duration)>;
 
-/// `SampleSink`-shaped TX target for Pluto.
-///
-/// Cheap to clone (just config). The actual iiod connection is opened
-/// per-job in [`Self::play_buffer`]; clones don't share any
-/// connection state, so the caller can keep one for retune-ish UI
-/// concerns while the worker thread runs another.
+/// `SampleSink`-shaped TX target for Pluto. Cheap to clone: just the
+/// config; each job opens its own connections.
 #[derive(Clone, Debug)]
 pub struct PlutoSink {
     config: PlutoConfig,
@@ -132,34 +56,49 @@ impl PlutoSink {
         Self { config }
     }
 
-    /// One-shot full-buffer submit. Spawns a worker thread that
-    /// programs the AD9361 via [`device::open`] (transient control
-    /// connection), opens its own streaming iiod connection, runs the
-    /// upsample + PM chain on `audio_samples` in chunks, and pushes
-    /// the resulting I/Q via WRITEBUF on `cf-ad9361-dds-core-lpc`.
-    /// Returns a [`TxJob`] the caller polls / drops.
-    ///
-    /// Returns immediately after the AD9361 has been programmed and
-    /// the streaming buffer opened, matching `cpal_capture::start`'s
-    /// ready-handshake pattern.
-    pub fn play_buffer(&self, audio_samples: Vec<f32>) -> Result<TxJob, PlutoError> {
+    /// Send `audio_samples` (48 kHz) on a thread of its own. Returns once
+    /// the PA is keyed and the DAC runs, with the [`TxJob`] to poll or drop;
+    /// the PA is keyed no earlier than `not_before`, the end of the PTT
+    /// guard time, and the burst follows the silence of the chain delay.
+    pub fn play_buffer(
+        &self,
+        audio_samples: Vec<f32>,
+        not_before: Instant,
+    ) -> Result<TxJob, PlutoError> {
         let total_samples = audio_samples.len();
         let pos = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), PlutoError>>();
+        let (ready_tx, ready_rx) =
+            std::sync::mpsc::channel::<Result<(Instant, TxStages), PlutoError>>();
 
-        let pos_thread = pos.clone();
-        let stop_thread = stop.clone();
-        let cfg = self.config.clone();
-
+        let pos_thread = Arc::clone(&pos);
+        let stop_thread = Arc::clone(&stop);
+        let config = self.config.clone();
         let thread = thread::spawn(move || {
-            let _ = run_tx(cfg, audio_samples, pos_thread, stop_thread, ready_tx);
+            let mut laps = Laps::start();
+            // The air first: the dial no longer moves the TX LO from here on.
+            let burst = uplink::of(&config.uri).go_on_air().and_then(|on_air| {
+                let session = device::open_tx(&config)?;
+                laps.lap("program");
+                Burst::start(session, on_air, audio_samples, not_before, &mut laps)
+            });
+            match burst {
+                Ok(burst) => {
+                    let _ = ready_tx.send(Ok((burst.signal_at, laps.stages)));
+                    burst.run(&pos_thread, &stop_thread);
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
+            }
         });
 
         match ready_rx.recv_timeout(Duration::from_secs(15)) {
-            Ok(Ok(())) => Ok(TxJob {
+            Ok(Ok((signal_at, stages))) => Ok(TxJob {
                 pos,
                 total_samples,
+                signal_at,
+                stages,
                 stop,
                 thread: Some(thread),
             }),
@@ -183,7 +122,12 @@ impl PlutoSink {
         audio_samples: &[f32],
         stop: Arc<AtomicBool>,
     ) -> Result<(), PlutoError> {
-        run_tx_loop(session, audio_samples, &AtomicUsize::new(0), stop)
+        let mut laps = Laps::start();
+        let on_air = uplink::of(&session.config.uri).go_on_air()?;
+        let audio = audio_samples.to_vec();
+        let burst = Burst::start(session, on_air, audio, Instant::now(), &mut laps)?;
+        burst.run(&AtomicUsize::new(0), &stop);
+        Ok(())
     }
 }
 
@@ -191,8 +135,13 @@ impl PlutoSink {
 /// `io_audio::traits::PlaybackHandle` so the worker's progress code
 /// stays unchanged.
 pub struct TxJob {
+    /// Samples of the burst that have left the DAC.
     pub pos: Arc<AtomicUsize>,
     pub total_samples: usize,
+    /// When the first sample of the burst leaves the DAC.
+    pub signal_at: Instant,
+    /// What the time before it was spent on.
+    pub stages: TxStages,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -228,30 +177,42 @@ impl Drop for TxJob {
     }
 }
 
-/// Emit an unmodulated CW carrier for antenna/PA/QO-100 "tune": a clean tone
-/// 1.5 kHz above TX_LO (off the LO-leakage spot). **Full-duplex** — it opens
-/// only a TX buffer and writes TX_LO (`altvoltage1`) + TX hardwaregain
-/// (`voltage0`); it does NOT touch the sample rate / FIR / RX_LO, so a
-/// concurrent RX keeps running and the operator can watch the carrier on the
-/// downlink. Blocks until `stop` is set or `max_secs` elapses (a hard safety
-/// ceiling). TX attenuation is read live from `atten_centidb` (dB × 100) and
-/// written to the AD9361 on every change, so the level can be ridden during tune.
+/// Stopwatch of the steps before a burst.
+struct Laps {
+    last: Instant,
+    stages: TxStages,
+}
+
+impl Laps {
+    fn start() -> Self {
+        Self {
+            last: Instant::now(),
+            stages: Vec::new(),
+        }
+    }
+
+    fn lap(&mut self, stage: &'static str) {
+        let now = Instant::now();
+        self.stages.push((stage, now - self.last));
+        self.last = now;
+    }
+}
+
 /// Key the PA: power UP the TX LO (`altvoltage1`). The F5OEO Pluto firmware
 /// traps this `powerdown` write and pulls the amplifier-chain relays on it
 /// (`0` = TX LO on → relays engage). Must be written on a healthy (pre-stream)
 /// connection. The RX LO (`altvoltage0`) is untouched, so this stays
-/// full-duplex (mandatory for QO-100). Without this write the carrier still
-/// radiates but the relays never move — the long-standing reason this app's
-/// TX never switched the PA chain.
-fn tx_lo_power_up(client: &mut IiodClient) {
-    let phy = device::iio_names::PHY;
-    let _ = client.write_chn_attr(
-        phy,
-        crate::iiod::ChanDir::Output,
-        "altvoltage1",
-        "powerdown",
-        "0",
-    );
+/// full-duplex (mandatory for QO-100).
+fn tx_lo_power_up(client: &mut IiodClient) -> Result<(), PlutoError> {
+    client
+        .write_chn_attr(
+            iio_names::PHY,
+            ChanDir::Output,
+            "altvoltage1",
+            "powerdown",
+            "0",
+        )
+        .map_err(|e| PlutoError::Stream(format!("TX LO power up: {e}")))
 }
 
 /// Un-key the PA on a FRESH connection: max the TX attenuation, then power DOWN
@@ -261,24 +222,22 @@ fn tx_lo_power_up(client: &mut IiodClient) {
 /// reach the firmware — hence a brand-new connection here, mirroring the proven
 /// `tx_off` path.
 fn tx_lo_power_down(uri: &str) {
-    let phy = device::iio_names::PHY;
-    if let Ok(mut c) = IiodClient::connect(uri) {
-        let _ = c.set_iiod_timeout(2000);
-        let _ = c.write_chn_attr(
-            phy,
-            crate::iiod::ChanDir::Output,
-            "voltage0",
-            "hardwaregain",
-            "-89.75",
-        );
-        let _ = c.write_chn_attr(
-            phy,
-            crate::iiod::ChanDir::Output,
-            "altvoltage1",
-            "powerdown",
-            "1",
-        );
-        let _ = c.close();
+    match IiodClient::connect(uri) {
+        Ok(mut c) => {
+            let _ = c.set_iiod_timeout(2000);
+            let _ = device::set_tx_gain_db(&mut c, TX_REST_GAIN_DB);
+            if let Err(e) = c.write_chn_attr(
+                iio_names::PHY,
+                ChanDir::Output,
+                "altvoltage1",
+                "powerdown",
+                "1",
+            ) {
+                eprintln!("[pluto-tx] PA NOT released: {e}");
+            }
+            let _ = c.close();
+        }
+        Err(e) => eprintln!("[pluto-tx] PA NOT released: {e}"),
     }
 }
 
@@ -291,334 +250,21 @@ pub fn set_tx_hardwaregain(uri: &str, atten_db: f64) -> Result<(), PlutoError> {
     let mut c = IiodClient::connect(uri)
         .map_err(|e| PlutoError::Stream(format!("set TX power connect: {e}")))?;
     let _ = c.set_iiod_timeout(2000);
-    let gain = -(atten_db.clamp(0.0, 89.75));
-    c.write_chn_attr(
-        device::iio_names::PHY,
-        crate::iiod::ChanDir::Output,
-        "voltage0",
-        "hardwaregain",
-        &format!("{gain}"),
-    )
-    .map_err(|e| PlutoError::Stream(format!("set TX power: {e}")))?;
+    device::set_tx_gain_db(&mut c, -(atten_db.clamp(0.0, 89.75)))?;
     let _ = c.close();
     Ok(())
 }
 
-pub fn run_tune_carrier(
-    uri: &str,
-    tx_lo_hz: u64,
-    sample_rate_hz: u64,
-    stop: &AtomicBool,
-    atten_centidb: &AtomicU32,
-    max_secs: u64,
-) -> Result<(), PlutoError> {
-    use crate::iiod::ChanDir;
-    let phy = device::iio_names::PHY;
-    let mut client =
-        IiodClient::connect(uri).map_err(|e| PlutoError::Stream(format!("tune connect: {e}")))?;
-    let _ = client.set_iiod_timeout(2000);
-    // TX_LO only (altvoltage1) — RX_LO (altvoltage0) is left untouched.
-    client
-        .write_chn_attr(
-            phy,
-            ChanDir::Output,
-            "altvoltage1",
-            "frequency",
-            &tx_lo_hz.to_string(),
-        )
-        .map_err(|e| PlutoError::Stream(format!("tune TX_LO: {e}")))?;
-    // From here on, ANY exit must free the buffer and un-key the PA. Hand the
-    // connection to the RAII guard and drive it through `tx.client()`.
-    let mut tx = PlutoTxGuard {
-        client: Some(client),
-        buffer_open: false,
-        uri: uri.to_string(),
-    };
-
-    // Pre-generate an integer number of 1200 Hz tone periods, so repeatedly
-    // pushing the SAME buffer forms a phase-seamless continuous carrier. (The
-    // iiod CYCLIC mode returns 0 on this firmware — we do "manual cyclic".)
-    let tone_hz = 1200.0_f64;
-    let period = (sample_rate_hz as f64 / tone_hz).round().max(1.0) as usize; // 480 @ 576k
-    let n = period * 10; // ~4800 IQ — fills the kernel buffer comfortably
-    let amp = 0.5_f64 * TX_S16_SCALE as f64; // −6 dBFS digital, clean headroom
-    let mut wire = vec![0u8; n * BYTES_PER_SCAN];
-    for k in 0..n {
-        let ph = std::f64::consts::TAU * tone_hz * (k as f64) / sample_rate_hz as f64;
-        let i = (ph.cos() * amp).round() as i16;
-        let q = (ph.sin() * amp).round() as i16;
-        let off = k * BYTES_PER_SCAN;
-        wire[off..off + 2].copy_from_slice(&i.to_le_bytes());
-        wire[off + 2..off + 4].copy_from_slice(&q.to_le_bytes());
-    }
-    // Open the carrier buffer BEFORE keying the PA. A failed OPEN → the guard's
-    // Drop runs with relays still OFF and no buffer to free — a clean, wedge-free exit.
-    tx.client()
-        .open_buffer(device::iio_names::TX_BUFFER, n, TX_CHANNEL_MASK, false)
-        .map_err(|e| PlutoError::Stream(format!("tune open TX buffer: {e}")))?;
-    tx.buffer_open = true;
-
-    // NOW key the PA (TX LO up → firmware pulls the relays). Full-duplex safe.
-    // Released by the guard's Drop on every exit path.
-    tx_lo_power_up(tx.client());
-    // Baseline: the Tune works, so this is what a HEALTHY ensm_mode looks like on
-    // this chip — compare against the SSB TX's ensm to spot where it wedges.
-    let ensm = tx
-        .client()
-        .read_dev_attr(phy, "ensm_mode")
-        .unwrap_or_else(|e| format!("<err {e}>"));
-    eprintln!(
-        "[pluto-tune] carrier ON: TX_LO {} Hz (+{tone_hz} Hz), atten {:.2} dB, ensm_mode={ensm}, ≤{max_secs}s",
-        tx_lo_hz,
-        atten_centidb.load(Ordering::Relaxed) as f64 / 100.0
-    );
-
-    let mut last_centidb = u32::MAX;
-    let start = Instant::now();
-    while !stop.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(max_secs) {
-        // Live power: write TX hardwaregain whenever the attenuation changes.
-        let cd = atten_centidb.load(Ordering::Relaxed);
-        if cd != last_centidb {
-            last_centidb = cd;
-            let gain = -(cd as f64 / 100.0); // AD9361 wants negative dB
-            let _ = tx.client().write_chn_attr(
-                phy,
-                ChanDir::Output,
-                "voltage0",
-                "hardwaregain",
-                &format!("{gain}"),
-            );
-        }
-        // Repeat the same integer-period buffer; on backpressure write_buffer
-        // returns 0 and we simply re-push next iteration (no phase drift).
-        let _ = tx
-            .client()
-            .write_buffer(device::iio_names::TX_BUFFER, &wire);
-    }
-    // The guard's Drop stops the carrier stream, drops the (WRITEBUF-desynced)
-    // connection, and powers down the TX LO on a fresh connection (relays
-    // release) — on EVERY exit path now, not just this one.
-    eprintln!("[pluto-tune] carrier OFF (TX LO powered down → relays release)");
-    Ok(())
-}
-
-fn run_tx(
-    config: PlutoConfig,
-    audio: Vec<f32>,
-    pos: Arc<AtomicUsize>,
-    stop: Arc<AtomicBool>,
-    ready_tx: std::sync::mpsc::Sender<Result<(), PlutoError>>,
-) -> Result<(), PlutoError> {
-    // TX open must NOT reprogram the RX LO — a concurrent full-duplex RX
-    // (QO-100 downlink monitoring) owns `altvoltage0`. `open` would write
-    // the stale persisted `rx_freq_hz` and knock the RX off frequency.
-    let session = match device::open_tx(&config) {
-        Ok(s) => s,
-        Err(e) => {
-            let _ = ready_tx.send(Err(e));
-            return Ok(());
-        }
-    };
-    let _ = ready_tx.send(Ok(()));
-    run_tx_loop(session, &audio, &pos, stop)
-}
-
-fn run_tx_loop(
-    session: PlutoSession,
-    audio: &[f32],
-    pos: &AtomicUsize,
-    stop: Arc<AtomicBool>,
-) -> Result<(), PlutoError> {
-    // Linear mode (QO-100 SSB): the signal goes up as a single sideband, not
-    // FM. Dispatch to the SSB-USB modulator; the FM/PM path below is untouched.
-    if session.config.rx_demod_mode == DemodMode::SsbUsb {
-        return run_tx_loop_ssb(session, audio, pos, stop);
-    }
-    // Open a dedicated TX streaming connection (independent of any
-    // concurrent RX, independent of the control connection that
-    // `device::open` opened-and-dropped).
-    let mut client = IiodClient::connect(&session.config.uri)?;
-    let _ = client.set_iiod_timeout(2000);
-
-    // Key the PA before any RF leaves the chip: power up the TX LO so the F5OEO
-    // firmware pulls the amplifier-chain relays (relays-before-drive sequencing).
-    // RX LO stays up → full-duplex. Released in the teardown below.
-    tx_lo_power_up(&mut client);
-
-    // Buffer size = exactly one chunk's worth of I/Q samples. Sizing
-    // it to match means each WRITEBUF ships only modulated audio with
-    // no trailing zero-pad — anything else creates audible gaps
-    // because the AD9361 DAC clocks every sample in the buffer
-    // regardless of whether it carries signal.
-    let chunk_iq_samples = TX_CHUNK_AUDIO_SAMPLES * session.negotiated_rate.ratio;
-    // Multi-buffer the kernel TX so the DAC DMA stays fed across a high-latency
-    // transport (ethernet) — see TX_KERNEL_BUFFERS. Must precede OPEN.
-    let _ = client.set_buffers_count(crate::device::iio_names::TX_BUFFER, TX_KERNEL_BUFFERS);
-    client
-        .open_buffer(
-            crate::device::iio_names::TX_BUFFER,
-            chunk_iq_samples,
-            TX_CHANNEL_MASK,
-            false,
-        )
-        .map_err(|e| PlutoError::Stream(format!("OPEN cf-ad9361-dds-core-lpc: {e}")))?;
-
-    // DSP chain — built once, reused on every chunk.
-    let if_rate = session.negotiated_rate.sample_rate_hz as f32;
-    let ratio = session.negotiated_rate.ratio;
-    // The interpolator's prototype taps: same windowed-sinc design as
-    // the matching decimator. 99 taps is plenty for 24 kHz cutoff
-    // anti-imaging in front of the AD9361's HB chain.
-    let interp_taps = sdr_dsp::decimator::PolyphaseDecimator::hamming_sinc_taps(
-        if_rate,
-        sdr_dsp::AUDIO_RATE as f32 / 2.0,
-        99,
-    );
-    let mut interp = PolyphaseInterpolator::with_taps(interp_taps, ratio);
-    // Scale `k_p` linearly from the 5 kHz calibration so audio at
-    // unit amplitude produces ±`session.tx_deviation_hz` on the air.
-    let k_p = (session.tx_deviation_hz / 5000.0) * PhaseMod::DEFAULT_K_P;
-    let pm = PhaseMod::new(k_p);
-
-    // CTCSS sub-audible tone for repeater squelch. Built only if
-    // configured; the audio loop calls `process_add` on each chunk so
-    // the tone is summed into the voice *before* the polyphase
-    // interpolator and PhaseMod — i.e. it goes through the FM
-    // modulator like any other audio component.
-    let mut ctcss = if session.ctcss_freq_hz > 0.0 {
-        Some(CtcssToneGen::new(
-            session.ctcss_freq_hz,
-            sdr_dsp::AUDIO_RATE as f32,
-            session.ctcss_level,
-        ))
-    } else {
-        None
-    };
-
-    let mut last_tick = std::time::Instant::now();
-    let mut total_iq_pushed: u64 = 0;
-    let mut push_errors: u64 = 0;
-
-    // Pre-allocated wire-format scratch — interleaved I/Q i16 LE.
-    // Reused across every WRITEBUF call.
-    let buffer_bytes = chunk_iq_samples * BYTES_PER_SCAN;
-    let mut wire_buf: Vec<u8> = vec![0u8; buffer_bytes];
-
-    let mut first_push: Option<Instant> = None;
-    let mut chunks_pushed = 0usize;
-    // `pos` reaches the end only once the burst has left the DAC (drain_tx).
-    let last_pos = audio.len().saturating_sub(1);
-    let mut audio_idx = 0usize;
-    while audio_idx < audio.len() && !stop.load(Ordering::Relaxed) {
-        let end = (audio_idx + TX_CHUNK_AUDIO_SAMPLES).min(audio.len());
-        let mut chunk: Vec<f32> = audio[audio_idx..end].to_vec();
-        // For a short final chunk, pad the AUDIO side with zeros so
-        // the interpolator + PM still produce a full chunk_iq_samples
-        // buffer. The trailing zero-audio becomes a constant-phase
-        // carrier — silent on the receive side, no audible artifact.
-        if chunk.len() < TX_CHUNK_AUDIO_SAMPLES {
-            chunk.resize(TX_CHUNK_AUDIO_SAMPLES, 0.0);
-        }
-
-        // Mix in the CTCSS sub-audible tone *before* interpolation.
-        if let Some(ref mut t) = ctcss {
-            t.process_add(&mut chunk);
-        }
-
-        // Audio → IF rate via polyphase interpolation.
-        let if_audio = interp.process(&chunk);
-        debug_assert_eq!(if_audio.len(), chunk_iq_samples);
-
-        // Real audio → Complex<f32> via PhaseMod.
-        let mut iq = vec![Complex32::new(0.0, 0.0); if_audio.len()];
-        pm.process(&if_audio, &mut iq);
-
-        // Pack to interleaved S16 LE I/Q. AD9361 TX wire format is
-        // I_lo, I_hi, Q_lo, Q_hi, repeat — same byte layout the
-        // libiio FFI path used to write via channel::write::<i16>.
-        for (k, c) in iq.iter().enumerate() {
-            let i = (c.re * TX_S16_SCALE)
-                .round()
-                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            let q = (c.im * TX_S16_SCALE)
-                .round()
-                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            let off = k * BYTES_PER_SCAN;
-            wire_buf[off..off + 2].copy_from_slice(&i.to_le_bytes());
-            wire_buf[off + 2..off + 4].copy_from_slice(&q.to_le_bytes());
-        }
-
-        match client.write_buffer(crate::device::iio_names::TX_BUFFER, &wire_buf) {
-            Ok(_n) => {
-                total_iq_pushed += iq.len() as u64;
-                first_push.get_or_insert_with(Instant::now);
-                chunks_pushed += 1;
-            }
-            Err(e) => {
-                push_errors += 1;
-                if last_tick.elapsed() >= STATUS_TICK_PERIOD {
-                    eprintln!("[pluto-tx] push error #{push_errors}: {e}");
-                    last_tick = std::time::Instant::now();
-                }
-            }
-        }
-
-        audio_idx = end;
-        pos.store(audio_idx.min(last_pos), Ordering::Relaxed);
-
-        if last_tick.elapsed() >= STATUS_TICK_PERIOD {
-            eprintln!(
-                "[pluto-tx] tick: {audio_idx}/{} audio samples submitted, \
-                 {total_iq_pushed} I/Q pushed, {push_errors} push errors",
-                audio.len()
-            );
-            last_tick = std::time::Instant::now();
-        }
-    }
-
-    if let Some(t0) = first_push {
-        // Silence for FM = the unmodulated carrier (PM of zero audio), as
-        // the padding of a short final chunk.
-        let carrier = i16::try_from(TX_S16_SCALE as i32).unwrap_or(i16::MAX);
-        let silence: Vec<u8> = (0..chunk_iq_samples)
-            .flat_map(|_| {
-                let [a, b] = carrier.to_le_bytes();
-                [a, b, 0, 0]
-            })
-            .collect();
-        let data = chunks_duration(chunks_pushed, chunk_iq_samples, if_rate as f64);
-        drain_tx(&mut client, &silence, t0, data, &stop);
-    }
-    if !stop.load(Ordering::Relaxed) {
-        pos.store(audio.len(), Ordering::Relaxed);
-    }
-
-    // Best-effort cleanup.
-    let _ = client.close_buffer(crate::device::iio_names::TX_BUFFER);
-    let _ = client.close();
-    // Un-key the PA: drop the relays + silence the TX LO (fresh connection, the
-    // streaming one is WRITEBUF-desynced). Relay-safe rest state between bursts.
-    tx_lo_power_down(&session.config.uri);
-    Ok(())
-}
-
-/// Peak target for the SSB I/Q, as a fraction of the i16 DAC full scale. SSB
-/// is linear, so the radiated power follows the digital level: we push the
-/// whole-burst peak to ~0.92 of full scale — near maximum Pluto output — while
-/// staying just under the ceiling (clipping a linear signal splatters the
-/// adjacent QO-100 channels). The RF attenuation sets the final power on top.
-const SSB_TX_PEAK_TARGET: f32 = 0.92;
-
-/// RAII teardown for a Pluto TX streaming session — shared by the modem SSB
-/// burst ([`run_tx_loop_ssb`]) and the CW tune ([`run_tune_carrier`]). On EVERY
-/// exit — the normal end, an early `?`-return (e.g. a failed OPEN), or a panic —
-/// it frees the kernel DMA buffer (dropping the streaming socket, which the
-/// firmware reaps on EOF), drops the connection, and un-keys the PA on a FRESH
-/// connection (max attenuation, then TX-LO powerdown → relays release).
+/// RAII teardown of a Pluto TX stream, shared by the bursts and the CW tune.
+/// On EVERY exit — the normal end, an early `?`-return (e.g. a failed OPEN),
+/// or a panic — it frees the kernel DMA buffer (dropping the streaming
+/// socket, which the firmware reaps on EOF), un-keys the PA on a FRESH
+/// connection (max attenuation, then TX-LO powerdown → relays release), and
+/// leaves the air to the next transmission.
 ///
-/// This is what stops a mid-setup failure from stranding the amplifier relays ON
-/// and leaking the single `cf-ad9361-dds-core-lpc` buffer — the wedge that left
-/// the TX starting ~1-in-10 and killed the CW-tune path until a Pluto reboot.
+/// This is what stops a mid-setup failure from stranding the amplifier relays
+/// ON and leaking the single `cf-ad9361-dds-core-lpc` buffer, which wedges
+/// every later TX until a Pluto reboot.
 struct PlutoTxGuard {
     /// Streaming connection; `Some` until Drop takes it to close it.
     client: Option<IiodClient>,
@@ -626,13 +272,63 @@ struct PlutoTxGuard {
     buffer_open: bool,
     /// Fresh-connection URI for the relay-safe power-down.
     uri: String,
+    /// Dropped after the PA is released.
+    _on_air: OnAir,
 }
 
 impl PlutoTxGuard {
+    /// Connect to the Pluto at `uri` for one transmission, with a buffer of
+    /// `block_iq_samples` and the PA still released.
+    fn open(uri: &str, on_air: OnAir, block_iq_samples: usize) -> Result<Self, PlutoError> {
+        let mut client = IiodClient::connect(uri)?;
+        let _ = client.set_iiod_timeout(5000);
+        let mut tx = Self {
+            client: Some(client),
+            buffer_open: false,
+            uri: uri.to_string(),
+            _on_air: on_air,
+        };
+        // Must precede OPEN.
+        let _ = tx
+            .client()
+            .set_buffers_count(iio_names::TX_BUFFER, TX_KERNEL_BUFFERS);
+        tx.client()
+            .open_buffer(
+                iio_names::TX_BUFFER,
+                block_iq_samples,
+                TX_CHANNEL_MASK,
+                false,
+            )
+            .map_err(|e| PlutoError::Stream(format!("OPEN cf-ad9361-dds-core-lpc: {e}")))?;
+        tx.buffer_open = true;
+        Ok(tx)
+    }
+
     fn client(&mut self) -> &mut IiodClient {
         self.client
             .as_mut()
             .expect("PlutoTxGuard client present until Drop")
+    }
+
+    /// Set the power and key the PA. Only after a healthy OPEN: a failed
+    /// one never moves the relays.
+    fn key(&mut self, gain_db: f64) -> Result<(), PlutoError> {
+        device::set_tx_gain_db(self.client(), gain_db)?;
+        tx_lo_power_up(self.client())?;
+        // 'fdd' is healthy; 'alert' means the chip is wedged and radiates
+        // nothing.
+        let ensm = self
+            .client()
+            .read_dev_attr(iio_names::PHY, "ensm_mode")
+            .unwrap_or_else(|e| format!("<err {e}>"));
+        if ensm.trim() != "fdd" {
+            eprintln!("[pluto-tx] PA keyed with ensm_mode={ensm} (expected fdd)");
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, wire: &[u8]) -> Result<usize, PlutoError> {
+        Ok(self.client().write_buffer(iio_names::TX_BUFFER, wire)?)
     }
 }
 
@@ -644,214 +340,218 @@ impl Drop for PlutoTxGuard {
             // socket EOFs the firmware, which frees the buffer — so the device
             // never wedges the next OPEN (TX or Tune).
             if self.buffer_open {
-                let _ = c.close_buffer(device::iio_names::TX_BUFFER);
+                let _ = c.close_buffer(iio_names::TX_BUFFER);
             }
             let _ = c.close();
         }
-        // Always leave the PA relay-safe on a fresh connection (the streaming one
-        // is WRITEBUF-desynced): max attenuation, then TX-LO powerdown → relays off.
         tx_lo_power_down(&self.uri);
     }
 }
 
-/// SSB-USB transmit loop — the QO-100 linear uplink. The modem audio is
-/// modulated to a single sideband with a suppressed carrier (no FM) and
-/// streamed to the AD9361. Mirrors the FM [`run_tx_loop`] lifecycle (dedicated
-/// connection, PA keying, relay-safe teardown) but with the linear SSB chain
-/// and whole-burst peak normalisation to near full DAC scale.
-fn run_tx_loop_ssb(
-    session: PlutoSession,
-    audio: &[f32],
-    pos: &AtomicUsize,
-    stop: Arc<AtomicBool>,
-) -> Result<(), PlutoError> {
-    let mut client = IiodClient::connect(&session.config.uri)?;
-    let _ = client.set_iiod_timeout(5000); // a TX-quad cal can take ~1 s
+/// Duration of `samples` at 48 kHz.
+fn audio_duration(samples: usize) -> Duration {
+    Duration::from_secs_f64(samples as f64 / sdr_dsp::AUDIO_RATE as f64)
+}
 
-    // Chip state as the SSB TX begins — this is AFTER run_tx's device::open
-    // reprogrammed the AD9361 (sample rate, 4× FIR, LO, bandwidth) while the RX
-    // was live. 'alert' HERE = device::open itself wedged the chip before any
-    // cal/stream; 'fdd'/'tx' = healthy start (so the wedge is later).
-    let ensm0 = client
-        .read_dev_attr(device::iio_names::PHY, "ensm_mode")
-        .unwrap_or_else(|e| format!("<err {e}>"));
-    eprintln!("[pluto-tx ssb] START (post device::open): ensm_mode={ensm0}");
+/// Blocks of silence sent ahead of a burst, `chain_delay` for the relays.
+/// At least one: it starts the DAC.
+fn lead_blocks(chain_delay: Duration) -> usize {
+    let block = audio_duration(BLOCK_AUDIO_SAMPLES);
+    ((chain_delay.as_secs_f64() / block.as_secs_f64()).ceil() as usize).max(1)
+}
 
-    // No per-burst AD9361 TX quadrature calibration. It used to
-    // be issued here with `altvoltage1 powerdown = 1` (TX LO commanded OFF): on
-    // stock AD9361 semantics (which F5OEO keeps) that powers down the TX RFPLL
-    // synth, so `calib_mode = tx_quad` ran against a DEAD LO. tx_quad injects a
-    // test tone and measures it through an internal TX→RX loopback; with no LO to
-    // upconvert it cannot converge, its error was swallowed, and the AD9361 ENSM
-    // was left stuck in ALERT — which radiated NOTHING for the burst AND killed
-    // the next CW Tune until a Pluto reboot. It was the ONE chip-state op unique
-    // to the SSB path (FM and Tune run no cal and never wedge). Skipping it makes
-    // SSB drive the AD9361 exactly like the OTA-proven FM/Tune paths. Cost: no
-    // per-burst I/Q image rejection (a faint lower-sideband image remains); a
-    // proper ONE-TIME cal with the LO UP belongs in device::open and is bench-
-    // gated (LO-up engages the F5OEO PA relays during the ~1 s cal).
+/// Samples of the burst that have left the DAC at `now`, out of those
+/// `pushed`. The Pluto accepts blocks well ahead of the DAC, which runs at a
+/// fixed rate from the first push: the clock tells what is on the air.
+fn aired_samples(signal_at: Instant, now: Instant, pushed: usize) -> usize {
+    let elapsed = now.saturating_duration_since(signal_at).as_secs_f64();
+    ((elapsed * sdr_dsp::AUDIO_RATE as f64) as usize).min(pushed)
+}
 
-    // From here on, ANY exit path must free the buffer and un-key the PA. Hand the
-    // connection to the RAII guard and drive it through `tx.client()`.
-    let mut tx = PlutoTxGuard {
-        client: Some(client),
-        buffer_open: false,
-        uri: session.config.uri.clone(),
-    };
+/// A keyed burst, its lead of silence on its way to the DAC.
+struct Burst {
+    modulator: Modulator,
+    tx: PlutoTxGuard,
+    /// When its first sample leaves the DAC.
+    signal_at: Instant,
+}
 
-    let ratio = session.negotiated_rate.ratio;
-    let if_rate = session.negotiated_rate.sample_rate_hz as u32;
-    // The TX filter follows the RX preset up to the 2.7 kHz QO-100 channel:
-    // a receiver opened wider (RX audio shift) never widens the uplink.
-    let ssb_bw = session
-        .config
-        .rx_ssb_bandwidth_hz
-        .min(TX_SSB_BANDWIDTH_MAX_HZ);
-    let chunk_iq_samples = TX_CHUNK_AUDIO_SAMPLES * ratio;
+impl Burst {
+    /// Everything that can take time or fail comes before the PA is keyed.
+    ///
+    /// No AD9361 TX quadrature calibration here: with the TX LO down it
+    /// cannot converge and leaves the ENSM in `alert`, radiating nothing
+    /// until a reboot.
+    fn start(
+        session: PlutoSession,
+        on_air: OnAir,
+        audio: Vec<f32>,
+        not_before: Instant,
+        laps: &mut Laps,
+    ) -> Result<Self, PlutoError> {
+        let mut modulator = Modulator::new(&session, audio);
+        laps.lap("modulate");
+        let config = &session.config;
+        let mut tx = PlutoTxGuard::open(&config.uri, on_air, modulator.block_iq_samples())?;
+        laps.lap("open");
+        // The PA never keys before the PTT guard time is over: the station
+        // relays switch cold.
+        thread::sleep(not_before.saturating_duration_since(Instant::now()));
+        laps.lap("ptt_guard");
+        tx.key(-config.tx_attenuation_db.abs())?;
+        laps.lap("key");
 
-    // Analytic USB at audio rate over the whole burst — the SAME analytic
-    // band-pass the SsbRxChain selects with, so TX/RX are exactly symmetric.
-    // Computed up front (BEFORE opening the buffer / keying the PA) so a panic in
-    // this DSP can never strand an open, keyed buffer. Peak-normalise the whole
-    // transmission to near full scale (linear mode → power follows the level).
-    let mut analytic = ComplexFir::new(ssb_tx_analytic_taps(ssb_bw, Sideband::Usb));
-    let z48 = {
-        let audio_c: Vec<Complex32> = audio.iter().map(|&a| Complex32::new(a, 0.0)).collect();
-        analytic.process(&audio_c) // audio_c freed here, only z48 persists
-    };
-    let peak = z48.iter().fold(0.0f32, |m, c| m.max(c.re.hypot(c.im)));
-    let scale = if peak > 1e-6 {
-        SSB_TX_PEAK_TARGET * i16::MAX as f32 / peak
-    } else {
-        0.0
-    };
-
-    // Multi-buffer the kernel TX so the DAC DMA stays fed across a high-latency
-    // transport (ethernet) — the single-buffer default underruns between
-    // WRITEBUF round-trips and silently drops/repeats data (corrupt symbols, no
-    // audible gap). Mirrors libiio. Must precede OPEN.
-    let _ = tx
-        .client()
-        .set_buffers_count(crate::device::iio_names::TX_BUFFER, TX_KERNEL_BUFFERS);
-    // Open the streaming buffer. If this fails, the guard's Drop runs with the PA
-    // still un-keyed (relays OFF) and no buffer to free — a clean, wedge-free exit.
-    tx.client()
-        .open_buffer(
-            crate::device::iio_names::TX_BUFFER,
-            chunk_iq_samples,
-            TX_CHANNEL_MASK,
-            false,
-        )
-        .map_err(|e| PlutoError::Stream(format!("OPEN cf-ad9361-dds-core-lpc (ssb): {e}")))?;
-    tx.buffer_open = true;
-
-    // ONLY NOW key the PA — after a healthy OPEN — so a failed OPEN can never
-    // strand the relays ON. Released by the guard's Drop on every exit path.
-    tx_lo_power_up(tx.client());
-    // Read back the ENSM state at stream time: 'fdd'/'tx' = healthy; 'alert' means
-    // the chip is wedged (e.g. by a tx_quad cal against a dead LO) and no RF
-    // will leave the DAC — pinpoints a wedge without a Pluto in hand.
-    let ensm = tx
-        .client()
-        .read_dev_attr(device::iio_names::PHY, "ensm_mode")
-        .unwrap_or_else(|e| format!("<err {e}>"));
-    eprintln!(
-        "[pluto-tx ssb] PA keyed, ensm_mode={ensm} (expect fdd/tx; 'alert' = wedged), streaming"
-    );
-
-    // Anti-imaging interpolation, Re & Im branches (real taps preserve the
-    // analytic/USB property and reject the interpolation images).
-    let interp_taps = ssb_tx_interp_taps(if_rate);
-    let mut interp_re = PolyphaseInterpolator::with_taps(interp_taps.clone(), ratio);
-    let mut interp_im = PolyphaseInterpolator::with_taps(interp_taps, ratio);
-
-    let mut wire_buf = vec![0u8; chunk_iq_samples * BYTES_PER_SCAN];
-    let mut re48 = vec![0.0f32; TX_CHUNK_AUDIO_SAMPLES];
-    let mut im48 = vec![0.0f32; TX_CHUNK_AUDIO_SAMPLES];
-    let mut last_tick = std::time::Instant::now();
-    let mut total_iq_pushed: u64 = 0;
-    let mut push_errors: u64 = 0;
-
-    let mut first_push: Option<Instant> = None;
-    let mut chunks_pushed = 0usize;
-    // `pos` reaches the end only once the burst has left the DAC (drain_tx).
-    let last_pos = z48.len().saturating_sub(1);
-    let mut idx = 0usize;
-    while idx < z48.len() && !stop.load(Ordering::Relaxed) {
-        let end = (idx + TX_CHUNK_AUDIO_SAMPLES).min(z48.len());
-        let m = end - idx;
-        for k in 0..TX_CHUNK_AUDIO_SAMPLES {
-            // Pad a short final chunk with zeros = silence (SSB has no carrier,
-            // so trailing zeros radiate nothing — a clean burst tail).
-            let (re, im) = if k < m {
-                (z48[idx + k].re, z48[idx + k].im)
-            } else {
-                (0.0, 0.0)
-            };
-            re48[k] = re;
-            im48[k] = im;
+        let chain_delay = Duration::from_millis(config.tx_chain_delay_ms.into());
+        let blocks = lead_blocks(chain_delay);
+        tx.push(&modulator.silence())?;
+        let signal_at = Instant::now() + audio_duration(blocks * BLOCK_AUDIO_SAMPLES);
+        for _ in 1..blocks {
+            tx.push(&modulator.silence())?;
         }
-        let re_if = interp_re.process(&re48);
-        let im_if = interp_im.process(&im48);
-        for k in 0..re_if.len() {
-            let i = (re_if[k] * scale)
-                .round()
-                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            let q = (im_if[k] * scale)
-                .round()
-                .clamp(i16::MIN as f32, i16::MAX as f32) as i16;
-            let off = k * BYTES_PER_SCAN;
-            wire_buf[off..off + 2].copy_from_slice(&i.to_le_bytes());
-            wire_buf[off + 2..off + 4].copy_from_slice(&q.to_le_bytes());
-        }
-        match tx
-            .client()
-            .write_buffer(crate::device::iio_names::TX_BUFFER, &wire_buf)
-        {
-            Ok(_n) => {
-                total_iq_pushed += re_if.len() as u64;
-                first_push.get_or_insert_with(Instant::now);
-                chunks_pushed += 1;
-            }
-            Err(e) => {
-                push_errors += 1;
-                if last_tick.elapsed() >= STATUS_TICK_PERIOD {
-                    eprintln!("[pluto-tx ssb] push error #{push_errors}: {e}");
-                    last_tick = std::time::Instant::now();
+        laps.lap("lead");
+        Ok(Self {
+            modulator,
+            tx,
+            signal_at,
+        })
+    }
+
+    /// Send the burst and wait until it has left the DAC; `pos` follows what
+    /// is on the air and reaches the end only then. `stop` ends it at once.
+    fn run(mut self, pos: &AtomicUsize, stop: &AtomicBool) {
+        let total = self.modulator.samples();
+        // The end is reported once the burst is out.
+        let last_pos = total.saturating_sub(1);
+        let signal_at = self.signal_at;
+        let report = |pushed: usize| {
+            let aired = aired_samples(signal_at, Instant::now(), pushed);
+            pos.store(aired.min(last_pos), Ordering::Relaxed);
+        };
+        let mut errors = 0u64;
+        let mut last_tick = Instant::now();
+        let mut from = 0;
+        while from < total && !stop.load(Ordering::Relaxed) {
+            let wire = self.modulator.block(from);
+            match self.tx.push(&wire) {
+                Ok(n) if n == wire.len() => {}
+                outcome => {
+                    errors += 1;
+                    if errors == 1 || last_tick.elapsed() >= STATUS_TICK_PERIOD {
+                        eprintln!("[pluto-tx] push error #{errors}: {outcome:?}");
+                        last_tick = Instant::now();
+                    }
                 }
             }
+            from += BLOCK_AUDIO_SAMPLES;
+            report(from);
         }
-        idx = end;
-        pos.store(idx.min(last_pos), Ordering::Relaxed);
-        if last_tick.elapsed() >= STATUS_TICK_PERIOD {
-            eprintln!(
-                "[pluto-tx ssb] tick: {idx}/{} audio samples, {total_iq_pushed} I/Q pushed, \
-                 {push_errors} push errors (peak-norm ×{scale:.0})",
-                z48.len()
-            );
-            last_tick = std::time::Instant::now();
+
+        // WRITEBUF returns once the Pluto has *accepted* a block: keep the DAC
+        // fed with silence until the data is out, then release the PA.
+        let end = signal_at + audio_duration(total) + TX_DRAIN_MARGIN;
+        while Instant::now() < end && !stop.load(Ordering::Relaxed) {
+            let silence = self.modulator.silence();
+            if self.tx.push(&silence).is_err() {
+                break;
+            }
+            report(total);
+        }
+        // The PA is released before the end is reported.
+        drop(self.tx);
+        if !stop.load(Ordering::Relaxed) {
+            pos.store(total, Ordering::Relaxed);
         }
     }
+}
 
-    if let Some(t0) = first_push {
-        // SSB has no carrier: zeros radiate nothing.
-        let silence = vec![0u8; chunk_iq_samples * BYTES_PER_SCAN];
-        let data = chunks_duration(chunks_pushed, chunk_iq_samples, if_rate as f64);
-        drain_tx(tx.client(), &silence, t0, data, &stop);
-    }
-    if !stop.load(Ordering::Relaxed) {
-        pos.store(z48.len(), Ordering::Relaxed);
+/// Emit an unmodulated CW carrier for antenna/PA/QO-100 "tune": a clean tone
+/// 1.2 kHz above TX_LO (off the LO-leakage spot). **Full-duplex** — it opens
+/// only a TX buffer and writes TX_LO (`altvoltage1`) + TX hardwaregain
+/// (`voltage0`); it does NOT touch the sample rate / FIR / RX_LO, so a
+/// concurrent RX keeps running and the operator can watch the carrier on the
+/// downlink. Blocks until `stop` is set or `max_secs` elapses (a hard safety
+/// ceiling). TX attenuation is read live from `atten_centidb` (dB × 100) and
+/// written to the AD9361 on every change, so the level can be ridden during tune.
+pub fn run_tune_carrier(
+    uri: &str,
+    tx_lo_hz: u64,
+    sample_rate_hz: u64,
+    stop: &AtomicBool,
+    atten_centidb: &AtomicU32,
+    max_secs: u64,
+) -> Result<(), PlutoError> {
+    let uplink = uplink::of(uri);
+    let on_air = uplink.go_on_air()?;
+    {
+        // TX_LO only (altvoltage1) — RX_LO (altvoltage0) is left untouched.
+        let mut control = IiodClient::connect(uri)
+            .map_err(|e| PlutoError::Stream(format!("tune connect: {e}")))?;
+        device::tune_tx_lo(&mut control, tx_lo_hz)?;
+        uplink.lo_written(tx_lo_hz);
+        let _ = control.close();
     }
 
-    if total_iq_pushed == 0 {
-        eprintln!(
-            "[pluto-tx ssb] WARNING: 0 I/Q samples reached the DAC ({push_errors} push errors) \
-             — nothing was transmitted (check ensm_mode above)"
-        );
+    // Pre-generate an integer number of 1200 Hz tone periods, so repeatedly
+    // pushing the SAME buffer forms a phase-seamless continuous carrier. (The
+    // iiod CYCLIC mode returns 0 on this firmware — we do "manual cyclic".)
+    let tone_hz = 1200.0_f64;
+    let period = (sample_rate_hz as f64 / tone_hz).round().max(1.0) as usize; // 480 @ 576k
+    let n = period * 10; // ~4800 IQ — fills the kernel buffer comfortably
+    let amp = 0.5_f64 * FM_SCALE as f64; // −6 dBFS digital, clean headroom
+    let mut wire = vec![0u8; n * BYTES_PER_SCAN];
+    for k in 0..n {
+        let ph = std::f64::consts::TAU * tone_hz * (k as f64) / sample_rate_hz as f64;
+        let i = (ph.cos() * amp).round() as i16;
+        let q = (ph.sin() * amp).round() as i16;
+        let off = k * BYTES_PER_SCAN;
+        wire[off..off + 2].copy_from_slice(&i.to_le_bytes());
+        wire[off + 2..off + 4].copy_from_slice(&q.to_le_bytes());
     }
 
-    // Normal end: the guard's Drop frees the buffer, drops the connection, and
-    // un-keys the PA (relay-safe). The same teardown now runs on EVERY exit path
-    // (early `?`-return, panic), not just this happy one.
+    let gain_db = |centidb: u32| -(centidb as f64 / 100.0);
+    let mut tx = PlutoTxGuard::open(uri, on_air, n)?;
+    let mut last_centidb = atten_centidb.load(Ordering::Relaxed);
+    tx.key(gain_db(last_centidb))?;
+    eprintln!(
+        "[pluto-tune] carrier ON: TX_LO {tx_lo_hz} Hz (+{tone_hz} Hz), atten {:.2} dB, ≤{max_secs}s",
+        last_centidb as f64 / 100.0
+    );
+
+    let start = Instant::now();
+    while !stop.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(max_secs) {
+        let centidb = atten_centidb.load(Ordering::Relaxed);
+        if centidb != last_centidb {
+            last_centidb = centidb;
+            let _ = device::set_tx_gain_db(tx.client(), gain_db(centidb));
+        }
+        // Repeat the same integer-period buffer; on backpressure write_buffer
+        // returns 0 and we simply re-push next iteration (no phase drift).
+        let _ = tx.push(&wire);
+    }
+    drop(tx);
+    eprintln!("[pluto-tune] carrier OFF (TX LO powered down → relays release)");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_lead_covers_the_relays() {
+        let ms = Duration::from_millis;
+        // Blocks of 21.3 ms.
+        assert_eq!(lead_blocks(ms(0)), 1);
+        assert_eq!(lead_blocks(ms(21)), 1);
+        assert_eq!(lead_blocks(ms(100)), 5);
+    }
+
+    #[test]
+    fn the_position_follows_the_dac_not_the_queue() {
+        let at = Instant::now();
+        let s = Duration::from_secs;
+        assert_eq!(aired_samples(at + s(1), at, 48_000), 0);
+        assert_eq!(aired_samples(at, at + s(1), 144_000), 48_000);
+        assert_eq!(aired_samples(at, at + s(9), 144_000), 144_000);
+    }
 }

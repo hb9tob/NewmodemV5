@@ -2338,3 +2338,30 @@ on its first launches. To see where:
   and the OS forgets it within seconds, so every TX paid it at the start and
   again before the PA was released. The name is resolved again only when the
   address stops answering.
+
+## 2026-12-17: Pluto latency, TX ready at the click (branch feat/pluto-latency)
+
+- `sdr_dsp::filter_burst`: the analytic SSB filter of a whole burst by FFT
+  overlap-save, the same samples as `ComplexFir` (test); 8.5 ms for a 32 s
+  burst against about 1.3 s.
+- Pluto TX: the chip is read back (1 ms per attribute) and the sample rate,
+  the FIR and the RF bandwidths are rewritten only when they differ: no more
+  0.2 s of reprogramming per TX, nor the jump it caused in a running RX. The
+  TX LO is written only when it moved; a TX never writes the RX gain.
+- The TX LO follows the dial while this program receives from the Pluto, on
+  each settings save, once the dial is still for 100 ms, never under a
+  transmission; it stays powered down. The RIT, the LNB LO and the RX LO do
+  not move it.
+- One lifecycle for FM and SSB bursts, with the guard that frees the buffer
+  and releases the PA on every way out (FM had none). The PA keys at the end
+  of the PTT guard time, the opening being done meanwhile, then
+  `tx_chain_delay_ms` of silence (Pluto `backend_extras`, default 100 ms)
+  before the burst. Only one transmission takes a Pluto at a time; at rest
+  its TX side has the full attenuation.
+- The progress of a Pluto TX follows the DAC clock, not the blocks the Pluto
+  accepted, and its end is reported once the PA is released. A failure after
+  the start of the thread (OPEN, keying) is now a `tx_error`, it left the
+  progress hanging.
+- `SampleSink::play_buffer` takes the end of the PTT guard time: the sound
+  cards open during it. Journal: `tx_stages`, time from the order to the
+  first sample of the burst and the steps of the sink.
