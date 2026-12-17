@@ -10,7 +10,7 @@
 //!
 //! ```text
 //! real audio a[n] @ 48 kHz
-//!   → ComplexFir(analytic_bandpass_taps(USB))   [a + j·H{a}, positive freqs]
+//!   → filter_burst(analytic_bandpass_taps(USB))   [a + j·H{a}, positive freqs]
 //!         ↪ the SAME one-sided band-pass the RX selects with → exact symmetry
 //!   → anti-imaging interpolation ×ratio to the SDR IF rate (Re & Im)
 //!   → complex I/Q  → AD9361 up-convert → USB at TX_LO (no carrier)
@@ -24,7 +24,7 @@
 
 use num_complex::Complex32;
 
-use crate::complex_fir::{analytic_bandpass_taps, ComplexFir, Sideband};
+use crate::complex_fir::{analytic_bandpass_taps, filter_burst, Sideband};
 use crate::decimator::PolyphaseDecimator;
 use crate::interpolator::PolyphaseInterpolator;
 use crate::AUDIO_RATE;
@@ -100,9 +100,7 @@ pub fn ssb_usb_iq(
     );
     let ratio = (if_rate_hz / AUDIO_RATE) as usize;
     // Analytic USB at audio rate.
-    let mut analytic = ComplexFir::new(ssb_tx_analytic_taps(ssb_bandwidth_hz, sideband));
-    let ac: Vec<Complex32> = audio.iter().map(|&a| Complex32::new(a, 0.0)).collect();
-    let z = analytic.process(&ac);
+    let z = filter_burst(&ssb_tx_analytic_taps(ssb_bandwidth_hz, sideband), audio);
     // Interpolate Re & Im independently (real taps preserve the analytic
     // property; the LPF rejects the interpolation images).
     let taps = ssb_tx_interp_taps(if_rate_hz);

@@ -60,7 +60,7 @@ pub mod spectrum;
 pub mod ssb_rx_chain;
 pub mod ssb_tx_chain;
 
-pub use complex_fir::{analytic_bandpass_taps, ComplexFir, Sideband};
+pub use complex_fir::{analytic_bandpass_taps, filter_burst, ComplexFir, Sideband};
 pub use nbfm_rx_chain::{NbfmRxChain, NbfmRxChainConfig};
 pub use rx_chain::RxChain;
 pub use spectrum::SpectrumAnalyzer;
