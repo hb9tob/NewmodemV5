@@ -14,9 +14,9 @@
 //!   → FreqXlatingFir(decim, kaiser_lpf, lo_offset_hz, input_rate_hz)
 //!         ↪ NCO brings the suppressed carrier f_sc down to DC
 //!         ↪ LPF rejects adjacent channels, decimates to AUDIO_RATE
-//!   → ComplexFir(analytic_bandpass)  [keeps +[f_lo, ssb_bw], rejects image]
+//!   → ComplexFir(analytic_bandpass)  [keeps the sideband, rejects image]
 //!   → Re{·}                          [→ real audio, wanted sideband only]
-//!   → SubAudioHpf (300 Hz)           [kills carrier / DC residual]
+//!   → SubAudioHpf (200 Hz)           [kills carrier / DC residual]
 //!   → 48 kHz f32 mono audio (data at its native ~1100 Hz)
 //! ```
 //!
@@ -41,8 +41,19 @@ use crate::freq_xlating::FreqXlatingFir;
 use crate::nbfm_rx_chain::{AUDIO_MARGIN_HZ, DEFAULT_STOPBAND_DB, TRANSITION_RATIO};
 use crate::AUDIO_RATE;
 
-/// Lower edge of the analytic band-pass, in Hz. Kept low (the 300 Hz
-/// `SubAudioHpf` does the final carrier/DC cleanup); the analytic
+/// Lowest audio frequency the chain passes (Hz, -3 dB): corner of its
+/// high-pass, which cleans up the carrier and DC.
+pub const SSB_LOW_HZ: f32 = 200.0;
+
+/// Highest audio frequency a chain of this channel bandwidth passes flat
+/// (Hz): the bandwidth is the width of the received band, from
+/// [`SSB_LOW_HZ`] up, as on a transceiver.
+pub fn ssb_high_hz(ssb_bandwidth_hz: f32) -> f32 {
+    SSB_LOW_HZ + ssb_bandwidth_hz.min(SSB_BANDWIDTH_MAX_HZ)
+}
+
+/// Lower edge of the analytic band-pass, in Hz. Kept low (the
+/// `SubAudioHpf` at [`SSB_LOW_HZ`] does the final carrier/DC cleanup); the analytic
 /// filter's real job is rejecting the negative-frequency image, so this
 /// only has to clear the suppressed-carrier line at DC.
 pub const DEFAULT_AUDIO_LOW_EDGE_HZ: f32 = 100.0;
@@ -94,8 +105,8 @@ pub struct SsbRxChainConfig {
     /// Input I/Q rate, Hz. Must be an integer multiple of [`AUDIO_RATE`]
     /// (same constraint as the NBFM chain).
     pub input_rate_hz: u32,
-    /// SSB channel bandwidth, Hz — the upper audio edge of the wanted
-    /// sideband (`f_hi` of the analytic band-pass), at most
+    /// SSB channel bandwidth, Hz — the width of the received audio band,
+    /// from [`SSB_LOW_HZ`] to [`ssb_high_hz`], at most
     /// [`SSB_BANDWIDTH_MAX_HZ`] (clamped). Presets
     /// [`SSB_BANDWIDTH_PRESETS_HZ`]; default 2700 (QO-100 allows 2.7 kHz
     /// anywhere).
@@ -205,13 +216,11 @@ impl SsbRxChain {
             cfg.ssb_bandwidth_hz > 0.0,
             "ssb_bandwidth_hz must be positive"
         );
-        let mut cfg = cfg;
-        cfg.ssb_bandwidth_hz = cfg.ssb_bandwidth_hz.min(SSB_BANDWIDTH_MAX_HZ);
+        let high_hz = ssb_high_hz(cfg.ssb_bandwidth_hz);
         assert!(
-            cfg.audio_low_edge_hz >= 0.0 && cfg.audio_low_edge_hz < cfg.ssb_bandwidth_hz,
-            "audio_low_edge_hz {} must be in [0, ssb_bandwidth_hz {})",
-            cfg.audio_low_edge_hz,
-            cfg.ssb_bandwidth_hz
+            cfg.audio_low_edge_hz >= 0.0 && cfg.audio_low_edge_hz < high_hz,
+            "audio_low_edge_hz {} must be in [0, {high_hz})",
+            cfg.audio_low_edge_hz
         );
         assert!(cfg.stopband_db > 0.0, "stopband_db must be positive");
         let decim = (cfg.input_rate_hz / AUDIO_RATE) as usize;
@@ -219,7 +228,7 @@ impl SsbRxChain {
         // Stage-1 channel filter, sized like the NBFM chain (the sharp
         // sideband selection is done cheaply at audio rate downstream, so
         // this just has to pass the wanted band and anti-alias the decim).
-        let passband_end = cfg.ssb_bandwidth_hz + AUDIO_MARGIN_HZ;
+        let passband_end = high_hz + AUDIO_MARGIN_HZ;
         let stopband_start = passband_end * TRANSITION_RATIO;
         let taps = kaiser_sinc_taps(
             cfg.input_rate_hz as f32,
@@ -240,11 +249,11 @@ impl SsbRxChain {
         let analytic = ComplexFir::new(analytic_bandpass_taps(
             AUDIO_RATE as f32,
             cfg.audio_low_edge_hz,
-            cfg.ssb_bandwidth_hz,
+            high_hz,
             cfg.sideband,
             cfg.stopband_db,
         ));
-        let hpf = SubAudioHpf::calibrated(AUDIO_RATE as f32);
+        let hpf = SubAudioHpf::new(AUDIO_RATE as f32, SSB_LOW_HZ);
 
         Self {
             xlating,
@@ -594,6 +603,30 @@ mod tests {
             rms(2700.0)
         );
         assert!(rms(9000.0) > 0.5, "clamped to {SSB_BANDWIDTH_MAX_HZ}");
+    }
+
+    /// The bandwidth is a width: 2.7 kHz passes 200 to 2900 Hz.
+    #[test]
+    fn bandwidth_is_the_width_from_the_low_edge() {
+        let gain_db = |bw: f32, hz: f32| {
+            let usb = synth_usb_iq(hz, 0.0, 576_000.0, 576_000 / 2);
+            let a = SsbRxChain::new(cfg_no_agc(576_000, bw, 0.0)).process(&usb);
+            let t = &a[a.len() / 2..];
+            10.0 * (2.0 * t.iter().map(|s| s * s).sum::<f32>() / t.len() as f32).log10()
+        };
+        for bw in SSB_BANDWIDTH_PRESETS_HZ {
+            let high = ssb_high_hz(bw);
+            assert_eq!(high - SSB_LOW_HZ, bw);
+            let (low, mid, top) = (
+                gain_db(bw, SSB_LOW_HZ),
+                gain_db(bw, 1500.0),
+                gain_db(bw, high),
+            );
+            println!("{bw} Hz: {low:.1} dB at 200 Hz, {mid:.1} at 1500, {top:.1} at {high}");
+            assert!((low + 3.0).abs() < 0.5, "{bw}: {low} dB at the low edge");
+            assert!(mid.abs() < 0.5 && top.abs() < 0.5, "{bw}: {mid}, {top} dB");
+            assert!(gain_db(bw, high + 600.0) < -50.0, "{bw}: not cut above");
+        }
     }
 
     /// Splitting input across two calls is bit-identical to one call.

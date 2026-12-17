@@ -1,16 +1,20 @@
 //! RX audio plan of an SDR receiver in SSB (QO-100 station setting, spec
 //! section 1): a profile fits when its signal, received on frequency, goes
 //! through the SSB chain: its centre plus the RX audio shift, +- half its
-//! symbol rate, above the sub-audio high-pass and below the SSB filter edge.
+//! symbol rate, between the edges of its filter.
 //! The roll-off outside that band may be cut, as the TX filter does with the
 //! 2400 Bd profiles (spec section 2.2): the equaliser absorbs it.
 
-use sdr_dsp::audio_filters::SubAudioHpf;
+use sdr_dsp::ssb_rx_chain::{ssb_high_hz, SSB_LOW_HZ};
 use v5_phy::{family, Profile};
 
-/// Lowest audio frequency the SDR SSB chain passes (Hz): its sub-audio
-/// high-pass corner.
-pub const AUDIO_LOW_HZ: f64 = SubAudioHpf::DEFAULT_CORNER_HZ as f64;
+/// Audio band (Hz) the SDR SSB chain passes with a `filter_hz` filter.
+fn passband_hz(filter_hz: f64) -> (f64, f64) {
+    (
+        f64::from(SSB_LOW_HZ),
+        f64::from(ssb_high_hz(filter_hz as f32)),
+    )
+}
 
 /// A profile whose band does not fit the receiver.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,13 +34,14 @@ pub fn needed_band_hz(p: &Profile, shift_hz: f64) -> (f64, f64) {
 }
 
 /// Profiles of `profiles` whose band leaves the passband
-/// `AUDIO_LOW_HZ ..= filter_hz` of a receiver shifted by `shift_hz`.
+/// of a `filter_hz` wide receiver shifted by `shift_hz`.
 pub fn misfits(profiles: &[&'static Profile], shift_hz: f64, filter_hz: f64) -> Vec<Misfit> {
+    let (pass_lo, pass_hi) = passband_hz(filter_hz);
     profiles
         .iter()
         .filter_map(|p| {
             let (lo_hz, hi_hz) = needed_band_hz(p, shift_hz);
-            (lo_hz < AUDIO_LOW_HZ || hi_hz > filter_hz).then_some(Misfit {
+            (lo_hz < pass_lo || hi_hz > pass_hi).then_some(Misfit {
                 profile: p.name,
                 lo_hz,
                 hi_hz,
@@ -60,11 +65,12 @@ pub fn warnings(profiles: &[&'static Profile], shift_hz: f64, filter_hz: f64) ->
                 .to_string(),
         );
     }
+    let (pass_lo, pass_hi) = passband_hz(filter_hz);
     for m in misfits(profiles, shift_hz, filter_hz) {
         out.push(format!(
             "{} occupe {:.0}–{:.0} Hz : hors du filtre {:.0}–{:.0} Hz (décalage ou \
              largeur SSB à revoir).",
-            m.profile, m.lo_hz, m.hi_hz, AUDIO_LOW_HZ, filter_hz
+            m.profile, m.lo_hz, m.hi_hz, pass_lo, pass_hi
         ));
     }
     out
@@ -97,17 +103,21 @@ mod tests {
 
     /// On frequency, a transceiver-like 2.7 kHz receiver without shift holds
     /// every profile, as does the suggested QO-100 preset (1300 Hz, 5.5 kHz);
-    /// a 2.4 kHz one does not hold 2000 Bd.
+    /// 2.4 kHz (200-2600 Hz) does not hold 2400 Bd, 2.2 kHz not even 2000 Bd.
     #[test]
     fn suggested_preset_fits_every_profile() {
         assert_eq!(misfits(&all(), 0.0, 2700.0), []);
-        assert!(misfits(&all(), 0.0, 2400.0)
-            .iter()
-            .any(|m| m.profile == "HIGH8"));
+        let out = |filter_hz: f64, name: &str| {
+            misfits(&all(), 0.0, filter_hz)
+                .iter()
+                .any(|m| m.profile == name)
+        };
+        assert!(out(2400.0, "TURBO8") && !out(2400.0, "HIGH8"));
+        assert!(out(2200.0, "HIGH8") && !out(2200.0, "NORMAL"));
         assert_eq!(misfits(&all(), 1300.0, 5500.0), []);
         assert!(warnings(&all(), 1300.0, 5500.0).is_empty());
         // Too much shift pushes the top out of the filter.
-        let w = warnings(&all(), 3000.0, 5500.0);
+        let w = warnings(&all(), 3500.0, 5500.0);
         assert!(!w.is_empty() && w[0].contains("hors du filtre"), "{w:?}");
     }
 

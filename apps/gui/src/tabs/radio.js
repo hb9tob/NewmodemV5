@@ -1307,6 +1307,9 @@ export function drawFmExcursion() {
 // Half-width of the SSB fine-tuning zoom around the tuned point.
 export const ZOOM_HALF_HZ = 10000; // ±10 kHz
 
+// Lowest audio frequency of the SSB receiver (SSB_LOW_HZ, sdr-dsp).
+const SSB_LOW_HZ = 200;
+
 /// Show the QO-100 beacon-calibration button in SSB: at any tuned point while
 /// the beacon is not locked, as the LNB may be off by more than the search
 /// reaches; within ±10 kHz of the BPSK beacon (10489.750 MHz sky) otherwise.
@@ -1523,14 +1526,14 @@ export function drawSpectrumZoom() {
   const binSpan = 2 * halfBins || 1;
   const [loDb, hiDb] = radioLevelRange();
   const dbSpan = (hiDb - loDb) || 1;
-  // USB received passband: the SSB filter keeps the upper sideband, from the
-  // tuned carrier up to +ssb_bw. Faint green band (drawn behind the trace) with
-  // an edge line at +ssb_bw — shows exactly what's being received.
+  // USB received passband: the SSB filter keeps the upper sideband, ssb_bw
+  // wide from SSB_LOW_HZ above the tuned carrier. Faint green band (drawn
+  // behind the trace) with a line at its upper edge.
   // With an RX audio shift the filter starts that much below the carrier.
   const ssbBw = Number(document.getElementById("radio-ssb-bw")?.value) || 2700;
   const shiftHz = Number(document.getElementById("radio-rx-shift")?.value) || 0;
   const pbW = ((ssbBw / hzPerBin) / binSpan) * w;
-  const pbX = w * 0.5 - ((shiftHz / hzPerBin) / binSpan) * w;
+  const pbX = w * 0.5 + (((SSB_LOW_HZ - shiftHz) / hzPerBin) / binSpan) * w;
   ctx.fillStyle = "rgba(80,200,120,0.10)";
   ctx.fillRect(pbX, 0, Math.max(1, pbW), h);
   // ±kHz grid relative to the centre.
@@ -1564,12 +1567,12 @@ export function drawSpectrumZoom() {
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
-  // Passband upper edge line at +ssb_bw.
+  // Passband upper edge line.
   ctx.strokeStyle = "rgba(80,200,120,0.6)";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(w * 0.5 + pbW, 0);
-  ctx.lineTo(w * 0.5 + pbW, h);
+  ctx.moveTo(pbX + pbW, 0);
+  ctx.lineTo(pbX + pbW, h);
   ctx.stroke();
   // Centre line = the tuned frequency (the carrier / tuning reference) — bold.
   ctx.strokeStyle = "rgba(127,209,255,0.95)";

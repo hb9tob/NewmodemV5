@@ -2306,3 +2306,13 @@ on its first launches. To see where:
   of the CFO search.
 - A TX refused by the QO-100 band plan no longer writes in the Radio tab: TX,
   TX more and Tune stay live and a press shows the reason for 5 s.
+
+## 2026-12-17: SSB receiver filters as true widths (branch feat/beacon-lock)
+
+- `SsbRxChain`: the bandwidth is the width of the received audio band, from
+  200 Hz up (2.7 kHz = 200-2900 Hz), as on a transceiver. It was the upper
+  edge, with a 300 Hz high-pass (300-2700 Hz). FM and the TX filter are
+  unchanged.
+- The warning on profiles out of the filter and the green band of the zoom
+  use the same edges; the line at the upper edge now follows the RX audio
+  shift.
