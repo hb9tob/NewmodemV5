@@ -1,6 +1,6 @@
 # V5 connected mode specification (link version 1)
 
-Status: DRAFT, under review. No code implements it yet. Values written
+Status: validated 2026-12-17, implementation in progress. Values written
 [P] are provisional and are set by measurement at the step named with them.
 
 Connected mode is a half-duplex, acknowledged link between two stations over
