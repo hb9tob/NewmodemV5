@@ -297,6 +297,11 @@ impl SessionStore {
         if s.packets.contains_key(&esi) || s.packets.len() >= MAX_ESIS {
             return;
         }
+        // A codeword of another symbol size (a 16-bit tag shared with
+        // another session) never enters the RaptorQ decoder.
+        if s.header.as_ref().is_some_and(|h| bytes.len() != usize::from(h.t_bytes)) {
+            return;
+        }
         if let (Some(disk), Some(h), State::Collecting) = (&self.disk, &s.header, s.state) {
             disk.append(h.session_id, [(esi, bytes)]);
         }
@@ -343,6 +348,10 @@ impl SessionStore {
             return;
         }
         out.push(meta_event(&header, now));
+        // Codewords collected by tag before META that are not of its symbol
+        // size belong to another session.
+        let t = usize::from(header.t_bytes);
+        s.packets.retain(|_, b| b.len() == t);
         s.header = Some(header);
         self.attach(i, now, out);
         let s = &self.sessions[i];
@@ -656,6 +665,31 @@ mod tests {
         let mut st = SessionStore::new(Some(dir.path().to_path_buf()));
         st.add_meta(other, 0, &mut ev);
         assert_eq!(st.unique(0xBEEF), 0);
+    }
+
+    /// Codewords of another symbol size under the same tag, before or after
+    /// META, are not kept; the file still decodes.
+    #[test]
+    fn codewords_of_another_size_are_ignored() {
+        let (h, packets, content) = setup(1000);
+        let mut st = SessionStore::new(None);
+        let mut ev = Vec::new();
+        let tag = 0xBEEF;
+        let wrong = vec![0u8; usize::from(h.t_bytes) + 8];
+        st.add_cw(tag, 0, &wrong, 12.0, 0, &mut ev);
+        assert_eq!(st.unique(tag), 1, "size unknown before META");
+        st.add_meta(h.clone(), 0, &mut ev);
+        assert_eq!(st.unique(tag), 0, "dropped once META gives T");
+        st.add_cw(tag, 1, &wrong, 12.0, 0, &mut ev);
+        assert_eq!(st.unique(tag), 0);
+        for (esi, p) in packets.iter().enumerate() {
+            st.add_cw(tag, esi as u32, p, 12.0, 0, &mut ev);
+        }
+        let got = ev.iter().find_map(|e| match e {
+            RxEvent::FileComplete { bytes, .. } => Some(*bytes),
+            _ => None,
+        });
+        assert_eq!(got, Some(content.len()));
     }
 
     #[test]

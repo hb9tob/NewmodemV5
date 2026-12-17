@@ -2183,3 +2183,7 @@ on its first launches. To see where:
   give the same session_id and the same packet at the same ESI, NORMAL
   another CTRL tag. Not interoperable with 5.4.0 for merging sessions
   (each burst still decodes on its own).
+- Session store: a DATA codeword whose length is not the AppHeader's T is
+  ignored (and those collected by tag before META are dropped once META
+  gives T), so a 16-bit tag shared by two sessions never feeds RaptorQ
+  symbols of the wrong size.
