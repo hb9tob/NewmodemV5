@@ -2228,3 +2228,29 @@ on its first launches. To see where:
   message in HIGH4.
 - CLAUDE.md rules 3 and 11 and ARCHITECTURE.md place the planned crates
   `v5-arq`, `v5-host` and `apps/tnc`.
+
+## 2026-12-17: connected mode, short frames (branch feat/winlink-tnc)
+
+- `v5-dsp::ldpc`: encoder and decoder take the 802.16e expansion factor
+  (`with_expansion`); N = 2304 is unchanged, N = 576 is new. Measured loss
+  of N = 576 against N = 2304, QPSK 1/2, AWGN: 0.5 dB at 1 % frame errors.
+- `v5-phy::rx::symbols`: front end, equaliser, phase tracking and codeword
+  decode of one located frame, moved out of `rx::window` so that the short
+  frames use the same code. `ffe_taps`, `StageTimes`, `LlrStats` and the
+  equaliser constants moved with it. Decoded output bit identical on the 15
+  FM and 6 QO-100 profiles checked.
+- `v5-phy::short` and `rx::short`: S and L frames of V5_CONNECTED section 4,
+  transmitter and sliding receiver (`ShortDecoder`). The physical layer
+  carries raw bytes; the CRC and the frame types come with the ARQ.
+- Tests `tests/short.rs`: repeater channel, +-200 ppm, noise, speech,
+  silence, cut frame.
+- Example `short_study`, report `results/short/2026-12-17/report.md`, NBFM
+  simulator, 0 to 10 dB. S1 and S11: 99 to 100 %, like ROBUST. S4: equal
+  from 2 dB; at 0 dB 88 % (S) and 70 % (L) where ROBUST gives 100 %. Echo
+  (S10, S12): both lose frames in the fades below 10 dB, the short frames up
+  to 18 points under or over ROBUST (20 to 80 frames per point); 100 % at
+  10 dB.
+- 15 min of noise and 15 min of speech: no codeword decoded. Speech gives
+  about one false candidate per second, each costing a decode attempt.
+- On the PC: about 0.5 ms per 50 ms hop and per frame kind; 3 ms (S) and
+  12 ms (L) to decode a frame. Not measured on a Raspberry Pi.
