@@ -2181,8 +2181,13 @@ on its first launches. To see where:
 - `v5-framing::compute_session_id(content, t_bytes)` hashes T instead of
   the profile index; `v5-link` passes `k_bytes`. Test: HIGH+ and HIGH8
   give the same session_id and the same packet at the same ESI, NORMAL
-  another CTRL tag. Not interoperable with 5.4.0 for merging sessions
-  (each burst still decodes on its own).
+  another CTRL tag. Interoperable with 5.4.x: the RX never recomputes the
+  session_id, so the initial burst and its "more" bursts from one TX merge
+  at any RX, 5.4.x or newer, in both directions. Only a file sent under
+  both versions gets two sessions: started by a 5.4.x TX and continued
+  after the update (the new TX restarts at ESI 0 under the new id), or
+  sent by two stations of different versions (relay). Each burst still
+  decodes on its own.
 - Session store: a DATA codeword whose length is not the AppHeader's T is
   ignored (and those collected by tag before META are dropped once META
   gives T), so a 16-bit tag shared by two sessions never feeds RaptorQ
