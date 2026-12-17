@@ -61,7 +61,7 @@ fn fingerprint(p: &Profile) -> (u64, u64) {
 
 #[test]
 fn fm_bursts_are_unchanged() {
-    let golden: [(&str, u64, u64); 15] = [
+    let golden: [(&str, u64, u64); 18] = [
         ("ULTRA", 0x385ca91668ccb59c, 0xd0ff8ebedd7144cf),
         ("ROBUST", 0xab1ff30b9a810d5d, 0x900a6a095b8cfe07),
         ("NORMAL", 0x5908452bd034b372, 0x0daac448dbf91cf4),
@@ -77,6 +77,9 @@ fn fm_bursts_are_unchanged() {
         ("HIGH8", 0x5794a0bfebed3f71, 0x17512d58ffcbcebe),
         ("TURBO8", 0xfcd3118106889e2a, 0xd2e479b4a982e282),
         ("INSANE8", 0xf3e6e53a086bd929, 0x2a9c41c50e6ecf31),
+        ("HIGH4", 0x39d5bb5c170be9bc, 0x3f2a06192c4cbd7b),
+        ("TURBO4", 0xe685d6447af9ca64, 0x68b498c6efd8ecc6),
+        ("INSANE4", 0xddb55bb1723779fc, 0x25dc87bb88ea8576),
     ];
     let profiles = v5_phy::FM_FAMILY.profiles;
     assert_eq!(profiles.len(), golden.len());

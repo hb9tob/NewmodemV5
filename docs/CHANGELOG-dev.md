@@ -2254,3 +2254,13 @@ on its first launches. To see where:
   about one false candidate per second, each costing a decode attempt.
 - On the PC: about 0.5 ms per 50 ms hop and per frame kind; 3 ms (S) and
   12 ms (L) to decode a frame. Not measured on a Raspberry Pi.
+
+## 2026-12-17: FM profiles HIGH4, TURBO4, INSANE4 (branch feat/winlink-tnc)
+
+- FM profile indices 15 to 17: QPSK 3/4 at 2000, 2400 and 2666.67 Bd, pilots
+  32/2, beta 0.20, centre of their family. Geometry L_CW 1224, N 6 / 7 / 8,
+  216 bytes per codeword. Frame specification section 2 and appendix A,
+  README tables.
+- Like every FM profile they are searched by default in broadcast reception.
+  TX and acquisition fingerprints of the 15 earlier profiles unchanged with
+  the three new ones in the bank.

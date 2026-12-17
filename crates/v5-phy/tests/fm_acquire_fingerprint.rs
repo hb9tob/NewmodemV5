@@ -57,8 +57,11 @@ fn hash_detection(h: &mut Fnv, d: &Detection) {
     }
 }
 
-/// Golden hash of the FM acquisition (see the module doc).
+/// Golden hash of the FM acquisition (see the module doc) on the captures
+/// of profiles 0..15.
 const GOLDEN: u64 = 0x162e_7f7f_2ba8_a82e;
+/// The same hash continued over profiles 15..18 (QPSK 3/4), added later.
+const GOLDEN_QPSK34: u64 = 0x5f22_d727_9ea6_dd09;
 
 #[test]
 fn fm_acquisition_unchanged() {
@@ -84,7 +87,9 @@ fn fm_acquisition_unchanged() {
             println!("  {d:?}");
             hash_detection(&mut h, d);
         }
+        if p.index == 14 {
+            assert_eq!(h.0, GOLDEN, "FM acquisition changed");
+        }
     }
-    println!("fingerprint {:#018x}", h.0);
-    assert_eq!(h.0, GOLDEN, "FM acquisition changed");
+    assert_eq!(h.0, GOLDEN_QPSK34, "FM acquisition changed ({:#018x})", h.0);
 }

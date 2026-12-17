@@ -43,10 +43,14 @@ has its own profile table (section 2.1); every profile has a fixed symbol rate.
 | 12  | HIGH8    | 8PSK    | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      |
 | 13  | TURBO8   | 8PSK    | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      |
 | 14  | INSANE8  | 8PSK    | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
+| 15  | HIGH4    | QPSK    | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      |
+| 16  | TURBO4   | QPSK    | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      |
+| 17  | INSANE4  | QPSK    | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
 profile_index = idx (CTRL, 1 byte). LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps.
 Occupied band (centre +- 0.6 Rs): ULTRA 900-1500 Hz, ROBUST 700-1900 Hz,
-NORMAL 500-2300 Hz, HIGH family (HIGH8 included) 300-2700 Hz, TURBO
-(TURBO8 included) 300-3180 Hz, INSANE (INSANE8 included) 300-3500 Hz.
+NORMAL 500-2300 Hz, HIGH family (HIGH4 and HIGH8 included) 300-2700 Hz, TURBO
+(TURBO4 and TURBO8 included) 300-3180 Hz, INSANE (INSANE4 and INSANE8
+included) 300-3500 Hz.
 
 ### 2.1 Channel families
 - The channel family (FM, QO-100; later HF) is a station setting. Each
@@ -361,4 +365,7 @@ than 16 s after the last META SF (lead-in and EOT excluded).
 | HIGH8 | 2000.00 | 816 | 1224 | 9 | 7472 | 3.736 | 4.348 | 7.49 | 4162.7 | 3999.0 | - | - |
 | TURBO8 | 2400.00 | 816 | 1224 | 11 | 9104 | 3.793 | 4.303 | 7.21 | 5010.9 | 4847.6 | - | - |
 | INSANE8 | 2666.67 | 816 | 1224 | 12 | 9920 | 3.720 | 4.179 | 7.10 | 5574.2 | 5407.4 | - | - |
+| HIGH4 | 2000.00 | 1224 | 1224 | 6 | 7472 | 3.736 | 4.348 | 7.49 | 2775.2 | 2666.0 | - | - |
+| TURBO4 | 2400.00 | 1224 | 1224 | 7 | 8696 | 3.623 | 4.133 | 7.27 | 3338.4 | 3224.7 | - | - |
+| INSANE4 | 2666.67 | 1224 | 1224 | 8 | 9920 | 3.720 | 4.179 | 7.10 | 3716.1 | 3604.9 | - | - |
 <!-- END generated -->
