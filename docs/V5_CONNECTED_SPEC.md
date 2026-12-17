@@ -1,0 +1,253 @@
+# V5 connected mode specification (link version 1)
+
+Status: DRAFT, under review. No code implements it yet. Values written
+[P] are provisional and are set by measurement at the step named with them.
+
+Connected mode is a half-duplex, acknowledged link between two stations over
+FM (simplex or through a voice repeater). It carries a byte stream in each
+direction for a host program (Winlink). It reuses the physical layer of
+`docs/V5_FRAME_SPEC.md` (called FRAME below), which stays the reference for
+everything not redefined here. The broadcast mode of FRAME is unchanged.
+
+## 1. Principles
+- Short robust frames set the session up, report, and carry small texts.
+- A large object goes in one burst, in the fastest profile the receiver can
+  decode, with just enough RaptorQ repair. Missing packets are replaced by
+  new ones in a later burst; nothing received is ever wasted.
+- The receiver chooses the profile and the sender's level: only it measures
+  what arrives.
+- Throughput is judged on the whole session, connect to disconnect.
+
+## 2. Profiles
+- Objects are sent in LDPC 3/4 profiles only: the RaptorQ symbol is 216
+  bytes, one per codeword, in every one of them, so packets received in
+  different profiles add up.
+- FM transfer set, 13 profiles: HIGH4, HIGH8, HIGH, HIGH+, HIGH++; TURBO4,
+  TURBO8, TURBO+, TURBO++; INSANE4, INSANE8, INSANE+, INSANE++.
+- HIGH4, TURBO4 and INSANE4 are new rows of the FM table (FRAME section 2),
+  added there together with their code:
+
+| idx | name    | const | LDPC | Rs (Bd) | sps | beta | pilots d/p | centre Hz | N | net bit/s, no META |
+|-----|---------|-------|------|---------|-----|------|------------|-----------|---|--------------------|
+| 15  | HIGH4   | QPSK  | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      | 6 | 2775 |
+| 16  | TURBO4  | QPSK  | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      | 7 | 3338 |
+| 17  | INSANE4 | QPSK  | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      | 8 | 3716 |
+
+- Below HIGH4, objects go as slices in L frames (section 6.3).
+
+## 3. Transmission
+[LEAD-IN][S frame][GAP][elements]
+- Every transmission starts with one S frame, which says what follows.
+- Elements: nothing, a probe, L frames, or one superframe burst.
+- GAP = 20 ms of silence between two elements of different kinds.
+  Consecutive L frames follow each other without gap.
+- LEAD-IN: QPSK symbols of the PN sequence (0xF0, 0x1EAD) at 1500 Bd,
+  centre 1400 Hz. Its length belongs to the sender and adapts (section 8).
+- No EOT: the S frame gives the length and the last superframe has LAST_SF.
+- A transmission never exceeds the smaller MAX_KEYDOWN of the two stations
+  (station setting, default 30 s).
+
+## 4. Short frames
+QPSK, LDPC 1/2, 1500 Bd (sps 32), beta 0.20, centre 1400 Hz (occupied band
+500-2300 Hz).
+
+| frame | LDPC N | bytes | sync | data | pilots | symbols | duration |
+|-------|--------|-------|------|------|--------|---------|----------|
+| S     | 576    | 36    | 64   | 288  | 18     | 370     | 0.247 s  |
+| L     | 2304   | 144   | 64   | 1152 | 72     | 1288    | 0.859 s  |
+
+- Layout: 64 sync symbols, then groups of 32 data symbols and 2 pilots. No
+  group padding.
+- Known symbols: the PN of FRAME section 5, tag 0, with profile_index 0xF0
+  (S) or 0xF1 (L): outputs 0..63 are the sync, pilot k is output 64 + k.
+  profile_index 0xF0..0xFF are never data profiles. Radius 1.
+- LDPC N = 576: the IEEE 802.16e rate 1/2 base matrix with z = 24, shifts
+  floor(p * 24 / 96).
+- Coding chain of FRAME section 7: scrambler, LDPC, interleaver, mapper.
+- The last 2 bytes are a CRC-16/CCITT-FALSE over the preceding ones.
+  Multi-byte fields are big-endian. Reserved bytes are 0 and ignored.
+- Detection: correlation with the known symbols, threshold relative to the
+  sidelobe statistics (FRAME section 8). FM carrier policy.
+
+### 4.1 Byte 0 and frame types
+Byte 0 = link version (high 4 bits, 1) | type (low 4 bits). A frame of
+another version is ignored and reported to the operator.
+
+| type | name     | frame | use |
+|------|----------|-------|-----|
+| 1    | CONNECT  | S | call |
+| 2    | ACCEPT   | S | answer to a call |
+| 3    | LINK     | S | every in-session transmission |
+| 4    | DISC     | S | end of session |
+| 5    | DISC_ACK | S | answer to DISC |
+| 6    | IDENT    | S | station identification |
+| 8    | TEXT     | L | small object |
+| 9    | SLICE    | L | half a RaptorQ packet |
+
+Bytes 1-2 are always the session tag: random, drawn by the caller for each
+call, never 0. A frame of another tag is ignored in a session.
+
+Callsign field, 6 bytes: up to 9 characters, base 40, first character most
+significant, padded with 0. Alphabet: 0 = end, 1-26 = A-Z, 27-36 = 0-9,
+37 = '-', 38 = '/', 39 not used.
+
+### 4.2 CONNECT and ACCEPT
+| bytes | CONNECT | ACCEPT |
+|-------|---------|--------|
+| 3-8   | caller | caller |
+| 9-14  | called | called |
+| 15    | highest symbol rate: 0 = 2000, 1 = 2400, 2 = 2666.67 Bd | same |
+| 16    | MAX_KEYDOWN (s) | same |
+| 17    | lead-in of this transmission (10 ms) | same |
+| 18    | probe segments that follow | same |
+| 19    | attempt, from 0 | 0 |
+| 20-26 | 0 | REPORT on the CONNECT |
+| 27-33 | 0 | 0 |
+
+### 4.3 LINK
+| bytes | field |
+|-------|-------|
+| 3     | tx_seq: +1 for each new transmission of this station, kept by a repeat |
+| 4     | ack_seq: tx_seq of the last transmission received |
+| 5     | flags: bit0 POLL, bit1 MORE (more data waiting), bit2 FOLLOWS (the elements described follow) |
+| 6-12  | REPORT |
+| 13-33 | DESCRIPTOR |
+
+REPORT:
+
+| byte | field |
+|------|-------|
+| 0    | object id received last |
+| 1-2  | need: 0 = complete; burst or slices: RaptorQ packets still wanted; texts: bit map of the missing frames; 0xFFFF = object unknown |
+| 3    | profile wanted: profile_index, or 0xF1 for slices |
+| 4    | MER of the last signal, 0.25 dB steps, 0xFF = none |
+| 5    | level change wanted, signed, 0.5 dB steps |
+| 6    | lead-in heard, 10 ms steps, 0xFF = not measured |
+
+DESCRIPTOR: byte 13 is the kind.
+
+| kind | bytes 14-33 |
+|------|-------------|
+| 0 none    | 0 |
+| 1 INLINE  | object id, length, up to 18 bytes of data |
+| 2 TEXTS   | object id, number of TEXT frames |
+| 3 BURST   | object id, profile_index, codewords (2), first ESI (3), object size (3), object CRC-32 (4) |
+| 4 SLICES  | object id, SLICE frames, 0 (2), first slice (3), object size (3), object CRC-32 (4) |
+
+### 4.4 Others
+- DISC: sender's callsign (3-8), reason (9: 0 normal, 1 operator abort,
+  2 link failure). DISC_ACK: sender's callsign (3-8).
+- IDENT: sender's callsign (3-8). Sent before the LINK frame of the first
+  transmission that starts more than 5 min [P] after the station last sent
+  its callsign.
+- TEXT: object id (3), index (4), count (5), length (6), data (7-141, at
+  most 135 bytes).
+- SLICE: object id (3), slice index s (4-7), data (8-115), 0 (116-141).
+  Slice s is the first (s even) or second (s odd) 108 bytes of the packet of
+  ESI s / 2. Net rate 1006 bit/s.
+
+## 5. Superframe burst
+Superframes of FRAME section 4, with these differences:
+- CTRL: fmt_version = 6, so a broadcast receiver rejects it and a connected
+  receiver ignores broadcast superframes. session_id = session tag. The
+  first byte of sf_counter is the object id, the second the superframe
+  index. The reserved byte is the number of codewords of this superframe.
+  META and EOT are never set.
+- No META codeword.
+- Superframes carry N codewords, except the last one, which carries what is
+  left and ends after its last codeword.
+- N_MIN = 4 [P, step 3, per profile] is the fewest codewords a superframe
+  may carry: below that the equaliser has too few known symbols. If fewer
+  than N_MIN are left after the full superframes, they join the last full
+  one, which then carries up to N + N_MIN - 1. A burst of fewer than N_MIN
+  codewords is filled with further repair packets.
+- CTRL and PN seeds are unchanged. The pilot sequence simply continues in a
+  longer superframe. The detection template is that of FRAME, cut to the
+  superframe's length when it is shorter.
+
+## 6. Objects
+The byte stream of each direction is cut into objects, numbered from 0
+modulo 256 and delivered in order. One object is open at a time per
+direction. The sender uses the form with the shortest airtime.
+
+### 6.1 Inline and texts
+- INLINE: at most 18 bytes. Covered by the CRC-16 of its S frame.
+- TEXTS: at most 16 frames. Missing frames are sent again as they are.
+
+### 6.2 Bursts
+- RaptorQ over the object (FRAME section 7 packets, T = 216, K >= 4). The
+  object carries no envelope and no AppHeader: size and CRC-32 are in the
+  DESCRIPTOR.
+- OBJECT_MAX = 65535 bytes [P, step 5].
+- First burst: K packets plus repair, at least 2 packets: 5 % of K when the
+  MER is 2 dB [P] or more above the profile's threshold, else 10 %.
+- Next bursts: the packets needed plus the same repair rule, at new ESIs.
+  No ESI is ever sent twice.
+- A burst longer than MAX_KEYDOWN is cut; the receiver then reports what it
+  still needs.
+- The receiver delivers an object only when it decoded and its CRC-32
+  matches. A mismatch drops every packet of the object and reports 0xFFFF.
+
+### 6.3 Slices
+Used when the receiver wants 0xF1. Slices of a packet already received in
+full are ignored. Packets from bursts and from slices add up.
+
+## 7. Link procedure
+- The stations alternate. A transmission that needs an answer gives the
+  channel to the other station. It needs one when it is a CONNECT, an ACCEPT
+  or a DISC, when it has POLL, or when its DESCRIPTOR is not `none`.
+- The answer is a LINK with the REPORT, and the answering station's own data
+  in the same transmission.
+- Only the station waiting for an answer runs a timer: the turnaround of the
+  peer plus the lead-in and an S frame. The turnaround is the longest of the
+  last 8 measured, 2.5 s [P] before the first one, plus 0.3 s.
+- No answer: the station sends a LINK with POLL, the same tx_seq, the same
+  DESCRIPTOR and without FOLLOWS. It never repeats a burst blindly. After
+  8 [P] polls without an answer the session ends with `link failure`.
+- A LINK whose tx_seq was already received is answered again, and its data
+  are not delivered twice.
+- Idle: nothing to send and nothing to answer. The caller may key at any
+  time, the called station only after 1 s [P] of free channel, so that both
+  do not start together. After 20 s [P] idle the caller polls.
+- A station never keys while it hears a frame addressed to its session.
+- Connect: the caller waits for a free channel, sends CONNECT up to 5 [P]
+  times, and the called station answers each one. The session is up for the
+  called station when it receives the first LINK.
+- Disconnect: after the stream is empty. DISC is sent up to 3 times.
+
+## 8. Link measurement
+- Probe, after CONNECT and ACCEPT: 5 segments of 400 symbols of the PN QPSK
+  (0xF2, 0) at 2666.67 Bd, beta 0.20, centre 1900 Hz (300-3500 Hz), 0.75 s
+  in all. Segment levels relative to the station's present level: -9, -6,
+  -3, 0, +3 dB, limited to 0 dBFS peak.
+- The receiver measures, per segment, the MER in the band of each symbol
+  rate. The best segment gives the level change, the MERs there give the
+  first profile. The level change wanted is limited to +3 dB per report.
+- In session the MER of each burst updates both. The profile wanted is the
+  fastest one whose threshold plus margin is met; thresholds and margins are
+  a table set at step 3, the rule is judged at step 5.
+- A burst that decodes less than half of its codewords lowers the profile
+  wanted, whatever the MER.
+- Lead-in: 600 ms in CONNECT and ACCEPT, then the part the peer did not hear
+  plus 50 ms [P], at least 60 ms. It returns to 600 ms for a POLL. This
+  covers the radio, the squelch and a repeater alike.
+
+## 9. Host interface
+TCP, control port 8300 and data port 8301 by default, with the published
+VARA FM command set, so that Winlink Express, Pat and RMS Packet can drive
+the modem. On the air the link is compatible with no other modem.
+- The stream is passed through unchanged, with no compression.
+- Object boundaries: bytes from the host form an object when the host has
+  been silent 150 ms [P, step 6]. When an `FS` answer accepts messages whose
+  `FC` proposals announced their compressed sizes, the modem waits for that
+  many bytes, at most 2 s [P].
+- `BUFFER` counts the bytes not yet confirmed by the peer.
+
+## 10. Targets (acceptance)
+- S frame: decoded wherever ROBUST decodes, on bench cases S1, S4, S11, S12.
+- End of reception to PTT: at most 0.5 s on the PC and on a Raspberry Pi 5.
+- Two stations never key together on an error-free channel; every object
+  delivered is exact.
+- Whole session shorter than VARA FM Narrow at 15-30 dB for 1, 5, 30 and
+  100 kB (`study/session_time.py`, then on the air).
+- CPU: RX at most 0.5x realtime on a Raspberry Pi 4.

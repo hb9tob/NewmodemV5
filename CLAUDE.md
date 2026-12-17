@@ -13,8 +13,10 @@
    v5-framing (payload envelope, AppHeader, RaptorQ)  [frame-agnostic]
      v5-phy and v5-framing never import each other.
      <- v5-link (joins them: payload -> packets + AppHeader -> PHY burst)
+     <- v5-arq (connected-mode state machine: no audio, no clock, no IO)
      <- v5-worker (streaming orchestration, session store, events)
-     <- cli / gui.  IO crates (audio, SDR) are leaves used by the worker.
+     <- cli / gui / tnc.  IO crates (audio, SDR) are leaves used by the
+        worker; v5-host (TCP host ports) is a leaf used by the tnc.
    A lower crate never imports a higher one.
 4. Reuse DSP, don't rewrite it: RRC, Farrow/polyphase resampler, FFE, LDPC,
    interleaver, constellations, soft demod, scrambler, Kalman-RTS, FFT
@@ -33,6 +35,7 @@
    (aarch64, release-fast profile) for the most expensive profile.
 10. Small commits, one concern each. Update docs/V5_FRAME_SPEC.md only when
     asked, and docs/CHANGELOG-dev.md at each step.
-11. The frame format is specified in docs/V5_FRAME_SPEC.md. That file is the
-    single source of truth. If code and spec disagree, stop and ask; do not
-    improvise.
+11. The frame format is specified in docs/V5_FRAME_SPEC.md, and what
+    connected mode adds to it in docs/V5_CONNECTED_SPEC.md. These files are
+    the single source of truth. If code and spec disagree, stop and ask; do
+    not improvise.

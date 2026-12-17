@@ -46,6 +46,14 @@ defined in `docs/V5_FRAME_SPEC.md` and implemented only in `v5-phy`.
 | `sdr-pluto`, `sdr-rtlsdr`, `sdr-sdrplay` | One SDR backend each (PlutoSDR over iiod TCP, RTL-SDR via runtime-loaded librtlsdr, SDRplay API 3.x via bindgen). | `sdr-core`, `sdr-dsp`, `sdr-radio`, `io-audio` |
 | `collector` | HTTP collector receiving signed channel-sounding reports. | — |
 
+Planned for connected mode (`docs/V5_CONNECTED_SPEC.md`, not built yet):
+
+| Crate | Owns | Depends on |
+|---|---|---|
+| `v5-arq` | Connected-mode link state machine: turns, reports, profile choice, repair size. Pure: no audio, no clock, no IO. | `v5-link`, `v5-phy` |
+| `v5-host` | TCP host ports with the published VARA FM command set. IO leaf. | — |
+| `v5-tnc` (`apps/tnc`) | Headless TNC, binary `v5-tnc`. | `v5-worker`, `v5-host` |
+
 Notes
 - `v5-phy` and `v5-framing` never import each other: the PHY knows
   codeword payloads and ESIs, the framing layer knows bytes and packets.

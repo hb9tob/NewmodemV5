@@ -2212,3 +2212,19 @@ on its first launches. To see where:
   reception, refreshed when the checkboxes change; a saved or archived
   profile no longer offered falls back to the first offered one. Hint
   `settings.rx_profiles_hint` updated in fr + en.
+
+## 2026-12-17: connected mode, draft specification (branch feat/winlink-tnc)
+
+- `docs/V5_CONNECTED_SPEC.md`: acknowledged half-duplex link over FM for a
+  Winlink host. Short QPSK 1/2 frames (36 and 144 bytes), superframe bursts
+  without META and with a last superframe of variable length, LDPC 3/4
+  profiles only, profile and level chosen by the receiver. Draft under
+  review, no code yet.
+- `study/session_time.py`: airtime model of a transfer and of a whole
+  session, against VARA FM Narrow. It checks its profile geometry against
+  the net rates of the frame specification.
+- The model changed the burst rule: 1 to 3 codewords left over join the last
+  full superframe. Filling them up to a superframe of 4 cost 1.8 s on a 1 kB
+  message in HIGH4.
+- CLAUDE.md rules 3 and 11 and ARCHITECTURE.md place the planned crates
+  `v5-arq`, `v5-host` and `apps/tnc`.
