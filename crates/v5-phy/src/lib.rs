@@ -20,12 +20,14 @@ pub mod pn;
 pub mod profile;
 pub mod report;
 pub mod rx;
+pub mod short;
 pub mod superframe;
 
 pub use burst::{build_burst, Burst, BurstContent};
 pub use family::{family, CarrierPolicy, ChannelFamily, FamilyId, FM_FAMILY, QO100_FAMILY};
 pub use modulate::TxOptions;
 pub use profile::Profile;
+pub use short::ShortKind;
 
 /// Build one burst (lead-in, superframes, EOT) and modulate it to 48 kHz
 /// real samples at the TX level of `opts`.

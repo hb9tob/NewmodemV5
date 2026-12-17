@@ -1,5 +1,6 @@
 //! Codeword encoding (spec section 7): `k_bytes` of payload -> G3RUH
-//! scrambler (fresh state per codeword) -> WiMAX LDPC (N = 2304) -> zero
+//! scrambler (fresh state per codeword) -> WiMAX LDPC (N = 2304, or 576 in
+//! the short frame S of the connected mode) -> zero
 //! pad to a multiple of bps -> BICM interleaver -> constellation mapping.
 //!
 //! DATA codewords use the profile's constellation and LDPC rate; the META
@@ -14,6 +15,7 @@ use v5_dsp::scrambler::scramble;
 use v5_dsp::types::Complex64;
 
 use crate::profile::{constellation_of, Profile};
+use crate::short::ShortKind;
 
 /// Bytes carried by the META codeword (QPSK, LDPC 1/2).
 pub const META_BYTES: usize = 1152 / 8;
@@ -45,6 +47,14 @@ impl CwEncoder {
     /// Encoder of the META codeword (any profile).
     pub fn meta() -> Self {
         Self::new(ConstellationType::Qpsk, LdpcEncoder::new(LdpcRate::R1_2))
+    }
+
+    /// Encoder of a short frame of the connected mode (QPSK, LDPC 1/2).
+    pub fn short(kind: ShortKind) -> Self {
+        Self::new(
+            ConstellationType::Qpsk,
+            LdpcEncoder::with_expansion(LdpcRate::R1_2, kind.ldpc_z()),
+        )
     }
 
     /// Payload bytes per codeword.

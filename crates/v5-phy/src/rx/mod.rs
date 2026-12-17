@@ -4,14 +4,17 @@
 //! is decoded from scratch; only an SFO/CFO hint crosses windows.
 //!
 //! - [`acquire`]: superframe detection, timing and SFO in a raw window.
+//! - [`short`]: short frames of the connected mode.
 //! - [`symbols`]: equaliser and codeword decoder of one located frame.
 //! - [`track`]: one superframe of a followed burst, at its predicted place.
 //! - [`window`]: the window decoder, from raw samples to codeword payloads.
 
 pub mod acquire;
+pub mod short;
 pub mod symbols;
 pub mod track;
 pub mod window;
 
 pub use acquire::{Acquirer, Detection};
+pub use short::{ShortDecoder, ShortFrame};
 pub use window::{KnownSf, Prior, SfResult, WindowDecoder, WindowResult};
