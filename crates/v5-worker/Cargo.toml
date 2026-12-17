@@ -35,6 +35,10 @@ windows-sys = { version = "0.59", features = [
 [dev-dependencies]
 # The shared v5-phy test channels (tests/common) use the SSB taps.
 sdr-dsp = { path = "../sdr-dsp" }
+# Beacon lock: the whole receiver, from the I/Q.
+sdr-core = { path = "../sdr-core" }
+sdr-radio = { path = "../sdr-radio" }
+num-complex = { workspace = true }
 tempfile = "3"
 rustfft = { workspace = true }
 hound = { workspace = true }

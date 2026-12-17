@@ -2249,3 +2249,8 @@ on its first launches. To see where:
   busy while a file, a probe or a tune carrier is on the air, or a burst is
   received (`BurstWatch`, from the RX worker's events). Tauri commands
   `calibrate_beacon` and `set_lnb_lo`.
+- Test `v5-worker/tests/qo100_beacon.rs`: transponder I/Q (beacon 45 dBHz,
+  burst, noise) with a 2 kHz LNB error through the runtime, the SSB chain
+  and the RX engine, the lock closing the loop. HIGH (14 dB) and TURBO++
+  64APSK (22 dB), at 0 and 0.3 Hz/s of LNB drift: as many codewords
+  following the beacon as with the RIT held. HIGH at 4 Hz/s decodes.
