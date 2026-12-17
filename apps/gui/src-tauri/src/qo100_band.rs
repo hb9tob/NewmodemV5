@@ -179,7 +179,7 @@ pub fn station_tx_sky_hz(cfg: &Settings, tx_device: &str) -> Option<u64> {
         let sky = sdr.tx_freq_hz as f64 - extra_f64(&sdr, "tx_rx_shift_hz").unwrap_or(0.0);
         return (sky > 0.0).then_some(sky.round() as u64);
     }
-    let (backend, id) = crate::sdr_registry::parse_composite_name(&cfg.rx_device)?;
+    let (backend, id) = crate::sdr_registry::parse_composite_name(&cfg.channel.rx_device)?;
     let sdr = cfg.sdr_config_for(backend.id(), id);
     let lnb = sdr
         .backend_extras

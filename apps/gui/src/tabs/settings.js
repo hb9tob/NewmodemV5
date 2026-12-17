@@ -6,13 +6,13 @@
 // rx-device:changed for the Radio tab.
 import { invoke } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings, modemProfiles, setModemProfiles } from "../lib/state.js";
+import { currentSettings, modemProfiles, setModemProfiles, setSettings } from "../lib/state.js";
 import { logEvent, appLog } from "../lib/log.js";
 import { on, emit } from "../lib/bus.js";
 import { sdrBackends, isBackendEnabled, refreshSdrPanels, prefetchCapsForSelected } from "../lib/sdr.js";
 import { now } from "../lib/format.js";
 import { startCapture, stopCapture } from "../lib/capture.js";
-import { rxIsRunning } from "../lib/dom.js";
+import { rxIsRunning, showToast } from "../lib/dom.js";
 
 export function refreshSettingsRxWarn() {
   const stopBtn = document.getElementById("btn-stop");
@@ -185,7 +185,7 @@ export function searchedProfiles() {
 export function populateProfileSelects() {
   const sel = document.getElementById("tx-mode");
   if (!sel) return;
-  const prev = sel.value || currentSettings.tx_mode;
+  const prev = currentSettings.tx_mode;
   sel.innerHTML = "";
   for (const p of searchedProfiles()) {
     const opt = document.createElement("option");
@@ -208,21 +208,45 @@ export function applyChannelFamilyToUI() {
   if (sel) sel.value = currentSettings.channel_family || "fm";
 }
 
-// A new family: reload its profile table, search all of its profiles,
-// re-select the TX profile, show the family's own SDR config, and restart a
-// running reception (its decoder and acquirer are built for one family at
-// RX start, the SDR opens with the family's config).
+// Another family: the backend keeps the settings of the one left and gives
+// back those of the new one (see Settings::switch_family). The whole form
+// follows before anything is saved again, and a running reception restarts
+// (its decoder and acquirer are built for one family at RX start, the SDR
+// opens with the family's config).
 async function onChannelFamilyChange(ev) {
-  const family = ev.target.value;
+  const sel = ev.target;
+  const family = sel.value;
   if (family === (currentSettings.channel_family || "fm")) return;
-  currentSettings.channel_family = family;
-  currentSettings.rx_profiles = [];
-  // Saved first: the backend reads the family from the settings.
-  await persistSettings();
+  sel.disabled = true;
+  try {
+    await persistSettings();
+    setSettings(await invoke("set_channel_family", { family }));
+    await showChannelFamily(family);
+  } catch (err) {
+    applyChannelFamilyToUI();
+    showToast(t(err === "transmitting" ? "settings.family_transmitting" : "status.error_prefix", { err }));
+  } finally {
+    sel.disabled = false;
+  }
+}
+
+async function showChannelFamily(family) {
+  applyChannelSettingsToUI();
+  selectSaved("rx-device-select", currentSettings.rx_device);
+  selectSaved("tx-device-select", currentSettings.tx_device);
+  selectSaved("ptt-port-select", currentSettings.ptt_port);
   await loadModemProfiles();
   applyRxProfilesToUI();
+  await Promise.all([
+    prefetchCapsForSelected("rx-device-select"),
+    prefetchCapsForSelected("tx-device-select"),
+  ]);
   refreshSdrPanels();
+  emit("rx:refresh-controls");
+  emit("rx-device:changed");
   emit("family:changed");
+  emit("tx:refresh-duplex-bar");
+  refreshTxHwVolume();
   logEvent("channel_family", { family });
   // The TX tab takes the (possibly new) profile of the new table and
   // starts a new session.
@@ -231,6 +255,37 @@ async function onChannelFamilyChange(ev) {
     await stopCapture("settings");
     await new Promise((r) => setTimeout(r, 300));
     await startCapture();
+  }
+}
+
+// Select a saved device or port; one that is not listed (unplugged) is added
+// as missing, so that the next save keeps it.
+function selectSaved(id, value) {
+  const sel = document.getElementById(id);
+  if (!sel || !value) return;
+  if (!Array.from(sel.options).some((o) => o.value === value)) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = t("status.port_missing", { name: value });
+    sel.appendChild(opt);
+  }
+  sel.value = value;
+}
+
+// Form fields of the settings each channel family keeps (ChannelSettings on
+// the Rust side); the devices, the profiles and the TX tab have their own.
+export function applyChannelSettingsToUI() {
+  applyPttSettingsToUI();
+  applyStationSettingsToUI();
+  const imgMax = document.getElementById("tx-image-max-input");
+  if (imgMax) imgMax.value = String(currentSettings.tx_image_max_min ?? 5);
+  for (const [id, on] of [
+    ["tx-preemphasis-enabled", currentSettings.tx_preemphasis_enabled],
+    ["tx-save-wav-enabled", currentSettings.tx_save_wav],
+    ["full-duplex-enabled", currentSettings.full_duplex_enabled],
+  ]) {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!on;
   }
 }
 

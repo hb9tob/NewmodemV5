@@ -354,21 +354,43 @@ fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    store_settings(&settings, &app, &state)
+}
+
+/// Change the channel family and return the settings, with those of the new
+/// family as they were left. Refused during a transmission: the PTT and the
+/// TX device may change with the family.
+#[tauri::command]
+fn set_channel_family(
+    family: v5_phy::FamilyId,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Settings, String> {
+    if state.transmitting() {
+        return Err("transmitting".into());
+    }
+    let mut settings = settings::load();
+    settings.switch_family(family);
+    store_settings(&settings, &app, &state)?;
+    Ok(settings)
+}
+
+fn store_settings(settings: &Settings, app: &AppHandle, state: &AppState) -> Result<(), String> {
     let previous = settings::load();
-    settings::save(&settings)?;
-    modem_journal::record_settings_change(&state.journal, &previous, &settings);
+    settings::save(settings)?;
+    modem_journal::record_settings_change(&state.journal, &previous, settings);
     // Re-opening the serial port flips RTS/DTR for a few ms and keys the
     // radio: only when a PTT field changed, or to recover a failed open.
-    let ptt_changed = previous.ptt_enabled != settings.ptt_enabled
-        || previous.ptt_port != settings.ptt_port
-        || previous.ptt_use_rts != settings.ptt_use_rts
-        || previous.ptt_use_dtr != settings.ptt_use_dtr
-        || previous.ptt_rts_tx_high != settings.ptt_rts_tx_high
-        || previous.ptt_dtr_tx_high != settings.ptt_dtr_tx_high;
+    let ptt_changed = previous.channel.ptt_enabled != settings.channel.ptt_enabled
+        || previous.channel.ptt_port != settings.channel.ptt_port
+        || previous.channel.ptt_use_rts != settings.channel.ptt_use_rts
+        || previous.channel.ptt_use_dtr != settings.channel.ptt_use_dtr
+        || previous.channel.ptt_rts_tx_high != settings.channel.ptt_rts_tx_high
+        || previous.channel.ptt_dtr_tx_high != settings.channel.ptt_dtr_tx_high;
     let needs_recovery =
-        settings.ptt_enabled && state.ptt.lock().map(|g| g.is_none()).unwrap_or(false);
+        settings.channel.ptt_enabled && state.ptt.lock().map(|g| g.is_none()).unwrap_or(false);
     if (ptt_changed || needs_recovery) && !state.exit.is_quitting() {
-        let _ = app.emit("ptt_status", compute_ptt_status(&state.ptt, &settings));
+        let _ = app.emit("ptt_status", compute_ptt_status(&state.ptt, settings));
     }
     Ok(())
 }
@@ -383,7 +405,7 @@ fn list_serial_ports() -> Vec<String> {
 
 #[tauri::command]
 fn ptt_status(state: State<'_, AppState>) -> PttStatusEvent {
-    if !settings::load().ptt_enabled {
+    if !settings::load().channel.ptt_enabled {
         return PttStatusEvent {
             state: "off",
             message: "PTT désactivée".into(),
@@ -613,7 +635,7 @@ fn set_radio_freq(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 fn rx_plan_warnings(shift_hz: f64, filter_hz: f64) -> Result<Vec<String>, String> {
     let cfg = settings::load();
-    let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.rx_profiles)?;
+    let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.channel.rx_profiles)?;
     Ok(rx_plan::warnings(&profiles, shift_hz, filter_hz))
 }
 
@@ -1013,11 +1035,11 @@ fn main() {
                 format!(
                     "settings: family {}, rx_device {:?}, tx_device {:?}, audio backend {:?}, PTT {} on {:?}",
                     startup.channel_family.as_str(),
-                    startup.rx_device,
-                    startup.tx_device,
+                    startup.channel.rx_device,
+                    startup.channel.tx_device,
                     startup.audio_backend,
-                    if startup.ptt_enabled { "on" } else { "off" },
-                    startup.ptt_port
+                    if startup.channel.ptt_enabled { "on" } else { "off" },
+                    startup.channel.ptt_port
                 ),
             );
             let status = compute_ptt_status(&ptt, &startup);
@@ -1065,6 +1087,7 @@ fn main() {
             ptt_status,
             get_settings,
             save_settings,
+            set_channel_family,
             effective_tx_level,
             start_capture,
             start_capture_from_wav,

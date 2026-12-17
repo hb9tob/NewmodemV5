@@ -134,8 +134,8 @@
         <fieldset>
           <legend data-i18n="tx.legend_resize">Redimensionnement</legend>
           <label><input type="radio" name="tx-resize" value="none"> <span data-i18n="tx.resize_none">Aucun</span></label>
-          <label><input type="radio" name="tx-resize" value="1920x1024"> 1920 × 1024</label>
-          <label><input type="radio" name="tx-resize" value="800x600" checked> 800 × 600</label>
+          <label><input type="radio" name="tx-resize" value="1920x1080" checked> 1920 × 1080</label>
+          <label><input type="radio" name="tx-resize" value="800x600"> 800 × 600</label>
           <label><input type="radio" name="tx-resize" value="free"> <span data-i18n="tx.resize_free">Libre</span></label>
           <div id="tx-resize-free" class="tx-resize-free" hidden>
             <input type="number" id="tx-free-w" min="16" step="1"> ×
@@ -145,19 +145,19 @@
 
         <fieldset>
           <legend data-i18n="tx.legend_quality">Qualité AVIF</legend>
-          <input type="range" id="tx-quality" min="0" max="100" value="10">
+          <input type="range" id="tx-quality" min="0" max="100" value="30">
           <div class="tx-quality-row">
-            <span>q = <span id="tx-quality-val">10</span></span>
+            <span>q = <span id="tx-quality-val">30</span></span>
             <span class="tx-hint" data-i18n="tx.quality_hint">AVIF 4:2:0</span>
           </div>
           <label class="tx-speed-label" for="tx-speed">
             <span data-i18n="tx.speed_label">Vitesse encodeur</span>
             <span class="tx-hint" data-i18n="tx.speed_hint">1 = max compression/lent · 10 = rapide/moins bon</span>
           </label>
-          <input type="range" id="tx-speed" min="1" max="10" value="6">
+          <input type="range" id="tx-speed" min="1" max="10" value="4">
           <div class="tx-quality-row">
-            <span>speed = <span id="tx-speed-val">6</span></span>
-            <span class="tx-hint" id="tx-speed-hint" data-i18n="tx.speed_balanced">équilibré</span>
+            <span>speed = <span id="tx-speed-val">4</span></span>
+            <span class="tx-hint" id="tx-speed-hint">—</span>
           </div>
         </fieldset>
 

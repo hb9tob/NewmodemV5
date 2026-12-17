@@ -60,17 +60,17 @@ pub fn open(app: &AppHandle, cfg: &Settings) -> Journal {
 fn journal_settings(cfg: &Settings) -> Map<String, Value> {
     let Value::Object(map) = serde_json::json!({
         "channel_family": cfg.channel_family.as_str(),
-        "rx_profiles": cfg.rx_profiles.iter().map(|p| sanitize::text(p)).collect::<Vec<_>>(),
-        "full_duplex": cfg.full_duplex_enabled,
+        "rx_profiles": cfg.channel.rx_profiles.iter().map(|p| sanitize::text(p)).collect::<Vec<_>>(),
+        "full_duplex": cfg.channel.full_duplex_enabled,
         "audio_backend": sanitize::text(&cfg.audio_backend),
-        "tx_mode": sanitize::text(&cfg.tx_mode),
-        "tx_repair_pct": cfg.tx_repair_pct,
-        "tx_speed": cfg.tx_speed,
-        "tx_quality": cfg.tx_quality,
+        "tx_mode": sanitize::text(&cfg.channel.tx_mode),
+        "tx_repair_pct": cfg.channel.tx_repair_pct,
+        "tx_speed": cfg.channel.tx_speed,
+        "tx_quality": cfg.channel.tx_quality,
         "tx_level_dbfs": cfg.effective_tx_level_dbfs(),
-        "tx_preemphasis": cfg.tx_preemphasis_enabled,
-        "tx_save_wav": cfg.tx_save_wav,
-        "relay": sanitize::text(&cfg.relay),
+        "tx_preemphasis": cfg.channel.tx_preemphasis_enabled,
+        "tx_save_wav": cfg.channel.tx_save_wav,
+        "relay": sanitize::text(&cfg.channel.relay),
     }) else {
         unreachable!("a JSON object literal")
     };
@@ -187,8 +187,8 @@ mod tests {
     fn settings_diff_keeps_only_changed_keys() {
         let before = Settings::default();
         let mut after = before.clone();
-        after.full_duplex_enabled = !before.full_duplex_enabled;
-        after.tx_level_dbfs = before.tx_level_dbfs - 3.0;
+        after.channel.full_duplex_enabled = !before.channel.full_duplex_enabled;
+        after.channel.tx_level_dbfs = before.channel.tx_level_dbfs - 3.0;
         after.channel_family = v5_phy::FamilyId::Qo100;
         after.locator = "JN36".into(); // not a journal setting
         let changed = settings_diff(&journal_settings(&before), &journal_settings(&after));
@@ -197,15 +197,15 @@ mod tests {
         assert_eq!(changed["channel_family"]["to"], Value::from("qo100"));
         assert_eq!(
             changed["full_duplex"]["from"],
-            Value::from(before.full_duplex_enabled)
+            Value::from(before.channel.full_duplex_enabled)
         );
         assert_eq!(
             changed["full_duplex"]["to"],
-            Value::from(after.full_duplex_enabled)
+            Value::from(after.channel.full_duplex_enabled)
         );
         assert_eq!(
             changed["tx_level_dbfs"]["to"],
-            Value::from(after.tx_level_dbfs)
+            Value::from(after.channel.tx_level_dbfs)
         );
     }
 

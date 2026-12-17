@@ -2316,3 +2316,17 @@ on its first launches. To see where:
 - The warning on profiles out of the filter and the green band of the zoom
   use the same edges; the line at the upper edge now follows the RX audio
   shift.
+
+## 2026-12-17: settings per channel family, new defaults (branch feat/beacon-lock)
+
+- Defaults in FM and on QO-100: RaptorQ repair 10 %, AVIF quality 30, speed
+  4, 1920x1080 (replaces the 1920x1024 choice); TX profile INSANE8 in FM,
+  TURBO8 on QO-100.
+- `ChannelSettings`: devices, PTT, rigs, relay, TX level, pre-emphasis, image
+  encoding, profiles, full duplex and Radio tab monitoring belong to the
+  family, like the SDR config already did. `set_channel_family` exchanges
+  them as a whole; a family used for the first time starts on the equipment
+  in use with its own profile and encoding defaults. Refused while
+  transmitting.
+- `settings.json` keeps its flat form for the family in use; the other one is
+  under `other_channels`.

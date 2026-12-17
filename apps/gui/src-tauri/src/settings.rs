@@ -41,13 +41,24 @@ impl StationLevel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Image sizes the TX tab offers, and the one a new station starts with.
+const TX_RESIZES: [&str; 4] = ["none", TX_RESIZE_DEFAULT, "800x600", "free"];
+const TX_RESIZE_DEFAULT: &str = "1920x1080";
+
+/// TX profile a family starts with.
+fn default_tx_profile(family: FamilyId) -> &'static str {
+    match family {
+        FamilyId::Fm => "INSANE8",
+        FamilyId::Qo100 => "TURBO8",
+    }
+}
+
+/// What the station sets differently for FM and for QO-100: devices, PTT,
+/// rigs, relay, TX level, image encoding, profiles and monitoring. Each
+/// family keeps its own.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Settings {
-    pub callsign: String,
-    /// Maidenhead grid locator of the local station; sent with collector
-    /// submissions. Empty = unset.
-    pub locator: String,
+pub struct ChannelSettings {
     /// Composite SDR name (`"pluto:usb:1.6.5"`) or a plain sound-card name;
     /// `sdr_registry::parse_composite_name` tells them apart.
     pub rx_device: String,
@@ -69,25 +80,9 @@ pub struct Settings {
     pub tx_rig: String,
     pub rx_rig: String,
     pub relay: String,
-    /// Repeaters offered in the relay lists (editable); "Simplex" is
-    /// always offered after them.
-    pub repeaters: Vec<String>,
-    /// Calibrated TX levels, one per station setup.
-    pub station_levels: Vec<StationLevel>,
     /// NBFM pre-emphasis +6 dB/octave on the TX audio (FM transceiver
     /// without the PM slope); the peak stays at the TX level.
     pub tx_preemphasis_enabled: bool,
-
-    /// `"alsa"` (direct hw PCM, Linux default) or `"cpal"`.
-    pub audio_backend: String,
-    /// With the direct ALSA backend, let `default`/`pulse`/`pipewire` go
-    /// through the sound server (the GUI asks for confirmation).
-    pub audio_sound_server_fallback: bool,
-
-    /// Base URL of the collector; empty disables submission.
-    pub collector_url: String,
-    /// Offer to send the modem journal when leaving after some activity.
-    pub journal_prompt_on_exit: bool,
 
     /// AVIF quality (0-100).
     pub tx_quality: u32,
@@ -100,37 +95,29 @@ pub struct Settings {
     pub tx_free_h: u32,
     /// AVIF encoder speed.
     pub tx_speed: u32,
-    pub tx_history_max: u32,
     /// Longest image transmission allowed, in minutes (estimated duration).
     pub tx_image_max_min: u32,
     pub tx_save_wav: bool,
-    /// Channel family of the station (spec section 2.1): selects the profile
-    /// table of TX and RX; never signalled on air.
-    pub channel_family: FamilyId,
     /// Profiles the receiver searches (names from the family's profile
     /// table); empty = all of them.
     pub rx_profiles: Vec<String>,
     /// TX no longer stops RX before transmitting (RX and TX on separate
     /// devices).
     pub full_duplex_enabled: bool,
-    /// Show the messages of the QO-100 beacon in their own tab.
-    pub beacon_messages: bool,
-    pub overlays: Vec<Overlay>,
-    pub active_overlay: u32,
-    pub overlay_default_seeded: bool,
-
-    /// Per-backend SDR config and MRU favourites, keyed by
-    /// `SdrBackend::id()`.
-    pub sdr_settings: SdrSettings,
     /// Persistent UI state for the Radio tab's monitoring controls.
     pub radio: RadioUiSettings,
 }
 
-impl Default for Settings {
+impl Default for ChannelSettings {
     fn default() -> Self {
-        Settings {
-            callsign: String::new(),
-            locator: String::new(),
+        Self::for_family(FamilyId::Fm)
+    }
+}
+
+impl ChannelSettings {
+    /// Settings of a family on a new station.
+    fn for_family(family: FamilyId) -> Self {
+        ChannelSettings {
             rx_device: String::new(),
             tx_device: String::new(),
             ptt_enabled: false,
@@ -143,34 +130,115 @@ impl Default for Settings {
             tx_rig: String::new(),
             rx_rig: String::new(),
             relay: DEFAULT_REPEATERS[0].to_string(),
+            tx_preemphasis_enabled: false,
+            tx_quality: 30,
+            tx_repair_pct: v5_framing::raptorq_codec::REPAIR_PCT_DEFAULT,
+            tx_mode: default_tx_profile(family).to_string(),
+            tx_resize: TX_RESIZE_DEFAULT.to_string(),
+            tx_free_w: 800,
+            tx_free_h: 600,
+            tx_speed: 4,
+            tx_image_max_min: 5,
+            tx_save_wav: false,
+            rx_profiles: Vec::new(),
+            full_duplex_enabled: false,
+            radio: RadioUiSettings::default(),
+        }
+    }
+
+    /// Settings of a family used for the first time: its own profiles and
+    /// image encoding, on the equipment in use.
+    fn first_use(&self, family: FamilyId) -> Self {
+        let new = Self::for_family(family);
+        ChannelSettings {
+            tx_quality: new.tx_quality,
+            tx_repair_pct: new.tx_repair_pct,
+            tx_mode: new.tx_mode,
+            tx_resize: new.tx_resize,
+            tx_free_w: new.tx_free_w,
+            tx_free_h: new.tx_free_h,
+            tx_speed: new.tx_speed,
+            tx_preemphasis_enabled: new.tx_preemphasis_enabled,
+            rx_profiles: new.rx_profiles,
+            ..self.clone()
+        }
+    }
+
+    /// An image size that is not offered becomes the default one.
+    fn check_resize(&mut self) {
+        if !TX_RESIZES.contains(&self.tx_resize.as_str()) {
+            self.tx_resize = TX_RESIZE_DEFAULT.to_string();
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub callsign: String,
+    /// Maidenhead grid locator of the local station; sent with collector
+    /// submissions. Empty = unset.
+    pub locator: String,
+    /// Repeaters offered in the relay lists (editable); "Simplex" is
+    /// always offered after them.
+    pub repeaters: Vec<String>,
+    /// Calibrated TX levels, one per station setup.
+    pub station_levels: Vec<StationLevel>,
+    /// `"alsa"` (direct hw PCM, Linux default) or `"cpal"`.
+    pub audio_backend: String,
+    /// With the direct ALSA backend, let `default`/`pulse`/`pipewire` go
+    /// through the sound server (the GUI asks for confirmation).
+    pub audio_sound_server_fallback: bool,
+
+    /// Base URL of the collector; empty disables submission.
+    pub collector_url: String,
+    /// Offer to send the modem journal when leaving after some activity.
+    pub journal_prompt_on_exit: bool,
+
+    pub tx_history_max: u32,
+    /// Channel family of the station (spec section 2.1): selects the profile
+    /// table of TX and RX; never signalled on air.
+    pub channel_family: FamilyId,
+    /// Show the messages of the QO-100 beacon in their own tab.
+    pub beacon_messages: bool,
+    pub overlays: Vec<Overlay>,
+    pub active_overlay: u32,
+    pub overlay_default_seeded: bool,
+
+    /// Per-backend SDR config and MRU favourites, keyed by
+    /// `SdrBackend::id()`.
+    pub sdr_settings: SdrSettings,
+
+    /// Settings of the channel family in use.
+    #[serde(flatten)]
+    pub channel: ChannelSettings,
+    /// Settings of the families not in use, back when the station returns
+    /// to them (see [`Settings::switch_family`]).
+    pub other_channels: HashMap<FamilyId, ChannelSettings>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            callsign: String::new(),
+            locator: String::new(),
             repeaters: DEFAULT_REPEATERS.iter().map(|r| r.to_string()).collect(),
             station_levels: Vec::new(),
-            tx_preemphasis_enabled: false,
             audio_backend: io_audio::AudioBackend::platform_default()
                 .as_str()
                 .to_string(),
             audio_sound_server_fallback: false,
             collector_url: DEFAULT_COLLECTOR_URL.to_string(),
             journal_prompt_on_exit: true,
-            tx_quality: 10,
-            tx_repair_pct: v5_framing::raptorq_codec::REPAIR_PCT_DEFAULT,
-            tx_mode: "HIGH".to_string(),
-            tx_resize: "800x600".to_string(),
-            tx_free_w: 800,
-            tx_free_h: 600,
-            tx_speed: 6,
             tx_history_max: 100,
-            tx_image_max_min: 5,
-            tx_save_wav: false,
             channel_family: FamilyId::Fm,
-            rx_profiles: Vec::new(),
-            full_duplex_enabled: false,
             beacon_messages: false,
             overlays: default_overlay_slots(),
             active_overlay: 0,
             overlay_default_seeded: false,
             sdr_settings: SdrSettings::default(),
-            radio: RadioUiSettings::default(),
+            channel: ChannelSettings::for_family(FamilyId::Fm),
+            other_channels: HashMap::new(),
         }
     }
 }
@@ -183,7 +251,7 @@ impl Default for Settings {
 /// so the GUI re-applies them on Radio-tab entry. Global (not
 /// per-backend): the monitoring chain is independent of which SDR feeds
 /// it.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RadioUiSettings {
     /// Audio squelch engaged on the monitor path.
@@ -285,6 +353,21 @@ impl Settings {
         cfg
     }
 
+    /// Change the channel family: the settings of the one left are kept,
+    /// those of the new one come back as they were left.
+    pub fn switch_family(&mut self, family: FamilyId) {
+        if family == self.channel_family {
+            return;
+        }
+        let next = self
+            .other_channels
+            .remove(&family)
+            .unwrap_or_else(|| self.channel.first_use(family));
+        let left = std::mem::replace(&mut self.channel, next);
+        self.other_channels.insert(self.channel_family, left);
+        self.channel_family = family;
+    }
+
     /// Move the single config of an older settings file to the station's
     /// channel family.
     fn split_sdr_configs_by_family(&mut self) {
@@ -299,8 +382,8 @@ impl Settings {
     /// TX level of the current station (callsign, TX rig, relay), or the
     /// default level when it was never calibrated.
     pub fn effective_tx_level_dbfs(&self) -> f32 {
-        self.station_level(&self.callsign, &self.tx_rig, &self.relay)
-            .map_or(self.tx_level_dbfs, |s| s.tx_level_dbfs)
+        self.station_level(&self.callsign, &self.channel.tx_rig, &self.channel.relay)
+            .map_or(self.channel.tx_level_dbfs, |s| s.tx_level_dbfs)
     }
 
     pub fn station_level(
@@ -493,6 +576,10 @@ pub fn load() -> Settings {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     s.split_sdr_configs_by_family();
+    s.channel.check_resize();
+    s.other_channels
+        .values_mut()
+        .for_each(ChannelSettings::check_resize);
     s
 }
 
@@ -537,18 +624,18 @@ mod tests {
     fn station_level_selects_by_callsign_rig_and_relay() {
         let mut s = Settings {
             callsign: "HB9TOB".into(),
-            tx_rig: "FTX-1".into(),
-            relay: "HB9MM".into(),
             ..Settings::default()
         };
-        assert_eq!(s.effective_tx_level_dbfs(), s.tx_level_dbfs);
+        s.channel.tx_rig = "FTX-1".into();
+        s.channel.relay = "HB9MM".into();
+        assert_eq!(s.effective_tx_level_dbfs(), s.channel.tx_level_dbfs);
         s.store_station_level(level("hb9tob", "FTX-1", "HB9MM", -11.0));
         s.store_station_level(level("HB9TOB", "FTX-1", "Simplex", -7.0));
         assert_eq!(s.effective_tx_level_dbfs(), -11.0);
         s.store_station_level(level("HB9TOB", "ftx-1", "hb9mm", -10.0));
         assert_eq!(s.station_levels.len(), 2);
         assert_eq!(s.effective_tx_level_dbfs(), -10.0);
-        s.relay = "Simplex".into();
+        s.channel.relay = "Simplex".into();
         assert_eq!(s.effective_tx_level_dbfs(), -7.0);
     }
 
@@ -605,6 +692,77 @@ mod tests {
         let fm = default_sdr_config_for("pluto", FamilyId::Fm);
         assert_eq!(fm.rx_freq_hz, 145_500_000);
         assert_eq!(fm.rx_demod_mode, DemodMode::Nbfm);
+    }
+
+    /// A new station: repair 10 %, AVIF quality 30 at speed 4, 1920x1080,
+    /// INSANE8 in FM and TURBO8 on QO-100, both searched by the receiver.
+    #[test]
+    fn defaults_of_each_family() {
+        let mut s: Settings = serde_json::from_str("{}").unwrap();
+        for (family, profile) in [(FamilyId::Fm, "INSANE8"), (FamilyId::Qo100, "TURBO8")] {
+            s.switch_family(family);
+            let c = &s.channel;
+            assert_eq!(c.tx_mode, profile);
+            assert_eq!((c.tx_repair_pct, c.tx_quality, c.tx_speed), (10, 30, 4));
+            assert_eq!(c.tx_resize, "1920x1080");
+            let searched = crate::rx_session::rx_profiles(family.family(), &[]).unwrap();
+            assert!(searched.iter().any(|p| p.name == profile));
+        }
+    }
+
+    #[test]
+    fn each_family_gets_its_settings_back() {
+        let mut s = Settings::default();
+        s.channel.rx_device = "pluto:usb:1".into();
+        s.channel.ptt_port = "COM5".into();
+        s.channel.tx_mode = "HIGH".into();
+        s.channel.tx_quality = 12;
+        s.channel.rx_profiles = vec!["HIGH".into()];
+        let fm = s.channel.clone();
+
+        // First time on QO-100: same equipment, profiles of the family.
+        s.switch_family(FamilyId::Qo100);
+        assert_eq!(s.channel.rx_device, "pluto:usb:1");
+        assert_eq!(s.channel.tx_mode, "TURBO8");
+        assert!(s.channel.rx_profiles.is_empty());
+        s.channel.rx_device = "USB Audio".into();
+        s.channel.relay = "QO100".into();
+        s.channel.radio.squelch_dbfs = -93.0;
+        s.channel.full_duplex_enabled = true;
+        let qo100 = s.channel.clone();
+
+        // Back and forth, through the settings file.
+        for (family, kept) in [(FamilyId::Fm, &fm), (FamilyId::Qo100, &qo100)] {
+            s.switch_family(family);
+            s = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+            assert_eq!(s.channel_family, family);
+            assert_eq!(&s.channel, kept);
+            assert_eq!(s.other_channels.len(), 1);
+        }
+    }
+
+    /// The settings of the family in use stay at the top level of the file.
+    #[test]
+    fn settings_of_the_family_in_use_are_flat_in_the_file() {
+        let s: Settings =
+            serde_json::from_str(r#"{"tx_mode": "TURBO", "tx_level_dbfs": -11.0}"#).unwrap();
+        assert_eq!(s.channel.tx_mode, "TURBO");
+        assert_eq!(s.channel.tx_level_dbfs, -11.0);
+        assert_eq!(s.channel.tx_quality, 30);
+        assert_eq!(serde_json::to_value(&s).unwrap()["tx_mode"], "TURBO");
+    }
+
+    #[test]
+    fn an_image_size_no_longer_offered_becomes_the_default() {
+        let mut c = ChannelSettings {
+            tx_resize: "1920x1024".into(),
+            ..ChannelSettings::default()
+        };
+        c.check_resize();
+        assert_eq!(c.tx_resize, "1920x1080");
+        c.tx_resize = "free".into();
+        c.check_resize();
+        assert_eq!(c.tx_resize, "free");
     }
 
     #[test]

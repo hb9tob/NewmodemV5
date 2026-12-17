@@ -30,13 +30,13 @@ export let currentSettings = {
   collector_url: "",
   /// Offer to send the modem journal on exit (see tabs/journal.js).
   journal_prompt_on_exit: true,
-  tx_quality: 10,
+  tx_quality: 30,
   tx_repair_pct: 10,
-  tx_mode: "HIGH",
-  tx_resize: "800x600",
+  tx_mode: "INSANE8",
+  tx_resize: "1920x1080",
   tx_free_w: 800,
   tx_free_h: 600,
-  tx_speed: 6,
+  tx_speed: 4,
   /// Channel family (station setting): "fm" or "qo100". Mirror of the
   /// Rust-side `channel_family`.
   channel_family: "fm",

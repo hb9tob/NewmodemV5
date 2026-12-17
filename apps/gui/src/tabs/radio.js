@@ -746,7 +746,10 @@ export function restoreRadioControls() {
   // has populated the select; setting an absent value is a no-op (stays
   // "off"), which is the safe fallback when the device is unplugged.
   const monSel = document.getElementById("radio-monitor-out");
-  if (monSel && r.monitor_device) monSel.value = r.monitor_device;
+  if (monSel) {
+    monSel.value = r.monitor_device || "";
+    if (monSel.selectedIndex < 0) monSel.value = "";
+  }
 
   // Spectrum-display controls: smoothing, peak hang/decay, and the level window.
   const sm = document.getElementById("radio-fft-smooth");
@@ -976,6 +979,7 @@ export function reseedRadioForFamily() {
   refreshTxBand(NaN);
   const input = document.getElementById("radio-freq-input");
   if (input) input.value = "";
+  restoreRadioControls();
   renderRadioGain();
   seedRadioFreqInput();
 }

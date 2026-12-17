@@ -18,13 +18,13 @@ import { setupChannelTab } from "./tabs/channel.js";
 import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
 import { ensureRadioSettings, noteBeacon, noteLnbCorrected, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, rememberRadioLo, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
 import { noteBeaconMessage, noteBeaconStatus, refreshBeaconTabVisibility, setupBeaconTab } from "./tabs/beacon.js";
-import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
+import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyChannelSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
 import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteSessionRestored, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
 import { setupJournal, applyJournalSettingsToUI, offerCrashedJournal } from "./tabs/journal.js";
 import { setupLoss } from "./tabs/loss.js";
-import { txState, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, refreshTxRxWarn, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
+import { txState, txSpeedLabel, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, refreshTxRxWarn, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
 
 // ─────────────────────────────────────────────────────── Diagnostics
 // Every uncaught error goes to the backend log (newmodem.log) and to a
@@ -181,10 +181,10 @@ async function loadSettings() {
       tx_level_dbfs: -8, tx_rig: "", rx_rig: "", relay: "", repeaters: ["HB9MM"], station_levels: [],
       tx_preemphasis_enabled: false, tx_save_wav: false, audio_backend: "alsa", audio_sound_server_fallback: false,
       collector_url: "", journal_prompt_on_exit: true,
-      tx_quality: 10, tx_repair_pct: 10,
-      tx_mode: "HIGH", tx_resize: "800x600",
+      tx_quality: 30, tx_repair_pct: 10,
+      tx_mode: "INSANE8", tx_resize: "1920x1080",
       tx_free_w: 800, tx_free_h: 600,
-      tx_speed: 6, tx_history_max: 100, tx_image_max_min: 5, channel_family: "fm", rx_profiles: [],
+      tx_speed: 4, tx_history_max: 100, tx_image_max_min: 5, channel_family: "fm", rx_profiles: [],
       overlays: makeDefaultOverlays(), active_overlay: 0,
     });
   }
@@ -195,21 +195,14 @@ async function loadSettings() {
   // Fetch the profile table BEFORE any code that touches the tx-mode select
   // or the RX profile checkboxes (they're empty in index.html).
   await loadModemProfiles();
-  applyPttSettingsToUI();
   applyChannelFamilyToUI();
   applyRxProfilesToUI();
-  applyStationSettingsToUI();
+  applyChannelSettingsToUI();
   const colUrl = document.getElementById("collector-url");
   if (colUrl) colUrl.value = currentSettings.collector_url || "";
   applyJournalSettingsToUI();
   const histMax = document.getElementById("tx-history-max-input");
   if (histMax) histMax.value = String(currentSettings.tx_history_max ?? 100);
-  const imgMax = document.getElementById("tx-image-max-input");
-  if (imgMax) imgMax.value = String(currentSettings.tx_image_max_min ?? 5);
-  const preemph = document.getElementById("tx-preemphasis-enabled");
-  if (preemph) preemph.checked = !!currentSettings.tx_preemphasis_enabled;
-  const saveWav = document.getElementById("tx-save-wav-enabled");
-  if (saveWav) saveWav.checked = !!currentSettings.tx_save_wav;
   const alsaBackend = document.getElementById("audio-backend-alsa");
   if (alsaBackend) alsaBackend.checked = (currentSettings.audio_backend || "alsa") !== "cpal";
   const soundServerFallback = document.getElementById("audio-sound-server-fallback");
@@ -218,8 +211,6 @@ async function loadSettings() {
     // Only meaningful while ALSA direct is on (cpal accepts the aliases anyway).
     soundServerFallback.disabled = !!alsaBackend && !alsaBackend.checked;
   }
-  const fdx = document.getElementById("full-duplex-enabled");
-  if (fdx) fdx.checked = !!currentSettings.full_duplex_enabled;
   const beaconMessages = document.getElementById("beacon-messages-enabled");
   if (beaconMessages) beaconMessages.checked = !!currentSettings.beacon_messages;
 
@@ -234,16 +225,16 @@ async function loadSettings() {
 
 // Sync all persisted TX settings into txState and the UI. Called after
 // loadSettings, so setupTxTab has already attached its listeners - we just
-// update the values.
+// update the values - and when the channel family changes.
 function applyTxSettingsToUI() {
   const intOr = (v, def) => Number.isFinite(v) ? v : def;
-  const q = intOr(currentSettings.tx_quality, 10);
+  const q = intOr(currentSettings.tx_quality, 30);
   const r = intOr(currentSettings.tx_repair_pct, 10);
-  const sp = intOr(currentSettings.tx_speed, 6);
+  const sp = intOr(currentSettings.tx_speed, 4);
   const fw = intOr(currentSettings.tx_free_w, 800);
   const fh = intOr(currentSettings.tx_free_h, 600);
-  const mode = currentSettings.tx_mode || "HIGH";
-  const resize = currentSettings.tx_resize || "800x600";
+  const mode = currentSettings.tx_mode || "INSANE8";
+  const resize = currentSettings.tx_resize || "1920x1080";
 
   txState.quality = q;
   txState.repairPct = r;
@@ -266,6 +257,7 @@ function applyTxSettingsToUI() {
   setText("tx-quality-val", q);
   setVal("tx-speed", sp);
   setText("tx-speed-val", sp);
+  setText("tx-speed-hint", txSpeedLabel(sp));
   setVal("tx-repair-pct", r);
   setVal("tx-free-w", fw);
   setVal("tx-free-h", fh);
@@ -326,6 +318,7 @@ function setupCaptureSubmitPanel() {
 }
 
 function wireEvents() {
+  onBus("family:changed", applyTxSettingsToUI);
   // ── RX worker (v5-worker RxEvent, event name = variant name).
   listen("SignalDetected", (event) => {
     const p = event.payload;

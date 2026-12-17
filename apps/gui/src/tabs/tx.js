@@ -33,16 +33,15 @@ export const txState = {
   sourceImage: null,
   sourceSize: 0,
   sourceUrl: null,
-  mode: "HIGH",
-  resize: "800x600",
+  mode: "INSANE8",
+  resize: "1920x1080",
   freeW: 640,
   freeH: 480,
-  // Default 10: size/quality trade-off usable out-of-the-box on a NBFM pass.
   // Persisted across sessions (cf. applyTxSettingsToUI).
-  quality: 10,
-  // AVIF encoder speed, 1..=10. 6 = balanced (a few seconds on an SP7),
-  // 1 = max compression/very slow, 10 = fast but larger file.
-  speed: 6,
+  quality: 30,
+  // AVIF encoder speed, 1..=10: 1 = max compression/very slow, 10 = fast
+  // but larger file.
+  speed: 4,
   // % of RaptorQ repair packets added to every burst (K + repair).
   // Persisted across sessions.
   repairPct: 10,
@@ -267,6 +266,14 @@ export function computeMoreCount() {
   return Number.isFinite(v) && v > 0 ? v : txState.moreCount;
 }
 
+export function txSpeedLabel(v) {
+  if (v <= 2) return t("tx.speed_very_slow");
+  if (v <= 4) return t("tx.speed_slow");
+  if (v <= 6) return t("tx.speed_balanced_2");
+  if (v <= 8) return t("tx.speed_fast");
+  return t("tx.speed_very_fast");
+}
+
 export function txFitInto(w, h, maxW, maxH) {
   const s = Math.min(maxW / w, maxH / h, 1);
   return { w: Math.max(1, Math.round(w * s)), h: Math.max(1, Math.round(h * s)) };
@@ -280,8 +287,8 @@ export function txTargetDims() {
   switch (txState.resize) {
     case "none":
       return { w, h };
-    case "1920x1024":
-      return txFitInto(w, h, 1920, 1024);
+    case "1920x1080":
+      return txFitInto(w, h, 1920, 1080);
     case "800x600":
       return txFitInto(w, h, 800, 600);
     case "free":
@@ -927,8 +934,11 @@ export function setupTxTab() {
   });
 
   // Another channel family: its profiles are another table, nothing sent
-  // before continues.
-  on("family:changed", () => clearTxSessionRef());
+  // before continues, and its image settings are its own.
+  on("family:changed", () => {
+    clearTxSessionRef();
+    if (!txState.fileMode && !txState.avifPassthrough) markCompressDirty();
+  });
 
   document.getElementById("tx-mode").addEventListener("change", (ev) => {
     txState.mode = ev.target.value;
@@ -1012,20 +1022,13 @@ export function setupTxTab() {
   const speed = document.getElementById("tx-speed");
   const speedVal = document.getElementById("tx-speed-val");
   const speedHint = document.getElementById("tx-speed-hint");
-  const speedLabel = (v) => {
-    if (v <= 2) return t("tx.speed_very_slow");
-    if (v <= 4) return t("tx.speed_slow");
-    if (v <= 6) return t("tx.speed_balanced_2");
-    if (v <= 8) return t("tx.speed_fast");
-    return t("tx.speed_very_fast");
-  };
   speed.value = String(txState.speed);
   speedVal.textContent = String(txState.speed);
-  speedHint.textContent = speedLabel(txState.speed);
+  speedHint.textContent = txSpeedLabel(txState.speed);
   speed.addEventListener("input", () => {
-    txState.speed = parseInt(speed.value, 10) || 6;
+    txState.speed = parseInt(speed.value, 10) || 4;
     speedVal.textContent = String(txState.speed);
-    speedHint.textContent = speedLabel(txState.speed);
+    speedHint.textContent = txSpeedLabel(txState.speed);
     markCompressDirty();
   });
   speed.addEventListener("change", () => {

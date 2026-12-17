@@ -305,7 +305,7 @@ pub fn start(
     // The family fixes the profile table: a new family means a new
     // decoder (templates, acquirer), built here at every RX start.
     let family = cfg.channel_family.family();
-    let profiles = rx_profiles(family, &cfg.rx_profiles)?;
+    let profiles = rx_profiles(family, &cfg.channel.rx_profiles)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     std::fs::create_dir_all(&save_dir).map_err(|e| format!("{}: {e}", save_dir.display()))?;
     // RX audio shift (spec section 1): an SDR receiver in SSB may be tuned
