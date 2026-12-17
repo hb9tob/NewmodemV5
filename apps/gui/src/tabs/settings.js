@@ -170,13 +170,24 @@ export async function loadModemProfiles() {
   populateProfileSelects();
 }
 
-// TX profile combo: "NAME — net bit/s".
+// Profiles searched by the receiver: the list of the settings, or the
+// family's default set (every profile but LDPC 5/6) when it is empty.
+export function searchedProfiles() {
+  const chosen = (currentSettings.rx_profiles || []).map((n) => n.toUpperCase());
+  return chosen.length === 0
+    ? modemProfiles.filter((p) => p.default_rx)
+    : modemProfiles.filter((p) => chosen.includes(p.name.toUpperCase()));
+}
+
+// TX profile combo: "NAME — net bit/s", only the profiles the station
+// searches in reception. When the selected one leaves the list, the first
+// remaining one is selected and the TX tab told (change event).
 export function populateProfileSelects() {
   const sel = document.getElementById("tx-mode");
   if (!sel) return;
   const prev = sel.value || currentSettings.tx_mode;
   sel.innerHTML = "";
-  for (const p of modemProfiles) {
+  for (const p of searchedProfiles()) {
     const opt = document.createElement("option");
     opt.value = p.name;
     opt.textContent = t("tx.profile_label", { name: p.name, rate: Math.round(p.net_bit_rate) });
@@ -186,6 +197,7 @@ export function populateProfileSelects() {
     sel.value = prev;
   } else if (sel.options.length > 0) {
     sel.value = sel.options[0].value;
+    if (prev) sel.dispatchEvent(new Event("change"));
   }
 }
 
@@ -222,12 +234,12 @@ async function onChannelFamilyChange(ev) {
   }
 }
 
-// RX profile set: one checkbox per profile. All checked is stored as an
-// empty list (= every profile, including any added later).
+// RX profile set: one checkbox per profile. The default set (every profile
+// but LDPC 5/6) is stored as an empty list, so it follows the table.
 export function applyRxProfilesToUI() {
   const list = document.getElementById("rx-profiles-list");
   if (!list) return;
-  const chosen = currentSettings.rx_profiles || [];
+  const searched = searchedProfiles();
   list.innerHTML = "";
   for (const p of modemProfiles) {
     const label = document.createElement("label");
@@ -235,7 +247,7 @@ export function applyRxProfilesToUI() {
     const cb = document.createElement("input");
     cb.type = "checkbox";
     cb.value = p.name;
-    cb.checked = chosen.length === 0 || chosen.some((n) => n.toUpperCase() === p.name.toUpperCase());
+    cb.checked = searched.includes(p);
     cb.addEventListener("change", onRxProfilesChange);
     label.appendChild(cb);
     label.appendChild(document.createTextNode(` ${p.name}`));
@@ -251,8 +263,12 @@ function onRxProfilesChange(ev) {
     ev.target.checked = true;
     return;
   }
-  currentSettings.rx_profiles = checked.length === boxes.length ? [] : checked;
+  const defaults = modemProfiles.filter((p) => p.default_rx).map((p) => p.name);
+  const isDefault = checked.length === defaults.length && defaults.every((n) => checked.includes(n));
+  currentSettings.rx_profiles = isDefault ? [] : checked;
   persistSettings();
+  // The TX selector offers only the searched profiles.
+  populateProfileSelects();
 }
 
 // Repeaters typed one per line or comma-separated, upper-cased, no

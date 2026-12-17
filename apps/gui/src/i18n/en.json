@@ -256,7 +256,7 @@
   "settings.channel_family_qo100": "QO-100 (NB transponder, USB)",
   "settings.channel_family_hint": "Selects the profile table of transmission and reception. It is not transmitted: transmitter and receiver must be set to the same family. A change restarts a running reception.",
   "settings.rx_profiles": "Profiles searched by the receiver",
-  "settings.rx_profiles_hint": "All checked: every profile is searched. Fewer profiles = less computation (useful on a Raspberry Pi). Applied at the next RX start.",
+  "settings.rx_profiles_hint": "Default: all but the LDPC 5/6 profiles (FM: HIGH56, HIGH+56). Fewer profiles = less computation (useful on a Raspberry Pi). The TX tab offers only the checked profiles. Applied at the next RX start.",
   "settings.station_levels_empty": "No calibrated level.",
   "settings.station_level_delete": "Delete this level",
   "settings.tx_level_calibrated": "Level in use: {db} dBFS (calibrated for this station)",

@@ -19,6 +19,7 @@ use io_audio::cpal_capture::CaptureHandle;
 use sdr_core::{DeviceDescriptor, SdrCaptureHandle, SdrDevice};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
+use v5_dsp::profile_types::LdpcRate;
 use v5_phy::{ChannelFamily, Profile};
 use v5_worker::journal::{Journal, JournalSink, RingQueue};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig};
@@ -135,15 +136,21 @@ impl CaptureSession {
     }
 }
 
-/// Profiles searched by the RX worker: the names in the settings, every
-/// profile of `family` when the list is empty. Unknown names are an error,
-/// not ignored.
+/// Searched by default (empty list in the settings): every profile but the
+/// LDPC 5/6 ones, which the operator may still check by hand.
+pub fn default_rx(p: &Profile) -> bool {
+    p.ldpc_rate != LdpcRate::R5_6
+}
+
+/// Profiles searched by the RX worker: the names in the settings, the
+/// [`default_rx`] profiles of `family` when the list is empty. Unknown
+/// names are an error, not ignored.
 pub fn rx_profiles(
     family: &'static ChannelFamily,
     names: &[String],
 ) -> Result<Vec<&'static Profile>, String> {
     if names.is_empty() {
-        return Ok(family.profiles.iter().collect());
+        return Ok(family.profiles.iter().filter(|p| default_rx(p)).collect());
     }
     names
         .iter()
@@ -642,11 +649,16 @@ mod tests {
     use v5_worker_base::RecordingSink;
 
     #[test]
-    fn empty_profile_list_means_all() {
-        assert_eq!(
-            rx_profiles(&FM_FAMILY, &[]).unwrap().len(),
-            FM_FAMILY.profiles.len()
-        );
+    fn empty_profile_list_means_all_but_5_6() {
+        let fm: Vec<&str> = rx_profiles(&FM_FAMILY, &[])
+            .unwrap()
+            .iter()
+            .map(|p| p.name)
+            .collect();
+        assert_eq!(fm.len(), FM_FAMILY.profiles.len() - 2);
+        assert!(!fm.contains(&"HIGH56") && !fm.contains(&"HIGH+56"));
+        let by_hand = rx_profiles(&FM_FAMILY, &["HIGH56".into()]).unwrap();
+        assert_eq!(by_hand[0].name, "HIGH56");
         assert_eq!(
             rx_profiles(&QO100_FAMILY, &[]).unwrap().len(),
             QO100_FAMILY.profiles.len()

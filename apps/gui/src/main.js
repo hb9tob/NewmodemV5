@@ -267,7 +267,16 @@ function applyTxSettingsToUI() {
   setVal("tx-free-h", fh);
 
   const modeSel = document.getElementById("tx-mode");
-  if (modeSel) modeSel.value = mode;
+  if (modeSel) {
+    modeSel.value = mode;
+    // The saved profile is no longer searched in RX (not offered): the
+    // first offered one.
+    if (modeSel.value !== mode && modeSel.options.length > 0) {
+      modeSel.value = modeSel.options[0].value;
+      txState.mode = modeSel.value;
+      currentSettings.tx_mode = txState.mode;
+    }
+  }
 
   for (const radio of document.querySelectorAll('input[name="tx-resize"]')) {
     radio.checked = radio.value === resize;

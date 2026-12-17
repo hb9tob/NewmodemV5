@@ -271,6 +271,8 @@ struct ProfileInfo {
     /// Bytes per codeword (RaptorQ symbol size T): profiles with the same
     /// value continue one session.
     k_bytes: usize,
+    /// Searched by the receiver when the settings list none.
+    default_rx: bool,
 }
 
 /// The profile table of the station's channel family (settings; spec
@@ -290,6 +292,7 @@ fn list_modem_profiles() -> Vec<ProfileInfo> {
             net_bit_rate: p.net_bit_rate(),
             superframe_s: p.symbols_to_s(p.l_sf()),
             k_bytes: p.k_bytes(),
+            default_rx: rx_session::default_rx(p),
         })
         .collect()
 }

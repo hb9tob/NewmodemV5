@@ -1398,7 +1398,12 @@ export async function resumeTxFromHistory(archivePath) {
   // the wire payload, and the backend tx_payload_path now points at it.
   txState.mode = info.mode;
   const modeSel = document.getElementById("tx-mode");
-  if (modeSel) modeSel.value = info.mode;
+  if (modeSel) {
+    modeSel.value = info.mode;
+    // Its profile is no longer searched (not offered): keep the selected
+    // one; TX more stays enabled if it has the same codeword size.
+    if (modeSel.value !== info.mode && modeSel.value) txState.mode = modeSel.value;
+  }
   txState.sourceFile = { name: info.filename, size: info.byte_len };
   txState.sourceSize = info.byte_len;
   txState.sourceImage = null;

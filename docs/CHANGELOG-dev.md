@@ -2199,3 +2199,11 @@ on its first launches. To see where:
   the last transmission; it is enabled again when a compatible profile is
   selected. A plain TX in an incompatible profile starts its own session.
   A channel-family change forgets the last transmission.
+- GUI, RX profiles: the default set (empty list in the settings) is every
+  profile but LDPC 5/6 (FM HIGH56, HIGH+56), which the operator may still
+  check by hand (`rx_session::default_rx`, `default_rx` in
+  `list_modem_profiles`). Existing "all" settings move to the new default.
+- GUI, TX profile selector: offers only the profiles searched in
+  reception, refreshed when the checkboxes change; a saved or archived
+  profile no longer offered falls back to the first offered one. Hint
+  `settings.rx_profiles_hint` updated in fr + en.
