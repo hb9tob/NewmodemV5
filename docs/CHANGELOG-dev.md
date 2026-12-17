@@ -2295,3 +2295,14 @@ on its first launches. To see where:
   QO-100 with an SDR receiver, when asked in the settings
   (`beacon_messages`, off by default). The tab bar scrolls sideways when the
   tabs do not fit; at 800x480 they all do.
+
+## 2026-12-17: QO-100 tuning and TX refusal in the GUI (branch feat/beacon-lock)
+
+- Frequency buttons of 10, 100 and 1000 Hz in QO-100 (1, 12.5 and 25 kHz in
+  FM). A click on the spectrum or the waterfall tunes to the kHz, a click on
+  the zoom to 100 Hz, both on the sky frequency.
+- The warning on profiles out of the SSB filter assumes a signal on
+  frequency: centre +- Rs/2, no longer the whole roll-off plus the +-300 Hz
+  of the CFO search.
+- A TX refused by the QO-100 band plan no longer writes in the Radio tab: TX,
+  TX more and Tune stay live and a press shows the reason for 5 s.

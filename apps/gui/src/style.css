@@ -2082,11 +2082,10 @@ body.compressing-lock .journal-modal {
 .kiosk-only { display: none; }
 body.kiosk-mode .kiosk-only { display: inline-flex; }
 
-/* Kiosk info toast — JS-driven (showKioskInfoToast in main.js)
-   replacement for the native title-based tooltip on the TX button.
-   The native WebKitGTK tooltip is sticky on touchscreens; this one
-   auto-fades after 5 s under our control. */
-.kiosk-info-toast {
+/* Short message over the page (showToast in lib/dom.js): why a TX is
+   refused and, in the kiosk, what the title-based tooltip of the TX button
+   says (the native WebKitGTK tooltip is sticky on touchscreens). */
+.toast {
   position: fixed;
   top: 50%;
   left: 50%;
@@ -2106,7 +2105,7 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   transition: opacity 0.2s ease-out;
   z-index: 10000;
 }
-.kiosk-info-toast.show { opacity: 1; }
+.toast.show { opacity: 1; }
 
 /* ============================================================
    Small-screen layout — Raspberry Pi 7" 800x480 and similar.
@@ -2766,11 +2765,6 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   width: 46px;
 }
 /* QO-100 TX refused at the dialed frequency (band plan). */
-.radio-tx-band {
-  font-size: 0.64rem;
-  color: #ff8a80;
-  line-height: 1.2;
-}
 /* Beacon-calibration button under the SSB spectrum-zoom panel. */
 .radio-beacon-cal {
   margin-top: 2px;

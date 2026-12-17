@@ -157,18 +157,10 @@ pub fn tx_refusal(sky_hz: u64) -> Option<String> {
     let allowed: Vec<String> = BAND_PLAN
         .iter()
         .filter(|s| s.tx)
-        .map(|s| {
-            format!(
-                "{} {}–{}",
-                s.name,
-                mhz(s.lo_hz),
-                mhz(s.hi_hz - TX_CHANNEL_HZ)
-            )
-        })
+        .map(|s| format!("{}–{}", mhz(s.lo_hz), mhz(s.hi_hz - TX_CHANNEL_HZ)))
         .collect();
     Some(format!(
-        "TX interdite à {} MHz ({zone}). QO-100 : accorder dans {} MHz.",
-        mhz(sky_hz),
+        "TX interdite ici : {zone}. Permis : {} MHz.",
         allowed.join(" ou ")
     ))
 }

@@ -3,6 +3,7 @@
 // favorites + step rows). Global capture-phase listeners; reaches the SDR
 // frequency MRU helpers but no tab.
 import { backendIdForFreqInput, freqFavoritesArray, isFreqInputId, pushFreqMru } from "./sdr.js";
+import { currentSettings } from "./state.js";
 
 const VIRT_KB_QWERTY_ROWS = [
   ["q","w","e","r","t","y","u","i","o","p"],
@@ -387,7 +388,12 @@ export function refreshVirtKbDisplay() {
   virtKb.displayEl.textContent = virtKb.draft.length ? virtKb.draft : " ";
 }
 
-export const STEP_OPTIONS_KHZ = [5.0, 6.25, 12.5, 25.0];
+/// Steps of the frequency keypad (kHz): channel rasters in FM, fine tuning in
+/// QO-100.
+const STEP_OPTIONS_KHZ = {
+  fm: [5.0, 6.25, 12.5, 25.0],
+  qo100: [0.01, 0.1, 1.0],
+};
 
 export function renderVirtKbFavoritesRow() {
   const target = virtKb.target;
@@ -417,15 +423,16 @@ export function renderVirtKbFavoritesRow() {
 export function renderVirtKbStepRow() {
   const row = document.createElement("div");
   row.className = "virt-kb-row virt-kb-step-row";
-  // Step selector — taps cycle through STEP_OPTIONS_KHZ.
+  // Step selector — taps cycle through the family's steps.
+  const steps = STEP_OPTIONS_KHZ[currentSettings.channel_family] || STEP_OPTIONS_KHZ.fm;
+  if (!steps.includes(virtKb.stepKHz)) virtKb.stepKHz = steps[0];
   const stepBtn = document.createElement("button");
   stepBtn.type = "button";
   stepBtn.className = "virt-kb-key special wide-2";
   stepBtn.textContent = `Pas: ${virtKb.stepKHz} kHz`;
-  stepBtn.title = "Cycle 5 / 6.25 / 12.5 / 25 kHz";
+  stepBtn.title = `Cycle ${steps.join(" / ")} kHz`;
   stepBtn.addEventListener("click", () => {
-    const idx = STEP_OPTIONS_KHZ.indexOf(virtKb.stepKHz);
-    virtKb.stepKHz = STEP_OPTIONS_KHZ[(idx + 1) % STEP_OPTIONS_KHZ.length];
+    virtKb.stepKHz = steps[(steps.indexOf(virtKb.stepKHz) + 1) % steps.length];
     stepBtn.textContent = `Pas: ${virtKb.stepKHz} kHz`;
   });
   row.appendChild(stepBtn);

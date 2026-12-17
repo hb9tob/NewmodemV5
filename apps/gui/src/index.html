@@ -940,12 +940,14 @@
             <button id="radio-freq-set" data-i18n="radio.tune">Accorder</button>
           </div>
           <div class="radio-step-row">
-            <button class="radio-step" data-step="-25000">−25k</button>
-            <button class="radio-step" data-step="-12500">−12.5k</button>
-            <button class="radio-step" data-step="-1000">−1k</button>
-            <button class="radio-step" data-step="1000">+1k</button>
-            <button class="radio-step" data-step="12500">+12.5k</button>
-            <button class="radio-step" data-step="25000">+25k</button>
+            <!-- Rank in the family's steps (FREQ_STEPS_HZ, radio.js), which
+                 also writes the labels. -->
+            <button class="radio-step" data-step="-3"></button>
+            <button class="radio-step" data-step="-2"></button>
+            <button class="radio-step" data-step="-1"></button>
+            <button class="radio-step" data-step="1"></button>
+            <button class="radio-step" data-step="2"></button>
+            <button class="radio-step" data-step="3"></button>
           </div>
           <div id="radio-band-presets" class="radio-band-presets">
             <button class="radio-band" data-freq="145500000">2 m</button>
@@ -963,8 +965,6 @@
               <span data-i18n="radio.tx_freq">Fréquence TX</span>
               <span id="radio-tx-freq-display" class="radio-tx-freq">—</span>
             </div>
-            <!-- QO-100: why a TX at the dialed frequency is refused (band plan). -->
-            <div id="radio-tx-band" class="radio-tx-band" hidden></div>
           </div>
         </div>
         <!-- Top-right: audio spectrum + monitoring -->

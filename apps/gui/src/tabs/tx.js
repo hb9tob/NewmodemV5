@@ -11,7 +11,7 @@ import { t } from "../i18n.js";
 import { currentSettings, txBand, modemProfiles } from "../lib/state.js";
 import { logEvent } from "../lib/log.js";
 import { fmtSeconds, txFormatBytes, isImageFilename } from "../lib/format.js";
-import { rxIsRunning } from "../lib/dom.js";
+import { rxIsRunning, showToast } from "../lib/dom.js";
 import { on, emit } from "../lib/bus.js";
 import { startCapture, tryAutoStartCapture } from "../lib/capture.js";
 import { getActiveOverlayPayload } from "./overlays.js";
@@ -185,14 +185,14 @@ export function refreshTxButtons() {
     && hasCompressed
     && !txState.compressing
     && !txState.txActive
-    && !tooLong
-    && !refusal;
-  btnTx.disabled = !canTx;
+    && !tooLong;
+  // Out of the TX segments the buttons stay live: a press says why.
+  btnTx.disabled = refusal ? txState.txActive : !canTx;
   const hasPriorTx = continuesLastTx();
   // A previous transmission in a profile of another codeword size: TX more
   // greys out until a compatible profile is selected again.
   const incompatible = txState.lastTx != null && !hasPriorTx;
-  btnMore.disabled = !hasSource || txState.txActive || !hasPriorTx || !!refusal;
+  btnMore.disabled = !hasSource || txState.txActive || !hasPriorTx;
   btnMore.title = refusal && !txState.txActive
     ? refusal
     : incompatible
@@ -226,7 +226,7 @@ export function refreshTxButtons() {
   // Kiosk: WebKitGTK on the Pi 7" touchscreen turns the native
   // title-based tooltip into a sticky bubble that doesn't auto-hide
   // on tap-release. We suppress it here and show a JS-controlled
-  // toast (showKioskInfoToast) on TX press instead. Desktop hover
+  // toast (showToast) on TX press instead. Desktop hover
   // tooltips are unaffected.
   if (document.body.classList.contains("kiosk-mode")) {
     btnTx.removeAttribute("title");
@@ -1074,30 +1074,6 @@ export function setupTxTab() {
   refreshTxButtons();
 }
 
-export let kioskInfoToastTimer = null;
-
-export function showKioskInfoToast(text, durationMs = 5000) {
-  if (!document.body.classList.contains("kiosk-mode")) return;
-  if (!text) return;
-  let el = document.getElementById("kiosk-info-toast");
-  if (!el) {
-    el = document.createElement("div");
-    el.id = "kiosk-info-toast";
-    el.className = "kiosk-info-toast";
-    document.body.appendChild(el);
-  }
-  el.textContent = text;
-  // Force reflow so the fade-in transition runs again on rapid
-  // re-show (e.g. user taps TX twice in a row).
-  void el.offsetWidth;
-  el.classList.add("show");
-  if (kioskInfoToastTimer) clearTimeout(kioskInfoToastTimer);
-  kioskInfoToastTimer = setTimeout(() => {
-    el.classList.remove("show");
-    kioskInfoToastTimer = null;
-  }, durationMs);
-}
-
 // TX: a burst of K + repair packets (continuing the fountain when this
 // payload was already sent in this mode).
 export async function txStart() {
@@ -1108,6 +1084,10 @@ export async function txStart() {
 async function startBurst(moreCount) {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   if (txState.txActive) return;
+  if (txBand.refusal) {
+    showToast(txBand.refusal);
+    return;
+  }
   if (!txState.estimate) {
     logEvent("tx_start_skipped", { reason: "pas d'estimation (compresse d'abord)" });
     return;
@@ -1134,7 +1114,9 @@ async function startBurst(moreCount) {
     const est = txState.estimate;
     const dur = est.duration_s;
     const warnSeconds = txState.fileMode ? TX_FILE_WARN_SECONDS : TX_WARN_SECONDS;
-    showKioskInfoToast(moreCount != null ? moreButtonTitle() : txButtonTitle(est, dur, dur > warnSeconds));
+    if (document.body.classList.contains("kiosk-mode")) {
+      showToast(moreCount != null ? moreButtonTitle() : txButtonTitle(est, dur, dur > warnSeconds));
+    }
   }
   const rxStopBtn = document.getElementById("btn-stop");
   const rxWasActive = rxStopBtn && !rxStopBtn.disabled;

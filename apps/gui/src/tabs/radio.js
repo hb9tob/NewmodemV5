@@ -6,7 +6,7 @@
 import { invoke } from "../lib/ipc.js";
 import { t } from "../i18n.js";
 import { currentSettings, txBand } from "../lib/state.js";
-import { getSelectedBackendId } from "../lib/dom.js";
+import { getSelectedBackendId, showToast } from "../lib/dom.js";
 import { escapeHtml } from "../lib/format.js";
 import { on, emit } from "../lib/bus.js";
 import { sdrBackends, getCapsForSelected, ensureBackendConfig, QO100_BEACON_HZ, QO100_LNB_LO_HZ, txPowerMaxDb, limitTxAttenuationDb, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
@@ -129,8 +129,8 @@ export function updateTxFreqDisplay(skyHz, cfg) {
 let txBandSky = null; // sky frequency txBand was computed for (null: none, undefined: stale)
 
 /// QO-100: ask the backend whether a TX dialed at `skyHz` (downlink) lies in
-/// a segment open to the modem, show the reason when not, and let the TX
-/// buttons follow. Other families, or no known dial: no refusal.
+/// a segment open to the modem, and let the TX buttons follow; they give the
+/// reason when pressed. Other families, or no known dial: no refusal.
 export async function refreshTxBand(skyHz) {
   const sky = isQo100() && Number.isFinite(skyHz) ? Math.round(skyHz) : null;
   if (sky === txBandSky) return;
@@ -145,23 +145,29 @@ export async function refreshTxBand(skyHz) {
     if (txBandSky !== sky) return; // a newer dial superseded this answer
   }
   txBand.refusal = refusal || null;
-  const el = document.getElementById("radio-tx-band");
-  if (el) {
-    el.hidden = !txBand.refusal;
-    el.textContent = txBand.refusal ? `⛔ ${txBand.refusal}` : "";
-  }
-  refreshTuneBtn();
   emit("tx:band-changed");
 }
 
-/// Tune is a transmission too: refused where TX is.
-function refreshTuneBtn() {
-  const btn = document.getElementById("radio-tune-tx");
-  if (!btn) return;
-  btn.disabled = !radioState.tuning && !!txBand.refusal;
-  btn.title = txBand.refusal && !radioState.tuning
-    ? txBand.refusal
-    : t("radio.tune_tx_tip");
+/// Steps of the frequency buttons (Hz), smallest first: channels in FM, fine
+/// tuning of an SSB signal in QO-100.
+const FREQ_STEPS_HZ = {
+  nbfm: [1_000, 12_500, 25_000],
+  ssb_usb: [10, 100, 1_000],
+};
+
+/// Signed step of a button for the family shown.
+function freqStepHz(btn) {
+  const rank = Number(btn.dataset.step);
+  const steps = FREQ_STEPS_HZ[familyDemodMode() === "ssb_usb" ? "ssb_usb" : "nbfm"];
+  return Math.sign(rank) * steps[Math.abs(rank) - 1];
+}
+
+function labelFreqSteps() {
+  for (const b of document.querySelectorAll(".radio-step[data-step]")) {
+    const hz = freqStepHz(b);
+    const size = Math.abs(hz);
+    b.textContent = (hz < 0 ? "−" : "+") + (size >= 1_000 ? `${size / 1_000}k` : size);
+  }
 }
 
 export const RADIO_WF_PALETTE = (() => {
@@ -392,7 +398,7 @@ export async function setupRadioTab() {
   // .radio-step look, and a NaN step would poison the saved frequencies.
   for (const b of document.querySelectorAll(".radio-step[data-step]")) {
     b.addEventListener("click", () => {
-      tuneRadioTo(currentRadioHz() + Number(b.dataset.step));
+      tuneRadioTo(currentRadioHz() + freqStepHz(b));
     });
   }
   // Amateur-band presets (FM family only, see applyFamilyUi).
@@ -481,6 +487,7 @@ export async function setupRadioTab() {
   // CW tune carrier (TX) — toggle. Safety: stop it if the RX capture stops.
   document.getElementById("radio-tune-tx")?.addEventListener("click", () => {
     if (radioState.tuning) stopTuneTx();
+    else if (txBand.refusal) showToast(txBand.refusal); // a transmission too
     else startTuneTx();
   });
   // TX / TX more / Stop of the TX tab, to watch the downlink while sending.
@@ -656,8 +663,9 @@ export async function setupRadioTab() {
     });
   }
   // Click-to-tune on the SSB spectrum-zoom panel: map the clicked x within the
-  // ±ZOOM_HALF_HZ window (centred on the tuned point) to a sky frequency. SSB
-  // only — in NBFM the same canvas shows the FM-excursion graph. 10 Hz step.
+  // ±ZOOM_HALF_HZ window (centred on the tuned point) to a sky frequency,
+  // rounded to 100 Hz (10 Hz with the step buttons). SSB only — in NBFM the
+  // same canvas shows the FM-excursion graph.
   const zoomCv = document.getElementById("radio-fm-excursion");
   zoomCv?.addEventListener("click", (e) => {
     if (radioState.demodMode !== "ssb_usb" || !radioState.tune) return;
@@ -666,7 +674,7 @@ export async function setupRadioTab() {
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const sky =
       radioState.tune.displayed_rf_hz + (frac - 0.5) * 2 * ZOOM_HALF_HZ + currentSkyOffsetHz();
-    tuneRadioTo(Math.round(sky / 10) * 10);
+    tuneRadioTo(Math.round(sky / 100) * 100);
   });
 
   // Monitor output device list + selection.
@@ -883,8 +891,8 @@ export function seedRxAudioPlan(cfg) {
   refreshRxPlanWarning(cfg);
 }
 
-/// Warn (French, from the backend) when the CFO search of a searched profile
-/// does not fit the SSB filter with the RX audio shift; SSB only.
+/// Warn (French, from the backend) when a searched profile does not fit the
+/// SSB filter with the RX audio shift; SSB only.
 export async function refreshRxPlanWarning(cfg) {
   const warn = document.getElementById("radio-rx-plan-warn");
   if (!warn) return;
@@ -913,6 +921,7 @@ export function applyFamilyUi() {
   radioState.demodMode = mode;
   const ssb = mode === "ssb_usb";
   for (const b of document.querySelectorAll(".radio-band")) b.hidden = ssb;
+  labelFreqSteps();
   const devWrap = document.getElementById("radio-deviation-wrap");
   const bwWrap = document.getElementById("radio-ssb-bw-wrap");
   if (devWrap) devWrap.hidden = ssb;
@@ -1454,7 +1463,6 @@ export function setTuneBtnState(on) {
   if (!btn) return;
   btn.classList.toggle("tx-on", on);
   btn.textContent = on ? "■ TX" : "Tune";
-  refreshTuneBtn();
 }
 
 /// Start the CW tune carrier (TX). Pluto only, full-duplex; auto-stops after
@@ -1802,9 +1810,10 @@ export function radioSnapHz(canvas, clientX) {
   const offset = currentSkyOffsetHz();
   // In SSB you tune to the suppressed carrier (the signal sits ABOVE it as
   // USB), so the strongest RF bin is ~1 kHz off the carrier — peak-snap would
-  // mistune. Honor the clicked frequency instead, rounded to the 100 Hz.
+  // mistune. Honor the clicked frequency instead, its sky value rounded to
+  // the kHz: the zoom panel and the step buttons do the fine tuning.
   if (radioState.demodMode === "ssb_usb") {
-    return Math.round(clickHz / 100) * 100 + offset;
+    return Math.round((clickHz + offset) / 1000) * 1000;
   }
   const frame = radioState.rf;
   if (frame && frame.bins_db && frame.bins_db.length) {
