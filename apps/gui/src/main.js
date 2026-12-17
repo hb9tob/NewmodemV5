@@ -1,5 +1,5 @@
-// NewModem V5 GUI — tabs RX / TX / Radio / Sessions / History / Channel /
-// Overlays / Settings / Info over the v5-worker backend.
+// NewModem V5 GUI — tabs RX / TX / Radio / Beacon / Sessions / History /
+// Channel / Overlays / Settings / Info over the v5-worker backend.
 
 import { initI18n, setLang, getLang, supportedLangs, t, applyI18n } from "./i18n.js";
 import { MIME_TYPES, MIME_BINARY, MIME_TEXT, MIME_IMAGE_AVIF, MIME_IMAGE_JPEG, MIME_IMAGE_PNG, MIME_ZSTD, mimeToExt, isImageMime, now, escapeHtml, numOr, fmtSeconds, txFormatBytes, IMAGE_EXTS, isImageFilename, formatTimestamp, formatBytes, fmtNumOrDash } from "./lib/format.js";
@@ -17,6 +17,7 @@ import { upsertSession, renderSessionsTable, tagOf } from "./tabs/sessions.js";
 import { setupChannelTab } from "./tabs/channel.js";
 import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
 import { ensureRadioSettings, noteBeacon, noteLnbCorrected, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, rememberRadioLo, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
+import { noteBeaconMessage, noteBeaconStatus, refreshBeaconTabVisibility, setupBeaconTab } from "./tabs/beacon.js";
 import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
@@ -147,6 +148,7 @@ function setupTabs() {
       if (target === "history") refreshHistory();
       if (target === "channel") stopTxForChannelTab();
       if (target === "settings") refreshSettingsRxWarn();
+      btn.scrollIntoView({ block: "nearest", inline: "nearest" });
       if (target === "radio") startRadioRender();
       else stopRadioRender();
     });
@@ -218,6 +220,8 @@ async function loadSettings() {
   }
   const fdx = document.getElementById("full-duplex-enabled");
   if (fdx) fdx.checked = !!currentSettings.full_duplex_enabled;
+  const beaconMessages = document.getElementById("beacon-messages-enabled");
+  if (beaconMessages) beaconMessages.checked = !!currentSettings.beacon_messages;
 
   // SDR controls are built on demand by `renderSdrPanel` (called
   // from `loadDevices` once the dropdown selection is known). The
@@ -444,7 +448,11 @@ function wireEvents() {
     updateRadioTuneDisplay();
     rememberRadioLo(event.payload);
   });
-  listen("radio_beacon", (event) => noteBeacon(event.payload));
+  listen("radio_beacon", (event) => {
+    noteBeacon(event.payload);
+    noteBeaconStatus(event.payload);
+  });
+  listen("radio_beacon_message", (event) => noteBeaconMessage(event.payload));
   listen("radio_lnb_corrected", (event) => {
     logEvent("radio_lnb_corrected", event.payload);
     noteLnbCorrected(event.payload).catch((e) => console.error("[radio] lnb", e));
@@ -541,6 +549,7 @@ function setupSdrBusHandlers() {
   onBus("rx:refresh-controls", () => { refreshRxDeviceLabel(); refreshStartButtonFromRx(); });
   onBus("capture:started", () => {
     refreshRadioTabVisibility();
+    refreshBeaconTabVisibility();
     refreshDuplexTxBar();
     refreshTxRxWarn();
   });
@@ -596,6 +605,8 @@ async function init() {
   step("setupRadioTab", setupRadioTab);
   step("setupRadioSdrModal", setupRadioSdrModal);
   step("refreshRadioTabVisibility", refreshRadioTabVisibility);
+  step("setupBeaconTab", setupBeaconTab);
+  step("refreshBeaconTabVisibility", refreshBeaconTabVisibility);
   await step("loadSerialPorts", loadSerialPorts);
   await step("loadSaveDir", loadSaveDir);
   // Display the initial PTT state (computed by the backend at setup).

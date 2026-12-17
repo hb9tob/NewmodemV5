@@ -113,6 +113,8 @@ pub struct Settings {
     /// TX no longer stops RX before transmitting (RX and TX on separate
     /// devices).
     pub full_duplex_enabled: bool,
+    /// Show the messages of the QO-100 beacon in their own tab.
+    pub beacon_messages: bool,
     pub overlays: Vec<Overlay>,
     pub active_overlay: u32,
     pub overlay_default_seeded: bool,
@@ -163,6 +165,7 @@ impl Default for Settings {
             channel_family: FamilyId::Fm,
             rx_profiles: Vec::new(),
             full_duplex_enabled: false,
+            beacon_messages: false,
             overlays: default_overlay_slots(),
             active_overlay: 0,
             overlay_default_seeded: false,

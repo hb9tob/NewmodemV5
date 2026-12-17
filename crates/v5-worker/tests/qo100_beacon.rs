@@ -113,7 +113,7 @@ fn receive(mode: &str, snr_db: f64, drift: f64, follow: bool) -> Outcome {
                 BeaconAction::Rit(hz) => rt.apply_command(RadioCommand::SetRit(hz), chain),
                 BeaconAction::Tap(t) => rt.apply_command(RadioCommand::SetBeaconTap(t), chain),
                 BeaconAction::Lnb { .. } => panic!("no LO correction expected"),
-                BeaconAction::Status(_) => {}
+                BeaconAction::Status(_) | BeaconAction::Message(_) => {}
             }
         }
     };

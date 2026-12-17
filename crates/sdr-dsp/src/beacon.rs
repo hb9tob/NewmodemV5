@@ -29,8 +29,9 @@ use crate::freq_xlating::FreqXlatingFir;
 /// capture rate, wide enough for the squared signal.
 pub const BEACON_RATE_HZ: u32 = 4_800;
 
-/// Bit rate of the beacon, and bit timings tried per half bit.
-const BIT_RATE: f64 = 400.0;
+/// Bit rate of the beacon.
+pub const BIT_RATE_HZ: u32 = 400;
+/// Bit timings tried per half bit.
 const TIMINGS: usize = 8;
 /// Half-width of the band the beacon fills (Hz): first nulls at +-800 Hz.
 const HALF_BAND_HZ: f64 = 1_100.0;
@@ -166,7 +167,7 @@ pub fn has_beacon_bits(z: &[Complex32], rate_hz: f64, offset_hz: f64) -> bool {
     manchester(z, rate_hz, offset_hz) >= MANCHESTER_MIN
 }
 
-/// Bits demodulated at [`BIT_RATE`] in `z`, carrier at `offset_hz`: how much
+/// Bits demodulated at [`BIT_RATE_HZ`] in `z`, carrier at `offset_hz`: how much
 /// more often the phase flips in the middle of a bit than between two bits,
 /// at the best bit timing. Manchester coding always flips in the middle, the
 /// data decide between bits: near 1 for the beacon with random data. Two
@@ -185,7 +186,7 @@ fn manchester(z: &[Complex32], rate_hz: f64, offset_hz: f64) -> f64 {
         let i = (t as usize).min(z.len() - 1);
         integral[i] + (integral[i + 1] - integral[i]) * (t - i as f64)
     };
-    let half = rate_hz / BIT_RATE / 2.0;
+    let half = rate_hz / f64::from(BIT_RATE_HZ) / 2.0;
     let bits = (z.len() as f64 / (2.0 * half)) as usize - 1;
     // Flips between the two halves of the bits that start at `t0`: -1 to 1.
     let flips = |t0: f64| {
@@ -383,8 +384,9 @@ impl BeaconFinder {
     }
 }
 
-/// Synthetic beacon (rectangular 400 Bd Manchester BPSK), for the tests of
-/// this crate and of the layers above.
+/// Synthetic beacon (rectangular 400 Bd Manchester BPSK, random data or given
+/// bits sent as phase flips), for the tests of this crate and of the layers
+/// above.
 pub struct BeaconSource {
     rate_hz: f64,
     phase: f64,
@@ -393,6 +395,7 @@ pub struct BeaconSource {
     half: i64,
     sign: f64,
     data: f64,
+    bits: std::vec::IntoIter<bool>,
 }
 
 impl BeaconSource {
@@ -405,6 +408,15 @@ impl BeaconSource {
             half: -1,
             sign: 1.0,
             data: 1.0,
+            bits: Vec::new().into_iter(),
+        }
+    }
+
+    /// `bits` first, a phase flip for each `true`, then random data.
+    pub fn with_bits(rate_hz: f64, bits: Vec<bool>) -> Self {
+        Self {
+            bits: bits.into_iter(),
+            ..Self::new(rate_hz)
         }
     }
 
@@ -414,10 +426,15 @@ impl BeaconSource {
         if half != self.half {
             self.half = half;
             if half % 2 == 0 {
-                self.rng ^= self.rng << 13;
-                self.rng ^= self.rng >> 7;
-                self.rng ^= self.rng << 17;
-                self.data = if self.rng >> 63 == 0 { 1.0 } else { -1.0 };
+                let flip = self.bits.next().unwrap_or_else(|| {
+                    self.rng ^= self.rng << 13;
+                    self.rng ^= self.rng >> 7;
+                    self.rng ^= self.rng << 17;
+                    self.rng >> 63 == 1
+                });
+                if flip {
+                    self.data = -self.data;
+                }
                 self.sign = self.data;
             } else {
                 self.sign = -self.data;

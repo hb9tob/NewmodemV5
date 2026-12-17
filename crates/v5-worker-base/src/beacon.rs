@@ -15,6 +15,8 @@
 //! - RIT past [`RIT_TRACK_MAX_HZ`] with the station idle: the LNB LO takes
 //!   it over and the RIT returns to zero.
 //!
+//! While locked, the text messages of the beacon are read from the same I/Q.
+//!
 //! Time is counted in samples, so the logic has no clock and no IO.
 
 use std::sync::mpsc::{Receiver, Sender};
@@ -25,6 +27,7 @@ use sdr_core::{BeaconIq, BeaconTap};
 use sdr_dsp::beacon::{
     has_beacon_bits, remove_tone, BeaconFinder, SquaredLine, BEACON_RATE_HZ, LINE_MIN_RATIO,
 };
+use sdr_dsp::beacon_message::MessageReader;
 use serde::Serialize;
 
 /// Longest search after an RX start (s).
@@ -94,7 +97,14 @@ pub struct BeaconStatus {
     pub quality_db: Option<f32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Payload of the `radio_beacon_message` event: a text block of the beacon,
+/// its CRC checked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BeaconMessage {
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum BeaconAction {
     Tap(BeaconTap),
     Rit(f64),
@@ -105,6 +115,7 @@ pub enum BeaconAction {
         restart: bool,
     },
     Status(BeaconStatus),
+    Message(BeaconMessage),
 }
 
 /// What the lock starts from.
@@ -134,6 +145,7 @@ pub struct BeaconLock {
     rit_hz: f64,
     finder: BeaconFinder,
     line: SquaredLine,
+    reader: MessageReader,
     /// I/Q gathered for the next measurement, and for the tracking path
     /// the NCO frequency of each run of samples.
     buf: Vec<Complex32>,
@@ -156,6 +168,7 @@ impl BeaconLock {
             rit_hz: cfg.rit_hz,
             finder: BeaconFinder::new(cfg.input_rate_hz),
             line: SquaredLine::new(),
+            reader: MessageReader::new(),
             buf: Vec::new(),
             centers: Vec::new(),
             lo_hz: None,
@@ -231,6 +244,7 @@ impl BeaconLock {
     fn clear(&mut self) {
         self.buf.clear();
         self.centers.clear();
+        self.reader = MessageReader::new();
     }
 
     /// One block of the capture.
@@ -352,6 +366,14 @@ impl BeaconLock {
             .line
             .measure(&z, rate, TRACK_HALF_HZ)
             .filter(|f| f.line_ratio >= LINE_MIN_RATIO && has_beacon_bits(&z, rate, f.offset_hz));
+        // The middle of the windows, end to end, is the whole signal.
+        let middle = &z[(WINDOW - HOP) / 2..(WINDOW + HOP) / 2];
+        let messages = self.reader.push(middle, fix.map_or(0.0, |f| f.offset_hz));
+        out.extend(
+            messages
+                .into_iter()
+                .map(|lines| BeaconAction::Message(BeaconMessage { lines })),
+        );
         self.buf.drain(..HOP);
         let mut drop = HOP;
         while drop > 0 {
@@ -515,7 +537,7 @@ mod tests {
                         self.lnb = lnb_lo_hz;
                         self.lo = SKY - lnb_lo_hz;
                     }
-                    BeaconAction::Status(_) => {}
+                    BeaconAction::Status(_) | BeaconAction::Message(_) => {}
                 }
                 self.log.push((self.t, a));
             }
@@ -771,5 +793,27 @@ mod tests {
         r.run(4.5, |_| 250_400.0, IDLE);
         assert_eq!(r.lock.state(), BeaconState::Locked);
         assert!((r.rit - 400.0).abs() < 3.0, "{}", r.rit);
+    }
+
+    /// The texts of the beacon come out of the lock, the LNB drifting.
+    #[test]
+    fn reads_the_messages_while_locked() {
+        use sdr_dsp::beacon_message::block_bits;
+        let text = ["K HI de QO-100 (DL50AMSAT BOCHUM)", "UPT: 3d 0h 29m"];
+        let mut bits: Vec<bool> = (0..900).map(|i| (i * i) % 7 < 3).collect();
+        bits.extend(block_bits(&text));
+        let mut r = Rig::new(0.0);
+        r.narrow = BeaconSource::with_bits(f64::from(BEACON_RATE_HZ), bits);
+        r.run(20.0, |t| 1_500.0 + 2.0 * t, IDLE);
+        let messages: Vec<&BeaconMessage> = r
+            .log
+            .iter()
+            .filter_map(|(_, a)| match a {
+                BeaconAction::Message(m) => Some(m),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].lines[..2], text);
     }
 }

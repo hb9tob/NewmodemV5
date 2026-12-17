@@ -43,6 +43,7 @@ pub mod traits;
 
 pub mod audio_filters;
 pub mod beacon;
+pub mod beacon_message;
 pub mod complex_fir;
 pub mod ctcss_gen;
 pub mod decimator;

@@ -690,6 +690,12 @@ export function setupSettingsTab() {
     });
   }
   document.getElementById("channel-family-select")?.addEventListener("change", onChannelFamilyChange);
+  const beaconMessages = document.getElementById("beacon-messages-enabled");
+  beaconMessages?.addEventListener("change", () => {
+    currentSettings.beacon_messages = beaconMessages.checked;
+    persistSettings();
+    emit("beacon-messages:changed");
+  });
   const fdxEnabled = document.getElementById("full-duplex-enabled");
   if (fdxEnabled) {
     fdxEnabled.addEventListener("change", () => {

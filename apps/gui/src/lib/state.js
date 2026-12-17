@@ -47,6 +47,9 @@ export let currentSettings = {
   /// while both run concurrently. Mirror of the Rust-side
   /// `full_duplex_enabled`.
   full_duplex_enabled: false,
+  /// Show the Beacon tab (QO-100, SDR receiver). Mirror of the Rust-side
+  /// `beacon_messages`.
+  beacon_messages: false,
   overlays: [],
   active_overlay: 0,
   // Radio-tab monitoring controls (mirror of the Rust RadioUiSettings).

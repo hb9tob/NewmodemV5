@@ -38,6 +38,10 @@
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="2"/><path d="M12 16v4"/><path d="M8 8.5a5 5 0 018 0"/><path d="M5.5 6a8.5 8.5 0 0113 0"/></svg>
       <span class="tab-label" data-i18n="tabs.radio">Radio</span>
     </button>
+    <button class="tab" id="tab-btn-beacon" data-tab="beacon" data-i18n-title="tabs.beacon" title="Balise" hidden>
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9.5 12H3M14.5 12H21M3 9.5v5M21 9.5v5"/><path d="M12 14.5v3"/><path d="M9 20a4.5 4.5 0 016 0"/></svg>
+      <span class="tab-label" data-i18n="tabs.beacon">Balise</span>
+    </button>
     <button class="tab" data-tab="sessions" data-i18n-title="tabs.sessions" title="Sessions">
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
       <span class="tab-label" data-i18n="tabs.sessions">Sessions</span>
@@ -374,6 +378,15 @@
             être réglés sur la même famille. Un changement relance la
             réception en cours.
           </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="beacon-messages-enabled">
+            <span data-i18n="settings.beacon_messages">Afficher les messages de la balise QO-100</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.beacon_messages_hint">
+            Ajoute l'onglet Balise, en QO-100 avec un récepteur SDR et le LNB
+            activé : textes envoyés par la balise BPSK, lus quand elle est
+            verrouillée.
+          </p>
         </fieldset>
         <fieldset>
           <legend data-i18n="settings.legend_rx_device">Périphérique réception (RX)</legend>
@@ -587,6 +600,11 @@
         </fieldset>
         <div class="settings-status" id="settings-status">—</div>
       </div>
+    </section>
+    <section id="tab-beacon" class="tab-panel beacon-layout">
+      <div id="beacon-status" class="radio-beacon-status"></div>
+      <p id="beacon-empty" class="tx-hint" data-i18n="beacon.empty">Aucun message reçu. La balise en envoie un toutes les 23 secondes environ.</p>
+      <div id="beacon-messages" class="beacon-messages"></div>
     </section>
     <section id="tab-sessions" class="tab-panel sessions-layout">
       <div class="sessions-toolbar">

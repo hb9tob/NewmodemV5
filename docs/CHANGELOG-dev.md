@@ -2281,3 +2281,17 @@ on its first launches. To see where:
   0.78, groups of 2 to 20 FT8, FT4 or CW signals 0.15 at most, threshold
   0.35. Asked by the search and by the tracking, so a wrong lock does not
   last.
+
+## 2026-12-17: messages of the QO-100 beacon (branch feat/beacon-lock)
+
+- `sdr-dsp::beacon_message`: the uncoded text blocks of the middle beacon
+  (8 lines of 64 characters, AO-40 format: differential Manchester BPSK at
+  400 Bd, sync word 0x3915ED30, CRC-16), read from the tracking I/Q. Only
+  blocks with a right CRC come out. The blocks with error correction sent
+  between them are not decoded.
+- `v5-worker-base`: read whenever the beacon is locked, event
+  `radio_beacon_message`.
+- GUI: Beacon tab with the lock state and the last 50 different messages, in
+  QO-100 with an SDR receiver, when asked in the settings
+  (`beacon_messages`, off by default). The tab bar scrolls sideways when the
+  tabs do not fit; at 800x480 they all do.

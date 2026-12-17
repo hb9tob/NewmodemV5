@@ -270,6 +270,7 @@ impl BeaconLink {
                     self.state = status.state;
                     sink.emit("radio_beacon", status);
                 }
+                BeaconAction::Message(message) => sink.emit("radio_beacon_message", message),
                 BeaconAction::Lnb { lnb_lo_hz, restart } => {
                     let sky = tuner.displayed_rf_hz() + self.lnb_lo_hz;
                     self.move_lnb(lnb_lo_hz, sky, restart, tuner, control, sink);
