@@ -2271,3 +2271,13 @@ on its first launches. To see where:
   "Recentrer OL" puts the LO on the dial (it went back to the computed place
   of the beacon). Locked, both are as before. The automatic search still
   covers +-200 kHz.
+
+## 2026-12-17: no more lock on FT8 (branch feat/beacon-lock)
+
+- On air the lock took FT8 contacts for the beacon: two narrow signals 300 to
+  1300 Hz apart have its two lobes and its squared line. `has_beacon_bits`
+  now demodulates the 400 Bd Manchester bits: the phase must flip in the
+  middle of the bits far more than between them. Beacon 0.55 (34 dBHz) to
+  0.78, groups of 2 to 20 FT8, FT4 or CW signals 0.15 at most, threshold
+  0.35. Asked by the search and by the tracking, so a wrong lock does not
+  last.

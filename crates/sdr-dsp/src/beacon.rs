@@ -7,9 +7,12 @@
 //!
 //! - [`BeaconFinder`] searches a wide raw block: the spectrum gives the
 //!   places that look like the beacon (two balanced lobes around a dip),
-//!   the squared line confirms one and measures it.
+//!   the squared line measures one, its bits confirm it.
 //! - [`SquaredLine`] measures the beacon in a narrow baseband already
 //!   centred near it ([`beacon_ddc`]), for tracking.
+//! - [`has_beacon_bits`] demodulates the bits: two narrow signals side by
+//!   side (FT8, CW) have the shape and the squared line of the beacon, not
+//!   its Manchester coding.
 //!
 //! Every decision is a ratio against a median or a neighbouring density.
 
@@ -26,6 +29,9 @@ use crate::freq_xlating::FreqXlatingFir;
 /// capture rate, wide enough for the squared signal.
 pub const BEACON_RATE_HZ: u32 = 4_800;
 
+/// Bit rate of the beacon, and bit timings tried per half bit.
+const BIT_RATE: f64 = 400.0;
+const TIMINGS: usize = 8;
 /// Half-width of the band the beacon fills (Hz): first nulls at +-800 Hz.
 const HALF_BAND_HZ: f64 = 1_100.0;
 /// Inner and outer edge of each lobe measured (Hz from the carrier).
@@ -43,6 +49,9 @@ const DIP_MAX: f64 = 0.65;
 const LOBE_BALANCE: f64 = 2.5;
 /// Squared line over the median of the squared spectrum.
 pub const LINE_MIN_RATIO: f32 = 15.0;
+/// Least [`manchester`] contrast of the beacon: 0.55 at 34 dBHz and 0.78
+/// without noise, at most 0.15 for groups of FT8, FT4 or CW signals.
+const MANCHESTER_MIN: f64 = 0.35;
 /// Places of the spectrum checked by squaring, best first.
 const MAX_CANDIDATES: usize = 64;
 /// Spectrum scan step, and half-width of the squared search around a place.
@@ -149,6 +158,53 @@ pub fn beacon_ddc(input_rate_hz: u32, center_hz: f32) -> FreqXlatingFir {
         center_hz,
         fs,
     )
+}
+
+/// Whether `z` carries the bits of the beacon, its carrier at `offset_hz`.
+/// Needs a few tens of bits (0.2 s or more).
+pub fn has_beacon_bits(z: &[Complex32], rate_hz: f64, offset_hz: f64) -> bool {
+    manchester(z, rate_hz, offset_hz) >= MANCHESTER_MIN
+}
+
+/// Bits demodulated at [`BIT_RATE`] in `z`, carrier at `offset_hz`: how much
+/// more often the phase flips in the middle of a bit than between two bits,
+/// at the best bit timing. Manchester coding always flips in the middle, the
+/// data decide between bits: near 1 for the beacon with random data. Two
+/// tones flip alike at both places, and other signals have no such clock.
+fn manchester(z: &[Complex32], rate_hz: f64, offset_hz: f64) -> f64 {
+    // Running integral, read between samples.
+    let mut integral = Vec::with_capacity(z.len() + 1);
+    let mut sum = Complex64::default();
+    integral.push(sum);
+    for (i, x) in z.iter().enumerate() {
+        let turn = Complex64::from_polar(1.0, -TAU * offset_hz * i as f64 / rate_hz);
+        sum += Complex64::new(f64::from(x.re), f64::from(x.im)) * turn;
+        integral.push(sum);
+    }
+    let at = |t: f64| {
+        let i = (t as usize).min(z.len() - 1);
+        integral[i] + (integral[i + 1] - integral[i]) * (t - i as f64)
+    };
+    let half = rate_hz / BIT_RATE / 2.0;
+    let bits = (z.len() as f64 / (2.0 * half)) as usize - 1;
+    // Flips between the two halves of the bits that start at `t0`: -1 to 1.
+    let flips = |t0: f64| {
+        let (mut cross, mut power) = (0.0, 0.0);
+        for k in 0..bits {
+            let t = t0 + 2.0 * half * k as f64;
+            let (a, m, b) = (at(t), at(t + half), at(t + 2.0 * half));
+            let (first, second) = (m - a, b - m);
+            cross -= (first * second.conj()).re;
+            power += 0.5 * (first.norm_sqr() + second.norm_sqr());
+        }
+        cross / power.max(f64::MIN_POSITIVE)
+    };
+    let by_timing: Vec<f64> = (0..2 * TIMINGS)
+        .map(|i| flips(half * i as f64 / TIMINGS as f64))
+        .collect();
+    (0..2 * TIMINGS)
+        .map(|i| by_timing[i] - by_timing[(i + TIMINGS) % (2 * TIMINGS)].abs())
+        .fold(f64::MIN, f64::max)
 }
 
 /// Remove a steady tone at `hz` from `z`: the DC spike of a zero-IF tuner,
@@ -315,6 +371,7 @@ impl BeaconFinder {
                 && (lo..=hi).contains(&offset_hz)
                 && self.shape(offset_hz, floor).is_some()
                 && best.is_none_or(|b| m.line_ratio > b.line_ratio)
+                && has_beacon_bits(&z, rate, m.offset_hz)
             {
                 best = Some(BeaconFix {
                     offset_hz,
@@ -496,6 +553,79 @@ mod tests {
             add_beacon(&mut iq, 45.0, 33_333.0, 0.0);
             let fix = f.find(&iq, -200e3, 200e3).expect("beacon found");
             assert!((fix.offset_hz - 33_333.0).abs() < 2.0, "{fix:?}");
+        }
+    }
+
+    /// Amateur digimodes of `tones` tones at `baud` (spacing = baud), one per
+    /// entry of `at_hz`.
+    fn add_fsk(iq: &mut [Complex32], cn0_db: f64, at_hz: &[f64], tones: f64, baud: f64, seed: u64) {
+        let fs = f64::from(FS);
+        let a = amp(cn0_db, fs);
+        for (k, &hz) in at_hz.iter().enumerate() {
+            let mut rng = Noise(seed * 64 + k as u64);
+            let (mut phase, mut tone, mut sym) = (TAU * rng.u(), 0.0, -1);
+            let late = rng.u();
+            for (i, x) in iq.iter_mut().enumerate() {
+                let s = (i as f64 / fs * baud + late) as i64;
+                if s != sym {
+                    sym = s;
+                    tone = (rng.u() * tones).floor() * baud;
+                }
+                phase = (phase + TAU * (hz + tone) / fs) % TAU;
+                let z = Complex64::from_polar(1.0, phase);
+                *x += Complex32::new(z.re as f32, z.im as f32) * a;
+            }
+        }
+    }
+
+    /// Two or more narrow signals side by side look like the two lobes of
+    /// the beacon and leave a squared line half-way between them.
+    #[test]
+    fn digimodes_side_by_side_are_no_beacon() {
+        let mut f = BeaconFinder::new(FS);
+        for (name, tones, baud) in [("FT8", 8.0, 6.25), ("FT4", 4.0, 20.833), ("CW", 1.0, 1.0)] {
+            for n in [2usize, 3, 5, 10, 20] {
+                for seed in 0..4u64 {
+                    let mut rng = Noise(1_000 + seed);
+                    let at: Vec<f64> = if n == 2 {
+                        vec![20_000.0, 20_500.0 + 100.0 * seed as f64]
+                    } else {
+                        (0..n).map(|_| 20_000.0 + 2_700.0 * rng.u()).collect()
+                    };
+                    let mut iq = noise_block(f.block_len(), seed);
+                    add_fsk(&mut iq, 50.0, &at, tones, baud, seed);
+                    let fix = f.find(&iq, -200e3, 200e3);
+                    assert_eq!(fix, None, "{n} {name}, seed {seed}");
+                    // And they do not hide it.
+                    add_beacon(&mut iq, 38.0, -15_000.0, 0.0);
+                    let fix = f.find(&iq, -200e3, 200e3).expect("beacon found");
+                    assert!((fix.offset_hz + 15_000.0).abs() < 2.0, "{fix:?}");
+                }
+            }
+        }
+    }
+
+    /// The same on the tracking path, so that a wrong lock does not last.
+    #[test]
+    fn narrow_path_tells_the_beacon_from_digimodes() {
+        let rate = f64::from(BEACON_RATE_HZ);
+        let windows = |iq: &[Complex32]| {
+            let z = beacon_ddc(FS, 20_300.0).process(iq);
+            let mut line = SquaredLine::new();
+            let bits: Vec<bool> = z[200..]
+                .chunks_exact(2_048)
+                .map(|w| has_beacon_bits(w, rate, line.measure(w, rate, 300.0).unwrap().offset_hz))
+                .collect();
+            assert!(bits.len() >= 4);
+            bits
+        };
+        for seed in 0..4 {
+            let mut iq = noise_block(2 * FS as usize, 20 + seed);
+            add_fsk(&mut iq, 50.0, &[20_000.0, 20_600.0], 8.0, 6.25, seed);
+            assert!(windows(&iq).iter().all(|b| !b), "FT8, seed {seed}");
+            let mut iq = noise_block(2 * FS as usize, 30 + seed);
+            add_beacon(&mut iq, 38.0, 20_250.0, 5.0);
+            assert!(windows(&iq).iter().all(|&b| b), "beacon, seed {seed}");
         }
     }
 

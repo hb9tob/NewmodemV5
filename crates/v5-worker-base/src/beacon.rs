@@ -22,7 +22,9 @@ use std::sync::Arc;
 
 use num_complex::Complex32;
 use sdr_core::{BeaconIq, BeaconTap};
-use sdr_dsp::beacon::{remove_tone, BeaconFinder, SquaredLine, BEACON_RATE_HZ, LINE_MIN_RATIO};
+use sdr_dsp::beacon::{
+    has_beacon_bits, remove_tone, BeaconFinder, SquaredLine, BEACON_RATE_HZ, LINE_MIN_RATIO,
+};
 use serde::Serialize;
 
 /// Longest search after an RX start (s).
@@ -349,7 +351,7 @@ impl BeaconLock {
         let fix = self
             .line
             .measure(&z, rate, TRACK_HALF_HZ)
-            .filter(|f| f.line_ratio >= LINE_MIN_RATIO);
+            .filter(|f| f.line_ratio >= LINE_MIN_RATIO && has_beacon_bits(&z, rate, f.offset_hz));
         self.buf.drain(..HOP);
         let mut drop = HOP;
         while drop > 0 {
