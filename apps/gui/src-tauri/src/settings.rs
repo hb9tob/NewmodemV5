@@ -3,10 +3,10 @@
 
 use crate::overlay::{default_overlay_slots, Overlay};
 use sdr_core::{DemodMode, GainSetting, ManualGainValue, SdrConfig};
-use v5_phy::FamilyId;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use v5_phy::FamilyId;
 use v5_worker_base::sounder::{DEFAULT_REPEATERS, SIMPLEX};
 
 /// Application folder name under the OS config / data directories.
@@ -563,7 +563,9 @@ mod tests {
         assert_eq!(bs.configs[&FamilyId::Qo100].rx_freq_hz, 739_800_000);
         assert!(!bs.configs.contains_key(&FamilyId::Fm));
         let json = serde_json::to_value(&s).unwrap();
-        assert!(json["sdr_settings"]["backends"]["pluto"].get("config").is_none());
+        assert!(json["sdr_settings"]["backends"]["pluto"]
+            .get("config")
+            .is_none());
         assert!(json["sdr_settings"]["backends"]["pluto"]["configs"]["qo100"].is_object());
     }
 
@@ -578,7 +580,10 @@ mod tests {
         bs.configs.insert(FamilyId::Fm, fm);
         bs.configs.insert(FamilyId::Qo100, qo);
         assert_eq!(s.sdr_config_for("pluto", "usb:1").rx_freq_hz, 433_500_000);
-        assert_eq!(s.sdr_config_for("pluto", "usb:1").rx_demod_mode, DemodMode::Nbfm);
+        assert_eq!(
+            s.sdr_config_for("pluto", "usb:1").rx_demod_mode,
+            DemodMode::Nbfm
+        );
         s.channel_family = FamilyId::Qo100;
         let cfg = s.sdr_config_for("pluto", "usb:1");
         assert_eq!(cfg.rx_freq_hz, 739_900_000);

@@ -35,7 +35,13 @@ pub struct Segment {
 }
 
 const fn seg(lo_hz: u64, hi_hz: u64, kind: SegmentKind, name: &'static str, tx: bool) -> Segment {
-    Segment { lo_hz, hi_hz, kind, name, tx }
+    Segment {
+        lo_hz,
+        hi_hz,
+        kind,
+        name,
+        tx,
+    }
 }
 
 /// The NB transponder, lower to upper beacon. AMSAT-DL plan of December
@@ -43,17 +49,77 @@ const fn seg(lo_hz: u64, hi_hz: u64, kind: SegmentKind, name: &'static str, tx: 
 /// the multimedia HSmodem beacon (10489.9935) taken out of the mixed
 /// segment.
 pub const BAND_PLAN: [Segment; 11] = [
-    seg(10_489_500_000, 10_489_505_000, SegmentKind::Beacon, "balise basse", false),
+    seg(
+        10_489_500_000,
+        10_489_505_000,
+        SegmentKind::Beacon,
+        "balise basse",
+        false,
+    ),
     seg(10_489_505_000, 10_489_540_000, SegmentKind::Cw, "CW", false),
-    seg(10_489_540_000, 10_489_580_000, SegmentKind::NarrowDigi, "digimodes 500 Hz", false),
-    seg(10_489_580_000, 10_489_650_000, SegmentKind::Digi, "digimodes", true),
-    seg(10_489_650_000, 10_489_745_000, SegmentKind::Ssb, "SSB (phonie)", false),
-    seg(10_489_745_000, 10_489_755_000, SegmentKind::Beacon, "balise BPSK", false),
-    seg(10_489_755_000, 10_489_850_000, SegmentKind::Ssb, "SSB (phonie)", false),
-    seg(10_489_850_000, 10_489_865_000, SegmentKind::Reserved, "broadcast / urgence", false),
-    seg(10_489_865_000, 10_489_990_000, SegmentKind::Mixed, "mixed", true),
-    seg(10_489_990_000, 10_489_995_000, SegmentKind::Reserved, "balise HSmodem", false),
-    seg(10_489_995_000, 10_490_000_000, SegmentKind::Beacon, "balise haute", false),
+    seg(
+        10_489_540_000,
+        10_489_580_000,
+        SegmentKind::NarrowDigi,
+        "digimodes 500 Hz",
+        false,
+    ),
+    seg(
+        10_489_580_000,
+        10_489_650_000,
+        SegmentKind::Digi,
+        "digimodes",
+        true,
+    ),
+    seg(
+        10_489_650_000,
+        10_489_745_000,
+        SegmentKind::Ssb,
+        "SSB (phonie)",
+        false,
+    ),
+    seg(
+        10_489_745_000,
+        10_489_755_000,
+        SegmentKind::Beacon,
+        "balise BPSK",
+        false,
+    ),
+    seg(
+        10_489_755_000,
+        10_489_850_000,
+        SegmentKind::Ssb,
+        "SSB (phonie)",
+        false,
+    ),
+    seg(
+        10_489_850_000,
+        10_489_865_000,
+        SegmentKind::Reserved,
+        "broadcast / urgence",
+        false,
+    ),
+    seg(
+        10_489_865_000,
+        10_489_990_000,
+        SegmentKind::Mixed,
+        "mixed",
+        true,
+    ),
+    seg(
+        10_489_990_000,
+        10_489_995_000,
+        SegmentKind::Reserved,
+        "balise HSmodem",
+        false,
+    ),
+    seg(
+        10_489_995_000,
+        10_490_000_000,
+        SegmentKind::Beacon,
+        "balise haute",
+        false,
+    ),
 ];
 
 /// Band a transmission occupies above the dialed (USB) frequency: the
@@ -91,7 +157,14 @@ pub fn tx_refusal(sky_hz: u64) -> Option<String> {
     let allowed: Vec<String> = BAND_PLAN
         .iter()
         .filter(|s| s.tx)
-        .map(|s| format!("{} {}–{}", s.name, mhz(s.lo_hz), mhz(s.hi_hz - TX_CHANNEL_HZ)))
+        .map(|s| {
+            format!(
+                "{} {}–{}",
+                s.name,
+                mhz(s.lo_hz),
+                mhz(s.hi_hz - TX_CHANNEL_HZ)
+            )
+        })
         .collect();
     Some(format!(
         "TX interdite à {} MHz ({zone}). QO-100 : accorder dans {} MHz.",
@@ -121,7 +194,11 @@ pub fn station_tx_sky_hz(cfg: &Settings, tx_device: &str) -> Option<u64> {
         .get("lnb_enabled")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let lo = if lnb { extra_f64(&sdr, "lnb_lo_hz").unwrap_or(0.0) } else { 0.0 };
+    let lo = if lnb {
+        extra_f64(&sdr, "lnb_lo_hz").unwrap_or(0.0)
+    } else {
+        0.0
+    };
     Some((sdr.rx_freq_hz as f64 + lo).round() as u64)
 }
 
