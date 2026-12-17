@@ -16,7 +16,7 @@ import { startCapture, tryAutoStartCapture, startCaptureFromWav, stopCapture } f
 import { upsertSession, renderSessionsTable, tagOf } from "./tabs/sessions.js";
 import { setupChannelTab } from "./tabs/channel.js";
 import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
-import { ensureRadioSettings, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, rememberRadioLo, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
+import { ensureRadioSettings, noteBeacon, noteLnbCorrected, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, rememberRadioLo, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
 import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyStationSettingsToUI, applyPttSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
@@ -443,6 +443,11 @@ function wireEvents() {
     radioState.tune = event.payload;
     updateRadioTuneDisplay();
     rememberRadioLo(event.payload);
+  });
+  listen("radio_beacon", (event) => noteBeacon(event.payload));
+  listen("radio_lnb_corrected", (event) => {
+    logEvent("radio_lnb_corrected", event.payload);
+    noteLnbCorrected(event.payload).catch((e) => console.error("[radio] lnb", e));
   });
   listen("radio_fm_excursion", (event) => {
     // Latest FM-excursion frame; the Radio-tab RAF loop folds it into the

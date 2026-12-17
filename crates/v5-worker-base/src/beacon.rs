@@ -251,7 +251,11 @@ impl BeaconLock {
             self.clear();
         }
         let dt = block.iq.len() as f64 / block.rate_hz;
-        self.searched_s += dt;
+        // An RX restart waits for the end of a transmission: so does the
+        // end of the search.
+        if !activity.tx {
+            self.searched_s += dt;
+        }
         self.status_s += dt;
         if self.lo_hz.is_some_and(|lo| lo != block.lo_hz) {
             self.clear();
@@ -296,6 +300,9 @@ impl BeaconLock {
         self.quality_db = found.map(|f| 10.0 * f.line_ratio.log10());
 
         if self.state == BeaconState::Searching && error.abs() > RIT_START_MAX_HZ {
+            if activity.tx {
+                return;
+            }
             self.rit_hz = 0.0;
             out.push(BeaconAction::Rit(0.0));
             self.correct_lnb(error.round() as i64, true, out);
@@ -618,6 +625,20 @@ mod tests {
             assert_eq!(r.rit, 0.0);
             assert_eq!(r.tap, BeaconTap::Off);
         }
+    }
+
+    #[test]
+    fn restart_waits_for_the_end_of_a_transmission() {
+        let mut r = Rig::new(0.0);
+        let tx = Activity {
+            rx_burst: false,
+            tx: true,
+        };
+        r.run(35.0, |_| 50_000.0, tx);
+        assert_eq!(r.lock.state(), BeaconState::Searching);
+        assert!(r.lnb_actions().is_empty());
+        r.run(2.0, |_| 50_000.0, IDLE);
+        assert_eq!(r.lock.state(), BeaconState::Correcting);
     }
 
     #[test]

@@ -415,6 +415,11 @@ pub fn spawn_session(
                         let sky = tuner.displayed_rf_hz() + b.lnb_lo_hz;
                         b.realign(lnb, sky, &mut tuner, &control, sink.as_ref());
                     }
+                    // The place of the LO is the beacon's, not the channel's.
+                    (RadioUiCommand::Recenter, Some(b)) => {
+                        let lo = b.setup.rx_lo_hz(b.lnb_lo_hz);
+                        let _ = control.send(tuner.place(lo, tuner.displayed_rf_hz()));
+                    }
                     (cmd, _) => apply_ui_command(cmd, &mut tuner, &control, &mut monitor),
                 }
             }

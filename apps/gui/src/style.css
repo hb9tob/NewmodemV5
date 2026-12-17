@@ -2770,6 +2770,17 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   color: #9fd0ff;
   align-self: center;
 }
+.radio-beacon-cal:disabled {
+  opacity: 0.45;
+}
+.radio-beacon-status {
+  font-size: 0.66rem;
+  color: #ffb74d;
+  align-self: center;
+}
+.radio-beacon-status.locked {
+  color: #9ccc65;
+}
 /* LNB / TX-shift block inside the SDR popover. */
 .radio-sat-modal {
   display: flex;

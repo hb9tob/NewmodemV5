@@ -2254,3 +2254,11 @@ on its first launches. To see where:
   and the RX engine, the lock closing the loop. HIGH (14 dB) and TURBO++
   64APSK (22 dB), at 0 and 0.3 Hz/s of LNB drift: as many codewords
   following the beacon as with the RIT held. HIGH at 4 Hz/s decodes.
+- GUI, Radio tab: state line of the beacon lock under the spectrum zoom
+  (searching, locked + RIT, lost, not found). A correction of the LNB LO is
+  saved with the receiver frequencies, and restarts the RX when it comes
+  from the search (two in a row at most); the RIT is saved at the lock,
+  then every 10 s when it moved. "Caler sur balise" hands the tuned point
+  to the lock and is greyed while locked. An LNB LO typed in QO-100 keeps
+  the dial and moves the receiver. "Recentrer OL" puts the LO back on the
+  beacon's place. A restart waits for the end of a transmission.

@@ -32,6 +32,7 @@ export const radioState = {
   audio: null, // latest audio SpectrumFrame
   smeterDb: null, // EMA-smoothed channel power, dBFS
   tune: null, // latest TuneState
+  beacon: null, // QO-100 beacon lock status {state, rit_hz, quality_db}, null without one
   excursion: null, // latest FM-excursion frame {peak_hz, rms_hz, max_dev_hz, seq}
   excHist: [], // rolling history of {peak, rms} (Hz) for the scrolling graph
   excLastSeq: -1, // last ingested excursion seq (dedup vs the 60 Hz RAF)
@@ -402,12 +403,26 @@ export async function setupRadioTab() {
     invokeRadio("recenter_lo");
   });
 
-  // LNB local oscillator (enable + LO MHz). Pure display offset: the hardware
-  // does NOT retune — we only relabel IF↔sky, re-seed the dialed value and
-  // refresh the read-outs. The freq scale / band-plan overlay redraw on the RAF.
-  const onLnbChange = () => {
+  // LNB local oscillator (enable + LO MHz). QO-100: the dial stays on its sky
+  // frequency and the receiver moves; a running RX does it itself and searches
+  // the beacon again (radio_lnb_corrected comes back). Else a pure display
+  // offset: we only relabel IF↔sky, re-seed the dialed value and refresh the
+  // read-outs. The freq scale / band-plan overlay redraw on the RAF.
+  const onLnbChange = async (e) => {
     const cfg = activeRadioCfg();
     if (!cfg) return;
+    if (isQo100() && cfg.backend_extras?.lnb_enabled && e.target.id === "radio-lnb-lo") {
+      const hz = Math.round(parseFloat(e.target.value) * 1e6);
+      if (!(hz > 0 && hz < QO100_BEACON_HZ)) {
+        seedSatControls(cfg);
+      } else if (radioState.beacon) {
+        invokeRadio("set_lnb_lo", { hz });
+      } else {
+        applyLnbCorrection({ lnb_lo_hz: hz, rx_freq_hz: currentRadioHz() - hz });
+        emit("settings:persist");
+      }
+      return;
+    }
     cfg.backend_extras = cfg.backend_extras || {};
     const en = document.getElementById("radio-lnb-enable");
     cfg.backend_extras.lnb_enabled = !!(en && en.checked);
@@ -418,7 +433,13 @@ export async function setupRadioTab() {
     // The sky frequency for the fixed IF changed → recompute the derived uplink.
     deriveUplink(cfg, currentRadioHz());
     updateTxFreqDisplay(currentRadioHz(), cfg);
-    emit("settings:persist");
+    // QO-100: the beacon lock exists behind an LNB only, set up at RX start.
+    if (isQo100() && isCapturing()) {
+      await saveSettingsNow();
+      restartRadioCapture().catch((err) => console.error("[radio] lnb restart", err));
+    } else {
+      emit("settings:persist");
+    }
   };
   document.getElementById("radio-lnb-enable")?.addEventListener("change", onLnbChange);
   document.getElementById("radio-lnb-lo")?.addEventListener("change", onLnbChange);
@@ -453,8 +474,10 @@ export async function setupRadioTab() {
   // The Settings TX power limit moved: re-seed the slider range and value.
   on("sdr:tx-power-limit", () => seedSatControls(activeRadioCfg()));
 
-  // Calibrate the LNB LO on the BPSK beacon (shown only near it, in SSB).
-  document.getElementById("radio-beacon-cal")?.addEventListener("click", calibrateToBeacon);
+  // Calibrate the LNB LO on the BPSK beacon by hand, then search it again.
+  document.getElementById("radio-beacon-cal")?.addEventListener("click", () => {
+    invokeRadio("calibrate_beacon");
+  });
   // CW tune carrier (TX) — toggle. Safety: stop it if the RX capture stops.
   document.getElementById("radio-tune-tx")?.addEventListener("click", () => {
     if (radioState.tuning) stopTuneTx();
@@ -473,6 +496,8 @@ export async function setupRadioTab() {
     refreshRadioTxButtons();
   });
   on("capture:stopped", () => {
+    radioState.beacon = null;
+    renderBeaconStatus();
     if (radioState.tuning) stopTuneTx();
   });
 
@@ -1274,31 +1299,93 @@ export function drawFmExcursion() {
 export const ZOOM_HALF_HZ = 10000; // ±10 kHz
 
 /// Show the QO-100 beacon-calibration button only in SSB and within ±10 kHz of
-/// the BPSK beacon (10489.750 MHz sky).
+/// the BPSK beacon (10489.750 MHz sky). Only the running lock can do it, and it
+/// has nothing to do while the beacon is locked.
 export function updateBeaconCalButton() {
   const btn = document.getElementById("radio-beacon-cal");
   if (!btn) return;
   const ssb = radioState.demodMode === "ssb_usb";
   const near = Math.abs(currentRadioHz() - QO100_BEACON_HZ) <= 10_000;
   btn.hidden = !(ssb && near);
+  btn.disabled = !radioState.beacon || radioState.beacon.state === "locked";
 }
 
-/// Calibrate the LNB LO on the QO-100 BPSK beacon. Assumes the operator centred
-/// the zoom on the beacon: shift the LNB LO so the dialed point reads exactly
-/// 10489.750 MHz, then recentre the LO on it (beacon at the spectrum centre).
-export function calibrateToBeacon() {
+/// State line of the beacon lock, under the spectrum zoom.
+export function renderBeaconStatus() {
+  const el = document.getElementById("radio-beacon-status");
+  if (!el) return;
+  const b = radioState.beacon;
+  el.hidden = !b;
+  if (!b) return;
+  const rit = `${b.rit_hz >= 0 ? "+" : "−"}${Math.abs(b.rit_hz).toFixed(0)}`;
+  el.textContent = t(`radio.beacon_${b.state}`, { rit });
+  el.classList.toggle("locked", b.state === "locked");
+}
+
+let ritSavedMs = -Infinity; // performance.now() of the last RIT save
+let beaconRestarts = 0; // RX restarts in a row asked by the beacon lock
+
+/// Status of the beacon lock (radio_beacon): show it, and keep the RIT for the
+/// next start: at the lock, then at most every 10 s when it moved.
+export function noteBeacon(status) {
+  const was = radioState.beacon?.state;
+  radioState.beacon = status;
+  renderBeaconStatus();
+  if (status.state !== "locked") return;
+  beaconRestarts = 0;
   const cfg = activeRadioCfg();
   if (!cfg) return;
   cfg.backend_extras = cfg.backend_extras || {};
-  const sky = currentRadioHz();
-  const loOld = Number(cfg.backend_extras.lnb_lo_hz);
-  const delta = QO100_BEACON_HZ - sky;
-  cfg.backend_extras.lnb_lo_hz =
-    Math.round((Number.isFinite(loOld) ? loOld : QO100_LNB_LO_HZ) + delta);
-  tuneRadioTo(QO100_BEACON_HZ); // relabel the channel + persist
-  invokeRadio("recenter_lo"); // centre the LO on the beacon
+  const rit = Math.round(status.rit_hz);
+  const moved = Math.abs(rit - (Number(cfg.backend_extras.rx_rit_hz) || 0)) >= 5;
+  const now = performance.now();
+  if (moved && (was !== "locked" || now - ritSavedMs >= 10_000)) {
+    ritSavedMs = now;
+    cfg.backend_extras.rx_rit_hz = rit;
+    emit("settings:persist");
+  }
+}
+
+/// Take a corrected LNB LO into the config and the read-outs: the receiver
+/// frequencies move with it, the sky and TX frequencies do not.
+function applyLnbCorrection(c) {
+  const cfg = activeRadioCfg();
+  if (!cfg) return;
+  cfg.backend_extras = cfg.backend_extras || {};
+  cfg.backend_extras.lnb_lo_hz = c.lnb_lo_hz;
+  cfg.backend_extras.rx_rit_hz = 0;
+  if (c.rx_lo_hz > 0) cfg.backend_extras.rx_lo_hz = c.rx_lo_hz;
+  cfg.rx_freq_hz = c.rx_freq_hz;
+  if (radioState.tune) {
+    const lo = c.rx_lo_hz > 0 ? c.rx_lo_hz : radioState.tune.lo_hz;
+    radioState.tune = {
+      ...radioState.tune,
+      displayed_rf_hz: c.rx_freq_hz,
+      lo_hz: lo,
+      digital_offset_hz: c.rx_freq_hz - lo,
+    };
+  }
+  const sky = c.rx_freq_hz + c.lnb_lo_hz;
+  const input = document.getElementById("radio-freq-input");
+  if (input) input.value = (sky / 1e6).toFixed(6);
+  deriveUplink(cfg, sky);
   seedSatControls(cfg);
   updateRadioTuneDisplay();
+}
+
+/// The receiver corrected the LNB LO (radio_lnb_corrected), from the beacon or
+/// on the operator's order. At the start of the RX it asks for a restart on the
+/// saved values; no more than two in a row.
+export async function noteLnbCorrected(c) {
+  applyLnbCorrection(c);
+  if (!c.restart) {
+    emit("settings:persist");
+    return;
+  }
+  await saveSettingsNow();
+  if (!isCapturing() || beaconRestarts >= 2) return;
+  beaconRestarts += 1;
+  await restartRadioCapture();
 }
 
 /// Show a TX attenuation on the power slider; the label reads it as power
