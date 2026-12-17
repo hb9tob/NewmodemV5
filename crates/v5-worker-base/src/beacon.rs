@@ -234,13 +234,21 @@ impl BeaconLock {
     /// One block of the capture.
     pub fn on_iq(&mut self, block: &BeaconIq, activity: Activity) -> Vec<BeaconAction> {
         let mut out = Vec::new();
+        let narrow = block.rate_hz == f64::from(BEACON_RATE_HZ);
         let wanted = match self.state {
-            BeaconState::Searching | BeaconState::Lost => f64::from(self.cfg.input_rate_hz),
-            BeaconState::Locked => f64::from(BEACON_RATE_HZ),
-            BeaconState::NotFound | BeaconState::Correcting => return out,
+            BeaconState::Searching | BeaconState::Lost => !narrow,
+            BeaconState::Locked => narrow,
+            BeaconState::NotFound | BeaconState::Correcting => false,
         };
-        if block.rate_hz != wanted {
+        if !wanted {
             return out; // asked for before the last tap change
+        }
+        let rate = block.rate_hz as u32;
+        if !narrow && rate != self.cfg.input_rate_hz {
+            // The tuner fell back to another capture rate.
+            self.cfg.input_rate_hz = rate;
+            self.finder = BeaconFinder::new(rate);
+            self.clear();
         }
         let dt = block.iq.len() as f64 / block.rate_hz;
         self.searched_s += dt;

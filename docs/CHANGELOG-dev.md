@@ -2236,3 +2236,16 @@ on its first launches. To see where:
   drift under 0.25 Hz/s at 0..2 Hz/s of LNB drift (the decoder follows
   0.5 Hz/s). RIT past 20 kHz: moved to the LNB LO once the station neither
   receives a burst nor transmits. Beacon lost: RIT held, search +-5 kHz.
+- `v5-worker-base::radio`: the session runs the lock in its own thread and
+  carries out its actions (`BeaconSetup`). The receiver LO follows the LNB
+  LO so that the beacon keeps its place in the capture: on it, or 75 kHz
+  under the LO for tuners that cannot receive on DC. `RadioTuner::pin_lo`
+  keeps that LO for every channel. Events `radio_beacon` (state, RIT,
+  quality) and `radio_lnb_corrected` (settings to keep); commands
+  `CalibrateBeacon` (ignored while locked) and `SetLnb`.
+- GUI backend: in QO-100 behind an LNB, the RX opens with the LO placed on
+  the beacon for the saved LNB LO (RTL-SDR and SDRplay: 75 kHz over it),
+  starts from the saved RIT (`rx_rit_hz`) and runs the lock. The station is
+  busy while a file, a probe or a tune carrier is on the air, or a burst is
+  received (`BurstWatch`, from the RX worker's events). Tauri commands
+  `calibrate_beacon` and `set_lnb_lo`.

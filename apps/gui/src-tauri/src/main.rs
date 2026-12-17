@@ -85,6 +85,21 @@ pub struct AppState {
     pub tune_atten: Mutex<Option<(Arc<AtomicU32>, f64)>>,
 }
 
+impl AppState {
+    /// A file, a sounder probe or a tune carrier is on the air.
+    pub fn transmitting(&self) -> bool {
+        let file = self
+            .tx_handle
+            .lock()
+            .is_ok_and(|h| h.as_ref().is_some_and(|h| !h.is_finished()));
+        let tune = self
+            .tune_stop
+            .lock()
+            .is_ok_and(|s| s.as_ref().is_some_and(|s| !s.load(Ordering::Relaxed)));
+        file || tune
+    }
+}
+
 /// `EventSink` onto the Tauri event bus.
 pub struct TauriEventSink(pub AppHandle);
 
@@ -607,6 +622,20 @@ fn recenter_lo(state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::Recenter)
 }
 
+/// The tuned point is the QO-100 beacon: correct the LNB LO from it, put
+/// the receiver back on the beacon and search it again. Ignored while the
+/// beacon is locked. The result comes as `radio_lnb_corrected`.
+#[tauri::command]
+fn calibrate_beacon(state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::CalibrateBeacon)
+}
+
+/// LNB LO (Hz) typed by the operator: the receiver moves, the dial stays.
+#[tauri::command]
+fn set_lnb_lo(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetLnb(hz))
+}
+
 /// TX attenuation in 1/100 dB, clamped to the AD9361 range and to `floor_db`
 /// (the TX power limit of the Pluto config).
 fn tune_atten_centi_db(atten_db: f64, floor_db: f64) -> u32 {
@@ -653,6 +682,8 @@ fn start_tune(
         ) {
             eprintln!("[tune] {e}");
         }
+        // Ended by itself (30 s, error): no longer on the air.
+        stop_t.store(true, Ordering::Relaxed);
     });
     *state.tune_stop.lock().map_err(|e| e.to_string())? = Some(stop);
     *state.tune_atten.lock().map_err(|e| e.to_string())? = Some((atten, floor_db));
@@ -1082,6 +1113,8 @@ fn main() {
             overlays_import_logo,
             overlays_logos_dir,
             set_radio_freq,
+            calibrate_beacon,
+            set_lnb_lo,
             recenter_lo,
             rx_plan_warnings,
             start_tune,
