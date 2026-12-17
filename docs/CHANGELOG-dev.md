@@ -2300,3 +2300,14 @@ on its first launches. To see where:
   Same tables, same codewords (TX fingerprints unchanged). The decoder of a
   connected superframe size takes 9 to 30 ms to build instead of 130 to 150
   (PC); it is built while the burst is being received.
+
+## 2026-12-17: connected mode, burst study (branch feat/winlink-tnc)
+
+- `examples/connected_study.rs`: thresholds of the transfer profiles, loss
+  against the superframe size, processing time, through the bench channel.
+- First run in `results/connected/2026-12-17`. Its channel (`hb9mm` preset,
+  -22 dB at 3000 Hz per hop) is far narrower than the measured repeater
+  (-6 dB end to end): thresholds not usable, N_MIN = 4 stays provisional.
+  To be run again once the simulator is redone from a new measurement session.
+- Processing time (PC, one thread): a full superframe decodes in 22 to 32 ms,
+  under 1 % of real time. Raspberry Pi not measured.
