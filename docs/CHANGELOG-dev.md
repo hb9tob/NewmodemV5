@@ -2415,3 +2415,5 @@ on its first launches. To see where:
   dropped (covered by `--device=all`). Built with org.flatpak.Builder: the
   manifest passes flatpak-builder-lint; the repo check only reports the
   screenshot not yet mirrored, which the Flathub build does.
+- `docs/FLATPAK.md`: the Flatpak procedure (setup, cargo-sources.json,
+  build, test, lint, release upload, Flathub submission, pitfalls).

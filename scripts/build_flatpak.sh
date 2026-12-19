@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build the Flatpak bundle of the GUI from source (the local checkout).
 #   scripts/build_flatpak.sh <out.flatpak>
+# Full procedure (setup, test, lint, Flathub): docs/FLATPAK.md
 # Needs, in the user installation (org.flatpak.Builder is the flatpak-builder
 # Flathub uses; the distro one may be too old for the current SDKs):
 #   flatpak install --user flathub org.flatpak.Builder org.gnome.Platform//51 \
