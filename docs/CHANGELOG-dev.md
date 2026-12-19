@@ -2382,3 +2382,7 @@ on its first launches. To see where:
   filter of at most 2.7 kHz and a gain control. The audio of the decoder is
   unchanged. The gain control comes out of `SsbRxChain` (`audio_agc`), where
   it was never used.
+- Noise reduction of the SSB listening (`sdr_dsp::noise_reduction`, spectral
+  over-subtraction of gr-anr as tuned in Langstone-V3, at 8 kHz), strength
+  set by `set_noise_reduction`. The noise is tracked on a smoothed power:
+  11 dB of noise removed at the usual setting instead of 3.

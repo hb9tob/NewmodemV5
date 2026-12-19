@@ -830,6 +830,12 @@ fn set_monitor_volume(gain: f32, state: State<'_, AppState>) -> Result<(), Strin
     send_radio_cmd(&state, RadioUiCommand::SetVolume(gain))
 }
 
+/// Noise reduction of the SSB listening, strength 0 to 1; `None` = off.
+#[tauri::command]
+fn set_noise_reduction(strength: Option<f32>, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetNoiseReduction(strength))
+}
+
 // ------------------------------------------------------------ history
 
 #[derive(serde::Serialize)]
@@ -1168,6 +1174,7 @@ fn main() {
             set_squelch,
             set_monitor_output,
             set_monitor_volume,
+            set_noise_reduction,
             frontend_log,
             startup_status,
         ])
