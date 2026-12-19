@@ -24,7 +24,9 @@ use v5_phy::{ChannelFamily, Profile};
 use v5_worker::journal::{Journal, JournalSink, RingQueue};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig};
 use v5_worker_base::beacon::{Activity, ActivityProbe, BeaconConfig, ZERO_IF_LO_OFFSET_HZ};
-use v5_worker_base::radio::{self, BeaconSetup, RadioSessionHandle, RadioTuner, RadioUiCommand};
+use v5_worker_base::radio::{
+    self, BeaconSetup, ListenPlan, RadioSessionHandle, RadioTuner, RadioUiCommand,
+};
 use v5_worker_base::{EventSink, SharedWavSink, WorkerHandle};
 
 use crate::{
@@ -208,6 +210,7 @@ struct RadioSetup {
     control: Sender<sdr_core::RadioCommand>,
     tuner: RadioTuner,
     beacon: Option<BeaconSetup>,
+    listen: ListenPlan,
 }
 
 /// A burst being received, from the RX worker's events: how long the last
@@ -409,6 +412,11 @@ pub fn start(
                         control,
                         tuner,
                         beacon,
+                        listen: ListenPlan {
+                            mode: sdr_cfg.rx_demod_mode,
+                            audio_shift_hz: sdr_cfg.rx_audio_shift_hz,
+                            ssb_bandwidth_hz: sdr_cfg.ssb_bandwidth_hz,
+                        },
                     });
                 }
                 (
@@ -460,6 +468,7 @@ pub fn start(
                 Arc::clone(&ui),
                 setup.tuner,
                 setup.beacon,
+                setup.listen,
             );
             *state.radio.lock().map_err(|e| e.to_string())? = Some(RadioControl { ui_tx });
             (audio, Some(handle))

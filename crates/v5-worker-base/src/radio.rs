@@ -9,7 +9,8 @@
 //!   - [`spawn_session`] — a thread that sits between the SDR capture
 //!     thread and the RX decode worker. It forwards the decoded audio on
 //!     unchanged (so the decode worker is untouched), tees a copy to an
-//!     optional [`AudioMonitor`] for live listening, forwards capture
+//!     optional [`AudioMonitor`] for live listening (in SSB through
+//!     [`SsbListening`], at its natural frequency), forwards capture
 //!     telemetry (spectra / S-meter / tune state) to the GUI as named
 //!     events, and translates GUI [`RadioUiCommand`]s into backend
 //!     [`RadioCommand`]s via the tuner.
@@ -28,6 +29,7 @@ use io_audio::AudioMonitor;
 use sdr_core::config::GainSetting;
 use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
 use sdr_core::RadioTuning;
+use sdr_dsp::SsbListening;
 
 use crate::beacon::{
     self, ActivityProbe, BeaconAction, BeaconConfig, BeaconInput, BeaconLock, BeaconState,
@@ -190,6 +192,54 @@ pub enum RadioUiCommand {
     /// LNB LO (Hz) typed by the operator: the dial stays, the receiver
     /// moves, and the beacon is searched again.
     SetLnb(u64),
+}
+
+/// Receiver settings the listening audio depends on.
+#[derive(Clone, Copy, Debug)]
+pub struct ListenPlan {
+    pub mode: DemodMode,
+    pub audio_shift_hz: f32,
+    pub ssb_bandwidth_hz: f32,
+}
+
+/// The audio output of the operator and what comes before it.
+struct Listener {
+    plan: ListenPlan,
+    /// `None` in FM: the receiver's audio as it is.
+    ssb: Option<SsbListening>,
+    /// cpal `Stream` is `!Send`: built and owned by the session thread.
+    monitor: Option<AudioMonitor>,
+}
+
+impl Listener {
+    fn new(plan: ListenPlan) -> Self {
+        let mut l = Self {
+            plan,
+            ssb: None,
+            monitor: None,
+        };
+        l.rebuild();
+        l
+    }
+
+    fn rebuild(&mut self) {
+        self.ssb = match self.plan.mode {
+            DemodMode::Nbfm => None,
+            DemodMode::SsbUsb => Some(SsbListening::new(
+                self.plan.audio_shift_hz,
+                self.plan.ssb_bandwidth_hz,
+            )),
+        };
+    }
+
+    fn push(&mut self, chunk: &[f32]) {
+        if let Some(m) = self.monitor.as_ref() {
+            match self.ssb.as_mut() {
+                Some(ssb) => m.push(&ssb.process(chunk)),
+                None => m.push(chunk),
+            }
+        }
+    }
 }
 
 /// Beacon lock of a QO-100 session.
@@ -358,14 +408,14 @@ pub fn spawn_session(
     sink: Arc<dyn EventSink>,
     mut tuner: RadioTuner,
     beacon: Option<BeaconSetup>,
+    listen: ListenPlan,
 ) -> (RadioSessionHandle, Receiver<Vec<f32>>) {
     let (audio_out, audio_rx) = mpsc::channel::<Vec<f32>>();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
 
     let thread = thread::spawn(move || {
-        // cpal Stream is !Send → the monitor is built and owned here.
-        let mut monitor: Option<AudioMonitor> = None;
+        let mut listener = Listener::new(listen);
         let mut beacon = beacon.map(BeaconLink::spawn);
 
         loop {
@@ -376,9 +426,7 @@ pub fn spawn_session(
             // 1. Audio: forward to the decode worker, tee to the monitor.
             match audio_in.recv_timeout(TICK) {
                 Ok(chunk) => {
-                    if let Some(m) = monitor.as_ref() {
-                        m.push(&chunk);
-                    }
+                    listener.push(&chunk);
                     if audio_out.send(chunk).is_err() {
                         // Decode worker hung up — nothing left to do.
                         break;
@@ -423,7 +471,7 @@ pub fn spawn_session(
                         let lo = b.setup.rx_lo_hz(b.lnb_lo_hz);
                         let _ = control.send(tuner.place(lo, tuner.displayed_rf_hz()));
                     }
-                    (cmd, _) => apply_ui_command(cmd, &mut tuner, &control, &mut monitor),
+                    (cmd, _) => apply_ui_command(cmd, &mut tuner, &control, &mut listener),
                 }
             }
         }
@@ -479,7 +527,7 @@ fn apply_ui_command(
     cmd: RadioUiCommand,
     tuner: &mut RadioTuner,
     control: &Sender<RadioCommand>,
-    monitor: &mut Option<AudioMonitor>,
+    listener: &mut Listener,
 ) {
     match cmd {
         // Only with a beacon lock, which takes them before.
@@ -501,28 +549,32 @@ fn apply_ui_command(
         }
         RadioUiCommand::SetDemodMode(mode) => {
             let _ = control.send(RadioCommand::SetDemodMode(mode));
+            listener.plan.mode = mode;
+            listener.rebuild();
         }
         RadioUiCommand::SetSsbBandwidth(bw) => {
             let _ = control.send(RadioCommand::SetSsbBandwidth(bw));
+            listener.plan.ssb_bandwidth_hz = bw;
+            listener.rebuild();
         }
         RadioUiCommand::SetSquelch(t) => {
             let _ = control.send(RadioCommand::SetSquelch(t));
         }
         RadioUiCommand::SetVolume(g) => {
-            if let Some(m) = monitor.as_ref() {
+            if let Some(m) = listener.monitor.as_ref() {
                 m.set_volume(g);
             }
         }
         RadioUiCommand::SetMonitorDevice(dev) => match dev {
             None => {
-                *monitor = None;
+                listener.monitor = None;
             }
             Some(name) => {
-                let res = match monitor.as_mut() {
+                let res = match listener.monitor.as_mut() {
                     Some(m) => m.set_device(&name),
                     None => match AudioMonitor::start(&name, MONITOR_SAMPLE_RATE) {
                         Ok(m) => {
-                            *monitor = Some(m);
+                            listener.monitor = Some(m);
                             Ok(())
                         }
                         Err(e) => Err(e),
@@ -711,6 +763,11 @@ mod tests {
             sink.clone(),
             tuner,
             Some(setup),
+            ListenPlan {
+                mode: DemodMode::SsbUsb,
+                audio_shift_hz: 1_300.0,
+                ssb_bandwidth_hz: 5_500.0,
+            },
         );
         let retune = || loop {
             let cmd = control_rx.recv_timeout(Duration::from_secs(5)).unwrap();

@@ -2374,3 +2374,11 @@ on its first launches. To see where:
   SSB filters as true widths, settings per channel family; Pluto TX starts
   in ~0.4 s instead of ~5 s. Interoperable with 5.4.x (see the session_id
   entry); TURBO++ needs 5.5.0 at both ends.
+
+## 2026-12-19: SSB phone on QO-100 (branch feat/qo100-voice)
+
+- Listening in SSB goes through `sdr_dsp::SsbListening`: the RX audio shift
+  is taken out, so speech is heard at its natural frequency, through a voice
+  filter of at most 2.7 kHz and a gain control. The audio of the decoder is
+  unchanged. The gain control comes out of `SsbRxChain` (`audio_agc`), where
+  it was never used.
