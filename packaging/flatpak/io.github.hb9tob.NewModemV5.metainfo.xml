@@ -19,7 +19,7 @@
     <ul>
       <li>Sound card or SDR receivers (RTL-SDR, SDRplay, ADALM-Pluto)</li>
       <li>Profiles from robust to fast, for weak and strong signals</li>
-      <li>QO-100: lock on the beacon, band plan, Pluto transmitter</li>
+      <li>QO-100: lock on the beacon, band plan, Pluto transmitter, SSB phone</li>
       <li>Images encoded in AVIF before sending</li>
     </ul>
     <p xml:lang="fr">
@@ -52,6 +52,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.6.0" date="2026-12-19">
+      <description>
+        <p>SSB phone on QO-100 with the ADALM-Pluto: microphone, speech compressor, own power.</p>
+      </description>
+    </release>
     <release version="5.5.0" date="2026-12-17">
       <description>
         <p>QO-100 beacon lock and TURBO++ profile, Pluto TX in 0.4 s.</p>

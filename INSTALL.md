@@ -7,7 +7,7 @@ Tous les fichiers se téléchargent sur la page des versions :
 **<https://github.com/hb9tob/NewmodemV5/releases/latest>**
 
 Descendez jusqu'à la rubrique **Assets** : c'est la liste des fichiers.
-Le numéro (par exemple `5.1.1`) change à chaque nouvelle version ; prenez
+Le numéro (par exemple `5.6.0`) change à chaque nouvelle version ; prenez
 toujours la plus récente.
 
 > **Important** : les deux stations doivent avoir NewModem **V5**. L'ancien
@@ -104,7 +104,7 @@ dans le README.
    numéro doit correspondre à votre fichier) :
 
    ```bash
-   sudo apt install ./newmodem-v5_5.1.1_amd64.deb
+   sudo apt install ./newmodem-v5_5.6.0_amd64.deb
    ```
 
 3. Le programme apparaît dans le menu des applications (*newmodem-v5*).
@@ -116,7 +116,7 @@ clic droit → *Propriétés* → *Permissions* → cochez **Autoriser l'exécut
 Ou bien le fichier `.flatpak` (toutes distributions où Flatpak est installé) :
 
 ```bash
-flatpak install --user ./NewModemV5_5.5.0_x86_64.flatpak
+flatpak install --user ./NewModemV5_5.6.0_x86_64.flatpak
 flatpak run io.github.hb9tob.NewModemV5
 ```
 
@@ -133,11 +133,27 @@ ceux du `.deb`.
 2. Dans un terminal, dans le dossier **Téléchargements** :
 
    ```bash
-   sudo apt install ./newmodem-v5_5.1.1_arm64.deb
+   sudo apt install ./newmodem-v5_5.6.0_arm64.deb
    ```
 
 Il faut la version **64 bits** de Raspberry Pi OS (la version 32 bits ne
 convient pas).
+
+---
+
+## Aller sur QO-100 : changer de mode
+
+Au premier lancement, le programme est en mode **FM** (relais). Pour le
+satellite QO-100 :
+
+1. Ouvrez l'onglet **Paramètres**.
+2. Dans **Famille de canal**, choisissez **QO-100 (transpondeur NB, USB)**.
+3. Choisissez ensuite les périphériques RX et TX : chaque mode a ses propres
+   réglages.
+
+Pour revenir sur les relais, remettez **FM (relais NBFM)**. Les deux stations
+doivent être dans le même mode, sinon rien n'est décodé. La suite est dans le
+[README](README.md#mode-qo-100).
 
 ---
 

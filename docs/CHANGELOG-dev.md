@@ -2461,3 +2461,14 @@ on its first launches. To see where:
   gain, in three bands, after a phase rotator. A whistle goes out 6 dB lower
   for the same mean level of the voice; nothing is clipped.
 - Voice: 1 dB more mean level, 1.3 dB more bass in the balance.
+
+## Beacon: calibration right after a change of the LNB LO (2026-12-19)
+- The session kept the old RIT until the lock thread answered: a second
+  calibration within that time was off by it. Seen as a test that failed now
+  and then since 5.5.0.
+
+## Release 5.6.0 (2026-12-19)
+- SSB phone on QO-100 with the Pluto, Flatpak built from source. The modem is
+  unchanged: interoperable with 5.5.0.
+- README rewritten: English first, QO-100 mode and how to switch to it,
+  nothing left about earlier versions. INSTALL: switching to QO-100.
