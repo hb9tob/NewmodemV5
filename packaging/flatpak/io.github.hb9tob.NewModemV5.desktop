@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NewModem V5
+Comment=Send files and images over amateur radio (NBFM, QO-100)
+Comment[fr]=Transmission de fichiers et d'images en radioamateur (NBFM, QO-100)
+Exec=v5-modem-gui
+Icon=io.github.hb9tob.NewModemV5
+StartupWMClass=v5-modem-gui
+Categories=HamRadio;Network;
+Keywords=modem;radio;ham;sdr;qo-100;
+Terminal=false

@@ -1,26 +1,28 @@
-# Flatpak of the V5 GUI. Repackages the release binary of the .deb (built by
-# `cargo tauri build --bundles deb`) on the GNOME runtime, which provides
-# WebKitGTK 4.1. Built by scripts/build_flatpak.sh, which copies the .deb to
-# packaging/flatpak/newmodem-v5.deb first.
-app-id: org.hb9tob.newmodem-v5
+# Flatpak of the V5 GUI, built from source (the Flathub way: offline, crates
+# vendored from cargo-sources.json). This copy builds the local checkout; the
+# Flathub copy of this file swaps the `dir` source for the git tag.
+# Local build: scripts/build_flatpak.sh <out.flatpak>
+# After a Cargo.lock change, regenerate cargo-sources.json (see the script).
+app-id: io.github.hb9tob.NewModemV5
 runtime: org.gnome.Platform
 runtime-version: '50'
 sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
 command: v5-modem-gui
 finish-args:
   - --share=ipc
   # The GUI forces GDK_BACKEND=x11 (WebKitGTK rendering), so X11/XWayland.
   - --socket=x11
-  - --device=dri
   # The WebKitGTK of the runtime renders in software (100 % CPU on the
   # spectrum) when the DMA-BUF renderer is disabled, which the GUI does by
   # default unless the variable is already set.
   - --env=WEBKIT_DISABLE_DMABUF_RENDERER=0
   # Sound card (cpal/ALSA through the PulseAudio/PipeWire socket).
   - --socket=pulseaudio
-  # RTL-SDR / SDRplay USB, serial and CM108 PTT.
+  # GPU, RTL-SDR USB, serial and CM108 PTT.
   - --device=all
-  # Pluto (iiod over TCP).
+  # Pluto (iiod over TCP), collector uploads.
   - --share=network
   # Received files go to ~/Downloads/newmodem-v5 by default; the save folder
   # can be changed to any place in the home folder.
@@ -49,28 +51,40 @@ modules:
 
   - name: newmodem-v5
     buildsystem: simple
-    sources:
-      - type: file
-        path: newmodem-v5.deb
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/newmodem-v5/cargo
+        CARGO_NET_OFFLINE: 'true'
     build-commands:
-      - ar x newmodem-v5.deb
-      - tar -xf data.tar.*
-      - install -Dm755 usr/bin/v5-modem-gui /app/bin/v5-modem-gui
+      # custom-protocol: serve the embedded front-end (what tauri-cli adds).
+      # No SDRplay: its closed SDK headers cannot be in this build (the one
+      # feature exception of CLAUDE.md rule 2).
+      - cargo --offline build --release -j "$FLATPAK_BUILDER_N_JOBS" -p v5-gui
+        --no-default-features --features tauri/custom-protocol
+      - install -Dm755 target/release/v5-modem-gui /app/bin/v5-modem-gui
       - |
-        for d in usr/share/icons/hicolor/*/apps; do
-          size=$(basename "$(dirname "$d")" | sed 's/@2$//')
-          install -Dm644 "$d/v5-modem-gui.png" \
-            "/app/share/icons/hicolor/$size/apps/org.hb9tob.newmodem-v5.png"
+        for size in 32 128 256 512; do
+          case $size in
+            32) src=32x32.png ;;
+            128) src=128x128.png ;;
+            256) src=128x128@2x.png ;;
+            512) src=icon.png ;;
+          esac
+          install -Dm644 "apps/gui/src-tauri/icons/$src" \
+            "/app/share/icons/hicolor/${size}x${size}/apps/io.github.hb9tob.NewModemV5.png"
         done
-      - |
-        install -Dm644 /dev/stdin /app/share/applications/org.hb9tob.newmodem-v5.desktop <<EOF
-        [Desktop Entry]
-        Type=Application
-        Name=NewModem V5
-        Comment=NewModem V5 - modem images NBFM / QO-100
-        Exec=v5-modem-gui
-        Icon=org.hb9tob.newmodem-v5
-        StartupWMClass=v5-modem-gui
-        Categories=HamRadio;Network;
-        Terminal=false
-        EOF
+      - install -Dm644 packaging/flatpak/io.github.hb9tob.NewModemV5.desktop
+        /app/share/applications/io.github.hb9tob.NewModemV5.desktop
+      - install -Dm644 packaging/flatpak/io.github.hb9tob.NewModemV5.metainfo.xml
+        /app/share/metainfo/io.github.hb9tob.NewModemV5.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - results
+          - study
+          - .flatpak-builder
+      - cargo-sources.json

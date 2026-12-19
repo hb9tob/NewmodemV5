@@ -9,4 +9,4 @@ crates/collector/secret.txt
 # Streaming worker acceptance run (committed on request).
 !/results/bench/2026-11-30/
 /dist/
-/packaging/flatpak/newmodem-v5.deb
+/.flatpak-builder/
