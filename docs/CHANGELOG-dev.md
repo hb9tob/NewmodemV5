@@ -2411,3 +2411,5 @@ on its first launches. To see where:
   and at -74 dB.
 - Voice has its own TX power (`voice_tx_attenuation_db` of the Pluto, 6 dB
   under the modem until set, same limit), with a slider in the phone row.
+- Voice TX band 300-2700 Hz with edges of 120 Hz instead of 300: 200 Hz was
+  only 9 dB down.

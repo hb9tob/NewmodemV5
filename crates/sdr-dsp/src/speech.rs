@@ -30,9 +30,11 @@ pub const COMPRESSION_MAX_DB: f32 = 20.0;
 const DECIM: usize = 6;
 const BASEBAND_RATE_HZ: f32 = (AUDIO_RATE as usize / DECIM) as f32;
 
-/// Lower edge of the voice band (Hz). The transition of the filters has the
-/// same width, so nothing is left at the carrier nor in the other sideband.
+/// Lower edge of the voice band (Hz).
 const VOICE_LOW_HZ: f32 = 300.0;
+/// Width of the edges of the filters (Hz): steep, so that the fundamental of
+/// the voice and the hum do not stand next to the carrier.
+const VOICE_EDGE_HZ: f32 = 120.0;
 const STOPBAND_DB: f32 = 70.0;
 
 /// Equaliser bands: centre (Hz), gain (dB).
@@ -152,7 +154,7 @@ impl SpeechProcessor {
         let fs = AUDIO_RATE as f32;
         let center = 0.5 * (VOICE_LOW_HZ + bandwidth_hz);
         let half = 0.5 * (bandwidth_hz - VOICE_LOW_HZ);
-        let stop = half + VOICE_LOW_HZ;
+        let stop = half + VOICE_EDGE_HZ;
         let interp = PolyphaseInterpolator::with_taps(
             kaiser_sinc_taps(fs, stop, BASEBAND_RATE_HZ - stop, STOPBAND_DB),
             DECIM,
@@ -377,6 +379,19 @@ mod tests {
                 let db = outside(&z[first - LEN / 2..]);
                 assert!(db < -55.0, "{gain_db} dB, {compression:?}: {db:.0} dB");
             }
+        }
+    }
+
+    #[test]
+    fn the_low_end_is_cut_short() {
+        let level = |hz: f32| {
+            let z = run(&tone(hz, 0.05, N), 0.0, None);
+            10.0 * mean_power(&z[N / 2..]).log10()
+        };
+        let middle = level(1_000.0);
+        assert!(level(300.0) > middle - 4.0);
+        for hz in [50.0, 120.0, 180.0] {
+            assert!(level(hz) < middle - 60.0, "{hz} Hz: {}", level(hz) - middle);
         }
     }
 
