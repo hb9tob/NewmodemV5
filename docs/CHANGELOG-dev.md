@@ -2374,3 +2374,13 @@ on its first launches. To see where:
   SSB filters as true widths, settings per channel family; Pluto TX starts
   in ~0.4 s instead of ~5 s. Interoperable with 5.4.x (see the session_id
   entry); TURBO++ needs 5.5.0 at both ends.
+
+## Flatpak package (2026-12-19)
+- `packaging/flatpak/org.hb9tob.newmodem-v5.yml` and
+  `scripts/build_flatpak.sh <deb> <out.flatpak>`: repackages the release
+  binary of the amd64 .deb on `org.gnome.Platform//50` (WebKitGTK 4.1) and
+  builds librtlsdr (RTL-SDR Blog fork v1.3.6, V4 support) into `/app/lib`.
+  Sandbox: X11 socket (the GUI forces `GDK_BACKEND=x11`), PulseAudio,
+  `--device=all` (SDR USB, PTT), network (Pluto), home folder (save dir).
+  Build needs `flatpak-builder` and the GNOME 50 Platform + Sdk in the user
+  installation; work files under `target/flatpak`.
