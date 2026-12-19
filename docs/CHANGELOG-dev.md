@@ -2409,3 +2409,5 @@ on its first launches. To see where:
   holds the level with the compression off too. The first word after a pause
   went out 2-3 dB too loud and at -37 dB outside the channel, now as the rest
   and at -74 dB.
+- Voice has its own TX power (`voice_tx_attenuation_db` of the Pluto, 6 dB
+  under the modem until set, same limit), with a slider in the phone row.

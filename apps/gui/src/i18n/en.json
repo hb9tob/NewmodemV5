@@ -91,6 +91,8 @@
   "voice.gain_tip": "Microphone gain: speech should reach the top of the bar without turning red",
   "voice.comp": "Compressor",
   "voice.comp_tip": "Speech compressor: more average power, easier to understand when weak",
+  "voice.tx_power": "Voice power",
+  "voice.tx_power_tip": "Transmit power of voice, separate from the digital one (\"TX power\"). Adjustable while talking. Capped by \"Max TX power\" (Settings).",
   "voice.nr": "Noise reduction",
   "voice.nr_tip": "Reduces the background noise of the listening audio. The decoder is not affected.",
   "voice.return": "Hear the downlink",

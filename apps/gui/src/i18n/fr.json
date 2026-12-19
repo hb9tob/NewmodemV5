@@ -91,6 +91,8 @@
   "voice.gain_tip": "Gain du micro : la voix doit atteindre le haut de la barre sans passer au rouge",
   "voice.comp": "Compresseur",
   "voice.comp_tip": "Compresseur de parole : plus de puissance moyenne, mieux compris quand c'est faible",
+  "voice.tx_power": "Puiss. voix",
+  "voice.tx_power_tip": "Puissance d'émission de la voix, séparée de celle du numérique (« Puiss. TX »). Réglable en parlant. Limitée par « Puissance TX max » (Paramètres).",
   "voice.nr": "Antibruit",
   "voice.nr_tip": "Réduit le bruit de fond de l'écoute. Le décodeur n'est pas concerné.",
   "voice.return": "Écouter le retour",

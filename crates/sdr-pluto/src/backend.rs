@@ -32,6 +32,8 @@
 //! - `tx_attenuation_db: f64` — AD9361 TX hardware-gain attenuation.
 //!   Range `[0.0, 89.75]` dB step 0.25. Default `10.0`, never below the
 //!   floor set by `tx_power_max_db`.
+//! - `voice_tx_attenuation_db: f64` — the same for SSB phone. Default: 6 dB
+//!   more than `tx_attenuation_db`.
 //! - `tx_power_max_db: f64` — highest TX power the operator allows, dB
 //!   relative to full output (`<= 0`). Default `-20.0`, so a wrong slider
 //!   cannot drive a QO-100 PA at full power.
@@ -244,7 +246,10 @@ impl SdrDevice for PlutoDevice {
     }
 
     fn voice_sink(&self) -> Option<Arc<dyn VoiceSink>> {
-        Some(Arc::new(PlutoSink::new(self.pluto_config.clone())))
+        Some(Arc::new(PlutoSink::new(PlutoConfig {
+            tx_attenuation_db: voice_tx_attenuation_db(&self.config),
+            ..self.pluto_config.clone()
+        })))
     }
 
     fn update_rx_freq(&mut self, hz: u64) -> Result<(), SdrError> {
@@ -268,6 +273,12 @@ impl SdrDevice for PlutoDevice {
     }
 }
 
+/// TX attenuation of a config without one (dB).
+const DEFAULT_TX_ATTENUATION_DB: f64 = 10.0;
+
+/// Attenuation added for voice while its own power was never set (dB).
+const VOICE_TX_BACKOFF_DB: f64 = 6.0;
+
 /// `backend_extras` key of the highest TX power allowed, dB re full output.
 pub const TX_POWER_MAX_KEY: &str = "tx_power_max_db";
 /// Default of [`TX_POWER_MAX_KEY`]: 20 dB below full output.
@@ -290,6 +301,15 @@ pub fn min_tx_attenuation_db(cfg: &SdrConfig) -> f64 {
 /// `atten_db` clamped to the AD9361 range and to the power limit of `cfg`.
 pub fn limit_tx_attenuation_db(cfg: &SdrConfig, atten_db: f64) -> f64 {
     atten_db.clamp(min_tx_attenuation_db(cfg), TX_ATTENUATION_MAX_DB)
+}
+
+/// TX attenuation (dB) of SSB phone, within the power limit of `cfg`.
+fn voice_tx_attenuation_db(cfg: &SdrConfig) -> f64 {
+    let extra = |key: &str| cfg.backend_extras.get(key).and_then(|v| v.as_f64());
+    let own = extra("voice_tx_attenuation_db").unwrap_or_else(|| {
+        extra("tx_attenuation_db").unwrap_or(DEFAULT_TX_ATTENUATION_DB) + VOICE_TX_BACKOFF_DB
+    });
+    limit_tx_attenuation_db(cfg, own)
 }
 
 /// Translate a generic [`SdrConfig`] into the Pluto-specific
@@ -336,7 +356,7 @@ pub fn build_pluto_config(
         cfg.backend_extras
             .get("tx_attenuation_db")
             .and_then(|v| v.as_f64())
-            .unwrap_or(10.0),
+            .unwrap_or(DEFAULT_TX_ATTENUATION_DB),
     );
     let prefer_low_rate = cfg
         .backend_extras
@@ -368,4 +388,27 @@ pub fn build_pluto_config(
         ctcss_level: cfg.ctcss_level,
         tx_chain_delay_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_has_its_own_power_under_the_same_limit() {
+        let voice = |extras: &[(&str, f64)]| {
+            voice_tx_attenuation_db(&SdrConfig {
+                backend_extras: extras
+                    .iter()
+                    .map(|&(k, v)| (k.to_string(), v.into()))
+                    .collect(),
+                ..SdrConfig::default()
+            })
+        };
+        let modem = ("tx_attenuation_db", 30.0);
+        assert_eq!(voice(&[modem]), 36.0);
+        assert_eq!(voice(&[modem, ("voice_tx_attenuation_db", 41.5)]), 41.5);
+        // The default limit is 20 dB under full output.
+        assert_eq!(voice(&[modem, ("voice_tx_attenuation_db", 5.0)]), 20.0);
+    }
 }

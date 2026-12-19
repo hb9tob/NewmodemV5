@@ -1436,7 +1436,8 @@ export function setTxAttenuation(attenDb, commit) {
     invoke("set_tune_power", { attenDb: v }).catch(() => {});
   } else {
     const now = performance.now();
-    if (commit || now - (radioState.lastTxPowerSend || 0) >= 120) {
+    // Voice has its own power (tabs/voice.js).
+    if (!voiceTx.active && (commit || now - (radioState.lastTxPowerSend || 0) >= 120)) {
       radioState.lastTxPowerSend = now;
       const deviceName = document.getElementById("rx-device-select")?.value;
       if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});

@@ -8,16 +8,19 @@ import { currentSettings, txBand, voiceTx } from "../lib/state.js";
 import { showToast } from "../lib/dom.js";
 import { logEvent } from "../lib/log.js";
 import { on, emit } from "../lib/bus.js";
+import { ensureBackendConfig, limitTxAttenuationDb, txPowerMaxDb } from "../lib/sdr.js";
 import { ensureRadioSettings, invokeRadio, isCapturing, isQo100, saveSettingsNow } from "./radio.js";
 
 const VU_FLOOR_DB = -60;
 const VU_FALL_DB = 3; // per level event
+const POWER_BACKOFF_DB = 6; // under the modem until set, as in sdr-pluto
 
 let wanted = false; // the operator holds the PTT
 let starting = false; // voice_start not answered yet
 let open = 0; // transmissions started whose end was not reported yet
 let spaceHeld = false;
 let vuDb = VU_FLOOR_DB;
+let lastPowerSend = 0;
 
 const el = (id) => document.getElementById(id);
 
@@ -110,6 +113,40 @@ function readControls() {
   showLabels();
 }
 
+/// Attenuation (dB) of the Pluto for voice, within the power limit.
+function voiceAttenuation() {
+  const cfg = ensureBackendConfig("pluto");
+  const ex = cfg.backend_extras || {};
+  const modem = Number.isFinite(ex.tx_attenuation_db) ? ex.tx_attenuation_db : 30;
+  const own = ex.voice_tx_attenuation_db;
+  return limitTxAttenuationDb(cfg, Number.isFinite(own) ? own : modem + POWER_BACKOFF_DB);
+}
+
+function showPower(attenDb) {
+  const slider = el("voice-tx-att");
+  slider.min = String(-txPowerMaxDb(ensureBackendConfig("pluto")));
+  slider.value = String(attenDb);
+  el("voice-tx-att-label").textContent = `${attenDb > 0 ? "-" : ""}${attenDb} dB`;
+}
+
+/// Power of the voice, live while talking; `commit` saves it.
+function setPower(attenDb, commit) {
+  const cfg = ensureBackendConfig("pluto");
+  const v = limitTxAttenuationDb(cfg, attenDb);
+  showPower(v);
+  const now = performance.now();
+  // Each call opens a connection to the Pluto: throttled while dragging.
+  if (voiceTx.active && (commit || now - lastPowerSend >= 120)) {
+    lastPowerSend = now;
+    invoke("set_tx_power", { deviceName: currentSettings.tx_device, attenDb: v }).catch(report);
+  }
+  if (commit) {
+    cfg.backend_extras = cfg.backend_extras || {};
+    cfg.backend_extras.voice_tx_attenuation_db = v;
+    emit("settings:persist");
+  }
+}
+
 /// Microphone level (dBFS) after the gain; null empties the meter.
 function showLevel(db) {
   vuDb = db === null ? VU_FLOOR_DB : Math.max(db, vuDb - VU_FALL_DB, VU_FLOOR_DB);
@@ -126,6 +163,7 @@ function txIsPluto() {
 
 function refresh() {
   el("voice-row").hidden = !isQo100();
+  showPower(voiceAttenuation());
   const btn = el("voice-ptt");
   btn.disabled = !voiceTx.active && !txIsPluto();
   btn.classList.toggle("tx-on", voiceTx.active);
@@ -259,6 +297,16 @@ export async function setupVoice() {
     el(id).addEventListener("input", () => { readControls(); push(); });
     el(id).addEventListener("change", () => emit("settings:persist"));
   }
+  const power = el("voice-tx-att");
+  power.addEventListener("input", () => setPower(Number(power.value), false));
+  power.addEventListener("change", () => setPower(Number(power.value), true));
+  for (const b of document.querySelectorAll("[data-voice-pwr-step]")) {
+    b.addEventListener("click", () => {
+      setPower(Number(power.value) - Number(b.dataset.voicePwrStep), true);
+    });
+  }
+  // A lowered limit stays in force for the voice when it is raised again.
+  on("sdr:tx-power-limit", () => setPower(voiceAttenuation(), true));
   const mic = el("voice-mic");
   mic.addEventListener("change", () => {
     voiceSettings().mic_device = mic.value || null;
