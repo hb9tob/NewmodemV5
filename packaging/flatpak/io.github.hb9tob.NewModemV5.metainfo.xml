@@ -17,7 +17,7 @@
       can be completed from several transmissions.
     </p>
     <ul>
-      <li>Sound card or SDR receivers (RTL-SDR, SDRplay, ADALM-Pluto)</li>
+      <li>Sound card, RTL-SDR or ADALM-Pluto (SDRplay only outside the Flatpak)</li>
       <li>Profiles from robust to fast, for weak and strong signals</li>
       <li>QO-100: lock on the beacon, band plan, Pluto transmitter, SSB phone</li>
       <li>Images encoded in AVIF before sending</li>
