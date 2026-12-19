@@ -382,6 +382,8 @@ impl BeaconLink {
         sink: &dyn EventSink,
     ) {
         self.move_lnb(lnb_lo_hz, sky_hz, false, tuner, control, sink);
+        // As the lock does on its side, without waiting for its answer.
+        self.rit_hz = 0.0;
         let _ = self.input.send(BeaconInput::Realign(lnb_lo_hz));
     }
 
