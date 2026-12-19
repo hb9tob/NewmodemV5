@@ -116,14 +116,16 @@ clic droit → *Propriétés* → *Permissions* → cochez **Autoriser l'exécut
 Ou bien le fichier `.flatpak` (toutes distributions où Flatpak est installé) :
 
 ```bash
-flatpak install --user ./newmodem-v5_5.5.0_x86_64.flatpak
-flatpak run org.hb9tob.newmodem-v5
+flatpak install --user ./NewModemV5_5.5.0_x86_64.flatpak
+flatpak run io.github.hb9tob.NewModemV5
 ```
 
 Le runtime GNOME est téléchargé depuis Flathub à la première installation.
 Pour la clé RTL-SDR, les règles udev doivent être installées sur la machine
-elle-même (paquet `rtl-sdr`). Avec Flatpak, les réglages sont rangés dans
-`~/.var/app/org.hb9tob.newmodem-v5/` : ils sont séparés de ceux du `.deb`.
+elle-même (paquet `rtl-sdr`). **Le Flatpak ne gère pas le SDRplay** : pour un
+SDRplay, prenez le `.deb` ou l'AppImage. Avec Flatpak, les réglages sont
+rangés dans `~/.var/app/io.github.hb9tob.NewModemV5/` : ils sont séparés de
+ceux du `.deb`.
 
 ## Raspberry Pi (Raspberry Pi OS 64 bits)
 

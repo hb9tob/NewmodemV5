@@ -2399,3 +2399,15 @@ on its first launches. To see where:
   must sign collector uploads, and the secret ships in every binary anyway.
   It will be replaced if the collector gets flooded. `build.rs` no longer
   writes a placeholder; the placeholder check of `collector_client` is gone.
+
+## Flatpak built from source, for Flathub (2026-12-19)
+- App id `io.github.hb9tob.NewModemV5` (was `org.hb9tob.newmodem-v5`).
+  `packaging/flatpak/` holds the manifest, `cargo-sources.json` (crates
+  vendored for the offline build, regenerated with flatpak-cargo-generator
+  after a Cargo.lock change), the desktop file and the AppStream metainfo
+  with the screenshot `docs/rx.png`. `scripts/build_flatpak.sh <out>` builds
+  the local checkout; it no longer repackages the .deb.
+- GUI cargo feature `sdrplay` (default on): the Flatpak builds with
+  `--no-default-features`, the closed SDRplay SDK headers cannot be in its
+  build. The SDRplay backend then is not registered. This is the single
+  feature exception written into CLAUDE.md rule 2.
