@@ -1,6 +1,6 @@
 //! Worker infrastructure shared by every streaming worker: the event sink
 //! trait, the PTT serial controller, the worker join handle, the TX playback
-//! runtime, the tee-to-WAV recording sink, the SDR radio-tab session and
+//! runtime, the SSB phone, the tee-to-WAV recording sink, the SDR radio-tab session and
 //! the channel sounder.
 //!
 //! No frame knowledge lives here (`v5-dsp` for `AUDIO_RATE` and the sounder
@@ -11,6 +11,7 @@ pub mod event_sink;
 pub mod ptt;
 pub mod radio;
 pub mod tx_runtime;
+pub mod voice;
 pub mod wav_sink;
 pub mod worker_handle;
 

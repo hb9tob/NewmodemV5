@@ -49,4 +49,4 @@ pub use handle::SdrCaptureHandle;
 pub use telemetry::{
     BeaconIq, BeaconTap, DemodMode, RadioCommand, RadioTelemetry, SpectrumFrame, TuneState,
 };
-pub use traits::{SdrBackend, SdrDevice};
+pub use traits::{SdrBackend, SdrDevice, VoiceSink};

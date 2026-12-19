@@ -36,7 +36,7 @@ const TX_KERNEL_BUFFERS: usize = 16;
 
 /// Silence kept on the air after the last data sample is due out of the DAC,
 /// before the PA is released.
-const TX_DRAIN_MARGIN: Duration = Duration::from_millis(300);
+pub(crate) const TX_DRAIN_MARGIN: Duration = Duration::from_millis(300);
 
 /// Time between two push errors reported on stderr.
 const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
@@ -54,6 +54,10 @@ pub struct PlutoSink {
 impl PlutoSink {
     pub fn new(config: PlutoConfig) -> Self {
         Self { config }
+    }
+
+    pub(crate) fn config(&self) -> &PlutoConfig {
+        &self.config
     }
 
     /// Send `audio_samples` (48 kHz) on a thread of its own. Returns once
@@ -178,13 +182,13 @@ impl Drop for TxJob {
 }
 
 /// Stopwatch of the steps before a burst.
-struct Laps {
+pub(crate) struct Laps {
     last: Instant,
     stages: TxStages,
 }
 
 impl Laps {
-    fn start() -> Self {
+    pub(crate) fn start() -> Self {
         Self {
             last: Instant::now(),
             stages: Vec::new(),
@@ -265,7 +269,7 @@ pub fn set_tx_hardwaregain(uri: &str, atten_db: f64) -> Result<(), PlutoError> {
 /// This is what stops a mid-setup failure from stranding the amplifier relays
 /// ON and leaking the single `cf-ad9361-dds-core-lpc` buffer, which wedges
 /// every later TX until a Pluto reboot.
-struct PlutoTxGuard {
+pub(crate) struct PlutoTxGuard {
     /// Streaming connection; `Some` until Drop takes it to close it.
     client: Option<IiodClient>,
     /// Set once `open_buffer` succeeded, so Drop issues a matching CLOSE.
@@ -327,7 +331,7 @@ impl PlutoTxGuard {
         Ok(())
     }
 
-    fn push(&mut self, wire: &[u8]) -> Result<usize, PlutoError> {
+    pub(crate) fn push(&mut self, wire: &[u8]) -> Result<usize, PlutoError> {
         Ok(self.client().write_buffer(iio_names::TX_BUFFER, wire)?)
     }
 }
@@ -349,7 +353,7 @@ impl Drop for PlutoTxGuard {
 }
 
 /// Duration of `samples` at 48 kHz.
-fn audio_duration(samples: usize) -> Duration {
+pub(crate) fn audio_duration(samples: usize) -> Duration {
     Duration::from_secs_f64(samples as f64 / sdr_dsp::AUDIO_RATE as f64)
 }
 
@@ -368,6 +372,40 @@ fn aired_samples(signal_at: Instant, now: Instant, pushed: usize) -> usize {
     ((elapsed * sdr_dsp::AUDIO_RATE as f64) as usize).min(pushed)
 }
 
+/// Open the TX buffer, key the PA and send the silence of the chain delay.
+/// Everything that can take time or fail comes before the PA is keyed.
+/// Returns the keyed transmitter and when what is pushed next leaves the DAC.
+///
+/// No AD9361 TX quadrature calibration here: with the TX LO down it cannot
+/// converge and leaves the ENSM in `alert`, radiating nothing until a reboot.
+pub(crate) fn key_up(
+    config: &PlutoConfig,
+    on_air: OnAir,
+    block_iq_samples: usize,
+    not_before: Instant,
+    silence: &mut dyn FnMut() -> Vec<u8>,
+    laps: &mut Laps,
+) -> Result<(PlutoTxGuard, Instant), PlutoError> {
+    let mut tx = PlutoTxGuard::open(&config.uri, on_air, block_iq_samples)?;
+    laps.lap("open");
+    // The PA never keys before the PTT guard time is over: the station
+    // relays switch cold.
+    thread::sleep(not_before.saturating_duration_since(Instant::now()));
+    laps.lap("ptt_guard");
+    tx.key(-config.tx_attenuation_db.abs())?;
+    laps.lap("key");
+
+    let chain_delay = Duration::from_millis(config.tx_chain_delay_ms.into());
+    let blocks = lead_blocks(chain_delay);
+    tx.push(&silence())?;
+    let signal_at = Instant::now() + audio_duration(blocks * BLOCK_AUDIO_SAMPLES);
+    for _ in 1..blocks {
+        tx.push(&silence())?;
+    }
+    laps.lap("lead");
+    Ok((tx, signal_at))
+}
+
 /// A keyed burst, its lead of silence on its way to the DAC.
 struct Burst {
     modulator: Modulator,
@@ -377,11 +415,6 @@ struct Burst {
 }
 
 impl Burst {
-    /// Everything that can take time or fail comes before the PA is keyed.
-    ///
-    /// No AD9361 TX quadrature calibration here: with the TX LO down it
-    /// cannot converge and leaves the ENSM in `alert`, radiating nothing
-    /// until a reboot.
     fn start(
         session: PlutoSession,
         on_air: OnAir,
@@ -391,24 +424,14 @@ impl Burst {
     ) -> Result<Self, PlutoError> {
         let mut modulator = Modulator::new(&session, audio);
         laps.lap("modulate");
-        let config = &session.config;
-        let mut tx = PlutoTxGuard::open(&config.uri, on_air, modulator.block_iq_samples())?;
-        laps.lap("open");
-        // The PA never keys before the PTT guard time is over: the station
-        // relays switch cold.
-        thread::sleep(not_before.saturating_duration_since(Instant::now()));
-        laps.lap("ptt_guard");
-        tx.key(-config.tx_attenuation_db.abs())?;
-        laps.lap("key");
-
-        let chain_delay = Duration::from_millis(config.tx_chain_delay_ms.into());
-        let blocks = lead_blocks(chain_delay);
-        tx.push(&modulator.silence())?;
-        let signal_at = Instant::now() + audio_duration(blocks * BLOCK_AUDIO_SAMPLES);
-        for _ in 1..blocks {
-            tx.push(&modulator.silence())?;
-        }
-        laps.lap("lead");
+        let (tx, signal_at) = key_up(
+            &session.config,
+            on_air,
+            modulator.block_iq_samples(),
+            not_before,
+            &mut || modulator.silence(),
+            laps,
+        )?;
         Ok(Self {
             modulator,
             tx,

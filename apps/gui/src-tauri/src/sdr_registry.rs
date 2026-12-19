@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use sdr_core::{SdrBackend, SdrError};
+use sdr_core::{SdrBackend, SdrConfig, SdrDevice, SdrError};
+
+use crate::qo100_band::TxUse;
 
 /// Build the static list of SDR backends compiled into this binary.
 ///
@@ -38,6 +40,30 @@ pub fn parse_composite_name(name: &str) -> Option<(Arc<dyn SdrBackend>, &str)> {
     backend_by_id(backend_id).ok().map(|b| (b, device_id))
 }
 
+/// An opened SDR and the settings it was opened with.
+pub type OpenedSdr = (Box<dyn SdrDevice>, SdrConfig);
+
+/// Open the SDR named `device_name` with its settings, which are returned
+/// too; `None` for a sound card.
+pub fn open_tx_device(
+    device_name: &str,
+    cfg: &crate::settings::Settings,
+) -> Option<Result<OpenedSdr, String>> {
+    let (backend, device_id) = parse_composite_name(device_name)?;
+    let sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
+    let descriptor = sdr_core::DeviceDescriptor::new(
+        backend.id(),
+        device_id,
+        format!("{}:{device_id}", backend.id()),
+    );
+    let device = crate::app_log::step("tx", &format!("opening SDR {device_name}"), || {
+        backend
+            .open(&descriptor, &sdr_cfg)
+            .map_err(|e| format!("{}: {e}", backend.id()))
+    });
+    Some(device.map(|d| (d, sdr_cfg)))
+}
+
 /// Resolve `device_name` to a TX `SampleSink`. A composite SDR name
 /// (`<backend>:<device_id>`) opens the device and asks for its `tx_sink()`;
 /// any other name is a sound card, played through the persisted audio
@@ -48,22 +74,12 @@ pub fn resolve_tx_sink(
     device_name: &str,
     cfg: &crate::settings::Settings,
 ) -> Result<Arc<dyn io_audio::SampleSink>, String> {
-    crate::qo100_band::check_station_tx(cfg, device_name)?;
-    if let Some((backend, device_id)) = parse_composite_name(device_name) {
-        let sdr_cfg = cfg.sdr_config_for(backend.id(), device_id);
-        let descriptor = sdr_core::DeviceDescriptor::new(
-            backend.id(),
-            device_id,
-            format!("{}:{device_id}", backend.id()),
-        );
-        let device = crate::app_log::step("tx", &format!("opening SDR {device_name}"), || {
-            backend
-                .open(&descriptor, &sdr_cfg)
-                .map_err(|e| format!("{}: {e}", backend.id()))
-        })?;
+    crate::qo100_band::check_station_tx(cfg, device_name, TxUse::Modem)?;
+    if let Some(opened) = open_tx_device(device_name, cfg) {
+        let (device, _) = opened?;
         device
             .tx_sink()
-            .ok_or_else(|| format!("{} est RX uniquement", backend.id()))
+            .ok_or_else(|| format!("{} est RX uniquement", device.descriptor().backend_id))
     } else {
         crate::app_log::log(
             "tx",

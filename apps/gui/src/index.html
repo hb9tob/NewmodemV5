@@ -1102,8 +1102,56 @@
                     data-i18n="tx.btn_more">TX more</button>
             <button id="radio-tx-stop" class="radio-tx-btn radio-tx-stop" type="button" disabled
                     data-i18n="tx.btn_stop" data-i18n-title="radio.tx_stop_tip"
-                    title="Arrêter l'émission (TX et Tune)">Stop</button>
+                    title="Arrêter l'émission (TX, Tune et phonie)">Stop</button>
           </span>
+        </div>
+        <!-- SSB phone (QO-100): tabs/voice.js. -->
+        <div id="voice-row" class="radio-controls" hidden>
+          <label class="radio-ctl">
+            <span data-i18n="voice.mic">Micro</span>
+            <select id="voice-mic" class="voice-mic" data-i18n-title="voice.mic_tip"
+                    title="Microphone de la phonie, en 48 kHz">
+              <option value="" data-i18n="voice.mic_off">— Aucun —</option>
+            </select>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.gain_tip"
+                 title="Gain du micro : la voix doit atteindre le haut de la barre sans passer au rouge">
+            <span data-i18n="voice.gain">Gain micro</span>
+            <input type="range" id="voice-gain" min="-20" max="40" step="1" value="0" />
+            <span id="voice-gain-label">0 dB</span>
+            <span class="voice-vu"><span id="voice-vu-bar"></span></span>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.comp_tip"
+                 title="Compresseur de parole : plus de puissance moyenne, mieux compris quand c'est faible">
+            <input type="checkbox" id="voice-comp-on" />
+            <span data-i18n="voice.comp">Compresseur</span>
+            <input type="range" id="voice-comp" min="0" max="20" step="1" value="12" />
+            <span id="voice-comp-label">12 dB</span>
+          </label>
+          <!-- Pluto attenuation for voice, shown as power like radio-tx-att. -->
+          <label class="radio-ctl">
+            <span data-i18n="voice.tx_power" data-i18n-title="voice.tx_power_tip"
+                  title="Puissance d'émission de la voix, séparée de celle du numérique">Puiss. voix</span>
+            <button type="button" class="radio-step" data-voice-pwr-step="-1"
+                    data-i18n-title="radio.tx_power_down" title="−1 dB">▼</button>
+            <input type="range" id="voice-tx-att" min="20" max="89.75" step="0.25" value="36" dir="rtl" />
+            <button type="button" class="radio-step" data-voice-pwr-step="1"
+                    data-i18n-title="radio.tx_power_up" title="+1 dB">▲</button>
+            <span id="voice-tx-att-label">-36 dB</span>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.nr_tip"
+                 title="Réduit le bruit de fond de l'écoute. Le décodeur n'est pas concerné.">
+            <input type="checkbox" id="voice-nr-on" />
+            <span data-i18n="voice.nr">Antibruit</span>
+            <input type="range" id="voice-nr" min="5" max="100" step="5" value="50" />
+            <span id="voice-nr-label">50 %</span>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.return_tip"
+                 title="Entendre la descente du satellite pendant l'émission (casque conseillé)">
+            <input type="checkbox" id="voice-return" />
+            <span data-i18n="voice.return">Écouter le retour</span>
+          </label>
+          <button id="voice-ptt" class="voice-ptt" type="button" disabled>PTT</button>
         </div>
         <div class="radio-spectrum-wrap">
           <canvas id="radio-rf-fft" class="radio-rf-fft"></canvas>

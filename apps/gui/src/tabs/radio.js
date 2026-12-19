@@ -5,7 +5,7 @@
 // capture:started on the bus so it never imports Settings/RX directly.
 import { invoke } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings, txBand } from "../lib/state.js";
+import { currentSettings, txBand, voiceTx } from "../lib/state.js";
 import { getSelectedBackendId, showToast } from "../lib/dom.js";
 import { escapeHtml } from "../lib/format.js";
 import { on, emit } from "../lib/bus.js";
@@ -129,22 +129,24 @@ export function updateTxFreqDisplay(skyHz, cfg) {
 let txBandSky = null; // sky frequency txBand was computed for (null: none, undefined: stale)
 
 /// QO-100: ask the backend whether a TX dialed at `skyHz` (downlink) lies in
-/// a segment open to the modem, and let the TX buttons follow; they give the
+/// a segment open to the modem, to voice, to a Tune, and let the TX buttons follow; they give the
 /// reason when pressed. Other families, or no known dial: no refusal.
 export async function refreshTxBand(skyHz) {
   const sky = isQo100() && Number.isFinite(skyHz) ? Math.round(skyHz) : null;
   if (sky === txBandSky) return;
   txBandSky = sky;
-  let refusal = null;
+  let refusals = {};
   if (sky !== null) {
     try {
-      refusal = await invoke("qo100_tx_refusal", { skyHz: sky });
+      refusals = await invoke("qo100_tx_refusals", { skyHz: sky });
     } catch (err) {
-      console.warn("[radio] qo100_tx_refusal", err);
+      console.warn("[radio] qo100_tx_refusals", err);
     }
     if (txBandSky !== sky) return; // a newer dial superseded this answer
   }
-  txBand.refusal = refusal || null;
+  txBand.modem = refusals.modem || null;
+  txBand.voice = refusals.voice || null;
+  txBand.tune = refusals.tune || null;
   emit("tx:band-changed");
 }
 
@@ -487,17 +489,20 @@ export async function setupRadioTab() {
   // CW tune carrier (TX) — toggle. Safety: stop it if the RX capture stops.
   document.getElementById("radio-tune-tx")?.addEventListener("click", () => {
     if (radioState.tuning) stopTuneTx();
-    else if (txBand.refusal) showToast(txBand.refusal); // a transmission too
+    else if (txBand.tune) showToast(txBand.tune); // a transmission too
+    else if (voiceTx.active) showToast(t("voice.err_busy"));
     else startTuneTx();
   });
   // TX / TX more / Stop of the TX tab, to watch the downlink while sending.
-  // Stop ends whatever transmits: the burst and a Tune.
+  // Stop ends whatever transmits: the burst, a Tune, voice.
   document.getElementById("radio-tx-start")?.addEventListener("click", () => emit("tx:start"));
   document.getElementById("radio-tx-more")?.addEventListener("click", () => emit("tx:more"));
   document.getElementById("radio-tx-stop")?.addEventListener("click", () => {
     if (radioState.txButtons?.active) emit("tx:stop");
     if (radioState.tuning) stopTuneTx();
+    if (voiceTx.active) emit("voice:stop");
   });
+  on("voice:changed", () => refreshRadioTxButtons());
   on("tx:buttons", (state) => {
     radioState.txButtons = state;
     refreshRadioTxButtons();
@@ -764,6 +769,7 @@ export function restoreRadioControls() {
   const lmax = document.getElementById("radio-level-max");
   if (lmin) lmin.value = String(r.level_min_dbfs);
   if (lmax) lmax.value = String(r.level_max_dbfs);
+  emit("radio:controls-restored");
 }
 
 export function pushRadioControlsLive() {
@@ -773,6 +779,7 @@ export function pushRadioControlsLive() {
     invokeRadio("set_monitor_output", { device: r.monitor_device });
     invokeRadio("set_monitor_volume", { gain: r.monitor_volume });
   }
+  emit("radio:push-live");
 }
 
 export function renderRadioGain() {
@@ -1429,7 +1436,8 @@ export function setTxAttenuation(attenDb, commit) {
     invoke("set_tune_power", { attenDb: v }).catch(() => {});
   } else {
     const now = performance.now();
-    if (commit || now - (radioState.lastTxPowerSend || 0) >= 120) {
+    // Voice has its own power (tabs/voice.js).
+    if (!voiceTx.active && (commit || now - (radioState.lastTxPowerSend || 0) >= 120)) {
       radioState.lastTxPowerSend = now;
       const deviceName = document.getElementById("rx-device-select")?.value;
       if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
@@ -1443,7 +1451,7 @@ export function setTxAttenuation(attenDb, commit) {
 }
 
 /// Mirror the TX tab's TX / TX more / Stop state; Stop is also live during a
-/// Tune.
+/// Tune and voice.
 export function refreshRadioTxButtons() {
   const s = radioState.txButtons;
   const apply = (id, look) => {
@@ -1459,7 +1467,7 @@ export function refreshRadioTxButtons() {
     document.getElementById("radio-tx-start")?.classList.toggle("tx-on", s.active);
   }
   const stop = document.getElementById("radio-tx-stop");
-  if (stop) stop.disabled = !(s && s.active) && !radioState.tuning;
+  if (stop) stop.disabled = !(s && s.active) && !radioState.tuning && !voiceTx.active;
 }
 
 /// Reflect the TX-tune button state (idle vs transmitting).
@@ -1872,7 +1880,7 @@ export function radioSnapHz(canvas, clientX) {
 
 // QO-100 NB transponder band-plan overlay, drawn on the RF spectrum in the
 // QO-100 family. Segments come from the backend (qo100_band.rs, AMSAT-DL plan
-// of December 2020): the ones open to this modem's TX are green, beacons and
+// of December 2020): the ones open to the modem's TX are green, beacons and
 // reserved frequencies red, voice (SSB) blue. Sky frequencies are mapped to
 // the IF-domain pixel axis via `ifHz = sky − skyOffset` so they track the
 // tuning and the LNB offset; anything off-screen is clipped.
@@ -1883,7 +1891,7 @@ export const QO100_BAND_MARKERS = [
 ];
 
 function bandSegmentColor(seg) {
-  if (seg.tx) return "rgba(90,220,110,0.16)";
+  if (seg.modem) return "rgba(90,220,110,0.16)";
   if (seg.kind === "beacon" || seg.kind === "reserved") return "rgba(255,90,70,0.14)";
   if (seg.kind === "ssb") return "rgba(110,160,230,0.08)";
   return "rgba(180,180,180,0.06)";

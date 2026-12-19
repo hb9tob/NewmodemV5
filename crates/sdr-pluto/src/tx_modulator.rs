@@ -10,7 +10,7 @@ use sdr_dsp::interpolator::PolyphaseInterpolator;
 use sdr_dsp::pm_mod::PhaseMod;
 use sdr_dsp::{filter_burst, ssb_tx_analytic_taps, ssb_tx_interp_taps, Sideband, AUDIO_RATE};
 
-use crate::device::PlutoSession;
+use crate::device::{NegotiatedRate, PlutoSession};
 
 /// Audio samples per TX block: ~21 ms at 48 kHz (49 KB on the wire at
 /// 576 kHz), short enough that a full-duplex RX READBUF never waits long
@@ -34,6 +34,43 @@ pub(crate) const FM_SCALE: f32 = 32_000.0;
 /// neighbouring QO-100 channels). The RF attenuation sets the power.
 const SSB_PEAK_TARGET: f32 = 0.92;
 
+/// I/Q scale of an SSB signal whose peaks are at 1.
+pub(crate) const SSB_FULL_SCALE: f32 = SSB_PEAK_TARGET * i16::MAX as f32;
+
+/// Analytic signal at the audio rate to I/Q on the wire.
+pub(crate) struct SsbUpconverter {
+    /// Scale to the DAC range.
+    scale: f32,
+    interp_re: PolyphaseInterpolator,
+    interp_im: PolyphaseInterpolator,
+}
+
+impl SsbUpconverter {
+    pub(crate) fn new(rate: &NegotiatedRate, scale: f32) -> Self {
+        let taps = ssb_tx_interp_taps(rate.sample_rate_hz as u32);
+        Self {
+            scale,
+            interp_re: PolyphaseInterpolator::with_taps(taps.clone(), rate.ratio),
+            interp_im: PolyphaseInterpolator::with_taps(taps, rate.ratio),
+        }
+    }
+
+    pub(crate) fn block(&mut self, z: &[Complex32]) -> Vec<u8> {
+        // Real taps keep the signal analytic and reject the images.
+        let re = self
+            .interp_re
+            .process(&z.iter().map(|c| c.re).collect::<Vec<_>>());
+        let im = self
+            .interp_im
+            .process(&z.iter().map(|c| c.im).collect::<Vec<_>>());
+        to_wire(
+            re.iter()
+                .zip(&im)
+                .map(|(i, q)| (i * self.scale, q * self.scale)),
+        )
+    }
+}
+
 /// One burst ready to be sent, block by block.
 pub(crate) struct Modulator {
     ratio: usize,
@@ -51,10 +88,7 @@ enum Kind {
     Ssb {
         /// Analytic signal at the audio rate.
         z: Vec<Complex32>,
-        /// Scale to the DAC range.
-        scale: f32,
-        interp_re: PolyphaseInterpolator,
-        interp_im: PolyphaseInterpolator,
+        up: SsbUpconverter,
     },
 }
 
@@ -94,16 +128,14 @@ impl Modulator {
                     .min(TX_SSB_BANDWIDTH_MAX_HZ);
                 let z = filter_burst(&ssb_tx_analytic_taps(bandwidth, Sideband::Usb), &audio);
                 let peak = z.iter().fold(0.0f32, |m, c| m.max(c.norm()));
-                let taps = ssb_tx_interp_taps(if_rate);
+                let scale = if peak > 1e-6 {
+                    SSB_FULL_SCALE / peak
+                } else {
+                    0.0
+                };
                 Kind::Ssb {
                     z,
-                    scale: if peak > 1e-6 {
-                        SSB_PEAK_TARGET * i16::MAX as f32 / peak
-                    } else {
-                        0.0
-                    },
-                    interp_re: PolyphaseInterpolator::with_taps(taps.clone(), ratio),
-                    interp_im: PolyphaseInterpolator::with_taps(taps, ratio),
+                    up: SsbUpconverter::new(&session.negotiated_rate, scale),
                 }
             }
         };
@@ -144,18 +176,7 @@ impl Modulator {
                 pm.process(&baseband, &mut iq);
                 to_wire(iq.iter().map(|c| (c.re * FM_SCALE, c.im * FM_SCALE)))
             }
-            Kind::Ssb {
-                z,
-                scale,
-                interp_re,
-                interp_im,
-            } => {
-                let block = take_block(z, from, Complex32::new(0.0, 0.0));
-                // Real taps keep the signal analytic and reject the images.
-                let re = interp_re.process(&block.iter().map(|c| c.re).collect::<Vec<_>>());
-                let im = interp_im.process(&block.iter().map(|c| c.im).collect::<Vec<_>>());
-                to_wire(re.iter().zip(&im).map(|(i, q)| (i * *scale, q * *scale)))
-            }
+            Kind::Ssb { z, up } => up.block(&take_block(z, from, Complex32::new(0.0, 0.0))),
         }
     }
 

@@ -41,6 +41,7 @@
 
 pub mod traits;
 
+pub mod audio_agc;
 pub mod audio_filters;
 pub mod beacon;
 pub mod beacon_message;
@@ -53,17 +54,22 @@ pub mod fm_demod;
 pub mod fm_mod;
 pub mod freq_xlating;
 pub mod interpolator;
+pub mod listening;
 pub mod nbfm_rx_chain;
+pub mod noise_reduction;
 pub mod pm_mod;
 pub mod rx_chain;
 pub mod spectrum;
+pub mod speech;
 pub mod ssb_rx_chain;
 pub mod ssb_tx_chain;
 
 pub use complex_fir::{analytic_bandpass_taps, filter_burst, ComplexFir, Sideband};
+pub use listening::SsbListening;
 pub use nbfm_rx_chain::{NbfmRxChain, NbfmRxChainConfig};
 pub use rx_chain::RxChain;
 pub use spectrum::SpectrumAnalyzer;
+pub use speech::SpeechProcessor;
 pub use ssb_rx_chain::{SsbRxChain, SsbRxChainConfig};
 pub use ssb_tx_chain::{ssb_tx_analytic_taps, ssb_tx_interp_taps, ssb_usb_iq, write_ssb_taps_csv};
 

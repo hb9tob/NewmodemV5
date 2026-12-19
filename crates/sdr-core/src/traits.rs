@@ -18,8 +18,12 @@
 //! raw `*mut sdrplay_api_DeviceParamsT` ergonomic without per-backend
 //! `unsafe impl Sync`.
 
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Receiver;
 use std::sync::Arc;
+use std::time::Instant;
+
+use num_complex::Complex32;
 
 use crate::capabilities::{AntennaChoice, BackendCapabilities};
 use crate::config::{GainSetting, SdrConfig};
@@ -74,6 +78,24 @@ pub trait SdrBackend: Send + Sync {
     ) -> Result<Box<dyn SdrDevice>, SdrError>;
 }
 
+/// Transmitter of a voice signal as it comes (SSB phone).
+pub trait VoiceSink: Send + Sync {
+    /// Go on the air and stay until `stop`; returns once the power amplifier
+    /// is released, whatever the outcome.
+    ///
+    /// `voice` gives the signal made since the last call, without waiting:
+    /// analytic, upper sideband, 48 kHz, `|z| <= 1`. The power amplifier is
+    /// keyed no earlier than `not_before`; `on_air` is called once the
+    /// transmitter is ready for the voice.
+    fn transmit(
+        &self,
+        voice: &mut dyn FnMut() -> Vec<Complex32>,
+        not_before: Instant,
+        on_air: &mut dyn FnMut(),
+        stop: &AtomicBool,
+    ) -> Result<(), SdrError>;
+}
+
 /// One opened SDR device. Owns the hardware until dropped.
 pub trait SdrDevice: Send {
     /// Echo back the descriptor that was used to open this device,
@@ -102,6 +124,11 @@ pub trait SdrDevice: Send {
     /// A `SampleSink` for TX, or `None` if this device is RX-only.
     /// `tx_worker` polls for `is_done` after `play_buffer(...)`.
     fn tx_sink(&self) -> Option<Arc<dyn io_audio::SampleSink>>;
+
+    /// A live SSB phone transmitter, or `None` (the default).
+    fn voice_sink(&self) -> Option<Arc<dyn VoiceSink>> {
+        None
+    }
 
     // ---- live-retune scaffolding ----
     //

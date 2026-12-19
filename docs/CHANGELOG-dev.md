@@ -2417,3 +2417,47 @@ on its first launches. To see where:
   screenshot not yet mirrored, which the Flathub build does.
 - `docs/FLATPAK.md`: the Flatpak procedure (setup, cargo-sources.json,
   build, test, lint, release upload, Flathub submission, pitfalls).
+
+## 2026-12-19: SSB phone on QO-100 (branch feat/qo100-voice)
+
+- Listening in SSB goes through `sdr_dsp::SsbListening`: the RX audio shift
+  is taken out, so speech is heard at its natural frequency, through a voice
+  filter of at most 2.7 kHz and a gain control. The audio of the decoder is
+  unchanged. The gain control comes out of `SsbRxChain` (`audio_agc`), where
+  it was never used.
+- Noise reduction of the SSB listening (`sdr_dsp::noise_reduction`, spectral
+  over-subtraction of gr-anr as tuned in Langstone-V3, at 8 kHz), strength
+  set by `set_noise_reduction`. The noise is tracked on a smoothed power:
+  11 dB of noise removed at the usual setting instead of 3.
+- `sdr_dsp::SpeechProcessor`: microphone to analytic SSB signal, gain,
+  high-pass, equaliser of Langstone-V3, compressor on the envelope, look-ahead
+  peak limiter.
+- Live SSB phone on the Pluto: `sdr_core::VoiceSink`, given by
+  `SdrDevice::voice_sink`. Keying, power, chain delay and release are those
+  of a burst; the DAC is kept 120 ms ahead, and 150 ms of voice ride out the
+  deliveries of the sound card and the drift of its clock. Every cut of the
+  voice is faded (5 ms).
+- Voice in the application: `v5_worker_base::voice` (microphone open with the
+  radio session, level events, one transmission of 5 min at most, listening
+  cut meanwhile unless asked for), commands `set_voice_mic`,
+  `set_voice_processing`, `set_voice_return`, `voice_start`, `voice_stop`,
+  settings `radio.voice` per channel family. It shares the TX slot, so it
+  excludes file TX, sounder and Tune.
+- QO-100 band plan by use: the modem as before, voice in the SSB and mixed
+  segments, Tune wherever one of the two may go.
+- Phone row in the Radio tab (QO-100): microphone, gain with its level,
+  compressor, noise reduction, downlink return (off by default), PTT by
+  button or space bar held. The receiver keeps running.
+- Speech compressor: looks 8 ms ahead instead of following the envelope, and
+  holds the level with the compression off too. The first word after a pause
+  went out 2-3 dB too loud and at -37 dB outside the channel, now as the rest
+  and at -74 dB.
+- Voice has its own TX power (`voice_tx_attenuation_db` of the Pluto, 6 dB
+  under the modem until set, same limit), with a slider in the phone row.
+- Voice TX band 300-2700 Hz with edges of 120 Hz instead of 300: 200 Hz was
+  only 9 dB down.
+- Speech compressor like the one of a mixing console: RMS detector, curve that
+  flattens through a 12 dB knee to 20:1, attack 3 ms, release 30 ms, make-up
+  gain, in three bands, after a phase rotator. A whistle goes out 6 dB lower
+  for the same mean level of the voice; nothing is clipped.
+- Voice: 1 dB more mean level, 1.3 dB more bass in the balance.
