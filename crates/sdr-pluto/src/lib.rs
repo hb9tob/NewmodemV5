@@ -60,6 +60,7 @@ pub mod sample_sink_adapter;
 pub mod tx;
 mod tx_modulator;
 mod uplink;
+mod voice;
 
 pub use backend::{PlutoBackend, PlutoDevice};
 pub use error::PlutoError;

@@ -47,7 +47,7 @@ use std::time::Duration;
 use sdr_core::{
     AgcMode, AntennaChoice, BackendCapabilities, BackendFeatures, DeviceDescriptor, GainSetting,
     ManualGainShape, ManualGainValue, RadioTuning, SampleRateStrategy, SdrBackend,
-    SdrCaptureHandle, SdrConfig, SdrDevice, SdrError,
+    SdrCaptureHandle, SdrConfig, SdrDevice, SdrError, VoiceSink,
 };
 
 use crate::device::{PlutoConfig, RxGainMode, DEFAULT_TX_CHAIN_DELAY_MS};
@@ -240,6 +240,10 @@ impl SdrDevice for PlutoDevice {
     }
 
     fn tx_sink(&self) -> Option<Arc<dyn io_audio::SampleSink>> {
+        Some(Arc::new(PlutoSink::new(self.pluto_config.clone())))
+    }
+
+    fn voice_sink(&self) -> Option<Arc<dyn VoiceSink>> {
         Some(Arc::new(PlutoSink::new(self.pluto_config.clone())))
     }
 

@@ -2389,3 +2389,8 @@ on its first launches. To see where:
 - `sdr_dsp::SpeechProcessor`: microphone to analytic SSB signal, gain,
   high-pass, equaliser of Langstone-V3, compressor on the envelope, look-ahead
   peak limiter.
+- Live SSB phone on the Pluto: `sdr_core::VoiceSink`, given by
+  `SdrDevice::voice_sink`. Keying, power, chain delay and release are those
+  of a burst; the DAC is kept 120 ms ahead, and 150 ms of voice ride out the
+  deliveries of the sound card and the drift of its clock. Every cut of the
+  voice is faded (5 ms).
