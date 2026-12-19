@@ -10,8 +10,8 @@
 //!   -> look-ahead peak limiter: |z| <= 1
 //! ```
 //!
-//! The equaliser is the one of Langstone-V3. The compressor is the one of a
-//! mixing console: an RMS detector, a gain curve that flattens through a wide
+//! The equaliser is the one of Langstone-V3, with 3 dB more bass. The
+//! compressor is the one of a mixing console: an RMS detector, a gain curve that flattens through a wide
 //! knee, attack and release in dB, make-up gain. It works in three bands, so
 //! that a whistle, all its power on one frequency, stays near the mean level
 //! of the voice, which is spread over the three. Nothing is ever clipped:
@@ -41,7 +41,7 @@ const VOICE_EDGE_HZ: f32 = 120.0;
 const STOPBAND_DB: f32 = 70.0;
 
 /// Equaliser bands: centre (Hz), gain (dB).
-const EQ_BANDS: [(f32, f32); 3] = [(450.0, -6.0), (1_200.0, 4.6), (2_500.0, 6.0)];
+const EQ_BANDS: [(f32, f32); 3] = [(450.0, -3.0), (1_200.0, 4.6), (2_500.0, 6.0)];
 const EQ_Q: f32 = 0.7;
 
 /// The phase rotator: all-pass sections at `ROTATOR_HZ`, pole radius at
@@ -54,9 +54,10 @@ const ROTATOR_RADIUS: f32 = 0.96;
 const CROSSOVERS_HZ: [f32; 2] = [900.0, 1_700.0];
 const CROSSOVER_EDGE_HZ: f32 = 200.0;
 const CROSSOVER_STOPBAND_DB: f32 = 55.0;
-/// RMS level (dB re full scale) a band flattens at, whatever the make-up
-/// gain: the threshold is the make-up gain below it.
-const COMP_LEVEL_DB: f32 = -8.0;
+/// RMS level (dB re full scale) each band flattens at, whatever the make-up
+/// gain: the threshold is the make-up gain below it. They set the balance of
+/// the compressed voice, the equaliser hardly does.
+const COMP_LEVEL_DB: [f32; 3] = [-5.0, -7.0, -7.0];
 const COMP_RATIO: f32 = 20.0;
 const COMP_KNEE_DB: f32 = 12.0;
 /// Window of the RMS detector (samples at 8 kHz, 20 ms).
@@ -284,7 +285,7 @@ impl BandCompressor {
             let power = self.band_power[k].push(bands[k]).max(shared[k]);
             let target = makeup_db.map_or(0.0, |makeup| {
                 let level_db = 10.0 * power.max(1e-12).log10();
-                makeup + knee_gain_db(level_db - (COMP_LEVEL_DB - makeup))
+                makeup + knee_gain_db(level_db - (COMP_LEVEL_DB[k] - makeup))
             });
             let speed = if target < self.gain_db[k] {
                 self.attack

@@ -2417,3 +2417,4 @@ on its first launches. To see where:
   flattens through a 12 dB knee to 20:1, attack 3 ms, release 30 ms, make-up
   gain, in three bands, after a phase rotator. A whistle goes out 6 dB lower
   for the same mean level of the voice; nothing is clipped.
+- Voice: 1 dB more mean level, 1.3 dB more bass in the balance.
