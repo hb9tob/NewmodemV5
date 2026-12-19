@@ -226,6 +226,7 @@ fn get_backend_library_status(backend_id: String) -> BackendLibraryStatus {
     app_log::log("sdr", format!("loading the {backend_id} library"));
     let (available, missing) = match backend_id.as_str() {
         "pluto" => (true, ""),
+        #[cfg(feature = "sdrplay")]
         "sdrplay" => (
             sdr_sdrplay::backend::SdrplayBackend.library_available(),
             "Bibliothèque libsdrplay_api introuvable : installer le SDK depuis https://www.sdrplay.com/api/.",

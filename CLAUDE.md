@@ -6,6 +6,9 @@
    `legacy`/`v3`/`v4` branches, no "experimental" modes kept alive behind a bool,
    no dead code kept "for reference". One implementation per job. Parameters
    that belong to the physics (profile, channel family) are data, not switches.
+   Single exception: the `sdrplay` cargo feature of the GUI (on by default),
+   turned off only by the Flatpak manifest, because the closed SDRplay SDK
+   headers cannot be in the Flatpak build. No other feature of this kind.
 3. Layered architecture, no cycles:
    v5-dsp (generic DSP, no frame knowledge)
      <- v5-phy (physical layer only: frame format, TX builder, RX window

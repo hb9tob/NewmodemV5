@@ -13,6 +13,7 @@ use sdr_core::{SdrBackend, SdrError};
 pub fn registered_backends() -> Vec<Arc<dyn SdrBackend>> {
     vec![
         Arc::new(sdr_pluto::backend::PlutoBackend),
+        #[cfg(feature = "sdrplay")]
         Arc::new(sdr_sdrplay::backend::SdrplayBackend),
         Arc::new(sdr_rtlsdr::backend::RtlsdrBackend),
     ]

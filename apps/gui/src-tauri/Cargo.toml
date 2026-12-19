@@ -7,6 +7,10 @@ license.workspace = true
 publish = false
 description = "NewModem V5 graphical front end (Tauri 2) over v5-worker."
 
+[features]
+default = ["sdrplay"]
+sdrplay = ["dep:sdr-sdrplay"]
+
 [[bin]]
 name = "v5-modem-gui"
 path = "src/main.rs"
@@ -25,7 +29,9 @@ v5-dsp = { path = "../../../crates/v5-dsp" }
 io-audio = { path = "../../../crates/io-audio" }
 sdr-core = { path = "../../../crates/sdr-core" }
 sdr-pluto = { path = "../../../crates/sdr-pluto" }
-sdr-sdrplay = { path = "../../../crates/sdr-sdrplay" }
+# Optional only for the Flatpak, which cannot build it (closed SDK headers,
+# see CLAUDE.md rule 2); every other build keeps the default.
+sdr-sdrplay = { path = "../../../crates/sdr-sdrplay", optional = true }
 sdr-rtlsdr = { path = "../../../crates/sdr-rtlsdr" }
 tauri = { version = "2", features = ["protocol-asset", "devtools"] }
 tauri-plugin-opener = "2"
