@@ -5,7 +5,7 @@
 # After a Cargo.lock change, regenerate cargo-sources.json (see the script).
 app-id: io.github.hb9tob.NewModemV5
 runtime: org.gnome.Platform
-runtime-version: '50'
+runtime-version: '51'
 sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable

@@ -3,8 +3,8 @@
 #   scripts/build_flatpak.sh <out.flatpak>
 # Needs, in the user installation (org.flatpak.Builder is the flatpak-builder
 # Flathub uses; the distro one may be too old for the current SDKs):
-#   flatpak install --user flathub org.flatpak.Builder org.gnome.Platform//50 \
-#       org.gnome.Sdk//50 org.freedesktop.Sdk.Extension.rust-stable//25.08
+#   flatpak install --user flathub org.flatpak.Builder org.gnome.Platform//51 \
+#       org.gnome.Sdk//51 org.freedesktop.Sdk.Extension.rust-stable//26.08
 # After a Cargo.lock change, regenerate packaging/flatpak/cargo-sources.json
 # with flatpak-cargo-generator.py (github.com/flatpak/flatpak-builder-tools):
 #   flatpak-cargo-generator.py Cargo.lock -o packaging/flatpak/cargo-sources.json

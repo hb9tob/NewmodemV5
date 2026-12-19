@@ -2411,3 +2411,7 @@ on its first launches. To see where:
   `--no-default-features`, the closed SDRplay SDK headers cannot be in its
   build. The SDRplay backend then is not registered. This is the single
   feature exception written into CLAUDE.md rule 2.
+- Runtime GNOME 51 (freedesktop 26.08, rust-stable//26.08); `--device=dri`
+  dropped (covered by `--device=all`). Built with org.flatpak.Builder: the
+  manifest passes flatpak-builder-lint; the repo check only reports the
+  screenshot not yet mirrored, which the Flathub build does.
