@@ -2405,3 +2405,7 @@ on its first launches. To see where:
 - Phone row in the Radio tab (QO-100): microphone, gain with its level,
   compressor, noise reduction, downlink return (off by default), PTT by
   button or space bar held. The receiver keeps running.
+- Speech compressor: looks 8 ms ahead instead of following the envelope, and
+  holds the level with the compression off too. The first word after a pause
+  went out 2-3 dB too loud and at -37 dB outside the channel, now as the rest
+  and at -74 dB.

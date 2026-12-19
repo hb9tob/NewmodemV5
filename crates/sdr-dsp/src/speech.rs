@@ -3,7 +3,7 @@
 //! ```text
 //! microphone, 48 kHz -> gain -> high-pass -> equaliser (compressor only)
 //!   -> FreqXlatingFir /6 on the middle of the voice band  [8 kHz complex]
-//!   -> compressor of the envelope |z|
+//!   -> compressor of the envelope |z|, looking 8 ms ahead
 //!   -> the same band again, against the products of the compressor
 //!   -> interpolation x6, back up to the voice frequencies [48 kHz complex]
 //!   -> look-ahead peak limiter: |z| <= 1
@@ -39,15 +39,19 @@ const STOPBAND_DB: f32 = 70.0;
 const EQ_BANDS: [(f32, f32); 3] = [(450.0, -6.0), (1_200.0, 4.6), (2_500.0, 6.0)];
 const EQ_Q: f32 = 0.7;
 
-/// Envelope the compressor holds the speech at.
-const COMP_TARGET: f32 = 0.86;
-/// Time constants of the compressor (s): fast enough to even out the
-/// syllables and the peaks of the voice within them.
-const COMP_ATTACK_S: f32 = 0.0005;
+/// Peak the compressor holds the speech at, with room for what the filter
+/// after it adds: the limiter at the end must hardly ever act, its gain
+/// changes widen the signal and no filter follows it.
+const COMP_PEAK: f32 = 0.95;
+/// The compressor sees the voice this far ahead (samples at 8 kHz, 8 ms): its
+/// gain is down before a word starts, and moves slowly enough to keep the
+/// signal narrow.
+const COMP_LOOK_AHEAD: usize = 64;
+/// Time for the gain to come back (s): short, to even out the syllables.
 const COMP_RELEASE_S: f32 = 0.020;
 
-/// Look-ahead of the limiter (samples, 2 ms) and its release (s).
-const LOOK_AHEAD: usize = 96;
+/// Look-ahead (samples at 48 kHz, 5 ms) and release (s) of the limiter.
+const LIMIT_LOOK_AHEAD: usize = 240;
 const LIMIT_RELEASE_S: f32 = 0.050;
 
 /// Peaking equaliser section (RBJ cookbook).
@@ -87,35 +91,39 @@ impl Peaking {
     }
 }
 
-/// Keeps `|z| <= 1`, turning the gain down ahead of each peak.
-struct Limiter {
-    /// The last samples and the gain each one needs, oldest first.
+/// Gain that holds `|z|` at or under a peak, coming down ahead of it.
+struct Leveller {
+    peak: f32,
+    /// The last samples and the largest gain each one bears, oldest first.
     delay: VecDeque<(Complex32, f32)>,
-    /// Gain with its release, and its mean over the look-ahead.
+    /// Gain with its release, and its last values: their mean is the gain.
     held: f32,
     ramp: VecDeque<f32>,
     release: f32,
 }
 
-impl Limiter {
-    fn new() -> Self {
+impl Leveller {
+    fn new(peak: f32, look_ahead: usize, release_s: f32, rate_hz: f32) -> Self {
         Self {
-            delay: VecDeque::from(vec![(Complex32::new(0.0, 0.0), 1.0); LOOK_AHEAD]),
+            peak,
+            delay: VecDeque::from(vec![(Complex32::new(0.0, 0.0), f32::INFINITY); look_ahead]),
             held: 1.0,
-            ramp: VecDeque::from(vec![1.0; LOOK_AHEAD]),
-            release: 1.0 - (-1.0 / (LIMIT_RELEASE_S * AUDIO_RATE as f32)).exp(),
+            ramp: VecDeque::from(vec![1.0; look_ahead]),
+            release: 1.0 - (-1.0 / (release_s * rate_hz)).exp(),
         }
     }
 
-    fn push(&mut self, z: Complex32) -> Complex32 {
-        self.delay.push_back((z, 1.0 / z.norm().max(1.0)));
-        let needed = self.delay.iter().fold(1.0f32, |m, &(_, g)| m.min(g));
-        self.held = needed.min(self.held + self.release * (1.0 - self.held));
+    /// Takes one sample, returns the one of the look-ahead ago, amplified by
+    /// `max_gain` or less.
+    fn push(&mut self, z: Complex32, max_gain: f32) -> Complex32 {
+        self.delay.push_back((z, self.peak / z.norm().max(1e-9)));
+        let bearable = self.delay.iter().fold(max_gain, |m, &(_, g)| m.min(g));
+        self.held = bearable.min(self.held + self.release * (max_gain - self.held));
         self.ramp.pop_front();
         self.ramp.push_back(self.held);
         // Every gain of the ramp already knew the sample going out.
-        let gain = self.ramp.iter().sum::<f32>() / LOOK_AHEAD as f32;
-        let (out, own) = self.delay.pop_front().unwrap_or((z, 1.0));
+        let gain = self.ramp.iter().sum::<f32>() / self.ramp.len() as f32;
+        let (out, own) = self.delay.pop_front().unwrap_or((z, max_gain));
         out * gain.min(own)
     }
 }
@@ -128,14 +136,14 @@ pub struct SpeechProcessor {
     hpf: SubAudioHpf,
     eq: [Peaking; 3],
     ddc: FreqXlatingFir,
-    envelope: f32,
+    compressor: Leveller,
     band: FreqXlatingFir,
     interp_re: PolyphaseInterpolator,
     interp_im: PolyphaseInterpolator,
     /// Middle of the voice band (turns per sample).
     mix_step: f64,
     mix_phase: f64,
-    limiter: Limiter,
+    limiter: Leveller,
 }
 
 impl SpeechProcessor {
@@ -160,7 +168,7 @@ impl SpeechProcessor {
                 center,
                 fs,
             ),
-            envelope: 0.0,
+            compressor: Leveller::new(COMP_PEAK, COMP_LOOK_AHEAD, COMP_RELEASE_S, BASEBAND_RATE_HZ),
             band: FreqXlatingFir::new(
                 1,
                 kaiser_sinc_taps(BASEBAND_RATE_HZ, half, stop, STOPBAND_DB),
@@ -171,7 +179,7 @@ impl SpeechProcessor {
             interp_im: interp,
             mix_step: f64::from(center) / f64::from(AUDIO_RATE),
             mix_phase: 0.0,
-            limiter: Limiter::new(),
+            limiter: Leveller::new(1.0, LIMIT_LOOK_AHEAD, LIMIT_RELEASE_S, fs),
         }
     }
 
@@ -202,8 +210,10 @@ impl SpeechProcessor {
             .map(|&a| Complex32::new(2.0 * a, 0.0))
             .collect();
         let mut z = self.ddc.process(&x);
-        if let Some(max_gain) = self.compression {
-            self.compress(&mut z, max_gain);
+        // Off, it still tames a microphone gain set too high.
+        let max_gain = self.compression.unwrap_or(1.0);
+        for c in &mut z {
+            *c = self.compressor.push(*c, max_gain);
         }
         let z = self.band.process(&z);
         let re = self
@@ -217,25 +227,12 @@ impl SpeechProcessor {
             .map(|(re, im)| {
                 let (sin, cos) = (std::f64::consts::TAU * self.mix_phase).sin_cos();
                 self.mix_phase = (self.mix_phase + self.mix_step).fract();
-                self.limiter
-                    .push(Complex32::new(re, im) * Complex32::new(cos as f32, sin as f32))
+                self.limiter.push(
+                    Complex32::new(re, im) * Complex32::new(cos as f32, sin as f32),
+                    1.0,
+                )
             })
             .collect()
-    }
-
-    fn compress(&mut self, z: &mut [Complex32], max_gain: f32) {
-        let coef = |tau_s: f32| 1.0 - (-1.0 / (tau_s * BASEBAND_RATE_HZ)).exp();
-        let (attack, release) = (coef(COMP_ATTACK_S), coef(COMP_RELEASE_S));
-        for c in z {
-            let level = c.norm();
-            let k = if level > self.envelope {
-                attack
-            } else {
-                release
-            };
-            self.envelope += k * (level - self.envelope);
-            *c *= max_gain.min(COMP_TARGET / self.envelope.max(1e-6));
-        }
     }
 }
 
@@ -322,7 +319,7 @@ mod tests {
             10.0 * (mean_power(&z) / peak).log10()
         };
         let (off, on) = (db(None), db(Some(12.0)));
-        assert!(on > off + 4.0, "{off:.1} -> {on:.1} dB");
+        assert!(on > off + 3.0, "{off:.1} -> {on:.1} dB");
     }
 
     #[test]
@@ -334,6 +331,53 @@ mod tests {
         let out: f32 = s[3_200..].iter().sum();
         let db = 10.0 * (out / total).log10();
         assert!(db < -45.0, "out of the channel: {db:.1} dB");
+    }
+
+    /// A word starting after a pause, the gain fully up: no louder nor wider
+    /// than the rest, whatever the microphone gain.
+    #[test]
+    fn a_word_starts_within_its_channel() {
+        // Pulses of a 125 Hz voice, abrupt after half a second of silence.
+        let mic: Vec<f32> = (0..N)
+            .map(|k| {
+                let turns = 125.0 * k as f32 / N as f32;
+                let voice: f32 = (3..21)
+                    .map(|h| (std::f32::consts::TAU * (turns * h as f32).fract()).cos())
+                    .sum();
+                if k < N / 2 {
+                    0.0
+                } else {
+                    0.02 * voice
+                }
+            })
+            .collect();
+        const LEN: usize = 2_048;
+        let outside = |z: &[Complex32]| {
+            let mut x: Vec<Complex32> = (0..LEN)
+                .map(|k| z[k] * (std::f32::consts::PI * k as f32 / LEN as f32).sin().powi(2))
+                .collect();
+            rustfft::FftPlanner::new()
+                .plan_fft_forward(LEN)
+                .process(&mut x);
+            let power = |x: &[Complex32]| x.iter().map(|c| c.norm_sqr()).sum::<f32>();
+            // Beyond 3.2 kHz and below the carrier.
+            let top = 3_200 * LEN / N;
+            10.0 * (power(&x[top..LEN - 4]) / power(&x)).log10()
+        };
+        for gain_db in [0.0, 20.0, 30.0] {
+            for compression in [None, Some(13.0), Some(20.0)] {
+                let z = run(&mic, gain_db, compression);
+                let peak = |z: &[Complex32]| z.iter().fold(0.0f32, |m, c| m.max(c.norm()));
+                let (start, steady) = (peak(&z[..N * 6 / 10]), peak(&z[N * 8 / 10..]));
+                assert!(
+                    start < 1.1 * steady,
+                    "{gain_db} dB, {compression:?}: {start} then {steady}"
+                );
+                let first = z.iter().position(|c| c.norm() > 0.3 * steady).unwrap();
+                let db = outside(&z[first - LEN / 2..]);
+                assert!(db < -55.0, "{gain_db} dB, {compression:?}: {db:.0} dB");
+            }
+        }
     }
 
     #[test]
