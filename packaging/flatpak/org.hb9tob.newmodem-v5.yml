@@ -12,6 +12,10 @@ finish-args:
   # The GUI forces GDK_BACKEND=x11 (WebKitGTK rendering), so X11/XWayland.
   - --socket=x11
   - --device=dri
+  # The WebKitGTK of the runtime renders in software (100 % CPU on the
+  # spectrum) when the DMA-BUF renderer is disabled, which the GUI does by
+  # default unless the variable is already set.
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=0
   # Sound card (cpal/ALSA through the PulseAudio/PipeWire socket).
   - --socket=pulseaudio
   # RTL-SDR / SDRplay USB, serial and CM108 PTT.

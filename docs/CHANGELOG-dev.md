@@ -2384,3 +2384,12 @@ on its first launches. To see where:
   `--device=all` (SDR USB, PTT), network (Pluto), home folder (save dir).
   Build needs `flatpak-builder` and the GNOME 50 Platform + Sdk in the user
   installation; work files under `target/flatpak`.
+
+## Flatpak: GPU rendering of the web view (2026-12-19)
+- The GUI sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` only when the variable is
+  not already set (as for `GDK_BACKEND`). The WebKitGTK of the GNOME 50
+  runtime falls back to software rendering without the DMA-BUF renderer:
+  the web process ran at 100 % CPU and the Radio-tab spectrum crawled. The
+  Flatpak manifest sets the variable to 0: Mesa (gallium) is loaded, ~20 %
+  CPU. deb, AppImage and Pi keep the previous behaviour.
+- The 5.5.0 Flatpak on the release was rebuilt with this binary.

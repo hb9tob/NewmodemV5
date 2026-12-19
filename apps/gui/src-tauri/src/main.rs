@@ -1006,10 +1006,15 @@ fn main() {
 
     // WebKitGTK on the Pi: the DMA-BUF renderer corrupts the surface after a
     // fullscreen switch, and native Wayland drops the compositor link; both
-    // are process settings of the web view, not modem switches.
+    // are process settings of the web view, not modem switches. A value
+    // already set by the environment wins: newer WebKitGTK (the Flatpak
+    // runtime) renders in software without the DMA-BUF renderer, so the
+    // Flatpak sets WEBKIT_DISABLE_DMABUF_RENDERER=0.
     #[cfg(target_os = "linux")]
     {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
         if std::env::var_os("GDK_BACKEND").is_none() {
             std::env::set_var("GDK_BACKEND", "x11");
         }
