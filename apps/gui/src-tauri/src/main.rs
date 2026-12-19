@@ -26,6 +26,7 @@ mod settings;
 mod sounder_cmd;
 mod tx_encode;
 mod tx_session;
+mod voice_cmd;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -34,6 +35,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use io_audio::devices::{list_input_devices, list_output_devices, DeviceInfo};
+use qo100_band::TxUse;
 use sdr_core::{DeviceDescriptor, GainSetting, ManualGainValue};
 use tauri::{AppHandle, Emitter, Manager, State};
 use v5_worker::journal::Journal;
@@ -73,7 +75,7 @@ pub struct AppState {
     /// Bumped whenever the TX source changes, so a late encode of an old
     /// source does not become the payload.
     pub tx_source_gen: AtomicU64,
-    /// File TX or sounder probe in progress.
+    /// File TX, sounder probe or voice in progress.
     pub tx_handle: Mutex<Option<TxHandle>>,
     pub ptt: SharedPtt,
     pub sounder_capture: Mutex<Option<SounderCapture>>,
@@ -83,20 +85,25 @@ pub struct AppState {
     /// Live TX attenuation of the tune carrier, in 1/100 dB, and the
     /// lowest attenuation (dB) its config allows.
     pub tune_atten: Mutex<Option<(Arc<AtomicU32>, f64)>>,
+    /// Microphone and processing of the SSB phone.
+    pub voice: voice_cmd::VoiceState,
 }
 
 impl AppState {
-    /// A file, a sounder probe or a tune carrier is on the air.
+    /// A file, a sounder probe, voice or a tune carrier is on the air.
     pub fn transmitting(&self) -> bool {
-        let file = self
+        let slot = self
             .tx_handle
             .lock()
             .is_ok_and(|h| h.as_ref().is_some_and(|h| !h.is_finished()));
-        let tune = self
-            .tune_stop
+        slot || self.tuning()
+    }
+
+    /// A tune carrier is on the air.
+    pub fn tuning(&self) -> bool {
+        self.tune_stop
             .lock()
-            .is_ok_and(|s| s.as_ref().is_some_and(|s| !s.load(Ordering::Relaxed)));
-        file || tune
+            .is_ok_and(|s| s.as_ref().is_some_and(|s| !s.load(Ordering::Relaxed)))
     }
 }
 
@@ -508,6 +515,7 @@ fn start_capture_from_wav(
 
 #[tauri::command]
 fn stop_capture(reason: StopReason, state: State<'_, AppState>) -> Result<(), String> {
+    state.voice.close_mic();
     let session = state.session.lock().map_err(|e| e.to_string())?.take();
     if let Some(s) = session {
         s.stop(reason);
@@ -694,7 +702,10 @@ fn start_tune(
         return Err("La fonction Tune n'est disponible que sur le Pluto.".into());
     }
     let settings = settings::load();
-    qo100_band::check_station_tx(&settings, &device_name)?;
+    qo100_band::check_station_tx(&settings, &device_name, TxUse::Tune)?;
+    if !v5_worker_base::tx_slot_free(&mut *state.tx_handle.lock().map_err(|e| e.to_string())?) {
+        return Err("TX déjà en cours".into());
+    }
     let cfg = settings.sdr_config_for("pluto", device_id);
     if cfg.tx_freq_hz == 0 {
         return Err("Fréquence TX nulle — accordez d'abord (QO-100).".into());
@@ -733,13 +744,27 @@ fn qo100_band_plan() -> Vec<qo100_band::Segment> {
 }
 
 /// Why a QO-100 transmission dialed at `sky_hz` (downlink) is refused
-/// (French), or `None` when it may go.
+/// (French), or `None` when it may go, for each use.
+#[derive(serde::Serialize)]
+struct TxRefusals {
+    modem: Option<String>,
+    voice: Option<String>,
+    tune: Option<String>,
+}
+
 #[tauri::command]
-fn qo100_tx_refusal(sky_hz: f64) -> Option<String> {
-    if !sky_hz.is_finite() || sky_hz < 0.0 {
-        return Some("Fréquence TX inconnue.".into());
+fn qo100_tx_refusals(sky_hz: f64) -> TxRefusals {
+    let refusal = |what| {
+        if !sky_hz.is_finite() || sky_hz < 0.0 {
+            return Some("Fréquence TX inconnue.".into());
+        }
+        qo100_band::tx_refusal(sky_hz.round() as u64, what)
+    };
+    TxRefusals {
+        modem: refusal(TxUse::Modem),
+        voice: refusal(TxUse::Voice),
+        tune: refusal(TxUse::Tune),
     }
-    qo100_band::tx_refusal(sky_hz.round() as u64)
 }
 
 /// Stop the CW tune carrier, if any.
@@ -1086,6 +1111,7 @@ fn main() {
                 radio: Mutex::new(None),
                 tune_stop: Mutex::new(None),
                 tune_atten: Mutex::new(None),
+                voice: voice_cmd::VoiceState::default(),
             });
             setup_kiosk(app);
             app_log::log("setup", "done, loading the interface");
@@ -1169,7 +1195,12 @@ fn main() {
             set_antenna,
             set_deviation,
             qo100_band_plan,
-            qo100_tx_refusal,
+            qo100_tx_refusals,
+            voice_cmd::set_voice_mic,
+            voice_cmd::set_voice_processing,
+            voice_cmd::set_voice_return,
+            voice_cmd::voice_start,
+            voice_cmd::voice_stop,
             set_ssb_bandwidth,
             set_squelch,
             set_monitor_output,

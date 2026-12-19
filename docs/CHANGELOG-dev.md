@@ -2394,3 +2394,14 @@ on its first launches. To see where:
   of a burst; the DAC is kept 120 ms ahead, and 150 ms of voice ride out the
   deliveries of the sound card and the drift of its clock. Every cut of the
   voice is faded (5 ms).
+- Voice in the application: `v5_worker_base::voice` (microphone open with the
+  radio session, level events, one transmission of 5 min at most, listening
+  cut meanwhile unless asked for), commands `set_voice_mic`,
+  `set_voice_processing`, `set_voice_return`, `voice_start`, `voice_stop`,
+  settings `radio.voice` per channel family. It shares the TX slot, so it
+  excludes file TX, sounder and Tune.
+- QO-100 band plan by use: the modem as before, voice in the SSB and mixed
+  segments, Tune wherever one of the two may go.
+- Phone row in the Radio tab (QO-100): microphone, gain with its level,
+  compressor, noise reduction, downlink return (off by default), PTT by
+  button or space bar held. The receiver keeps running.

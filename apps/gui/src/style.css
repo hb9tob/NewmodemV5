@@ -2935,6 +2935,34 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   color: #fff;
   font-weight: 600;
 }
+/* SSB phone row. */
+.voice-mic {
+  max-width: 14rem;
+}
+.voice-vu {
+  width: 80px;
+  height: 8px;
+  border: 1px solid #444;
+  background: #111;
+}
+.voice-vu > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: #66bb6a;
+}
+.voice-vu > span.hot {
+  background: #ef5350;
+}
+.voice-ptt {
+  min-width: 5.5rem;
+  font-weight: 700;
+  border: 1px solid #b71c1c;
+}
+.voice-ptt.tx-on {
+  background: #d32f2f;
+  color: #fff;
+}
 /* TX / TX more / Stop mirrored from the TX tab. */
 .radio-tx-run {
   gap: 0.25rem;

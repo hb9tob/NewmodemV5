@@ -8,7 +8,7 @@
 // setupSdrBusHandlers, mirroring the rx.js extraction.
 import { invoke, listen, convertFileSrc } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings, txBand, modemProfiles } from "../lib/state.js";
+import { currentSettings, txBand, voiceTx, modemProfiles } from "../lib/state.js";
 import { logEvent } from "../lib/log.js";
 import { fmtSeconds, txFormatBytes, isImageFilename } from "../lib/format.js";
 import { rxIsRunning, showToast } from "../lib/dom.js";
@@ -179,7 +179,7 @@ export function refreshTxButtons() {
   const tooLong = dur > hardSeconds;
   const warn = dur > warnSeconds && !tooLong;
 
-  const refusal = txBand.refusal;
+  const refusal = txBand.modem;
   const canTx = hasSource
     && hasCompressed
     && !txState.compressing
@@ -1087,8 +1087,12 @@ export async function txStart() {
 async function startBurst(moreCount) {
   if (!window.__TAURI__ || !window.__TAURI__.core) return;
   if (txState.txActive) return;
-  if (txBand.refusal) {
-    showToast(txBand.refusal);
+  if (voiceTx.active) {
+    showToast(t("voice.err_busy"));
+    return;
+  }
+  if (txBand.modem) {
+    showToast(txBand.modem);
     return;
   }
   if (!txState.estimate) {

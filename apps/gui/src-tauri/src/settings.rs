@@ -274,6 +274,40 @@ pub struct RadioUiSettings {
     pub level_min_dbfs: f32,
     /// Top of the spectrum/waterfall level window, dBFS.
     pub level_max_dbfs: f32,
+    /// SSB phone.
+    pub voice: VoiceSettings,
+}
+
+/// SSB phone of the Radio tab.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VoiceSettings {
+    /// Microphone; `None` = closed.
+    pub mic_device: Option<String>,
+    pub mic_gain_db: f32,
+    pub compressor: bool,
+    /// Amount of compression, 0..20 dB.
+    pub compression_db: f32,
+    /// Noise reduction of the listening.
+    pub noise_reduction: bool,
+    /// Its strength, 0..100 %.
+    pub noise_reduction_pct: f32,
+    /// Keep hearing the downlink while talking.
+    pub listen_return: bool,
+}
+
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        VoiceSettings {
+            mic_device: None,
+            mic_gain_db: 0.0,
+            compressor: true,
+            compression_db: 12.0,
+            noise_reduction: false,
+            noise_reduction_pct: 50.0,
+            listen_return: false,
+        }
+    }
 }
 
 impl Default for RadioUiSettings {
@@ -289,6 +323,7 @@ impl Default for RadioUiSettings {
             decay_db_s: 55.0,
             level_min_dbfs: -120.0,
             level_max_dbfs: -20.0,
+            voice: VoiceSettings::default(),
         }
     }
 }
