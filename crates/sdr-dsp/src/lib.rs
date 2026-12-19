@@ -60,6 +60,7 @@ pub mod noise_reduction;
 pub mod pm_mod;
 pub mod rx_chain;
 pub mod spectrum;
+pub mod speech;
 pub mod ssb_rx_chain;
 pub mod ssb_tx_chain;
 
@@ -68,6 +69,7 @@ pub use listening::SsbListening;
 pub use nbfm_rx_chain::{NbfmRxChain, NbfmRxChainConfig};
 pub use rx_chain::RxChain;
 pub use spectrum::SpectrumAnalyzer;
+pub use speech::SpeechProcessor;
 pub use ssb_rx_chain::{SsbRxChain, SsbRxChainConfig};
 pub use ssb_tx_chain::{ssb_tx_analytic_taps, ssb_tx_interp_taps, ssb_usb_iq, write_ssb_taps_csv};
 

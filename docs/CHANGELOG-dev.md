@@ -2386,3 +2386,6 @@ on its first launches. To see where:
   over-subtraction of gr-anr as tuned in Langstone-V3, at 8 kHz), strength
   set by `set_noise_reduction`. The noise is tracked on a smoothed power:
   11 dB of noise removed at the usual setting instead of 3.
+- `sdr_dsp::SpeechProcessor`: microphone to analytic SSB signal, gain,
+  high-pass, equaliser of Langstone-V3, compressor on the envelope, look-ahead
+  peak limiter.
