@@ -2413,3 +2413,7 @@ on its first launches. To see where:
   under the modem until set, same limit), with a slider in the phone row.
 - Voice TX band 300-2700 Hz with edges of 120 Hz instead of 300: 200 Hz was
   only 9 dB down.
+- Speech compressor like the one of a mixing console: RMS detector, curve that
+  flattens through a 12 dB knee to 20:1, attack 3 ms, release 30 ms, make-up
+  gain, in three bands, after a phase rotator. A whistle goes out 6 dB lower
+  for the same mean level of the voice; nothing is clipped.
