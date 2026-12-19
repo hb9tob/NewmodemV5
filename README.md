@@ -237,10 +237,9 @@ scripts/fix_appimage_egl.sh \
     dist/<ver>/newmodem-v5_<ver>_amd64.AppImage
 ```
 
-**Secret du collecteur (facultatif)** : l'envoi des sondages et des journaux
-est signé par un secret HMAC lu à la compilation dans
-`apps/gui/src-tauri/secret.txt` (hors git). Sans ce fichier, un secret factice
-est créé : la GUI fonctionne, mais le collecteur refuse les envois.
+**Secret du collecteur** : l'envoi des sondages et des journaux est signé par
+un secret HMAC lu à la compilation dans `apps/gui/src-tauri/secret.txt`. Ce
+fichier est public et versionné ; il sera changé si le collecteur est abusé.
 
 **Binaire optimisé pour la machine locale** (non distribuable) :
 
@@ -524,10 +523,9 @@ scripts/fix_appimage_egl.sh \
     dist/<ver>/newmodem-v5_<ver>_amd64.AppImage
 ```
 
-**Collector secret (optional)**: sounding and journal uploads are signed with
-an HMAC secret read at build time from `apps/gui/src-tauri/secret.txt` (not in
-git). Without it a placeholder is created: the GUI works, but the collector
-refuses the uploads.
+**Collector secret**: sounding and journal uploads are signed with an HMAC
+secret read at build time from `apps/gui/src-tauri/secret.txt`. The file is
+public and committed; it will be replaced if the collector gets abused.
 
 **Binary tuned for the local machine** (not for distribution):
 

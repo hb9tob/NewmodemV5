@@ -2393,3 +2393,9 @@ on its first launches. To see where:
   Flatpak manifest sets the variable to 0: Mesa (gallium) is loaded, ~20 %
   CPU. deb, AppImage and Pi keep the previous behaviour.
 - The 5.5.0 Flatpak on the release was rebuilt with this binary.
+
+## Collector secret made public (2026-12-19)
+- `apps/gui/src-tauri/secret.txt` is committed: a from-source build (Flathub)
+  must sign collector uploads, and the secret ships in every binary anyway.
+  It will be replaced if the collector gets flooded. `build.rs` no longer
+  writes a placeholder; the placeholder check of `collector_client` is gone.

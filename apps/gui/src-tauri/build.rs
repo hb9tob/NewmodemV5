@@ -14,21 +14,11 @@ fn main() {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     emit_commit(&manifest_dir);
 
-    // HMAC secret shared with the collector. The file is gitignored; a
-    // placeholder lets a fresh clone build, submissions are then refused by
-    // the collector until the real secret is installed.
-    let secret_path = manifest_dir.join("secret.txt");
-    if !secret_path.exists() {
-        let _ = std::fs::write(
-            &secret_path,
-            "0000000000000000000000000000000000000000000000000000000000000000\n",
-        );
-        println!(
-            "cargo:warning=secret.txt missing - placeholder created. Replace it with \
-             `openssl rand -hex 32` on both the GUI and collector sides."
-        );
-    }
-    println!("cargo:rerun-if-changed={}", secret_path.display());
+    // HMAC secret shared with the collector (committed, public).
+    println!(
+        "cargo:rerun-if-changed={}",
+        manifest_dir.join("secret.txt").display()
+    );
     println!("cargo:rerun-if-changed=build.rs");
 
     tauri_build::build();
