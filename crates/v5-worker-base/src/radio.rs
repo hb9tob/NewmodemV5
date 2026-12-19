@@ -188,6 +188,8 @@ pub enum RadioUiCommand {
     SetMonitorDevice(Option<String>),
     /// Noise reduction of the SSB listening, strength 0 to 1 (`None` = off).
     SetNoiseReduction(Option<f32>),
+    /// Cut the listening, the decoder still hears (voice TX).
+    SetMuted(bool),
     /// The tuned point is the beacon: set the LNB LO from it and search
     /// again. Ignored while locked, or without a beacon lock.
     CalibrateBeacon,
@@ -210,6 +212,7 @@ struct Listener {
     /// `None` in FM: the receiver's audio as it is.
     ssb: Option<SsbListening>,
     noise_reduction: Option<f32>,
+    muted: bool,
     /// cpal `Stream` is `!Send`: built and owned by the session thread.
     monitor: Option<AudioMonitor>,
 }
@@ -220,6 +223,7 @@ impl Listener {
             plan,
             ssb: None,
             noise_reduction: None,
+            muted: false,
             monitor: None,
         };
         l.rebuild();
@@ -246,10 +250,14 @@ impl Listener {
 
     fn push(&mut self, chunk: &[f32]) {
         if let Some(m) = self.monitor.as_ref() {
-            match self.ssb.as_mut() {
-                Some(ssb) => m.push(&ssb.process(chunk)),
-                None => m.push(chunk),
+            let mut audio = match self.ssb.as_mut() {
+                Some(ssb) => ssb.process(chunk),
+                None => chunk.to_vec(),
+            };
+            if self.muted {
+                audio.fill(0.0);
             }
+            m.push(&audio);
         }
     }
 }
@@ -577,6 +585,7 @@ fn apply_ui_command(
                 m.set_volume(g);
             }
         }
+        RadioUiCommand::SetMuted(muted) => listener.muted = muted,
         RadioUiCommand::SetNoiseReduction(strength) => listener.set_noise_reduction(strength),
         RadioUiCommand::SetMonitorDevice(dev) => match dev {
             None => {

@@ -187,7 +187,7 @@ pub fn write_tx_wav(path: &str, samples: &[f32]) {
 /// Switch the PTT to TX polarity. Best-effort: if writing to the port
 /// fails (cable unplugged mid-session, ...) we log and keep going — the
 /// worker is not in the business of aborting a transmission for that.
-fn ptt_engage(ptt: &SharedPtt) -> bool {
+pub(crate) fn ptt_engage(ptt: &SharedPtt) -> bool {
     let mut g = match ptt.lock() {
         Ok(g) => g,
         Err(_) => return false,
@@ -202,7 +202,7 @@ fn ptt_engage(ptt: &SharedPtt) -> bool {
     }
 }
 
-fn ptt_release(ptt: &SharedPtt) {
+pub(crate) fn ptt_release(ptt: &SharedPtt) {
     let mut g = match ptt.lock() {
         Ok(g) => g,
         Err(_) => return,
