@@ -57,8 +57,11 @@ fn hash_detection(h: &mut Fnv, d: &Detection) {
     }
 }
 
-/// Golden hash of the FM acquisition (see the module doc).
-const GOLDEN: u64 = 0x162e_7f7f_2ba8_a82e;
+/// Golden hash of the FM acquisition (see the module doc). Retaken when
+/// HIGH128 / HIGH256 joined the table: the hash of the first 15 profiles,
+/// acquired with all 17 templates, still gave the previous value
+/// 0x162e_7f7f_2ba8_a82e.
+const GOLDEN: u64 = 0x69c6_82e3_751c_fd65;
 
 #[test]
 fn fm_acquisition_unchanged() {

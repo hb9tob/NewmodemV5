@@ -2473,6 +2473,26 @@ on its first launches. To see where:
 - README rewritten: English first, QO-100 mode and how to switch to it,
   nothing left about earlier versions. INSTALL: switching to QO-100.
 
+## FM: HIGH128 and HIGH256, DVB-S2X 128APSK / 256APSK (2026-12-20)
+- v5-dsp: `apsk128_dvbs2x` (16+16+16+16+16+48) and `apsk256_dvbs2x`
+  (8 rings of 32), EN 302 307-2 V1.4.1 Tables 14a-b / 15a-c with the
+  135/180 (= 3/4) radius ratios; the 128APSK label table is transcribed by
+  script from the standard and its mirrored columns checked. Bit
+  interleaver: Table 9a read-out orders 4250316 / 50743612. 128APSK pads
+  the codeword with 6 zero bits (2310), as 32APSK pads 1.
+- Spec: FM profiles 15 HIGH128 and 16 HIGH256 (3/4, 2000 Bd, pilots 16/2,
+  1500 Hz), for on-air trials on the best links. Their outer rings have
+  no point at the QPSK angles: pilots stay QPSK at R_out, between data
+  points (section 5). The codeword zero-bit padding and the S2X
+  interleaver patterns are now written in section 7.
+- Net rate without META: HIGH128 8991 bit/s, HIGH256 10494 bit/s
+  (HIGH++ 7870). In the default RX search set (every profile but 5/6).
+- RX equaliser: 25 taps for 64APSK and denser.
+- Not done (later): channel study and comparison with QAM / ATSC 3.0
+  non-uniform constellations at equal peak power, FM and QO-100. The
+  simulator is known to be pessimistic; the study needs a new channel
+  measurement and a faster machine.
+
 ## QO-100: further attempt at a missed superframe (2026-12-20)
 - The coarse attempt searched +-300 Hz around the profile centre, without the
   RX audio shift: on the default 1300 Hz shift it could not find the signal.
