@@ -84,11 +84,11 @@ fn receive(mode: &str, snr_db: f64, drift: f64, follow: bool) -> Outcome {
             max_deviation_hz: 5_000.0,
             dc_tunable: true,
             demod_mode: DemodMode::SsbUsb,
-            ssb_bandwidth_hz: 5_500.0,
-            audio_shift_hz: 1_300.0,
+            ssb_bandwidth_hz: 7_000.0,
+            audio_shift_hz: 2_200.0,
         },
     );
-    let mut chain = RxChain::ssb(SsbRxChainConfig::new(FS, 5_500.0, 0.0, 1_300.0));
+    let mut chain = RxChain::ssb(SsbRxChainConfig::new(FS, 7_000.0, 0.0, 2_200.0));
     rt.apply_command(
         RadioCommand::SetDigitalOffset(CHANNEL_HZ as f32),
         &mut chain,
@@ -100,7 +100,7 @@ fn receive(mode: &str, snr_db: f64, drift: f64, follow: bool) -> Outcome {
         input_rate_hz: FS,
     });
     let cfg = RxConfig {
-        audio_shift_hz: 1_300.0,
+        audio_shift_hz: 2_200.0,
         profiles: vec![p],
         ..RxConfig::new(&QO100_FAMILY)
     };

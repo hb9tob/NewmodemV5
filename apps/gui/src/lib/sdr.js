@@ -192,7 +192,7 @@ export const QO100_SHIFT_HZ = -8_089_500_000;
 
 /// Default config of a backend for a channel family. Mirrors
 /// `default_sdr_config_for` in settings.rs: QO-100 starts on the middle
-/// beacon, SSB USB, LNB on, uplink shift, 5.5 kHz filter, 1300 Hz RX audio
+/// beacon, SSB USB, LNB on, uplink shift, 7 kHz filter, 2200 Hz RX audio
 /// shift, and a Pluto RF filter passing the whole transponder.
 export function makeDefaultSdrConfig(backendId, family) {
   const cfg = makeDefaultFmSdrConfig(backendId);
@@ -201,8 +201,8 @@ export function makeDefaultSdrConfig(backendId, family) {
   cfg.rx_freq_hz = ifHz;
   cfg.tx_freq_hz = QO100_BEACON_HZ + QO100_SHIFT_HZ;
   cfg.rx_demod_mode = "ssb_usb";
-  cfg.ssb_bandwidth_hz = 5500.0;
-  cfg.rx_audio_shift_hz = 1300;
+  cfg.ssb_bandwidth_hz = 7000.0;
+  cfg.rx_audio_shift_hz = 2200;
   if (backendId === "pluto") cfg.rf_bandwidth_hz = 540_000;
   Object.assign(cfg.backend_extras, {
     lnb_enabled: true, lnb_lo_hz: QO100_LNB_LO_HZ, tx_rx_shift_hz: QO100_SHIFT_HZ, rx_lo_hz: ifHz,

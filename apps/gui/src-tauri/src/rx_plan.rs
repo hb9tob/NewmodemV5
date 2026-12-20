@@ -102,7 +102,8 @@ mod tests {
     }
 
     /// On frequency, a transceiver-like 2.7 kHz receiver without shift holds
-    /// every profile, as does the suggested QO-100 preset (1300 Hz, 5.5 kHz);
+    /// every profile, as does the suggested QO-100 preset (2200 Hz, 7 kHz), even
+    /// for a station at either end of the CFO search range;
     /// 2.4 kHz (200-2600 Hz) does not hold 2400 Bd, 2.2 kHz not even 2000 Bd.
     #[test]
     fn suggested_preset_fits_every_profile() {
@@ -114,8 +115,11 @@ mod tests {
         };
         assert!(out(2400.0, "TURBO8") && !out(2400.0, "HIGH8"));
         assert!(out(2200.0, "HIGH8") && !out(2200.0, "NORMAL"));
-        assert_eq!(misfits(&all(), 1300.0, 5500.0), []);
-        assert!(warnings(&all(), 1300.0, 5500.0).is_empty());
+        let reach = QO100_FAMILY.carrier.cfo_search_hz;
+        for cfo in [-reach, 0.0, reach] {
+            assert_eq!(misfits(&all(), 2200.0 + cfo, 7000.0), []);
+        }
+        assert!(warnings(&all(), 2200.0, 7000.0).is_empty());
         // Too much shift pushes the top out of the filter.
         let w = warnings(&all(), 3500.0, 5500.0);
         assert!(!w.is_empty() && w[0].contains("hors du filtre"), "{w:?}");

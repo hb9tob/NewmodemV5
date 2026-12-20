@@ -2496,3 +2496,8 @@ on its first launches. To see where:
 - CPU, Ryzen: 180 s of noise, duty 0.023 -> 0.026; 13 on-air captures (690 s)
   16.8 -> 17.1 s, same 6 files and 675 codewords. Searched beyond at every
   window, the noise costs 0.036.
+- SDR receiver: 7 kHz SSB filter (new widest preset) and 2200 Hz RX audio
+  shift by default, so that the band of every profile stays in the filter over
+  the whole range. Saved settings are kept: an older 5.5 kHz / 1300 Hz setting
+  works over a shorter range (about -1.4 / +1.7 kHz at 2400 Bd).
+- Spec sections 1, 8 and 9 (user request).

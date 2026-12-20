@@ -53,7 +53,7 @@ pub struct SdrConfig {
     pub rx_demod_mode: DemodMode,
     /// Width of the SSB channel in Hz, from 200 Hz of audio up, used only in
     /// `SsbUsb` mode: presets
-    /// 2200 / 2400 / 2700 / 3600 / 5500, at most 6000. Default 2700.
+    /// 2200 / 2400 / 2700 / 3600 / 5500 / 7000, at most 7000. Default 2700.
     #[serde(default = "default_ssb_bandwidth_hz")]
     pub ssb_bandwidth_hz: f32,
     /// RX audio shift in Hz, `SsbUsb` only (QO-100 station setting, spec

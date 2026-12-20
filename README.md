@@ -101,6 +101,9 @@ repeaters, choose *FM (NBFM repeater)* again.
 **Radio tab**
 - **Beacon lock**: with the LNB enabled, the receiver locks on the middle
   beacon (10489.750 MHz) and follows the drift of the LNB.
+- **Tuning**: with an SDR receiver, a station up to 2 kHz off the tuning is
+  found and decoded (*Band* 7 kHz, *RX shift* 2200 Hz). Closest to the tuning
+  first: beyond 300 Hz, the strongest signal hides the others.
 - **Band plan**: files can only be sent in the digimode (10489.580 –
   10489.650 MHz) and mixed (10489.865 – 10489.990 MHz) segments. Anywhere else
   the transmission is refused, with the reason.
@@ -420,6 +423,10 @@ les relais, choisir de nouveau *FM (relais NBFM)*.
 **Onglet Radio**
 - **Verrouillage sur la balise** : LNB activé, le récepteur s'accroche à la
   balise du milieu (10489,750 MHz) et suit la dérive du LNB.
+- **Accord** : avec un récepteur SDR, une station jusqu'à 2 kHz de l'accord
+  est trouvée et décodée (*Bande* 7 kHz, *Décal. RX* 2200 Hz). Le plus près de
+  l'accord passe d'abord ; au-delà de 300 Hz, le signal le plus fort masque les
+  autres.
 - **Plan de bande** : les fichiers ne s'émettent que dans les segments
   digimodes (10489,580 – 10489,650 MHz) et mixte (10489,865 – 10489,990 MHz).
   Ailleurs, l'émission est refusée et la raison affichée.

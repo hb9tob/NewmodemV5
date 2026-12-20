@@ -59,12 +59,12 @@ pub fn ssb_high_hz(ssb_bandwidth_hz: f32) -> f32 {
 pub const DEFAULT_AUDIO_LOW_EDGE_HZ: f32 = 100.0;
 
 /// Widest SSB channel bandwidth the chain builds (Hz): the presets are
-/// 2200 / 2400 / 2700 (transceiver-like), 3600 and 5500 (SDR receiver
+/// 2200 / 2400 / 2700 (transceiver-like), 3600, 5500 and 7000 (SDR receiver
 /// with an RX audio shift). A wider request is clamped to it.
-pub const SSB_BANDWIDTH_MAX_HZ: f32 = 6000.0;
+pub const SSB_BANDWIDTH_MAX_HZ: f32 = 7000.0;
 
 /// SSB channel bandwidth presets (Hz) offered to the operator.
-pub const SSB_BANDWIDTH_PRESETS_HZ: [f32; 5] = [2200.0, 2400.0, 2700.0, 3600.0, 5500.0];
+pub const SSB_BANDWIDTH_PRESETS_HZ: [f32; 6] = [2200.0, 2400.0, 2700.0, 3600.0, 5500.0, 7000.0];
 
 /// Configuration for [`SsbRxChain`]. Mirrors
 /// [`NbfmRxChainConfig`](crate::nbfm_rx_chain::NbfmRxChainConfig) so the
@@ -319,6 +319,7 @@ impl SsbRxChain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::complex_fir::{SSB_MIN_TRANSITION_HZ, SSB_TRANSITION_RATIO};
     use std::f32::consts::PI;
 
     /// Synthesize an SDR IQ stream carrying a single USB tone: a real
@@ -491,7 +492,9 @@ mod tests {
             println!("{bw} Hz: {low:.1} dB at 200 Hz, {mid:.1} at 1500, {top:.1} at {high}");
             assert!((low + 3.0).abs() < 0.5, "{bw}: {low} dB at the low edge");
             assert!(mid.abs() < 0.5 && top.abs() < 0.5, "{bw}: {mid}, {top} dB");
-            assert!(gain_db(bw, high + 600.0) < -50.0, "{bw}: not cut above");
+            // The skirt is a share of the half width (analytic_bandpass_taps).
+            let skirt = (0.5 * bw * SSB_TRANSITION_RATIO).max(SSB_MIN_TRANSITION_HZ) + 100.0;
+            assert!(gain_db(bw, high + skirt) < -50.0, "{bw}: not cut above");
         }
     }
 

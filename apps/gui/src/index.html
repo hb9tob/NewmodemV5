@@ -1028,12 +1028,13 @@
               <option value="2700" selected>2,7 kHz</option>
               <option value="3600">3,6 kHz</option>
               <option value="5500">5,5 kHz</option>
+              <option value="7000">7 kHz</option>
             </select>
             <!-- RX audio shift (spec section 1): the SDR LO sits this much
                  lower, the modem audio comes out higher and the decoder
                  searches there. Open-time: a change restarts the RX. -->
             <span data-i18n="radio.rx_shift" data-i18n-title="radio.rx_shift_tip"
-                  title="Décalage audio RX : l'OL du récepteur est placé d'autant plus bas, le signal sort plus haut dans l'audio et le décodeur le cherche là. QO-100 : 1300 Hz avec la bande 5,5 kHz. Redémarre la réception.">Décal. RX</span>
+                  title="Décalage audio RX : l'OL du récepteur est placé d'autant plus bas, le signal sort plus haut dans l'audio et le décodeur le cherche là. QO-100 : 2200 Hz avec la bande 7 kHz, pour trouver une station jusqu'à 2 kHz de l'accord. Redémarre la réception.">Décal. RX</span>
             <input type="number" id="radio-rx-shift" min="-3000" max="3000" step="50" value="0" />
             <span>Hz</span>
             <span id="radio-rx-plan-warn" class="radio-rx-plan-warn" hidden>⚠</span>
