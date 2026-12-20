@@ -12,6 +12,10 @@ pub enum ConstellationType {
     Apsk32,
     /// 64-APSK DVB-S2X (4+12+20+28).
     Apsk64,
+    /// 128-APSK DVB-S2X (16+16+16+16+16+48).
+    Apsk128,
+    /// 256-APSK DVB-S2X (8 rings of 32).
+    Apsk256,
 }
 
 impl ConstellationType {
@@ -22,6 +26,8 @@ impl ConstellationType {
             Self::Apsk16 => 4,
             Self::Apsk32 => 5,
             Self::Apsk64 => 6,
+            Self::Apsk128 => 7,
+            Self::Apsk256 => 8,
         }
     }
 }

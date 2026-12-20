@@ -48,6 +48,13 @@ fn column_permutation(ct: ConstellationType) -> &'static [usize] {
         // sector selection, more demanding) receive the more reliable
         // LDPC systematic bits.
         ConstellationType::Apsk64 => &[5, 4, 3, 2, 1, 0],
+        // 128-APSK and 256-APSK: EN 302 307-2 V1.4.1 Table 9a, MODCODs
+        // 128APSK 135/180 (read-out order 4250316) and 256APSK 135/180
+        // (50743612). The table gives the column read out at each label
+        // position; this function maps column -> label position, so the
+        // entries are the inverse of the read-out order.
+        ConstellationType::Apsk128 => &[3, 5, 1, 4, 0, 2, 6],
+        ConstellationType::Apsk256 => &[1, 6, 7, 4, 3, 0, 5, 2],
     }
 }
 
@@ -106,6 +113,34 @@ pub fn apply_permutation_f32(input: &[f32], perm: &[usize]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The S2X permutations are the inverse of the Table 9a read-out order:
+    /// label position j carries column read_out[j].
+    #[test]
+    fn s2x_permutations_invert_table_9a_read_out_order() {
+        for (ct, read_out) in [
+            (ConstellationType::Apsk128, "4250316"),
+            (ConstellationType::Apsk256, "50743612"),
+        ] {
+            let pi = column_permutation(ct);
+            assert_eq!(pi.len(), ct.bits_per_sym());
+            for (j, c) in read_out.bytes().enumerate() {
+                assert_eq!(pi[(c - b'0') as usize], j, "{ct:?} position {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn s2x_tables_are_bijections_on_padded_codewords() {
+        for ct in [ConstellationType::Apsk128, ConstellationType::Apsk256] {
+            let n = padded_cw_bits(2304, ct);
+            let mut perm = interleave_table(n, ct);
+            perm.sort_unstable();
+            assert_eq!(perm, (0..n).collect::<Vec<_>>(), "{ct:?}");
+        }
+        assert_eq!(padded_cw_bits(2304, ConstellationType::Apsk128), 2310);
+        assert_eq!(padded_cw_bits(2304, ConstellationType::Apsk256), 2304);
+    }
 
     #[test]
     fn interleave_deinterleave_roundtrip() {
