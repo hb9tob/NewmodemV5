@@ -2480,3 +2480,8 @@ on its first launches. To see where:
   superframe decoded.
 - Test with a 1300 Hz shift and a neighbour 10 dB stronger 2.7 kHz higher
   (fails with the old centre).
+
+## QO-100 search over +-2 kHz (2026-12-20)
+- Coarse CFO: the band template slides over the spectrum by FFT, so the cost
+  hardly depends on the range searched. Same values as the direct sum (unit
+  test). Centres under Rs / 2 are left out; a silent window gives 0.
