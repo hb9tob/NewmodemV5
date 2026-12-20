@@ -96,7 +96,7 @@ use FamilyId::{Fm as FM, Qo100 as QO};
 use LdpcRate as R;
 
 /// The FM family table of spec section 2, indexed by `profile_index`.
-pub(crate) static FM_PROFILES: [Profile; 17] = [
+pub(crate) static FM_PROFILES: [Profile; 21] = [
     row(FM, 0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
     row(FM, 1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
     row(FM, 2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
@@ -179,6 +179,54 @@ pub(crate) static FM_PROFILES: [Profile; 17] = [
         16,
         2,
         1500.0,
+    ),
+    row(
+        FM,
+        17,
+        "TURBO128",
+        C::Apsk128,
+        R::R3_4,
+        20,
+        0.20,
+        16,
+        2,
+        1740.0,
+    ),
+    row(
+        FM,
+        18,
+        "TURBO256",
+        C::Apsk256,
+        R::R3_4,
+        20,
+        0.20,
+        16,
+        2,
+        1740.0,
+    ),
+    row(
+        FM,
+        19,
+        "INSANE128",
+        C::Apsk128,
+        R::R3_4,
+        18,
+        0.20,
+        16,
+        2,
+        1900.0,
+    ),
+    row(
+        FM,
+        20,
+        "INSANE256",
+        C::Apsk256,
+        R::R3_4,
+        18,
+        0.20,
+        16,
+        2,
+        1900.0,
     ),
 ];
 
@@ -365,7 +413,7 @@ mod tests {
         let idx = |f: &crate::family::ChannelFamily| -> Vec<u8> {
             f.profiles.iter().map(|p| p.index).collect()
         };
-        assert_eq!(idx(&FM_FAMILY), (0..17).collect::<Vec<u8>>());
+        assert_eq!(idx(&FM_FAMILY), (0..21).collect::<Vec<u8>>());
         // Spec section 2.2: index 5 (former HIGH56) is not assigned.
         assert_eq!(idx(&QO100_FAMILY), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12]);
     }
@@ -392,7 +440,7 @@ mod tests {
             fm,
             [
                 500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, r,
-                r, 2000.0, 2400.0, r, 2000.0, 2000.0
+                r, 2000.0, 2400.0, r, 2000.0, 2000.0, 2400.0, 2400.0, r, r
             ]
         );
         let qo: Vec<f64> = QO100_FAMILY
@@ -505,6 +553,12 @@ mod tests {
                 // HIGH256: 288 data, 16/2: 18 groups * 18 = 324;
                 //          (8000 - 128) / 324 = 24.3 -> 24.
                 (324, 24, 7904),
+                // TURBO: (9600 - 128) / 378 = 25.06 -> 25; / 324 = 29.2 -> 29.
+                (378, 25, 9578),
+                (324, 29, 9524),
+                // INSANE: (10666.67 - 128) / 378 = 27.9 -> 27; / 324 = 32.5 -> 32.
+                (378, 27, 10334),
+                (324, 32, 10496),
             ],
         );
     }

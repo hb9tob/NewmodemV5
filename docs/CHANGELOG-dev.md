@@ -2492,3 +2492,20 @@ on its first launches. To see where:
   non-uniform constellations at equal peak power, FM and QO-100. The
   simulator is known to be pessimistic; the study needs a new channel
   measurement and a faster machine.
+
+## FM: TURBO / INSANE 128 and 256 (2026-12-20)
+- Profiles 17 TURBO128, 18 TURBO256 (2400 Bd, 1740 Hz), 19 INSANE128,
+  20 INSANE256 (2666.67 Bd, 1900 Hz): 3/4, pilots 16/2, for on-air trials.
+  Net rate without META: 10825 / 12628 / 12040 / 14049 bit/s.
+- The 15 older FM profiles are bit-identical in TX. Acquisition: same
+  detections; the TURBO128 template is the longest and enlarges the
+  correlation FFT, which moves the last digits (fingerprint retaken).
+- `every_profile_every_scenario` runs the 256APSK profiles at 25 dB: at
+  20 dB TURBO256 / INSANE256 sit at Es/N0 20.1-20.5 dB, the 256APSK 3/4
+  threshold (TURBO256 23-26 of 30 CWs, INSANE256 15-30 of 33, no wrong
+  payload); at 25 dB every CW decodes.
+- Acquisition cost grows ~3.4 ms per searched profile per 4.43 s window
+  (Surface, release): 15 / 17 / 21 FM profiles 53 / 58 / 72 ms.
+- `worker_thread_delivers_events` waits for the file (30 s at most)
+  instead of a fixed 300 ms: the debug build with 21 profiles ran behind
+  the 5x realtime feed when the other tests ran in parallel (no backlog).

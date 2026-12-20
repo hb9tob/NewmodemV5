@@ -60,8 +60,11 @@ fn hash_detection(h: &mut Fnv, d: &Detection) {
 /// Golden hash of the FM acquisition (see the module doc). Retaken when
 /// HIGH128 / HIGH256 joined the table: the hash of the first 15 profiles,
 /// acquired with all 17 templates, still gave the previous value
-/// 0x162e_7f7f_2ba8_a82e.
-const GOLDEN: u64 = 0x69c6_82e3_751c_fd65;
+/// 0x162e_7f7f_2ba8_a82e. Retaken again for TURBO / INSANE 128 / 256: the
+/// first 17 profiles give the same detections (count, profile, CTRL), with
+/// last-digit changes only (start < 1e-7 sample, ratio < 2e-6 relative)
+/// because the TURBO128 template is the longest and enlarges the FFT.
+const GOLDEN: u64 = 0xac4f_4c1b_9a47_2063;
 
 #[test]
 fn fm_acquisition_unchanged() {

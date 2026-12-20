@@ -45,10 +45,15 @@ has its own profile table (section 2.1); every profile has a fixed symbol rate.
 | 14  | INSANE8  | 8PSK    | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
 | 15  | HIGH128  | 128APSK | 3/4  | 2000    | 24  | 0.20 | 16/2       | 1500      |
 | 16  | HIGH256  | 256APSK | 3/4  | 2000    | 24  | 0.20 | 16/2       | 1500      |
+| 17  | TURBO128 | 128APSK | 3/4  | 2400    | 20  | 0.20 | 16/2       | 1740      |
+| 18  | TURBO256 | 256APSK | 3/4  | 2400    | 20  | 0.20 | 16/2       | 1740      |
+| 19  | INSANE128| 128APSK | 3/4  | 2666.67 | 18  | 0.20 | 16/2       | 1900      |
+| 20  | INSANE256| 256APSK | 3/4  | 2666.67 | 18  | 0.20 | 16/2       | 1900      |
 profile_index = idx (CTRL, 1 byte). LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps.
 Occupied band (centre +- 0.6 Rs): ULTRA 900-1500 Hz, ROBUST 700-1900 Hz,
 NORMAL 500-2300 Hz, HIGH family (HIGH8, HIGH128, HIGH256 included) 300-2700 Hz, TURBO
-(TURBO8 included) 300-3180 Hz, INSANE (INSANE8 included) 300-3500 Hz.
+(TURBO8, TURBO128, TURBO256 included) 300-3180 Hz, INSANE (INSANE8,
+INSANE128, INSANE256 included) 300-3500 Hz.
 
 ### 2.1 Channel families
 - The channel family (FM, QO-100; later HF) is a station setting. Each
@@ -72,8 +77,8 @@ NORMAL 500-2300 Hz, HIGH family (HIGH8, HIGH128, HIGH256 included) 300-2700 Hz, 
   decoded, while HIGH+ failed at every SNR from +12 dB and kept 16-25
   codewords lost at 30 dB with the -1 dB echo. INSANE8 fails at 15 dB
   even on the clean link.
-- HIGH128 and HIGH256 (128APSK / 256APSK 3/4) are in the table to be
-  evaluated on air, on the best links only: DVB-S2X lists their ideal
+- The 128APSK / 256APSK 3/4 profiles (HIGH, TURBO and INSANE rates)
+  are in the table to be evaluated on air, on the best links only: DVB-S2X lists their ideal
   AWGN threshold at Es/N0 17.7 / 19.6 dB (64APSK 11/15: 14.8 dB). The
   digit is the constellation order, as for HIGH8. The operator may
   exclude them from the searched subset (section 2.1).
@@ -385,4 +390,8 @@ than 16 s after the last META SF (lead-in and EOT excluded).
 | INSANE8 | 2666.67 | 816 | 1224 | 12 | 9920 | 3.720 | 4.179 | 7.10 | 5574.2 | 5407.4 | - | - |
 | HIGH128 | 2000.00 | 378 | 1296 | 20 | 7688 | 3.844 | 4.492 | 14.15 | 8990.6 | 8511.3 | - | - |
 | HIGH256 | 2000.00 | 324 | 1296 | 24 | 7904 | 3.952 | 4.600 | 12.55 | 10493.9 | 9949.5 | - | - |
+| TURBO128 | 2400.00 | 378 | 1296 | 25 | 9578 | 3.991 | 4.531 | 13.87 | 10824.8 | 10357.6 | - | - |
+| TURBO256 | 2400.00 | 324 | 1296 | 29 | 9524 | 3.968 | 4.508 | 12.31 | 12628.0 | 12079.5 | - | - |
+| INSANE128 | 2666.67 | 378 | 1296 | 27 | 10334 | 3.875 | 4.361 | 13.78 | 12039.5 | 11672.3 | - | - |
+| INSANE256 | 2666.67 | 324 | 1296 | 32 | 10496 | 3.936 | 4.422 | 12.20 | 14048.8 | 13493.4 | - | - |
 <!-- END generated -->
