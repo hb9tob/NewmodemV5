@@ -330,7 +330,17 @@ fn worker_thread_delivers_events() {
         ring.push(chunk);
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(Duration::from_millis(300));
+    // Wait for the file rather than a fixed delay: an unoptimised build
+    // searching every profile runs behind the 5x realtime feed.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline
+        && !sink
+            .events()
+            .iter()
+            .any(|(_, v)| matches!(RxEvent::from_json(v), Some(RxEvent::FileComplete { .. })))
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     h.stop();
     let ev: Vec<RxEvent> = sink
         .events()
