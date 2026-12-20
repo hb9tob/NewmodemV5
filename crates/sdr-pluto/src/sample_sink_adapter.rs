@@ -56,6 +56,9 @@ impl SampleSink for PlutoSink {
         // Drop on PlaybackHandle's `_stream: Box<dyn Any>` cascades
         // to TxJob's existing Drop (sets stop flag, joins worker).
         let (signal_at, stages) = (job.signal_at, job.stages.clone());
-        Ok(PlaybackHandle::new(pos, total, Box::new(job)).with_start(signal_at, stages))
+        let failure = job.failure.clone();
+        Ok(PlaybackHandle::new(pos, total, Box::new(job))
+            .with_start(signal_at, stages)
+            .with_failure(failure))
     }
 }

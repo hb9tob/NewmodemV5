@@ -11,7 +11,7 @@
 //! buffer and releases the PA on every way out.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -37,9 +37,6 @@ const TX_KERNEL_BUFFERS: usize = 16;
 /// Silence kept on the air after the last data sample is due out of the DAC,
 /// before the PA is released.
 pub(crate) const TX_DRAIN_MARGIN: Duration = Duration::from_millis(300);
-
-/// Time between two push errors reported on stderr.
-const STATUS_TICK_PERIOD: Duration = Duration::from_secs(2);
 
 /// Durations of the steps before the first sample of a burst, in order.
 pub type TxStages = Vec<(&'static str, Duration)>;
@@ -72,11 +69,13 @@ impl PlutoSink {
         let total_samples = audio_samples.len();
         let pos = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
+        let failure = Arc::new(Mutex::new(None));
         let (ready_tx, ready_rx) =
             std::sync::mpsc::channel::<Result<(Instant, TxStages), PlutoError>>();
 
         let pos_thread = Arc::clone(&pos);
         let stop_thread = Arc::clone(&stop);
+        let failure_thread = Arc::clone(&failure);
         let config = self.config.clone();
         let thread = thread::spawn(move || {
             let mut laps = Laps::start();
@@ -89,7 +88,12 @@ impl PlutoSink {
             match burst {
                 Ok(burst) => {
                     let _ = ready_tx.send(Ok((burst.signal_at, laps.stages)));
-                    burst.run(&pos_thread, &stop_thread);
+                    if let Err(e) = burst.run(&pos_thread, &stop_thread) {
+                        eprintln!("[pluto-tx] {e}");
+                        if let Ok(mut f) = failure_thread.lock() {
+                            *f = Some(e.to_string());
+                        }
+                    }
                 }
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
@@ -103,6 +107,7 @@ impl PlutoSink {
                 total_samples,
                 signal_at,
                 stages,
+                failure,
                 stop,
                 thread: Some(thread),
             }),
@@ -130,8 +135,7 @@ impl PlutoSink {
         let on_air = uplink::of(&session.config.uri).go_on_air()?;
         let audio = audio_samples.to_vec();
         let burst = Burst::start(session, on_air, audio, Instant::now(), &mut laps)?;
-        burst.run(&AtomicUsize::new(0), &stop);
-        Ok(())
+        burst.run(&AtomicUsize::new(0), &stop)
     }
 }
 
@@ -146,6 +150,8 @@ pub struct TxJob {
     pub signal_at: Instant,
     /// What the time before it was spent on.
     pub stages: TxStages,
+    /// Why the burst stopped before its end (Pluto link lost), once it has.
+    pub failure: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -441,7 +447,10 @@ impl Burst {
 
     /// Send the burst and wait until it has left the DAC; `pos` follows what
     /// is on the air and reaches the end only then. `stop` ends it at once.
-    fn run(mut self, pos: &AtomicUsize, stop: &AtomicBool) {
+    /// A block the Pluto does not take (link lost, iiod timeout) ends the
+    /// burst with an error: the PA is released and `pos` stays where the
+    /// air stopped.
+    fn run(mut self, pos: &AtomicUsize, stop: &AtomicBool) -> Result<(), PlutoError> {
         let total = self.modulator.samples();
         // The end is reported once the burst is out.
         let last_pos = total.saturating_sub(1);
@@ -450,21 +459,17 @@ impl Burst {
             let aired = aired_samples(signal_at, Instant::now(), pushed);
             pos.store(aired.min(last_pos), Ordering::Relaxed);
         };
-        let mut errors = 0u64;
-        let mut last_tick = Instant::now();
+        let lost = |e: PlutoError| {
+            let at = Instant::now().saturating_duration_since(signal_at);
+            PlutoError::Stream(format!(
+                "Pluto link lost {:.1} s into the burst: {e}",
+                at.as_secs_f64()
+            ))
+        };
         let mut from = 0;
         while from < total && !stop.load(Ordering::Relaxed) {
             let wire = self.modulator.block(from);
-            match self.tx.push(&wire) {
-                Ok(n) if n == wire.len() => {}
-                outcome => {
-                    errors += 1;
-                    if errors == 1 || last_tick.elapsed() >= STATUS_TICK_PERIOD {
-                        eprintln!("[pluto-tx] push error #{errors}: {outcome:?}");
-                        last_tick = Instant::now();
-                    }
-                }
-            }
+            push_all(&mut self.tx, &wire).map_err(lost)?;
             from += BLOCK_AUDIO_SAMPLES;
             report(from);
         }
@@ -474,9 +479,7 @@ impl Burst {
         let end = signal_at + audio_duration(total) + TX_DRAIN_MARGIN;
         while Instant::now() < end && !stop.load(Ordering::Relaxed) {
             let silence = self.modulator.silence();
-            if self.tx.push(&silence).is_err() {
-                break;
-            }
+            push_all(&mut self.tx, &silence).map_err(lost)?;
             report(total);
         }
         // The PA is released before the end is reported.
@@ -484,7 +487,21 @@ impl Burst {
         if !stop.load(Ordering::Relaxed) {
             pos.store(total, Ordering::Relaxed);
         }
+        Ok(())
     }
+}
+
+/// Push all of `wire`: the Pluto may take a block in several parts, never
+/// in none.
+fn push_all(tx: &mut PlutoTxGuard, wire: &[u8]) -> Result<(), PlutoError> {
+    let mut sent = 0;
+    while sent < wire.len() {
+        match tx.push(&wire[sent..])? {
+            0 => return Err(PlutoError::Stream("WRITEBUF took no byte".into())),
+            n => sent += n,
+        }
+    }
+    Ok(())
 }
 
 /// Emit an unmodulated CW carrier for antenna/PA/QO-100 "tune": a clean tone

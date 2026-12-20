@@ -221,7 +221,9 @@ pub(crate) fn ptt_release(ptt: &SharedPtt) {
 ///
 /// PTT discipline: switch to TX, play no sooner than `PTT_GUARD_MS` later
 /// (the sink opens meanwhile), wait `PTT_GUARD_MS`, switch back to RX. A
-/// failed `play_buffer` flashes the PTT briefly before `tx_error`.
+/// failed `play_buffer` flashes the PTT briefly before `tx_error`. A
+/// backend that stops before the end (Pluto link lost) gives `tx_error`
+/// instead of `tx_complete`.
 pub fn run_playback(
     device_name: &str,
     mut samples: Vec<f32>,
@@ -286,6 +288,16 @@ pub fn run_playback(
     let mut stopped_early = false;
     loop {
         thread::sleep(Duration::from_millis(100));
+        if let Some(message) = handle.failure() {
+            // The backend stopped short: no tx_complete, the burst did not
+            // go out whole.
+            drop(handle);
+            if ptt_engaged {
+                ptt_release(&ptt);
+            }
+            sink.emit("tx_error", TxErrorEvent { message });
+            return;
+        }
         let p = handle.pos();
         let done = handle.is_done();
         if stop.load(Ordering::Relaxed) {
@@ -593,5 +605,60 @@ mod slot_tests {
         assert!(!tx_slot_free(&mut slot));
         slot.take().unwrap().stop();
         assert!(tx_slot_free(&mut None));
+    }
+}
+
+#[cfg(test)]
+mod playback_tests {
+    use super::*;
+    use io_audio::{IoError, PlaybackHandle};
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Mutex;
+
+    /// Plays a third of the burst, then fails as a lost Pluto link does.
+    struct FailingSink;
+
+    impl SampleSink for FailingSink {
+        fn play_buffer(
+            &self,
+            _device_name: &str,
+            _sample_rate: u32,
+            samples: Vec<f32>,
+            _not_before: Instant,
+        ) -> Result<PlaybackHandle, IoError> {
+            let pos = Arc::new(AtomicUsize::new(samples.len() / 3));
+            let failure = Arc::new(Mutex::new(Some("link lost".to_string())));
+            Ok(PlaybackHandle::new(pos, samples.len(), Box::new(())).with_failure(failure))
+        }
+    }
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<(String, serde_json::Value)>>);
+
+    impl EventSink for Events {
+        fn emit_json(&self, name: &str, payload: serde_json::Value) {
+            self.0.lock().unwrap().push((name.to_string(), payload));
+        }
+    }
+
+    #[test]
+    fn a_backend_that_stops_short_reports_an_error_not_an_end() {
+        let events = Arc::new(Events::default());
+        run_playback(
+            "pluto",
+            vec![0.0; 48_000],
+            10,
+            1.0,
+            String::new(),
+            false,
+            Arc::new(FailingSink),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(None)),
+            events.clone(),
+        );
+        let got = events.0.lock().unwrap();
+        let names: Vec<&str> = got.iter().map(|e| e.0.as_str()).collect();
+        assert_eq!(names, ["tx_error"]);
+        assert_eq!(got[0].1["message"], "link lost");
     }
 }

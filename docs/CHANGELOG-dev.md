@@ -2540,3 +2540,14 @@ on its first launches. To see where:
 - The 12 captures of 2026-12-12: same files, 672 codewords instead of 675.
   CPU, Ryzen: noise unchanged (duty 0.026), up to +0.007 on a capture.
 - Receiver only: nothing changes on the air.
+
+## Pluto TX: a lost link ends the burst with an error (2026-12-20)
+- A block the Pluto did not take was only counted: after the 5 s iiod
+  timeout every further block failed at once, the end of the burst raced
+  through, and the GUI showed a normal end (HB9TOB, 2026-12-20: progress
+  frozen, then "done" at 67 of 84 s). The burst now stops at the first
+  failed block, the PA is released and `tx_error` says how far it went
+  ("Pluto link lost N s into the burst"); no `tx_complete`.
+- A block the Pluto takes in several parts is sent whole.
+- `PlaybackHandle::failure`: a backend tells why it stopped short. Test with
+  a sink that fails mid-burst.
