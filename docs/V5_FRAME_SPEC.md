@@ -43,9 +43,11 @@ has its own profile table (section 2.1); every profile has a fixed symbol rate.
 | 12  | HIGH8    | 8PSK    | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      |
 | 13  | TURBO8   | 8PSK    | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      |
 | 14  | INSANE8  | 8PSK    | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
+| 15  | HIGH128  | 128APSK | 3/4  | 2000    | 24  | 0.20 | 16/2       | 1500      |
+| 16  | HIGH256  | 256APSK | 3/4  | 2000    | 24  | 0.20 | 16/2       | 1500      |
 profile_index = idx (CTRL, 1 byte). LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps.
 Occupied band (centre +- 0.6 Rs): ULTRA 900-1500 Hz, ROBUST 700-1900 Hz,
-NORMAL 500-2300 Hz, HIGH family (HIGH8 included) 300-2700 Hz, TURBO
+NORMAL 500-2300 Hz, HIGH family (HIGH8, HIGH128, HIGH256 included) 300-2700 Hz, TURBO
 (TURBO8 included) 300-3180 Hz, INSANE (INSANE8 included) 300-3500 Hz.
 
 ### 2.1 Channel families
@@ -70,6 +72,11 @@ NORMAL 500-2300 Hz, HIGH family (HIGH8 included) 300-2700 Hz, TURBO
   decoded, while HIGH+ failed at every SNR from +12 dB and kept 16-25
   codewords lost at 30 dB with the -1 dB echo. INSANE8 fails at 15 dB
   even on the clean link.
+- HIGH128 and HIGH256 (128APSK / 256APSK 3/4) are in the table to be
+  evaluated on air, on the best links only: DVB-S2X lists their ideal
+  AWGN threshold at Es/N0 17.7 / 19.6 dB (64APSK 11/15: 14.8 dB). The
+  digit is the constellation order, as for HIGH8. The operator may
+  exclude them from the searched subset (section 2.1).
 
 APSK ring ratios (DVB-S2 EN 302 307-1 / DVB-S2X EN 302 307-2 layouts, every
 constellation normalised to Es = 1):
@@ -78,7 +85,12 @@ constellation normalised to Es = 1):
 | 16APSK | 4+12         | 2.85                        |
 | 32APSK | 4+12+16      | 2.84, 5.27                  |
 | 64APSK | 4+12+20+28   | 2.4, 4.3, 7.0               |
+| 128APSK | 16+16+16+16+16+48 | 1.715, 2.118, 2.681, 2.75, 3.819 |
+| 256APSK | 8 rings of 32 | 1.794, 2.409, 2.986, 3.579, 4.045, 4.5, 5.2 |
 The same ratios apply to the 3/4 and 5/6 variants of a constellation.
+128APSK and 256APSK are the DVB-S2X constellations of EN 302 307-2
+V1.4.1 sections 5.4.6 and 5.4.7 (labels: Tables 14b and 15b/15c), with
+the radius ratios of LDPC identifier 135/180 (= 3/4, Tables 14a and 15a).
 
 ### 2.2 Profiles of the QO-100 family (data, not switches)
 | idx | name   | const   | LDPC | Rs (Bd) | sps | beta | pilots d/p | centre Hz |
@@ -137,8 +149,10 @@ section 1.
   constellation of their codeword; the padding PN sequence (section 5,
   tag 0xFA11) restarts at
   every SF and is indexed by the padding symbol's index k inside the SF
-  (META included). Only 32APSK has padding (461 data symbols in 15 groups
-  of 32: 19 padding symbols per codeword).
+  (META included). Only 32APSK and 128APSK have padding (32APSK: 461
+  data symbols in 15 groups of 32, 19 padding symbols per codeword;
+  128APSK: 330 data symbols in 21 groups of 16, 6 padding symbols per
+  codeword).
 - L_SF = 128 + N * L_CW. Constant per profile: the RX knows the exact grid.
 - If the SF carries META (flag in CTRL), CW 0 is the META codeword and the SF
   carries N+1 codewords (it is longer by one L_CW_META). L_CW_META is the
@@ -169,12 +183,16 @@ section 1.
   optimisation: Monte Carlo measurements show the template sidelobes are
   set by the unknown data, not by the seed.
 - Pilot and CTRL symbols are emitted at the outer-ring radius R_out of the
-  data constellation. Every constellation has outer-ring points at the four
-  QPSK angles, so pilots coincide with data points:
+  data constellation. Up to 64APSK every constellation has outer-ring
+  points at the four QPSK angles, so pilots coincide with data points; the
+  DVB-S2X 128APSK and 256APSK outer rings have none, and their pilots lie
+  on the outer ring between data points:
     QPSK, 8PSK: R_out = 1
     16APSK:     R_out = sqrt(4 / (1/g^2 + 3))
     32APSK:     R_out = g2 * sqrt(8 / (1 + 3 g1^2 + 4 g2^2))
     64APSK:     R_out = g3 * sqrt(16 / (1 + 3 g1^2 + 5 g2^2 + 7 g3^2))
+    128APSK:    R_out = g5 * sqrt(8 / (1 + g1^2 + g2^2 + g3^2 + g4^2 + 3 g5^2))
+    256APSK:    R_out = g7 * sqrt(8 / (1 + g1^2 + g2^2 + ... + g7^2))
 - No periodic pattern anywhere (no n mod 4 pilots).
 
 ## 6. CTRL block (128 QPSK symbols)
@@ -203,7 +221,11 @@ section 1.
 ## 7. Codewords
 - DATA CW: one RaptorQ encoding packet of k_bytes = K_LDPC/8 bytes, scrambled
   (existing G3RUH scrambler), LDPC encoded, interleaved, mapped with the
-  profile constellation. ESI(CW j of SF) = base_esi + j (META excluded).
+  profile constellation. When 2304 is not a multiple of bps, zero bits
+  are appended after LDPC encoding up to the next multiple (32APSK: 1,
+  128APSK: 6) and enter the interleaver; the RX discards them. The bit
+  interleaver read-out patterns of 128APSK and 256APSK are those of
+  EN 302 307-2 Table 9a for 135/180 (4250316 and 50743612). ESI(CW j of SF) = base_esi + j (META excluded).
 - META CW: AppHeader, always QPSK + LDPC 1/2 regardless of profile, so any
   receiver able to decode data can decode META. AppHeader.mode_code =
   profile_index; AppHeader.hash_short = low 16 bits of the CRC-32 (IEEE) of
@@ -361,4 +383,6 @@ than 16 s after the last META SF (lead-in and EOT excluded).
 | HIGH8 | 2000.00 | 816 | 1224 | 9 | 7472 | 3.736 | 4.348 | 7.49 | 4162.7 | 3999.0 | - | - |
 | TURBO8 | 2400.00 | 816 | 1224 | 11 | 9104 | 3.793 | 4.303 | 7.21 | 5010.9 | 4847.6 | - | - |
 | INSANE8 | 2666.67 | 816 | 1224 | 12 | 9920 | 3.720 | 4.179 | 7.10 | 5574.2 | 5407.4 | - | - |
+| HIGH128 | 2000.00 | 378 | 1296 | 20 | 7688 | 3.844 | 4.492 | 14.15 | 8990.6 | 8511.3 | - | - |
+| HIGH256 | 2000.00 | 324 | 1296 | 24 | 7904 | 3.952 | 4.600 | 12.55 | 10493.9 | 9949.5 | - | - |
 <!-- END generated -->

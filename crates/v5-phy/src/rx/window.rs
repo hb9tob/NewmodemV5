@@ -132,10 +132,10 @@ pub const RING_MIN_SYMBOLS: usize = 16;
 pub const SCOPE_SYMBOLS: usize = 512;
 
 /// T/2 taps of the equaliser (LS FFE study, results/ls_ffe): 17 for the
-/// fast profiles (sps <= 32), 25 for 64APSK (needed on 2 hops) and the
-/// slower profiles.
+/// fast profiles (sps <= 32), 25 for 64APSK (needed on 2 hops), the denser
+/// 128/256APSK and the slower profiles.
 pub fn ffe_taps(profile: &Profile) -> usize {
-    if profile.sps <= 32 && profile.constellation != ConstellationType::Apsk64 {
+    if profile.sps <= 32 && profile.constellation.bits_per_sym() < 6 {
         17
     } else {
         25
