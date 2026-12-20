@@ -2580,3 +2580,9 @@ on its first launches. To see where:
   its receiver: the six 128/256APSK FM profiles leave the default RX set (as
   the LDPC 5/6 ones), so the TX tab does not offer them either until ticked.
   Settings hint (fr/en) and README updated, README tables list them.
+
+## Release 5.7.0 (2026-12-20)
+- QO-100: carrier search over +-2 kHz, carrier drift followed within and
+  across superframes, retry of a missed superframe with the RX shift; Pluto
+  TX link loss reported; FM 128APSK / 256APSK profiles (not searched by
+  default). Every profile of 5.6.0 sends the same signal: interoperable.

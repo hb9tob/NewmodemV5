@@ -52,6 +52,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.7.0" date="2026-12-20">
+      <description>
+        <p>QO-100: carrier searched over +-2 kHz and followed when it drifts; Pluto link loss reported; FM 128APSK and 256APSK profiles.</p>
+      </description>
+    </release>
     <release version="5.6.0" date="2026-12-19">
       <description>
         <p>SSB phone on QO-100 with the ADALM-Pluto: microphone, speech compressor, own power.</p>
