@@ -55,7 +55,7 @@ pub enum SfSearch {
         span_hz: f64,
     },
     /// Around the predicted start, on the full grid around the coarse CFO
-    /// of the span, searched +-the policy's `cfo_retry_hz` around the
+    /// of the span, searched +-the policy's `cfo_near_hz` around the
     /// predicted CFO; SFO from the symbol-rate line.
     Coarse {
         start: f64,
@@ -145,7 +145,7 @@ impl Acquirer {
                 let b = self.cfo_bands[self.band_of[slot]];
                 let band = CfoBand {
                     center_hz: b.center_hz + predicted,
-                    search_radius_hz: self.policy.cfo_retry_hz,
+                    search_radius_hz: self.policy.cfo_near_hz,
                     ..b
                 };
                 let offset = predicted + estimate_coarse_cfo_from_psd(&coarse_psd(window)?, &band);

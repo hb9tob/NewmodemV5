@@ -321,6 +321,7 @@ impl RxEngine {
         let prior = Prior {
             sfo_ppm: self.sfo_prior(),
             cfo_hz: self.cfo_hz,
+            near_only: lock && !self.windows.is_multiple_of(self.policy.far_every),
             expected: if self.follows() {
                 Vec::new()
             } else {

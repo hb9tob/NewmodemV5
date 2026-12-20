@@ -149,6 +149,9 @@ pub struct Prior {
     pub sfo_ppm: Option<f64>,
     /// CFO of the last superframe decoded (Hz, as [`SfResult::cfo_hz`]).
     pub cfo_hz: Option<f64>,
+    /// Search the carrier only near the expected audio centre (the
+    /// policy's `cfo_near_hz`), and around `cfo_hz`.
+    pub near_only: bool,
     /// Predicted SF starts (absolute sample of the centre of CTRL sync
     /// symbol 0).
     pub expected: Vec<ExpectedSf>,
@@ -664,9 +667,13 @@ impl WindowDecoder {
                 start: e.start - t0 as f64,
             })
             .collect();
-        let dets =
-            self.acquirer
-                .acquire_with_prior(samples, prior.sfo_ppm, prior.cfo_hz, &expected);
+        let dets = self.acquirer.acquire_with_prior(
+            samples,
+            prior.sfo_ppm,
+            prior.cfo_hz,
+            prior.near_only,
+            &expected,
+        );
         diag.times.acquire = t.elapsed();
         diag.detections = dets.len();
         let mut sfs = Vec::with_capacity(dets.len());

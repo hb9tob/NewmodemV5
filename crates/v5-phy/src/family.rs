@@ -95,10 +95,14 @@ pub struct CarrierPolicy {
     /// Widest span of the frequency grid each side of the CFO of the last
     /// superframe decoded (Hz).
     pub cfo_track_max_hz: f64,
-    /// Coarse CFO searched each side of the CFO of the last superframe
-    /// decoded (Hz), in the further attempt at a superframe of a followed
-    /// burst.
-    pub cfo_retry_hz: f64,
+    /// Near range of the coarse CFO (Hz): searched each side of the expected
+    /// audio centre before the whole `cfo_search_hz`, so that a stronger
+    /// station further away does not hide the one tuned to; and each side
+    /// of the CFO of the last superframe decoded, in the further attempt at
+    /// a superframe of a followed burst.
+    pub cfo_near_hz: f64,
+    /// Search windows per window searched beyond the near range.
+    pub far_every: u64,
     /// Start offsets searched each side of the predicted start of a
     /// followed burst's superframe (s): a transmission gap delays the rest.
     pub track_reach_s: f64,
@@ -197,7 +201,8 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
         cfo_grid_span_hz: 0.0,
         cfo_drift_hz_per_s: 0.0,
         cfo_track_max_hz: 0.0,
-        cfo_retry_hz: 0.0,
+        cfo_near_hz: 0.0,
+        far_every: 1,
         track_reach_s: 0.0,
         lost_sfs: 0,
         retry_max: 0,
@@ -212,7 +217,7 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
     },
 };
 
-/// QO-100: CFO searched within +-300 Hz, carrier not tied to the clock
+/// QO-100: CFO searched within +-2 kHz, carrier not tied to the clock
 /// (spec section 8). `m_det` and the Kalman values are provisional: the
 /// receiver still runs with CFO = 0 and the FM tracking values; they are
 /// fixed with the QO-100 acquisition.
@@ -220,14 +225,15 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
     id: FamilyId::Qo100,
     profiles: &QO100_PROFILES,
     carrier: CarrierPolicy {
-        cfo_search_hz: 300.0,
+        cfo_search_hz: 2000.0,
         carrier_tied_to_clock: false,
         m_det: 8,
         cfo_grid_span_hz: 25.0,
         // Spec sections 8 and 9.
         cfo_drift_hz_per_s: 0.5,
         cfo_track_max_hz: 5.0,
-        cfo_retry_hz: 300.0,
+        cfo_near_hz: 300.0,
+        far_every: 3,
         // Gaps of 34..103 ms seen on air.
         track_reach_s: 0.15,
         lost_sfs: 2,
@@ -317,6 +323,9 @@ mod tests {
         );
         assert_eq!(fm.phase_q_per_s3(), 10.0);
         let qo = QO100_FAMILY.carrier;
-        assert_eq!((qo.cfo_search_hz, qo.carrier_tied_to_clock), (300.0, false));
+        assert_eq!(
+            (qo.cfo_search_hz, qo.carrier_tied_to_clock),
+            (2000.0, false)
+        );
     }
 }

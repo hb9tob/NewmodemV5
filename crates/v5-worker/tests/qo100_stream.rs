@@ -141,6 +141,21 @@ fn shifted_receiver_reports_the_cfo_without_the_shift() {
     );
 }
 
+/// A station 1.9 kHz off the tuning, whatever the place of the burst in the
+/// cycle of the windows searched beyond the near range: the file.
+#[test]
+fn a_station_far_off_the_tuning() {
+    let p = profile("HIGH8");
+    for (lead_s, cfo) in [(1.0, 1900.0), (2.0, -1900.0), (3.0, 1000.0)] {
+        let mut audio = vec![0.0; (lead_s * FS) as usize];
+        audio.extend(burst_to(p, 12_000, cfo, 2200.0, 7000.0));
+        audio.extend(vec![0.0; FS as usize]);
+        let r = receive_shifted(&audio, 2200.0);
+        assert_eq!(r.files, ["HIGH8.bin"], "{cfo} Hz after {lead_s} s");
+        assert!(r.cfo_hz.iter().all(|c| (c - cfo).abs() < 10.0));
+    }
+}
+
 /// Two bursts back to back, same symbol rate, another mode and another
 /// carrier: both files, every SF after the first CTRL followed.
 #[test]

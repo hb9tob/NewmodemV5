@@ -2485,3 +2485,14 @@ on its first launches. To see where:
 - Coarse CFO: the band template slides over the spectrum by FFT, so the cost
   hardly depends on the range searched. Same values as the direct sum (unit
   test). Centres under Rs / 2 are left out; a silent window gives 0.
+- The carrier is searched +-2 kHz (`cfo_search_hz`) instead of +-300 Hz: every
+  profile found from -2000 to +2000 Hz with a 2200 Hz shift and a 7 kHz filter,
+  same tolerances. Coarse CFO as reliable as over +-300 Hz down to -9 dB.
+- Keeping only the strongest signal of the range hid the station tuned to: a
+  modem 3 dB stronger, or speech of the same level, on the next channel (2.7
+  or 3 kHz) was enough for HIGH. So +-300 Hz (`cfo_near_hz`) comes first, and
+  one search window in three (`far_every`) goes on to +-2 kHz when nothing is
+  found. The last CFO heard comes after the near range when it is outside it.
+- CPU, Ryzen: 180 s of noise, duty 0.023 -> 0.026; 13 on-air captures (690 s)
+  16.8 -> 17.1 s, same 6 files and 675 codewords. Searched beyond at every
+  window, the noise costs 0.036.

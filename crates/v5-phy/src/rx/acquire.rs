@@ -32,7 +32,11 @@
 //!    Given the CFO of the last superframe decoded (carrier not tied to
 //!    the clock), the lines and the correlation first run around it, on
 //!    +-`cfo_track_max_hz`; the coarse CFO and the full grid are used only
-//!    if that finds nothing. A burst under way is not searched at all: see
+//!    if that finds nothing. The coarse CFO is first searched
+//!    +-`cfo_near_hz` around the expected centre (before the last CFO when
+//!    that one is further away), then, if nothing is found and the caller
+//!    asks for it, over +-`cfo_search_hz`: a stronger station further away
+//!    does not hide the one tuned to. A burst under way is not searched at all: see
 //!    [`track`](super::track).
 //! 3. Correlation bank (`v5-dsp`): one forward FFT per overlap-save block
 //!    shared by every profile, per profile, frequency hypothesis and
@@ -383,10 +387,11 @@ pub struct Acquirer {
 }
 
 /// Per-window data computed once, on first use: the window spectrum
-/// (symbol-rate lines) and its analytic signal (frequency moves of the
-/// candidates' segments).
+/// (symbol-rate lines), its analytic signal (frequency moves of the
+/// candidates' segments) and its power spectrum (coarse CFO).
 struct WindowCache<'a> {
     window: &'a [f32],
+    psd: OnceCell<Option<Vec<f64>>>,
     spec: OnceCell<WindowSpectrum>,
     analytic: OnceCell<Vec<Complex64>>,
 }
@@ -395,6 +400,7 @@ impl<'a> WindowCache<'a> {
     fn new(window: &'a [f32]) -> Self {
         Self {
             window,
+            psd: OnceCell::new(),
             spec: OnceCell::new(),
             analytic: OnceCell::new(),
         }
@@ -402,6 +408,10 @@ impl<'a> WindowCache<'a> {
 
     fn spec(&self) -> &WindowSpectrum {
         self.spec.get_or_init(|| WindowSpectrum::new(self.window))
+    }
+
+    fn psd(&self) -> Option<&[f64]> {
+        self.psd.get_or_init(|| coarse_psd(self.window)).as_deref()
     }
 
     fn analytic(&self) -> &[Complex64] {
@@ -638,11 +648,17 @@ impl Acquirer {
     /// bank order: one estimate per distinct occupied band, searched around
     /// the expected centre; exactly 0 when the policy searches no CFO.
     pub fn coarse_cfo(&self, window: &[f32]) -> Vec<f64> {
+        self.coarse_within(&WindowCache::new(window), self.policy.cfo_search_hz)
+    }
+
+    /// [`coarse_cfo`](Self::coarse_cfo) searched +-`radius_hz` around the
+    /// expected centre.
+    fn coarse_within(&self, w: &WindowCache, radius_hz: f64) -> Vec<f64> {
         let expected = || vec![self.audio_shift_hz; self.profiles.len()];
         if self.policy.cfo_search_hz <= 0.0 {
             return expected();
         }
-        let Some(psd) = coarse_psd(window) else {
+        let Some(psd) = w.psd() else {
             return expected();
         };
         let shift = self.audio_shift_hz;
@@ -652,9 +668,10 @@ impl Acquirer {
             .map(|b| {
                 let moved = CfoBand {
                     center_hz: b.center_hz + shift,
+                    search_radius_hz: radius_hz,
                     ..*b
                 };
-                shift + estimate_coarse_cfo_from_psd(&psd, &moved)
+                shift + estimate_coarse_cfo_from_psd(psd, &moved)
             })
             .collect();
         self.band_of.iter().map(|&b| est[b]).collect()
@@ -675,10 +692,13 @@ impl Acquirer {
     /// [`coarse_cfo`](Self::coarse_cfo) returns it). Empty when the carrier
     /// is tied to the clock (no line step).
     pub fn rate_lines(&self, window: &[f32], coarse: &[f64]) -> Vec<RateLine> {
-        self.lines_of(&WindowCache::new(window), coarse)
+        let every = vec![Some(f64::INFINITY); coarse.len()];
+        self.lines_of(&WindowCache::new(window), coarse, &every)
     }
 
-    fn lines_of(&self, w: &WindowCache, coarse: &[f64]) -> Vec<RateLine> {
+    /// The lines of the profiles with a span in `span`; no line (ratio 0)
+    /// for the others.
+    fn lines_of(&self, w: &WindowCache, coarse: &[f64], span: &[Option<f64>]) -> Vec<RateLine> {
         if self.policy.carrier_tied_to_clock {
             return Vec::new();
         }
@@ -686,7 +706,11 @@ impl Acquirer {
         self.rate_of
             .iter()
             .zip(coarse)
-            .map(|(&r, &c)| *lines[r].get_or_insert_with(|| self.line_of(w.spec(), r, c)))
+            .zip(span)
+            .map(|((&r, &c), s)| match s {
+                Some(_) => *lines[r].get_or_insert_with(|| self.line_of(w.spec(), r, c)),
+                None => RateLine::default(),
+            })
             .collect()
     }
 
@@ -702,29 +726,37 @@ impl Acquirer {
 
     /// Step 1 (spec section 8) around the window's coarse CFO, full grid.
     fn select(&self, w: &WindowCache) -> Selection {
-        self.select_around(w, self.coarse_cfo(w.window), f64::INFINITY)
+        let coarse = self.coarse_within(w, self.policy.cfo_search_hz);
+        let every = vec![Some(f64::INFINITY); coarse.len()];
+        self.select_around(w, coarse, every)
     }
 
-    /// Step 1 around the carrier offsets `coarse` (per profile), templates
-    /// correlated +-`span_hz` around them: every profile when the carrier is
-    /// tied to the clock, else those whose rate line is on air, with their
-    /// SFO.
-    fn select_around(&self, w: &WindowCache, coarse: Vec<f64>, span_hz: f64) -> Selection {
+    /// Step 1 around the carrier offsets `coarse`, templates correlated
+    /// +-`span` (Hz) around them, per profile (`None`: profile left out):
+    /// every profile when the carrier is tied to the clock, else those whose
+    /// rate line is on air, with their SFO.
+    fn select_around(
+        &self,
+        w: &WindowCache,
+        coarse: Vec<f64>,
+        span: Vec<Option<f64>>,
+    ) -> Selection {
         if self.policy.carrier_tied_to_clock {
             let n = self.profiles.len();
             return Selection {
                 coarse,
-                span: vec![Some(span_hz); n],
+                span,
                 sfo_ppm: vec![0.0; n],
                 clock_s: vec![0.0; n],
             };
         }
-        let lines = self.lines_of(w, &coarse);
+        let lines = self.lines_of(w, &coarse, &span);
         Selection {
             coarse,
             span: lines
                 .iter()
-                .map(|l| (l.ratio >= self.policy.line_k).then_some(span_hz))
+                .zip(span)
+                .map(|(l, s)| s.filter(|_| l.ratio >= self.policy.line_k))
                 .collect(),
             sfo_ppm: lines.iter().map(|l| l.sfo * 1e6).collect(),
             clock_s: lines.iter().map(|l| l.clock_s).collect(),
@@ -947,7 +979,7 @@ impl Acquirer {
 
     /// Every superframe found in `window`, sorted by start.
     pub fn acquire(&self, window: &[f32]) -> Vec<Detection> {
-        self.detect(window, self.policy.detection_k, None, None, &[])
+        self.detect(window, self.policy.detection_k, None, None, false, &[])
     }
 
     /// [`acquire`](Self::acquire) with hints from earlier windows. With the
@@ -956,13 +988,15 @@ impl Acquirer {
     /// frequency hypothesis, and near an expected start (same profile,
     /// within [`expected_tolerance`]) a peak needs the policy's `prior_k`
     /// instead of `detection_k`. Otherwise: the CFO prior (Hz) is tried
-    /// before the coarse CFO (module docs, step 2). Every detection check
-    /// still runs; peaks elsewhere are untouched.
+    /// before the coarse CFO (module docs, step 2), and `near_only` leaves
+    /// the search beyond the policy's `cfo_near_hz` out. Every detection
+    /// check still runs; peaks elsewhere are untouched.
     pub fn acquire_with_prior(
         &self,
         window: &[f32],
         sfo_prior_ppm: Option<f64>,
         cfo_prior_hz: Option<f64>,
+        near_only: bool,
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
         self.detect(
@@ -970,6 +1004,7 @@ impl Acquirer {
             self.policy.detection_k,
             sfo_prior_ppm,
             cfo_prior_hz,
+            near_only,
             expected,
         )
     }
@@ -977,7 +1012,7 @@ impl Acquirer {
     /// [`acquire`](Self::acquire) with another peak/sidelobe threshold
     /// (threshold studies).
     pub fn acquire_with_threshold(&self, window: &[f32], k: f64) -> Vec<Detection> {
-        self.detect(window, k, None, None, &[])
+        self.detect(window, k, None, None, false, &[])
     }
 
     fn detect(
@@ -986,18 +1021,40 @@ impl Acquirer {
         k: f64,
         sfo_prior_ppm: Option<f64>,
         cfo_prior_hz: Option<f64>,
+        near_only: bool,
         expected: &[ExpectedStart],
     ) -> Vec<Detection> {
         let cache = WindowCache::new(window);
         let find = |sel: &Selection| arbitrate(self.find(&cache, sel, k, sfo_prior_ppm, expected));
-        if let Some(cfo) = cfo_prior_hz.filter(|_| !self.policy.carrier_tied_to_clock) {
-            let around = vec![cfo; self.profiles.len()];
-            let dets = find(&self.select_around(&cache, around, self.policy.cfo_track_max_hz));
+        if self.policy.carrier_tied_to_clock {
+            return find(&self.select(&cache));
+        }
+        let n = self.profiles.len();
+        let near = self.coarse_within(&cache, self.policy.cfo_near_hz);
+        let mut steps = vec![(near.clone(), vec![Some(f64::INFINITY); n])];
+        if let Some(cfo) = cfo_prior_hz {
+            // The station tuned to comes before the last one heard.
+            let far = (cfo - self.audio_shift_hz).abs() > self.policy.cfo_near_hz;
+            let last = (vec![cfo; n], vec![Some(self.policy.cfo_track_max_hz); n]);
+            steps.insert(usize::from(far), last);
+        }
+        for (coarse, span) in steps {
+            let dets = find(&self.select_around(&cache, coarse, span));
             if !dets.is_empty() {
                 return dets;
             }
         }
-        find(&self.select(&cache))
+        if near_only {
+            return Vec::new();
+        }
+        // Beyond: the profiles whose strongest band is not the near one.
+        let coarse = self.coarse_within(&cache, self.policy.cfo_search_hz);
+        let span = coarse
+            .iter()
+            .zip(&near)
+            .map(|(c, n)| ((c - n).abs() > self.policy.cfo_grid_span_hz).then_some(f64::INFINITY))
+            .collect();
+        find(&self.select_around(&cache, coarse, span))
     }
 
     /// Detections of every profile of `sel`, before arbitration.

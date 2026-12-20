@@ -1,6 +1,7 @@
 //! TX -> QO-100 link -> acquisition (spec section 8, QO-100 carrier
 //! policy): every QO-100 profile, carrier offsets over the +-300 Hz search
-//! range, a clock offset, SNR 14 dB in 2.7 kHz. Every superframe is found
+//! range of a 2.7 kHz receiver and +-2 kHz at the wide SDR receiver, a clock
+//! offset, SNR 14 dB in 2.7 kHz. Every superframe is found
 //! with its profile, timing, SFO (< 5 ppm), CFO (< 0.05 Hz) and CTRL; with
 //! carrier phase noise (1 Hz linewidth) and drift (0.3 Hz/s), every SF
 //! found has its SFO within 5 ppm and its CFO at the SF centre within
@@ -33,6 +34,11 @@ const CFO_TOL_PN_HZ: f64 = 0.75;
 
 /// Carrier offsets of the test (Hz).
 const CFOS: [f64; 5] = [-280.0, -120.0, 0.0, 150.0, 280.0];
+/// Carrier offsets (Hz) at the wide SDR receiver: the whole search range.
+const WIDE_CFOS: [f64; 7] = [-2000.0, -1300.0, -600.0, 0.0, 700.0, 1400.0, 2000.0];
+/// RX audio shift and filter of that receiver (Hz, spec section 1).
+const WIDE_SHIFT_HZ: f64 = 2200.0;
+const WIDE_BW_HZ: f64 = 7000.0;
 /// Clock offsets cycled over the cases (ppm).
 const DRIFTS: [f64; 5] = [-150.0, 60.0, 0.0, 190.0, -80.0];
 /// SNR in 2.7 kHz (dB): the Q4 bench level.
@@ -45,8 +51,16 @@ fn acquirer() -> &'static Acquirer {
     A.get_or_init(|| Acquirer::new(QO100_FAMILY.profiles))
 }
 
+fn wide_acquirer() -> &'static Acquirer {
+    static A: OnceLock<Acquirer> = OnceLock::new();
+    A.get_or_init(|| Acquirer::new(QO100_FAMILY.profiles).with_audio_shift(WIDE_SHIFT_HZ))
+}
+
 struct Case {
     profile: usize,
+    /// Received by the wide SDR receiver, else by the narrowest one that
+    /// passes the profile.
+    wide: bool,
     cfo_hz: f64,
     drift_ppm: f64,
     /// Linear carrier drift (Hz/s) and Wiener linewidth (Hz).
@@ -62,6 +76,11 @@ struct Outcome {
 
 fn run(c: &Case) -> Outcome {
     let p: &Profile = &QO100_FAMILY.profiles[c.profile];
+    let (acq, rx_shift_hz, rx_bw_hz) = if c.wide {
+        (wide_acquirer(), WIDE_SHIFT_HZ, WIDE_BW_HZ)
+    } else {
+        (acquirer(), 0.0, qo100_rx_bw_hz(p))
+    };
     let link = Qo100Link {
         snr_db: SNR_DB,
         cfo_hz: c.cfo_hz,
@@ -69,8 +88,8 @@ fn run(c: &Case) -> Outcome {
         linewidth_hz: c.linewidth_hz,
         drift_ppm: c.drift_ppm,
         seed: c.seed,
-        rx_bw_hz: qo100_rx_bw_hz(p),
-        rx_shift_hz: 0.0,
+        rx_bw_hz,
+        rx_shift_hz,
     };
     // With phase noise only the estimates of the SFs found are required.
     let pn = c.linewidth_hz > 0.0;
@@ -82,8 +101,8 @@ fn run(c: &Case) -> Outcome {
         .map(|x| x * 1e-4)
         .collect();
     let cap: Capture = link.capture(p, &burst, &prefix);
-    let coarse = acquirer().coarse_cfo(&cap.audio)[c.profile];
-    let dets: Vec<Detection> = acquirer().acquire(&cap.audio);
+    let coarse = acq.coarse_cfo(&cap.audio)[c.profile];
+    let dets: Vec<Detection> = acq.acquire(&cap.audio);
     let want_cfo = link.expected_cfo_hz(&cap);
     let sps = p.sps as f64;
     let mut errors = Vec::new();
@@ -141,7 +160,7 @@ fn run(c: &Case) -> Outcome {
         p.name,
         c.cfo_hz,
         c.drift_ppm,
-        coarse - c.cfo_hz,
+        coarse - rx_shift_hz - c.cfo_hz,
         cap.sf_starts.len() - missed,
         cap.sf_starts.len(),
         max_cfo,
@@ -159,6 +178,7 @@ fn every_qo100_profile_over_the_cfo_range() {
         .flat_map(|i| {
             CFOS.iter().enumerate().map(move |(k, &cfo)| Case {
                 profile: i,
+                wide: false,
                 cfo_hz: cfo,
                 drift_ppm: DRIFTS[(i + k) % DRIFTS.len()],
                 cfo_rate_hz_s: 0.0,
@@ -171,10 +191,29 @@ fn every_qo100_profile_over_the_cfo_range() {
 }
 
 #[test]
+fn every_qo100_profile_at_the_wide_receiver() {
+    let cases: Vec<Case> = (0..QO100_FAMILY.profiles.len())
+        .flat_map(|i| {
+            WIDE_CFOS.iter().enumerate().map(move |(k, &cfo)| Case {
+                profile: i,
+                wide: true,
+                cfo_hz: cfo,
+                drift_ppm: DRIFTS[(i + k) % DRIFTS.len()],
+                cfo_rate_hz_s: 0.0,
+                linewidth_hz: 0.0,
+                seed: 7800 + 10 * i as u64 + k as u64,
+            })
+        })
+        .collect();
+    check(&cases);
+}
+
+#[test]
 fn every_qo100_profile_with_phase_noise_and_drift() {
     let cases: Vec<Case> = (0..QO100_FAMILY.profiles.len())
         .map(|i| Case {
             profile: i,
+            wide: false,
             cfo_hz: CFOS[i % CFOS.len()],
             drift_ppm: DRIFTS[(i + 2) % DRIFTS.len()],
             cfo_rate_hz_s: 0.3,
@@ -185,8 +224,74 @@ fn every_qo100_profile_with_phase_noise_and_drift() {
     check(&cases);
 }
 
+/// The station tuned to, with another mode on the next channel: found at
+/// its carrier whatever the level of the neighbour and the last station
+/// heard. Without it the neighbour is found, unless only the near range is
+/// searched.
+#[test]
+fn a_stronger_neighbour_does_not_hide_the_station_tuned_to() {
+    let acq = wide_acquirer();
+    let p = QO100_FAMILY.profile_by_name("HIGH").expect("profile");
+    let link = Qo100Link {
+        snr_db: SNR_DB,
+        cfo_hz: 100.0,
+        cfo_rate_hz_s: 0.0,
+        linewidth_hz: 0.0,
+        drift_ppm: 0.0,
+        seed: 7950,
+        rx_bw_hz: WIDE_BW_HZ,
+        rx_shift_hz: WIDE_SHIFT_HZ,
+    };
+    let cap = link.capture(p, &random_burst(p, 2, 1), &[]);
+    let found = |x: &[f32], last: Option<f64>, near_only: bool, cfo_hz: f64| {
+        acq.acquire_with_prior(x, None, last, near_only, &[])
+            .iter()
+            .filter(|d| (d.cfo_hz - WIDE_SHIFT_HZ - cfo_hz).abs() < 1.0)
+            .count()
+    };
+    let n = cap.sf_starts.len();
+    for (off, db) in [(-2600.0, 6.0), (2800.0, 10.0)] {
+        let other = Qo100Link {
+            cfo_hz: 100.0 + off,
+            snr_db: 60.0,
+            seed: 7951,
+            ..link
+        }
+        .capture(p, &random_burst(p, 2, 2), &[]);
+        let g = 10f32.powf(db / 20.0);
+        let mut both = cap.audio.clone();
+        for (x, y) in both.iter_mut().zip(&other.audio) {
+            *x += g * y;
+        }
+        for last in [None, Some(WIDE_SHIFT_HZ + 1500.0)] {
+            for near_only in [false, true] {
+                assert_eq!(
+                    found(&both, last, near_only, 100.0),
+                    n,
+                    "{off} {db} {last:?}"
+                );
+            }
+        }
+    }
+    let alone = Qo100Link {
+        cfo_hz: 1800.0,
+        ..link
+    }
+    .capture(p, &random_burst(p, 2, 3), &[])
+    .audio;
+    assert_eq!(found(&alone, None, false, 1800.0), n);
+    assert_eq!(found(&alone, None, true, 1800.0), 0);
+    let last = Some(WIDE_SHIFT_HZ + 1800.0);
+    assert_eq!(found(&alone, last, true, 1800.0), n);
+}
+
 #[test]
 fn nothing_found_in_noise_or_speech() {
+    nothing_found(acquirer(), 0.0, QO100_SDR_RX_BW_HZ);
+    nothing_found(wide_acquirer(), WIDE_SHIFT_HZ, WIDE_BW_HZ);
+}
+
+fn nothing_found(acq: &Acquirer, rx_shift_hz: f64, rx_bw_hz: f64) {
     let n = (30.0 * FS) as usize;
     let link = Qo100Link {
         snr_db: 20.0,
@@ -195,8 +300,8 @@ fn nothing_found_in_noise_or_speech() {
         linewidth_hz: 0.0,
         drift_ppm: 0.0,
         seed: 81,
-        rx_bw_hz: QO100_SDR_RX_BW_HZ,
-        rx_shift_hz: 0.0,
+        rx_bw_hz,
+        rx_shift_hz,
     };
     let noise = link.run(&Gauss::new(82).vec(n), &[]);
     let speech = link.run(&common::speech_like(n, 83), &[]);
@@ -205,17 +310,14 @@ fn nothing_found_in_noise_or_speech() {
         let mut a = 0;
         while a + w <= audio.len() {
             let win = &audio[a..a + w];
-            assert!(acquirer().acquire(win).is_empty(), "{name} at {a}");
+            assert!(acq.acquire(win).is_empty(), "{name} at {a}");
             if name == "noise" {
                 let k = QO100_FAMILY.carrier.line_k;
-                let coarse = acquirer().coarse_cfo(win);
-                for l in acquirer().rate_lines(win, &coarse) {
+                let coarse = acq.coarse_cfo(win);
+                for l in acq.rate_lines(win, &coarse) {
                     assert!(l.ratio < k, "noise line {}", l.ratio);
                 }
-                assert!(acquirer()
-                    .correlate(win)
-                    .iter()
-                    .all(|t| t.metric.is_empty()));
+                assert!(acq.correlate(win).iter().all(|t| t.metric.is_empty()));
             }
             a += w / 2;
         }
@@ -263,7 +365,7 @@ fn cfo_prior_never_overrides_the_window() {
     let plain = acquirer().acquire(&cap.audio);
     assert_eq!(plain.len(), 2);
     for cfo in [want, want - 4.0, want + 30.0, want - 250.0] {
-        let dets = acquirer().acquire_with_prior(&cap.audio, None, Some(cfo), &[]);
+        let dets = acquirer().acquire_with_prior(&cap.audio, None, Some(cfo), false, &[]);
         assert_eq!(dets.len(), plain.len(), "prior {cfo}");
         for (d, q) in dets.iter().zip(&plain) {
             assert_eq!((d.profile, d.ctrl), (p, q.ctrl), "prior {cfo}");
