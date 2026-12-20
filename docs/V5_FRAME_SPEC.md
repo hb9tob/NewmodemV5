@@ -281,15 +281,25 @@ section 1.
        are chosen so that a residual offset of half a grid step costs
        <= 1 dB of metric: for a sub-block spanning T_sub seconds the loss is
        -20 log10 |sinc(df * T_sub)|, hence grid step <= 0.52 / T_sub. FM is
-       the case M_det = 1, grid = the current clock hypotheses. Timing: the
-       sub-block envelope peaks, line slope fixed to the step-1 SFO.
+       the case M_det = 1, grid = the current clock hypotheses.
+       Carrier line (QO-100): the carrier may move within the SF (a
+       transmitter warming up: 1.7 Hz/s seen on air, 5 Hz over one SF,
+       enough to cancel the later sub-blocks). Before the timing, the known
+       symbols are summed in 64 groups of equal duration; the offset at the
+       SF centre (within +-7 Hz of the detection peak) and the rate (within
+       +-CFO_RATE_MAX = 3 Hz/s) are those that maximise the metric above
+       over the M_det sub-blocks. The rate is then taken out of the window
+       (quadratic phase around the SF centre). The CFO of the SF is the
+       offset at its centre; its CTRL is read at the offset of its own time.
+       Timing: the sub-block envelope peaks, line slope fixed to the step-1
+       SFO.
     3. Fine CFO: the known symbols of the SF (CTRL sync + pilots) are read
        on the symbol grid of steps 1-2 and split into N_CFO = 32 blocks of
        equal duration; per block, the correlation with the known symbols
        gives a carrier phase. Phases unwrapped block to block within the SF
        only, line fitted by least squares weighted by |z_b|^2: fine CFO =
-       slope (in Hz) minus fc * sfo. The window decoder derotates the
-       window by that CFO.
+       slope (in Hz) minus fc * sfo, read with the rate of step 2 taken
+       out. The window decoder derotates the window by that CFO.
     K_LINE and N_CFO are family data, measured in
     results/acquire/2026-12-12-stages: true lines >= 150 at the decoding
     limit of every profile (>= 17 at -8 dB in 2.7 kHz), largest false line
@@ -316,14 +326,19 @@ section 1.
     - Each superframe is analysed once it is complete, at the place the
       META schedule (section 4) predicts, on its own span of audio. The
       known symbols of the followed profile are correlated around the
-      predicted start, on a frequency grid around the last fine CFO:
-      +-(CFO_DRIFT = 0.5 Hz/s times the time elapsed, plus one grid step),
-      at most +-5 Hz. SFO: the line of the followed rate, else the SFO of
-      the last superframe. Steps 2 (threshold, timing) and 3 apply.
+      predicted start, the rate of the last superframe taken out, on a
+      frequency grid around the predicted carrier: the last fine CFO plus
+      that rate times the time between both SF centres; grid
+      +-(CFO_DRIFT = 0.5 Hz/s, the error allowed on that prediction, times
+      the time elapsed, plus one grid step), at most +-5 Hz. SFO: the line
+      of the followed rate, else the SFO of the last superframe. Step 2
+      (threshold, carrier line: what is left of the rate, timing) and step
+      3 apply.
     - A superframe not found, or with codewords that failed, gets at most
       RETRY_MAX = 2 further attempts, on its missing codewords only:
-      (1) at once, from the coarse CFO within +-CFO_NEAR_HZ of the last
-      fine CFO and its full grid, for the followed profile alone; (2) once the next superframe is decoded, with the CFO,
+      (1) at once, from the coarse CFO within +-CFO_NEAR_HZ of the
+      predicted carrier and its full grid, same rate taken out, for the
+      followed profile alone; (2) once the next superframe is decoded, with the CFO,
       SFO and start interpolated between its two neighbours (the start
       from the one before when a transmission gap separates them).
     - A superframe not found by attempt (1) counts as missed; the profile
@@ -360,7 +375,9 @@ section 1.
 - CPU: RX <= 0.5x realtime on Raspberry Pi 5 with every FM profile
   searched, while receiving INSANE++.
 - QO-100: correct lock with CFO in [-2000, +2000] Hz around the expected
-  audio centre (SDR receiver of section 1), CFO drift up to 0.5 Hz/s, phase noise from the QO-100
+  audio centre (SDR receiver of section 1), CFO drift up to 0.5 Hz/s from one superframe to the
+  next and up to 3 Hz/s within one (1.7 Hz/s seen on air at the start of a
+  transmission), phase noise from the QO-100
   model of the bench, SFO -200..+200 ppm.
 - QO-100 CPU: RX <= 0.5x realtime on Raspberry Pi 5 with every QO-100
   profile searched, while receiving TURBO+.

@@ -2551,3 +2551,9 @@ on its first launches. To see where:
 - A block the Pluto takes in several parts is sent whole.
 - `PlaybackHandle::failure`: a backend tells why it stopped short. Test with
   a sink that fails mid-burst.
+
+## Spec: carrier line within a superframe (2026-12-20)
+- Section 8: the carrier line of step 2 (offset at the SF centre, rate up to
+  +-3 Hz/s, taken out before the timing), following around the predicted
+  carrier with the last rate taken out, CFO_DRIFT as the error allowed on
+  that prediction. Section 9: drift targets. User request.
