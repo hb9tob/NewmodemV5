@@ -400,6 +400,7 @@ mod tests {
             start,
             sfo_ppm: 0.0,
             cfo_hz: 0.0,
+            drift_hz_per_s: 0.0,
             partial: false,
             ctrl,
             has_meta: meta,

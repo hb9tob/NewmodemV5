@@ -42,9 +42,15 @@ fn every_profile_at_its_predicted_place() {
         let p = &QO100_FAMILY.profiles[i];
         let mut fails = Vec::new();
         // (clock ppm, drift Hz/s, line width Hz)
-        for (k, (ppm, rate, lw)) in [(-150.0, 0.0, 0.0), (150.0, 0.5, 0.0), (40.0, 0.3, 1.0)]
-            .into_iter()
-            .enumerate()
+        for (k, (ppm, rate, lw)) in [
+            (-150.0, 0.0, 0.0),
+            (150.0, 0.5, 0.0),
+            (40.0, 0.3, 1.0),
+            // A transmitter warming up (on air, 2026-12-20).
+            (20.0, -1.7, 0.0),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let l = Qo100Link {
                 drift_ppm: ppm,
@@ -57,6 +63,8 @@ fn every_profile_at_its_predicted_place() {
             let sf_s = (p.l_sf() * p.sps) as f64 / FS;
             let t_mid = (t1 - 0.5 * FS) / FS + 0.5 * sf_s;
             let cfo = l.expected_cfo_hz(&cap) + rate * t_mid;
+            // Rate of the SF before: a drift of 1.7 Hz/s slows down.
+            let drift_hz_per_s = if rate < -1.0 { rate - 0.5 } else { 0.0 };
             // Prediction off by up to 100 ms, 2 Hz and 3 ppm.
             for (late_s, off_hz, off_ppm) in [(0.0, 0.0, 0.0), (0.1, -2.0, 3.0), (-0.05, 2.0, -3.0)]
             {
@@ -66,12 +74,14 @@ fn every_profile_at_its_predicted_place() {
                     start: start - a as f64,
                     sfo_ppm: cap.sfo_ppm + off_ppm,
                     cfo_hz: cfo + off_hz,
+                    drift_hz_per_s,
                     span_hz: 2.0,
                 };
                 let coarse = SfSearch::Coarse {
                     start: start - a as f64,
                     sfo_ppm: 0.0,
                     cfo_hz: cfo + off_hz,
+                    drift_hz_per_s,
                 };
                 for search in [near, coarse] {
                     let what = format!("{} {ppm} ppm {rate} Hz/s {search:?}", p.name);
@@ -83,7 +93,7 @@ fn every_profile_at_its_predicted_place() {
                     let (e_f, e_c) = (d.cfo_hz - cfo, d.sfo_ppm - cap.sfo_ppm);
                     // Under drift the CFO of an SF is its mean; under phase
                     // noise it is only that precise (tests/qo100_acquire.rs).
-                    let f_tol = match (lw > 0.0, rate > 0.0) {
+                    let f_tol = match (lw > 0.0, rate != 0.0) {
                         (true, _) => 0.75,
                         (_, true) => 0.1,
                         _ => 0.05,
@@ -92,6 +102,9 @@ fn every_profile_at_its_predicted_place() {
                         fails.push(format!(
                             "{what}: timing {e_t:.3} sym, cfo {e_f:.3} Hz, sfo {e_c:.2} ppm"
                         ));
+                    }
+                    if lw == 0.0 && (d.drift_hz_per_s - rate).abs() > 0.1 {
+                        fails.push(format!("{what}: rate {:.2} Hz/s", d.drift_hz_per_s));
                     }
                     if d.ctrl.is_some_and(|c| c.sf_counter != 1)
                         || (rate == 0.0 && d.ctrl.is_none())
@@ -148,6 +161,7 @@ fn recovers_a_wrong_cfo(l: &Qo100Link, neighbour: Option<&Qo100Link>) {
         start,
         sfo_ppm: 0.0,
         cfo_hz: want + 30.0,
+        drift_hz_per_s: 0.0,
         span_hz: 2.0,
     };
     let x = &cap.audio[a..];
@@ -158,6 +172,7 @@ fn recovers_a_wrong_cfo(l: &Qo100Link, neighbour: Option<&Qo100Link>) {
         start,
         sfo_ppm: 0.0,
         cfo_hz: want + 30.0,
+        drift_hz_per_s: 0.0,
     };
     let d = acquirer().locate(x, p.index, &coarse).expect("coarse");
     assert!((d.cfo_hz - want).abs() < 0.05, "{}", d.cfo_hz);
@@ -189,12 +204,14 @@ fn nothing_where_the_mode_is_not_on_air() {
                         start,
                         sfo_ppm: 0.0,
                         cfo_hz: -120.0,
+                        drift_hz_per_s: 0.0,
                         span_hz: 4.0,
                     },
                     SfSearch::Coarse {
                         start,
                         sfo_ppm: 0.0,
                         cfo_hz: -120.0,
+                        drift_hz_per_s: 0.0,
                     },
                 ] {
                     if let Some(d) = acquirer().locate(&x[a..a + w], p.index, &search) {

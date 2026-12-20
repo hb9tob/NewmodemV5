@@ -24,8 +24,24 @@ fn burst(p: &Profile, bytes: usize, cfo_hz: f64) -> Vec<f32> {
     burst_to(p, bytes, cfo_hz, 0.0, qo100_rx_bw_hz(p))
 }
 
+/// [`burst`] from a transmitter that warms up: `rate` Hz/s.
+fn burst_drifting(p: &Profile, bytes: usize, cfo_hz: f64, rate: f64) -> Vec<f32> {
+    burst_at(p, bytes, cfo_hz, rate, 0.0, qo100_rx_bw_hz(p))
+}
+
 /// [`burst`] received with an RX audio shift and filter (Hz).
 fn burst_to(p: &Profile, bytes: usize, cfo_hz: f64, rx_shift_hz: f64, rx_bw_hz: f64) -> Vec<f32> {
+    burst_at(p, bytes, cfo_hz, 0.3, rx_shift_hz, rx_bw_hz)
+}
+
+fn burst_at(
+    p: &Profile,
+    bytes: usize,
+    cfo_hz: f64,
+    cfo_rate_hz_s: f64,
+    rx_shift_hz: f64,
+    rx_bw_hz: f64,
+) -> Vec<f32> {
     let content: Vec<u8> = (0..bytes).map(|i| (i * 167 + i / 251) as u8).collect();
     let opts = LinkTxOptions {
         filename: format!("{}.bin", p.name),
@@ -38,7 +54,7 @@ fn burst_to(p: &Profile, bytes: usize, cfo_hz: f64, rx_shift_hz: f64, rx_bw_hz: 
     let link = Qo100Link {
         snr_db: 14.0,
         cfo_hz,
-        cfo_rate_hz_s: 0.3,
+        cfo_rate_hz_s,
         linewidth_hz: 0.0,
         drift_ppm: 40.0,
         seed: 7100 + u64::from(p.index),
@@ -139,6 +155,23 @@ fn shifted_receiver_reports_the_cfo_without_the_shift() {
         "{:?}",
         r.cfo_hz
     );
+}
+
+/// A carrier that moves by 1.7 Hz/s, 7 Hz per superframe (a transmitter
+/// warming up, on air 2026-12-20): every superframe from the first one, none
+/// tried twice.
+#[test]
+fn a_fast_drift_loses_no_superframe() {
+    for (name, rate) in [("HIGH", -1.7), ("TURBO", -1.7), ("HIGH8", 1.7)] {
+        let p = profile(name);
+        let mut audio = vec![0.0; FS as usize];
+        audio.extend(burst_drifting(p, 12_000, 60.0, rate));
+        audio.extend(vec![0.0; FS as usize]);
+        let r = receive(&audio);
+        assert_eq!(r.files, [format!("{name}.bin")]);
+        assert_eq!((r.follow.missed, r.follow.retries), (0, [0, 0]), "{name}");
+        assert!((r.cfo_hz[0] - 60.0).abs() < 8.0, "{name}: {:?}", r.cfo_hz);
+    }
 }
 
 /// A station 1.9 kHz off the tuning, whatever the place of the burst in the

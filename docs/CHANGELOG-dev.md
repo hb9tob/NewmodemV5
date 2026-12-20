@@ -2503,3 +2503,20 @@ on its first launches. To see where:
 - Spec sections 1, 8 and 9 (user request).
 - Bench `qo100.toml` (HIGH8), plus two cases at +1900 and -1900 Hz on a
   2200 Hz / 7 kHz receiver: 158/158 codewords and the file everywhere.
+
+## QO-100: carrier that moves within a superframe (2026-12-20)
+- On-air recording: a Pluto warming up moved by 1.7 Hz/s at the start of its
+  burst, 5 Hz within a superframe. The first superframe was detected, then
+  rejected (the blocks of the timing fit cancel); 7 Hz from one superframe to
+  the next was beyond the +-5 Hz of the following.
+- The carrier of a superframe is now a line: offset at its centre and rate, up
+  to +-3 Hz/s (`cfo_rate_max_hz_per_s`), both fitted on the known symbols and
+  taken out before the timing. Following predicts the next carrier with that
+  rate; `cfo_drift_hz_per_s` is the error allowed on the prediction.
+- That recording: 349 codewords instead of 330, no superframe missed or tried
+  twice. Simulated at 14 dB, -2.5 to +1.7 Hz/s: no superframe missed while
+  following, 11 profiles (TURBO++ needs more than 14 dB even without drift).
+  The slow profiles may still lose the first superframe of the burst.
+- The 12 captures of 2026-12-12: same files, 672 codewords instead of 675.
+  CPU, Ryzen: noise unchanged (duty 0.026), up to +0.007 on a capture.
+- Receiver only: nothing changes on the air.

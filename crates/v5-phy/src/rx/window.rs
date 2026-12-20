@@ -251,6 +251,8 @@ pub struct SfResult {
     /// `centre_hz / (1 + sfo) + cfo_hz`. 0 for a family whose carrier is
     /// tied to the clock (FM).
     pub cfo_hz: f64,
+    /// Rate of the carrier (Hz/s); `cfo_hz` is at the SF centre.
+    pub drift_hz_per_s: f64,
     /// The SF span leaves the window: nothing was decoded.
     pub partial: bool,
     pub ctrl: Option<CtrlPayload>,
@@ -975,6 +977,7 @@ impl WindowDecoder {
             start: det.start,
             sfo_ppm: det.sfo_ppm,
             cfo_hz: det.cfo_hz,
+            drift_hz_per_s: det.drift_hz_per_s,
             partial: true,
             ctrl,
             has_meta,
@@ -1033,6 +1036,7 @@ impl WindowDecoder {
             start: det.start,
             sfo_ppm: det.sfo_ppm,
             cfo_hz: det.cfo_hz,
+            drift_hz_per_s: det.drift_hz_per_s,
             partial: false,
             ctrl,
             has_meta: false,

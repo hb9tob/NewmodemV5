@@ -439,12 +439,14 @@ impl RxEngine {
                 start,
                 sfo_ppm,
                 cfo_hz,
+                drift_hz_per_s,
                 span_hz,
             } => (
                 SfSearch::Near {
                     start: start - t0,
                     sfo_ppm,
                     cfo_hz,
+                    drift_hz_per_s,
                     span_hz,
                 },
                 start,
@@ -453,11 +455,13 @@ impl RxEngine {
                 start,
                 sfo_ppm,
                 cfo_hz,
+                drift_hz_per_s,
             } => (
                 SfSearch::Coarse {
                     start: start - t0,
                     sfo_ppm,
                     cfo_hz,
+                    drift_hz_per_s,
                 },
                 start,
             ),
@@ -513,11 +517,13 @@ impl RxEngine {
         let span = (span_from(f.start), end);
         let advance_s = end.saturating_sub(self.done_to) as f64 / FS;
         let drift = self.policy.cfo_drift_hz_per_s * (f.start - f.cfo_at).abs() / FS;
-        let cfo_hz = self.cfo_hz.unwrap_or(self.decoder.audio_shift_hz());
+        let cfo_hz = f.predicted_cfo(self.cfo_hz.unwrap_or(self.decoder.audio_shift_hz()));
+        let drift_hz_per_s = f.drift_hz_per_s;
         let near = SfSearch::Near {
             start: f.start,
             sfo_ppm,
             cfo_hz,
+            drift_hz_per_s,
             span_hz: drift,
         };
         let Some((mut found, _)) = self.attempt(p, f.counter, near, span, end, out) else {
@@ -552,6 +558,7 @@ impl RxEngine {
                 start: f.start,
                 sfo_ppm,
                 cfo_hz,
+                drift_hz_per_s,
             };
             if let Some((again, gained)) = self.attempt(p, f.counter, coarse, span, end, out) {
                 self.follow_stats.retries[0] += 1;

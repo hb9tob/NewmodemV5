@@ -88,10 +88,13 @@ pub struct CarrierPolicy {
     /// estimate (Hz), beyond the carrier part of the clock offset: covers
     /// the bias of the coarse estimator. 0 when the CFO is not searched.
     pub cfo_grid_span_hz: f64,
-    /// Fastest carrier drift (Hz/s): the CFO grid of a followed burst spans
-    /// this times the time since its last superframe, plus one grid step.
-    /// 0 when the CFO is not searched.
+    /// Error (Hz/s) allowed on the carrier predicted from the last
+    /// superframe: the CFO grid of a followed burst spans this times the time
+    /// since then, plus one grid step. 0 when the CFO is not searched.
     pub cfo_drift_hz_per_s: f64,
+    /// Fastest carrier rate (Hz/s, either way) looked for within a
+    /// superframe. 0 when the carrier is tied to the clock.
+    pub cfo_rate_max_hz_per_s: f64,
     /// Widest span of the frequency grid each side of the CFO of the last
     /// superframe decoded (Hz).
     pub cfo_track_max_hz: f64,
@@ -200,6 +203,7 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
         m_det: 1,
         cfo_grid_span_hz: 0.0,
         cfo_drift_hz_per_s: 0.0,
+        cfo_rate_max_hz_per_s: 0.0,
         cfo_track_max_hz: 0.0,
         cfo_near_hz: 0.0,
         far_every: 1,
@@ -231,6 +235,8 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
         cfo_grid_span_hz: 25.0,
         // Spec sections 8 and 9.
         cfo_drift_hz_per_s: 0.5,
+        // 1.7 Hz/s seen on air, at the start of a transmission.
+        cfo_rate_max_hz_per_s: 3.0,
         cfo_track_max_hz: 5.0,
         cfo_near_hz: 300.0,
         far_every: 3,

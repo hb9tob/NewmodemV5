@@ -99,6 +99,7 @@
 //! part of `start`.
 
 use std::cell::OnceCell;
+use std::ops::Range;
 use std::rc::Rc;
 use v5_dsp::acquisition::cfo::{coarse_psd, estimate_coarse_cfo_from_psd, CfoBand};
 
@@ -142,6 +143,13 @@ pub(super) const BLOCK_GAIN_MIN: f64 = 0.25;
 
 /// Largest weighted RMS residual of the envelope timing line, in symbols.
 pub(super) const MAX_RESIDUAL_SYM: f64 = 0.25;
+
+/// Carrier line of an SF: groups the known symbols are summed in (60 ms, a
+/// multiple of `m_det`), span of its offset each side of the detection peak
+/// (Hz: the peak may sit at one end of the line) and grid step (Hz, Hz/s).
+const LINE_SUMS: usize = 64;
+const LINE_SPAN_HZ: f64 = 7.0;
+const LINE_STEP: f64 = 0.25;
 
 /// Fewest trace lags a sidelobe median is taken over. With fewer left once
 /// +-1 SF around a candidate is excluded (window under ~2.5 SF), the
@@ -254,6 +262,9 @@ pub struct Detection {
     /// `centre_hz / (1 + sfo_ppm * 1e-6) + cfo_hz`. Exactly 0 when the
     /// family's carrier is tied to the clock (FM).
     pub cfo_hz: f64,
+    /// Rate of the carrier (Hz/s) over the superframe; `cfo_hz` is the
+    /// offset at its centre. 0 when the carrier is tied to the clock.
+    pub drift_hz_per_s: f64,
     /// Peak metric over the median sidelobe metric.
     pub ratio: f64,
     /// Normalised correlation at the peak.
@@ -1259,26 +1270,35 @@ impl Acquirer {
         } else {
             cand.sfo_hint_ppm
         } * 1e-6;
-        let f0 = if tied { 0.0 } else { cand.offset_hz };
         let s0 = cand.lag - (r + 4) as f64;
         let n_z = pa.len + 2 * r as usize + 8;
         let a0 = s0.floor() as isize - 2;
         let span = a0..a0 + (n_z as f64 * (1.0 + e0)).ceil() as isize + 6;
-        let raw: Vec<f32> = if tied {
-            span.map(|n| sample(window, n)).collect()
+        let steady: Vec<f32>;
+        let (raw, f0, drift, window): (Vec<f32>, f64, f64, &[f32]) = if tied {
+            (span.map(|n| sample(window, n)).collect(), 0.0, 0.0, window)
         } else {
+            // A carrier that moves by several Hz within the SF cancels in
+            // the blocks: its rate is taken out of the window first.
+            let start = cand.lag + pa.sym0 * (1.0 + e0);
+            let (f0, drift) = self.carrier_of(pa, window, start, e0, cand.offset_hz);
+            let centre = start + self.half_sf(pa, e0);
+            steady = without_drift(cache.analytic(), span.clone(), centre, drift);
             // Moved down by f0: real part of the analytic window times
             // exp(-j 2 pi f0 n / fs).
             let an = cache.analytic();
             let w = -2.0 * std::f64::consts::PI * f0 / AUDIO_RATE as f64;
-            span.map(|n| {
-                if n >= 0 && (n as usize) < an.len() {
-                    (an[n as usize] * Complex64::from_polar(1.0, w * n as f64)).re as f32
-                } else {
-                    0.0
-                }
-            })
-            .collect()
+            let raw = span
+                .map(|n| {
+                    if n >= 0 && (n as usize) < an.len() {
+                        let phase = w * n as f64 + drift_phase(n as f64 - centre, drift);
+                        (an[n as usize] * Complex64::from_polar(1.0, phase)).re as f32
+                    } else {
+                        0.0
+                    }
+                })
+                .collect();
+            (raw, f0, drift, &steady)
         };
         let z: Vec<f32> = (0..n_z)
             .map(|i| interp(&raw, s0 + i as f64 * (1.0 + e0) - a0 as f64))
@@ -1371,6 +1391,7 @@ impl Acquirer {
             start,
             sfo_ppm: slope * 1e6,
             cfo_hz,
+            drift_hz_per_s: drift,
             ratio: cand.ratio,
             rho: cand.rho,
             fit_residual: residual,
@@ -1379,6 +1400,114 @@ impl Acquirer {
             template_inside: intercept >= 0.0
                 && intercept + pa.len as f64 * (1.0 + slope) <= window.len() as f64,
         })
+    }
+
+    /// Half the length of an SF (samples).
+    pub(super) fn half_sf(&self, pa: &ProfileAcq, eps: f64) -> f64 {
+        0.5 * (pa.profile.l_sf() * pa.profile.sps) as f64 * (1.0 + eps)
+    }
+
+    /// Carrier offset (Hz) at the centre of the SF at `start` in `window`
+    /// and its rate (Hz/s), from an offset `f0` within [`LINE_SPAN_HZ`].
+    fn carrier_of(
+        &self,
+        pa: &ProfileAcq,
+        window: &[f32],
+        start: f64,
+        eps: f64,
+        f0: f64,
+    ) -> (f64, f64) {
+        let margin = (pa.taps.len() / 2 + pa.profile.sps) as f64;
+        let a = (start - margin).floor() as isize;
+        let b = (start + 2.0 * self.half_sf(pa, eps) + margin).ceil() as isize;
+        let seg: Vec<f32> = (a..b).map(|n| sample(window, n)).collect();
+        let fc = pa.profile.centre_hz / (1.0 + eps) + f0;
+        let y = matched_filter(&downmix(&seg, fc), &pa.taps);
+        let (f, drift) = self.carrier_line(pa, &y, a as f64, start, eps, 0.0);
+        (f0 + f, drift)
+    }
+
+    /// Straight line of the carrier over the SF at `start`, on the
+    /// matched-filter output `y` (`y[0]` at window position `first`):
+    /// (offset at the SF centre, Hz; rate, Hz/s) that maximise the metric
+    /// of the detection, `sum_p |c_p|^2` over `m_det` parts. The known
+    /// symbols are summed once in [`LINE_SUMS`] short groups, the grid runs
+    /// on those sums. `start` may be off by half a symbol, the offset lies
+    /// within [`LINE_SPAN_HZ`] of `f`.
+    pub(super) fn carrier_line(
+        &self,
+        pa: &ProfileAcq,
+        y: &[Complex64],
+        first: f64,
+        start: f64,
+        eps: f64,
+        f: f64,
+    ) -> (f64, f64) {
+        let l_sf = pa.profile.l_sf();
+        let sps = pa.profile.sps as f64;
+        let fs = AUDIO_RATE as f64;
+        let t = sps * (1.0 + eps);
+        let half = self.half_sf(pa, eps);
+        let part = LINE_SUMS / self.policy.m_det;
+        // `f` is taken out before the sums: the grid is around it.
+        let w = -2.0 * std::f64::consts::PI * f / fs;
+        // (time from the SF centre, s; correlation) per group.
+        let sums = |u: f64| -> Vec<(f64, Complex64)> {
+            let mut acc = vec![(0.0f64, 0usize, Complex64::new(0.0, 0.0)); LINE_SUMS];
+            for &(n, s) in &pa.known {
+                let g = &mut acc[n * LINE_SUMS / l_sf];
+                let pos = n as f64 * t;
+                g.0 += (pos - half) / fs;
+                g.1 += 1;
+                let turn = w * (pos - half);
+                g.2 += s.conj()
+                    * interp_complex(y, start + u + pos - first)
+                    * Complex64::from_polar(1.0, turn);
+            }
+            acc.into_iter()
+                .map(|(x, n, c)| (x / n.max(1) as f64, c))
+                .collect()
+        };
+        let power = |c: &[(f64, Complex64)], f: f64, r: f64| -> f64 {
+            c.chunks(part)
+                .map(|p| {
+                    p.iter()
+                        .map(|&(x, v)| {
+                            let turns = (f + 0.5 * r * x) * x;
+                            v * Complex64::from_polar(1.0, -2.0 * std::f64::consts::PI * turns)
+                        })
+                        .sum::<Complex64>()
+                        .norm_sqr()
+                })
+                .sum()
+        };
+        // (metric, offset, rate): a coarse grid, then a fine one around it.
+        let mut best = (0.0, 0.0, 0.0);
+        for q in -2..=2 {
+            let c = sums(q as f64 * sps / 4.0);
+            let mut top = (0.0, 0.0, 0.0);
+            let grids = [
+                (LINE_SPAN_HZ, self.policy.cfo_rate_max_hz_per_s, LINE_STEP),
+                (LINE_STEP, LINE_STEP, LINE_STEP / 8.0),
+            ];
+            for (span_f, span_r, step) in grids {
+                let (_, f1, r1) = top;
+                let (nf, nr) = ((span_f / step) as isize, (span_r / step) as isize);
+                for i in -nf..=nf {
+                    for j in -nr..=nr {
+                        let (x, r) = (f1 + i as f64 * step, r1 + j as f64 * step);
+                        let p = power(&c, x, r);
+                        if p > top.0 {
+                            top = (p, x, r);
+                        }
+                    }
+                }
+            }
+            if top.0 > best.0 {
+                best = top;
+            }
+        }
+        (f + best.1, best.2)
     }
 
     /// Decode the CTRL payload on the symbol grid `start + n sps (1 + eps)`,
@@ -1488,6 +1617,26 @@ impl Acquirer {
         }
         Some(phase_slope(&pts) * AUDIO_RATE as f64)
     }
+}
+
+/// Phase (rad) that takes a carrier rate of `drift` Hz/s out, `n` samples
+/// from the instant whose frequency is kept.
+pub(super) fn drift_phase(n: f64, drift: f64) -> f64 {
+    let t = n / AUDIO_RATE as f64;
+    -std::f64::consts::PI * drift * t * t
+}
+
+/// The samples `span` of the analytic window `an`, the carrier rate taken
+/// out around `centre`, as a real window (0 outside `span`).
+fn without_drift(an: &[Complex64], span: Range<isize>, centre: f64, drift: f64) -> Vec<f32> {
+    let mut out = vec![0.0f32; an.len()];
+    let a = span.start.clamp(0, an.len() as isize) as usize;
+    let b = span.end.clamp(0, an.len() as isize) as usize;
+    for (n, (o, v)) in (a..b).zip(out[a..b].iter_mut().zip(&an[a..b])) {
+        let phase = drift_phase(n as f64 - centre, drift);
+        *o = (v * Complex64::from_polar(1.0, phase)).re as f32;
+    }
+    out
 }
 
 /// Carrier-phase refinement of the envelope line `u = ua + er x` (carrier
