@@ -2501,3 +2501,5 @@ on its first launches. To see where:
   the whole range. Saved settings are kept: an older 5.5 kHz / 1300 Hz setting
   works over a shorter range (about -1.4 / +1.7 kHz at 2400 Bd).
 - Spec sections 1, 8 and 9 (user request).
+- Bench `qo100.toml` (HIGH8), plus two cases at +1900 and -1900 Hz on a
+  2200 Hz / 7 kHz receiver: 158/158 codewords and the file everywhere.
