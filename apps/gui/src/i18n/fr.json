@@ -292,7 +292,7 @@
   "settings.channel_family_hint": "Choisit la table de profils de l'émission et de la réception. Elle n'est pas transmise : l'émetteur et le récepteur doivent être réglés sur la même famille. Un changement relance la réception en cours. Chaque famille garde ses propres réglages (périphériques, PTT, niveau, image, profils, radio) et les retrouve.",
   "settings.family_transmitting": "Arrête d'abord l'émission pour changer de famille.",
   "settings.rx_profiles": "Profils recherchés en réception",
-  "settings.rx_profiles_hint": "Par défaut : tous sauf les profils LDPC 5/6 (FM : HIGH56, HIGH+56). Moins de profils = moins de calcul (utile sur Raspberry Pi). L'onglet TX ne propose que les profils cochés. Pris en compte au prochain démarrage RX.",
+  "settings.rx_profiles_hint": "Par défaut : tous sauf les profils LDPC 5/6 (FM : HIGH56, HIGH+56) et les 128/256APSK. Moins de profils = moins de calcul (utile sur Raspberry Pi). L'onglet TX ne propose que les profils cochés. Pris en compte au prochain démarrage RX.",
   "settings.station_levels_empty": "Aucun niveau calibré.",
   "settings.station_level_delete": "Supprimer ce niveau",
   "settings.tx_level_calibrated": "Niveau utilisé : {db} dBFS (calibré pour cette station)",

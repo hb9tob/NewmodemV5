@@ -171,7 +171,8 @@ export async function loadModemProfiles() {
 }
 
 // Profiles searched by the receiver: the list of the settings, or the
-// family's default set (every profile but LDPC 5/6) when it is empty.
+// family's default set (every profile but LDPC 5/6, 128APSK and 256APSK)
+// when it is empty.
 export function searchedProfiles() {
   const chosen = (currentSettings.rx_profiles || []).map((n) => n.toUpperCase());
   return chosen.length === 0

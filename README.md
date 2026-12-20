@@ -65,13 +65,20 @@ of received blocks rebuilds the file, with no repeat request.
 | HIGH8   | 8-PSK    | 3/4 | 2000 | 1500 | 4,163 |
 | TURBO8  | 8-PSK    | 3/4 | 2400 | 1740 | 5,011 |
 | INSANE8 | 8-PSK    | 3/4 | 2666.67 | 1900 | 5,574 |
+| HIGH128 | 128-APSK | 3/4 | 2000 | 1500 | 8,991 |
+| HIGH256 | 256-APSK | 3/4 | 2000 | 1500 | 10,494 |
+| TURBO128 | 128-APSK | 3/4 | 2400 | 1740 | 10,825 |
+| TURBO256 | 256-APSK | 3/4 | 2400 | 1740 | 12,628 |
+| INSANE128 | 128-APSK | 3/4 | 2666.67 | 1900 | 12,039 |
+| INSANE256 | 256-APSK | 3/4 | 2666.67 | 1900 | 14,049 |
 
 **Fixed rates.** Every profile has its own rate: the HIGH family at 2000 Bd,
 TURBO at 2400 Bd (band 300 – 3180 Hz) and INSANE at 2666.67 Bd
 (300 – 3500 Hz). These profiles target FM: through the HB9MM repeater, the
 trials of 4 and 5 December 2026 lost one block in 6762 from 1714 to 2667 Bd
 ([report](docs/symbol_rate_trials.html)). The receiver searches every profile
-ticked in the Settings (by default all but HIGH56 and HIGH+56); unticking the
+ticked in the Settings (by default all but HIGH56, HIGH+56 and the 128/256APSK
+profiles); unticking the
 unused ones lightens the load on a Raspberry Pi.
 
 **8PSK profiles (HIGH8, TURBO8, INSANE8).** Slower than the APSK profiles at
@@ -79,6 +86,11 @@ the same symbol rate, but far more tolerant of an overdriven TX and of the
 echoes of a station out of sight of the repeater: on the bench HIGH8 and
 TURBO8 always received the file where HIGH+ failed. INSANE8 needs a good
 signal (fails at 15 dB).
+
+**128APSK and 256APSK profiles (HIGH, TURBO, INSANE 128/256).** The fastest
+ones, for a very clean channel. Not searched by default: in full duplex on a
+repeater the station's own carrier (145.000) gets into its receiver. Tick them
+in the Settings on both stations to use them.
 
 ### QO-100 mode
 
@@ -386,13 +398,20 @@ réception.
 | HIGH8   | 8-PSK    | 3/4 | 2000 | 1500 | 4 163 |
 | TURBO8  | 8-PSK    | 3/4 | 2400 | 1740 | 5 011 |
 | INSANE8 | 8-PSK    | 3/4 | 2666,67 | 1900 | 5 574 |
+| HIGH128 | 128-APSK | 3/4 | 2000 | 1500 | 8 991 |
+| HIGH256 | 256-APSK | 3/4 | 2000 | 1500 | 10 494 |
+| TURBO128 | 128-APSK | 3/4 | 2400 | 1740 | 10 825 |
+| TURBO256 | 256-APSK | 3/4 | 2400 | 1740 | 12 628 |
+| INSANE128 | 128-APSK | 3/4 | 2666,67 | 1900 | 12 039 |
+| INSANE256 | 256-APSK | 3/4 | 2666,67 | 1900 | 14 049 |
 
 **Vitesses fixes.** Chaque profil a sa vitesse : la famille HIGH à 2000 Bd,
 TURBO à 2400 Bd (bande 300 – 3180 Hz) et INSANE à 2666,67 Bd (300 – 3500 Hz).
 Ces profils sont faits pour le FM : sur le relais HB9MM, les essais des 4 et
 5 décembre 2026 n'ont perdu qu'un bloc sur 6762 de 1714 à 2667 Bd
 ([rapport](docs/symbol_rate_trials.html)). Le récepteur cherche tous les
-profils cochés dans les Paramètres (par défaut tous sauf HIGH56 et HIGH+56) ;
+profils cochés dans les Paramètres (par défaut tous sauf HIGH56, HIGH+56 et
+les profils 128/256APSK) ;
 décocher ceux qu'on n'utilise pas allège le calcul sur un Raspberry Pi.
 
 **Profils 8PSK (HIGH8, TURBO8, INSANE8).** Plus lents que les APSK à la même
@@ -400,6 +419,12 @@ vitesse de symboles, mais bien plus tolérants à un niveau TX trop fort et
 aux échos d'une station hors vue du relais : au banc, HIGH8 et TURBO8 ont
 toujours reçu le fichier là où HIGH+ échouait. INSANE8 demande un bon
 signal (échec à 15 dB).
+
+**Profils 128APSK et 256APSK (HIGH, TURBO, INSANE 128/256).** Les plus
+rapides, pour un canal très propre. Pas cherchés par défaut : en full duplex
+sur un relais, la porteuse de la station (145.000) revient dans son
+récepteur. Les cocher dans les Paramètres, sur les deux stations, pour les
+utiliser.
 
 ### Mode QO-100
 

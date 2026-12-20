@@ -2574,3 +2574,9 @@ on its first launches. To see where:
   +-3 Hz/s, taken out before the timing), following around the predicted
   carrier with the last rate taken out, CFO_DRIFT as the error allowed on
   that prediction. Section 9: drift targets. User request.
+
+## GUI: 128APSK and 256APSK not searched by default (2026-12-20)
+- In full duplex on a repeater the station's own 145.000 carrier gets into
+  its receiver: the six 128/256APSK FM profiles leave the default RX set (as
+  the LDPC 5/6 ones), so the TX tab does not offer them either until ticked.
+  Settings hint (fr/en) and README updated, README tables list them.

@@ -19,7 +19,7 @@ use io_audio::cpal_capture::CaptureHandle;
 use sdr_core::{DeviceDescriptor, SdrCaptureHandle, SdrDevice};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
-use v5_dsp::profile_types::LdpcRate;
+use v5_dsp::profile_types::{ConstellationType, LdpcRate};
 use v5_phy::{ChannelFamily, Profile};
 use v5_worker::journal::{Journal, JournalSink, RingQueue};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig};
@@ -144,9 +144,15 @@ impl CaptureSession {
 }
 
 /// Searched by default (empty list in the settings): every profile but the
-/// LDPC 5/6 ones, which the operator may still check by hand.
+/// LDPC 5/6 ones and the 128APSK / 256APSK ones (they need a full-duplex
+/// station free of its own carrier), which the operator may still check by
+/// hand.
 pub fn default_rx(p: &Profile) -> bool {
     p.ldpc_rate != LdpcRate::R5_6
+        && !matches!(
+            p.constellation,
+            ConstellationType::Apsk128 | ConstellationType::Apsk256
+        )
 }
 
 /// Profiles searched by the RX worker: the names in the settings, the
@@ -775,14 +781,19 @@ mod tests {
     use v5_worker_base::RecordingSink;
 
     #[test]
-    fn empty_profile_list_means_all_but_5_6() {
+    fn empty_profile_list_means_all_but_5_6_128_and_256() {
         let fm: Vec<&str> = rx_profiles(&FM_FAMILY, &[])
             .unwrap()
             .iter()
             .map(|p| p.name)
             .collect();
-        assert_eq!(fm.len(), FM_FAMILY.profiles.len() - 2);
-        assert!(!fm.contains(&"HIGH56") && !fm.contains(&"HIGH+56"));
+        assert_eq!(fm.len(), FM_FAMILY.profiles.len() - 8);
+        for name in ["HIGH56", "HIGH+56", "HIGH128", "TURBO256", "INSANE128"] {
+            assert!(!fm.contains(&name), "{name}");
+        }
+        assert!(fm.contains(&"INSANE++") && fm.contains(&"HIGH8"));
+        let by_hand = rx_profiles(&FM_FAMILY, &["TURBO128".into()]).unwrap();
+        assert_eq!(by_hand[0].name, "TURBO128");
         let by_hand = rx_profiles(&FM_FAMILY, &["HIGH56".into()]).unwrap();
         assert_eq!(by_hand[0].name, "HIGH56");
         assert_eq!(
