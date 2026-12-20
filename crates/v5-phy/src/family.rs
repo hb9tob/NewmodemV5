@@ -95,6 +95,10 @@ pub struct CarrierPolicy {
     /// Widest span of the frequency grid each side of the CFO of the last
     /// superframe decoded (Hz).
     pub cfo_track_max_hz: f64,
+    /// Coarse CFO searched each side of the CFO of the last superframe
+    /// decoded (Hz), in the further attempt at a superframe of a followed
+    /// burst.
+    pub cfo_retry_hz: f64,
     /// Start offsets searched each side of the predicted start of a
     /// followed burst's superframe (s): a transmission gap delays the rest.
     pub track_reach_s: f64,
@@ -193,6 +197,7 @@ pub static FM_FAMILY: ChannelFamily = ChannelFamily {
         cfo_grid_span_hz: 0.0,
         cfo_drift_hz_per_s: 0.0,
         cfo_track_max_hz: 0.0,
+        cfo_retry_hz: 0.0,
         track_reach_s: 0.0,
         lost_sfs: 0,
         retry_max: 0,
@@ -222,6 +227,7 @@ pub static QO100_FAMILY: ChannelFamily = ChannelFamily {
         // Spec sections 8 and 9.
         cfo_drift_hz_per_s: 0.5,
         cfo_track_max_hz: 5.0,
+        cfo_retry_hz: 300.0,
         // Gaps of 34..103 ms seen on air.
         track_reach_s: 0.15,
         lost_sfs: 2,

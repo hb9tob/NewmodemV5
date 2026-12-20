@@ -2472,3 +2472,11 @@ on its first launches. To see where:
   unchanged: interoperable with 5.5.0.
 - README rewritten: English first, QO-100 mode and how to switch to it,
   nothing left about earlier versions. INSTALL: switching to QO-100.
+
+## QO-100: further attempt at a missed superframe (2026-12-20)
+- The coarse attempt searched +-300 Hz around the profile centre, without the
+  RX audio shift: on the default 1300 Hz shift it could not find the signal.
+  It now searches +-`cfo_retry_hz` (300 Hz) around the CFO of the last
+  superframe decoded.
+- Test with a 1300 Hz shift and a neighbour 10 dB stronger 2.7 kHz higher
+  (fails with the old centre).

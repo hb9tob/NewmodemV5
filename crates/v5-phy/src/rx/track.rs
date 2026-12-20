@@ -19,7 +19,7 @@
 
 use std::f64::consts::PI;
 
-use v5_dsp::acquisition::cfo::{coarse_psd, estimate_coarse_cfo_from_psd};
+use v5_dsp::acquisition::cfo::{coarse_psd, estimate_coarse_cfo_from_psd, CfoBand};
 use v5_dsp::acquisition::fd_acquire::{max_grid_step_hz, parabolic_peak};
 use v5_dsp::acquisition::rate_line::WindowSpectrum;
 use v5_dsp::demodulator::{downmix, matched_filter};
@@ -55,8 +55,13 @@ pub enum SfSearch {
         span_hz: f64,
     },
     /// Around the predicted start, on the full grid around the coarse CFO
-    /// of the span, SFO from the symbol-rate line.
-    Coarse { start: f64, sfo_ppm: f64 },
+    /// of the span, searched +-the policy's `cfo_retry_hz` around the
+    /// predicted CFO; SFO from the symbol-rate line.
+    Coarse {
+        start: f64,
+        sfo_ppm: f64,
+        cfo_hz: f64,
+    },
     /// Exactly there: estimates from the neighbouring SFs, nothing searched.
     Exact {
         start: f64,
@@ -131,9 +136,19 @@ impl Acquirer {
                 },
                 true,
             ),
-            SfSearch::Coarse { start, sfo_ppm } => {
-                let band = &self.cfo_bands[self.band_of[slot]];
-                let offset = estimate_coarse_cfo_from_psd(&coarse_psd(window)?, band);
+            SfSearch::Coarse {
+                start,
+                sfo_ppm,
+                cfo_hz,
+            } => {
+                let predicted = cfo_hz + clock(sfo_ppm);
+                let b = self.cfo_bands[self.band_of[slot]];
+                let band = CfoBand {
+                    center_hz: b.center_hz + predicted,
+                    search_radius_hz: self.policy.cfo_retry_hz,
+                    ..b
+                };
+                let offset = predicted + estimate_coarse_cfo_from_psd(&coarse_psd(window)?, &band);
                 let span = self.policy.cfo_grid_span_hz + SFO_MAX_PPM * 1e-6 * fc;
                 (start, sfo_ppm, offset, span, false)
             }

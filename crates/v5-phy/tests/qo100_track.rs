@@ -71,6 +71,7 @@ fn every_profile_at_its_predicted_place() {
                 let coarse = SfSearch::Coarse {
                     start: start - a as f64,
                     sfo_ppm: 0.0,
+                    cfo_hz: cfo + off_hz,
                 };
                 for search in [near, coarse] {
                     let what = format!("{} {ppm} ppm {rate} Hz/s {search:?}", p.name);
@@ -111,8 +112,35 @@ fn every_profile_at_its_predicted_place() {
 #[test]
 fn coarse_attempt_recovers_a_wrong_cfo() {
     let p = QO100_FAMILY.profile_by_name("HIGH").expect("profile");
-    let l = link(9500, qo100_rx_bw_hz(p));
-    let cap = l.capture(p, &random_burst(p, 2, l.seed), &vec![0.0; FS as usize / 2]);
+    recovers_a_wrong_cfo(&link(9500, qo100_rx_bw_hz(p)), None);
+}
+
+/// The same at a receiver with an RX audio shift, a station 10 dB stronger
+/// 2.7 kHz higher.
+#[test]
+fn coarse_attempt_on_a_shifted_receiver_with_a_neighbour() {
+    let l = Qo100Link {
+        rx_shift_hz: 1300.0,
+        ..link(9510, 5500.0)
+    };
+    let other = Qo100Link {
+        cfo_hz: l.cfo_hz + 2700.0,
+        snr_db: 60.0,
+        seed: 9511,
+        ..l
+    };
+    recovers_a_wrong_cfo(&l, Some(&other));
+}
+
+fn recovers_a_wrong_cfo(l: &Qo100Link, neighbour: Option<&Qo100Link>) {
+    let p = QO100_FAMILY.profile_by_name("HIGH").expect("profile");
+    let mut cap = l.capture(p, &random_burst(p, 2, l.seed), &vec![0.0; FS as usize / 2]);
+    if let Some(n) = neighbour {
+        let other = n.capture(p, &random_burst(p, 2, n.seed), &vec![0.0; FS as usize / 2]);
+        for (x, y) in cap.audio.iter_mut().zip(&other.audio) {
+            *x += 10f32.powf(0.5) * y;
+        }
+    }
     let want = l.expected_cfo_hz(&cap);
     let a = (cap.sf_starts[1] - LEAD_S * FS) as usize;
     let start = cap.sf_starts[1] - a as f64;
@@ -129,6 +157,7 @@ fn coarse_attempt_recovers_a_wrong_cfo() {
     let coarse = SfSearch::Coarse {
         start,
         sfo_ppm: 0.0,
+        cfo_hz: want + 30.0,
     };
     let d = acquirer().locate(x, p.index, &coarse).expect("coarse");
     assert!((d.cfo_hz - want).abs() < 0.05, "{}", d.cfo_hz);
@@ -165,6 +194,7 @@ fn nothing_where_the_mode_is_not_on_air() {
                     SfSearch::Coarse {
                         start,
                         sfo_ppm: 0.0,
+                        cfo_hz: -120.0,
                     },
                 ] {
                     if let Some(d) = acquirer().locate(&x[a..a + w], p.index, &search) {
