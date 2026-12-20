@@ -13,7 +13,10 @@ has its own profile table (section 2.1); every profile has a fixed symbol rate.
     occupied band at most 2.7 kHz up to 2000 Bd. The 2400 Bd profiles
     (section 2.2) assume a receiving station with an SDR receiver of
     3.8 kHz audio bandwidth, so that the received band stays inside the
-    receiver over the whole CFO range of section 8. Impairments: carrier
+    receiver when it is tuned to within 300 Hz. The whole CFO range of
+    section 8 takes an SDR receiver with an RX audio shift of 2200 Hz and
+    an audio band up to 7.2 kHz; a narrower receiver finds the stations
+    that its filter passes. Impairments: carrier
     offset (uplink frequency error of the other stations, LNB drift), LNB
     phase noise, SFO of the sound card / SDR clock, AWGN. No Doppler worth modelling.
   HF gets its own profile table later (section 2.1); out of scope here.
@@ -230,7 +233,7 @@ section 1.
   - FM: CFO = 0 (deadband 1.5 Hz). The carrier offset is tied to the
     clock (fc * eps, fc = profile centre, eps = SFO); the carrier phase of
     the sub-blocks refines the timing.
-  - QO-100: CFO unknown within +-CFO_SEARCH_HZ = 300 Hz around the
+  - QO-100: CFO unknown within +-CFO_SEARCH_HZ = 2000 Hz around the
     expected audio centre (centre_hz + the station's RX audio shift,
     section 1). The carrier is NOT tied to the clock: the carrier phase is
     never used for timing or SFO. The receiver is either searching or
@@ -274,10 +277,17 @@ section 1.
     0.3 Hz/s drift (4 blocks: 1.5..2.5 Hz).
     Limitation: two stations on the same rate in one window give one line;
     the weaker one is then detected with the stronger one's SFO.
-    Searching (no burst under way, end of a burst, timeout). Step 2 first
-    runs on a narrow grid around the CFO of the last superframe decoded,
-    when there is one, kept from one burst to the next; the coarse CFO and
-    its full grid are used only if that finds nothing. The first CTRL that
+    Searching (no burst under way, end of a burst, timeout). The carriers
+    are tried in turn, each one only if those before found nothing:
+    (a) a narrow grid around the CFO of the last superframe decoded, when
+    there is one, kept from one burst to the next (after (b) when it is
+    further than CFO_NEAR_HZ from the expected centre); (b) the coarse CFO
+    within +-CFO_NEAR_HZ = 300 Hz of the expected centre, full grid, so
+    that a stronger station further away does not hide the one tuned to;
+    (c) in one search window out of FAR_EVERY = 3, the coarse CFO over
+    +-CFO_SEARCH_HZ, full grid. Limitation: (c) keeps one carrier per
+    occupied band, the strongest signal; another station, or speech, can
+    hide a weaker one there. The first CTRL that
     decodes, even of a superframe still cut by the window end, gives the
     profile, the grid and the carrier: the receiver then follows the burst.
     Following. No other profile and no other symbol rate is searched.
@@ -290,8 +300,8 @@ section 1.
       the last superframe. Steps 2 (threshold, timing) and 3 apply.
     - A superframe not found, or with codewords that failed, gets at most
       RETRY_MAX = 2 further attempts, on its missing codewords only:
-      (1) at once, from the coarse CFO and its full grid, for the followed
-      profile alone; (2) once the next superframe is decoded, with the CFO,
+      (1) at once, from the coarse CFO within +-CFO_NEAR_HZ of the last
+      fine CFO and its full grid, for the followed profile alone; (2) once the next superframe is decoded, with the CFO,
       SFO and start interpolated between its two neighbours (the start
       from the one before when a transmission gap separates them).
     - A superframe not found by attempt (1) counts as missed; the profile
@@ -327,8 +337,8 @@ section 1.
 - SFO: correct lock over -200..+200 ppm, including -105 ppm (measured OTA).
 - CPU: RX <= 0.5x realtime on Raspberry Pi 5 with every FM profile
   searched, while receiving INSANE++.
-- QO-100: correct lock with CFO in [-300, +300] Hz around the expected
-  audio centre, CFO drift up to 0.5 Hz/s, phase noise from the QO-100
+- QO-100: correct lock with CFO in [-2000, +2000] Hz around the expected
+  audio centre (SDR receiver of section 1), CFO drift up to 0.5 Hz/s, phase noise from the QO-100
   model of the bench, SFO -200..+200 ppm.
 - QO-100 CPU: RX <= 0.5x realtime on Raspberry Pi 5 with every QO-100
   profile searched, while receiving TURBO+.
