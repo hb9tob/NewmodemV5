@@ -2604,3 +2604,8 @@ on its first launches. To see where:
   shift saves and restarts the RX (NCO and decoder take it at start);
   otherwise the band is applied live. Command `rx_audio_plan` returns the
   shift with the plan warnings. INSTALL and README updated.
+
+## CLAUDE.md: full test and clippy runs at release time (2026-12-21)
+- `cargo test --workspace` and clippy are now required before a release
+  only; between releases the touched crates are built and their own tests
+  run, a full run on request (user decision).

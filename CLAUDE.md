@@ -31,7 +31,9 @@
    shown to end users in the GUI.
 8. Every DSP module ships unit tests; every PHY feature ships a test that runs
    TX -> channel simulator -> RX. `cargo test --workspace` and
-   `cargo clippy --workspace -- -D warnings` must pass before you finish.
+   `cargo clippy --workspace -- -D warnings` are long: they are required
+   before a release only. Between releases, build the crates touched and
+   run their own tests; ask the user before running the full suite.
 9. Performance budget: RX must run at <= 0.5x realtime on a Raspberry Pi 4
    (aarch64, release-fast profile) for the most expensive profile.
 10. Small commits, one concern each. Update docs/V5_FRAME_SPEC.md only when
