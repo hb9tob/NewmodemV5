@@ -405,16 +405,26 @@ fn store_settings(settings: &Settings, app: &AppHandle, state: &AppState) -> Res
 }
 
 /// Keep the TX LO of a Pluto used for TX on the frequency dialed, so that a
-/// transmission finds it tuned.
+/// transmission finds it tuned, and its XIT on the saved one.
 fn follow_tx_dial(settings: &Settings) {
     if let Some((backend, device_id)) =
         sdr_registry::parse_composite_name(&settings.channel.tx_device)
     {
-        let tx_hz = settings.sdr_config_for(backend.id(), device_id).tx_freq_hz;
-        if backend.id() == "pluto" && tx_hz > 0 {
-            sdr_pluto::follow_tx_dial(device_id, tx_hz);
+        let cfg = settings.sdr_config_for(backend.id(), device_id);
+        if backend.id() == "pluto" {
+            sdr_pluto::xit::set_xit_hz(cfg.xit_hz);
+            if cfg.tx_freq_hz > 0 {
+                sdr_pluto::follow_tx_dial(device_id, cfg.tx_freq_hz);
+            }
         }
     }
+}
+
+/// Operator XIT (Hz) of the SDR transmitter, live, the running
+/// transmission included; the frontend saves it.
+#[tauri::command]
+fn set_xit(hz: f32) {
+    sdr_pluto::xit::set_xit_hz(hz);
 }
 
 #[tauri::command]
@@ -852,6 +862,25 @@ fn set_squelch(dbfs: f32, enabled: bool, state: State<'_, AppState>) -> Result<(
     send_radio_cmd(&state, RadioUiCommand::SetSquelch(threshold))
 }
 
+/// Where the searched profiles land in the received audio, one band per
+/// symbol rate: with the RX audio shift of an SDR receiver in SSB.
+#[tauri::command]
+fn rx_mode_bands() -> Result<Vec<rx_plan::ModeBand>, String> {
+    let cfg = settings::load();
+    let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.channel.rx_profiles)?;
+    let shift_hz = sdr_registry::parse_composite_name(&cfg.channel.rx_device)
+        .map_or(0.0, |(backend, id)| {
+            cfg.sdr_config_for(backend.id(), id).rx_audio_shift_hz()
+        });
+    Ok(rx_plan::mode_bands(&profiles, f64::from(shift_hz)))
+}
+
+/// Operator RIT (Hz) of the SDR receiver, live; the frontend saves it.
+#[tauri::command]
+fn set_rit(hz: f64, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetOperatorRit(hz))
+}
+
 #[tauri::command]
 fn set_monitor_output(device: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(
@@ -1090,6 +1119,7 @@ fn main() {
             app_log::log("setup", "window created, loading settings");
             let ptt: SharedPtt = Arc::new(Mutex::new(None));
             let startup = settings::load();
+            follow_tx_dial(&startup);
             app_log::log(
                 "setup",
                 format!(
@@ -1201,6 +1231,9 @@ fn main() {
             set_lnb_lo,
             recenter_lo,
             rx_audio_plan,
+            set_rit,
+            rx_mode_bands,
+            set_xit,
             start_tune,
             stop_tune,
             set_tune_power,

@@ -23,6 +23,7 @@ import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFami
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
 import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteSessionRestored, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
+import { setupRxAudio, noteRxAudioSpectrum, noteTxMode, drawRxAudio } from "./tabs/rx_audio.js";
 import { setupJournal, applyJournalSettingsToUI, offerCrashedJournal } from "./tabs/journal.js";
 import { setupLoss } from "./tabs/loss.js";
 import { txState, txSpeedLabel, scheduleTxCompress, refreshTxEstimate, refreshTxLevel, setupTxTab, txStop, refreshDuplexTxBar, refreshTxRxWarn, onTxProgress, onTxComplete, onTxError, relayHistoryItem, resumeTxFromHistory } from "./tabs/tx.js";
@@ -400,14 +401,18 @@ function wireEvents() {
 
   listen("tx_plan", (ev) => {
     logEvent("tx_plan", ev.payload);
+    noteTxMode(ev.payload.mode);
   });
+  listen("rx_audio_spectrum", (ev) => noteRxAudioSpectrum(ev.payload));
   listen("tx_progress", (ev) => {
     onTxProgress(ev.payload);
   });
   listen("tx_complete", (ev) => {
+    noteTxMode(null);
     onTxComplete(ev.payload);
   });
   listen("tx_error", (ev) => {
+    noteTxMode(null);
     onTxError(ev.payload);
   });
   listen("ptt_status", (ev) => {
@@ -599,6 +604,7 @@ async function init() {
   step("setupRadioTab", setupRadioTab);
   step("setupRadioSdrModal", setupRadioSdrModal);
   step("setupVoice", setupVoice);
+  step("setupRxAudio", setupRxAudio);
   step("refreshRadioTabVisibility", refreshRadioTabVisibility);
   step("setupBeaconTab", setupBeaconTab);
   step("refreshBeaconTabVisibility", refreshBeaconTabVisibility);
@@ -620,7 +626,10 @@ async function init() {
   });
   document.getElementById("btn-raw").addEventListener("click", toggleRawRecording);
   step("setupWavPlayback", setupWavPlayback);
-  window.addEventListener("resize", redrawAll);
+  window.addEventListener("resize", () => {
+    redrawAll();
+    drawRxAudio();
+  });
   await step("refreshRawRecordingState", refreshRawRecordingState);
   renderSessionsTable();
   resetRxVisuals();

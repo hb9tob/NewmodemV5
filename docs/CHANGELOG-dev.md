@@ -2623,3 +2623,20 @@ on its first launches. To see where:
   beacon RIT (LNB error); the beacon NCO and the dial do not move, so the
   beacon lock does not undo it. Phase continuous, no restart.
 - `SdrConfig::rit_hz` / `xit_hz` (saved, default 0).
+
+## RX tab: received audio spectrum, mode bands, RIT and XIT (2026-12-21)
+- The bottom strip is split: phase estimate on the left, spectrum of the
+  audio the decoder hears on the right (sound card or SDR, shifted with a
+  wide SDR band). `rx_audio_spectrum` events (4096-point FFT, 0-8 kHz,
+  10/s) from the level meter thread; the page smooths the power (~0.5 s)
+  and puts the noise floor near the bottom with a 20-50 dB span, so a weak
+  signal stands well out of the noise.
+- Mode bands (`rx_mode_bands`): one coloured zone per symbol rate of the
+  searched profiles, centre + RX shift +- Rs(1+beta)/2. Receiving during
+  its own transmission (full duplex), the station sees only the band of
+  the profile on the air.
+- RIT box (SDR receiver, `set_rit`) and XIT box (Pluto transmitter,
+  `set_xit`) left of the spectrum, +-3000 Hz, saved per SDR config; the
+  saved XIT is applied at start and at every settings save.
+- rx_plan: the warning about a shift outside QO-100 is gone (the shift
+  follows the SSB band, so it cannot happen).

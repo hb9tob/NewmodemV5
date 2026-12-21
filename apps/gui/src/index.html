@@ -104,7 +104,28 @@
         <div class="rx-placeholder" data-i18n="rx.placeholder">En attente d'image…</div>
       </div>
       <canvas id="constellation-canvas" class="rx-constellation" width="260" height="260"></canvas>
-      <canvas id="pilot-phase-canvas" class="rx-pilot-phase" width="600" height="120"></canvas>
+      <!-- Bottom strip: phase estimate of the SF (left half), received audio
+           spectrum with the mode bands and the SDR RIT / XIT (right half). -->
+      <div class="rx-scopes">
+        <canvas id="pilot-phase-canvas" class="rx-pilot-phase" width="600" height="120"></canvas>
+        <div class="rx-audio">
+          <div class="rx-offsets">
+            <label id="rx-rit-wrap" hidden data-i18n-title="rx.rit_tip"
+                   title="Décale la réception du SDR, en Hz, sans couper la réception">
+              <span data-i18n="rx.rit">RIT</span>
+              <input type="number" id="rx-rit" min="-3000" max="3000" step="10" value="0" />
+              <span>Hz</span>
+            </label>
+            <label id="rx-xit-wrap" hidden data-i18n-title="rx.xit_tip"
+                   title="Décale l'émission du SDR, en Hz, même pendant une émission">
+              <span data-i18n="rx.xit">XIT</span>
+              <input type="number" id="rx-xit" min="-3000" max="3000" step="10" value="0" />
+              <span>Hz</span>
+            </label>
+          </div>
+          <canvas id="rx-audio-canvas" class="rx-audio-spectrum" width="600" height="120"></canvas>
+        </div>
+      </div>
     </section>
     <section id="tab-tx" class="tab-panel tx-layout">
       <div class="tx-image-area">

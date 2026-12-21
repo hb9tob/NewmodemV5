@@ -554,7 +554,7 @@ export function noteScope(p) {
 }
 
 // Match the canvas pixel size to its CSS size; returns the device ratio.
-function fitCanvas(canvas) {
+export function fitCanvas(canvas) {
   const rect = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   const w = Math.round(rect.width * dpr);

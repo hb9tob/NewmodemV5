@@ -6,7 +6,7 @@
 //! 2400 Bd profiles (spec section 2.2): the equaliser absorbs it.
 
 use sdr_dsp::ssb_rx_chain::{ssb_high_hz, SSB_LOW_HZ};
-use v5_phy::{family, Profile};
+use v5_phy::Profile;
 
 /// Audio band (Hz) the SDR SSB chain passes with a `filter_hz` filter.
 fn passband_hz(filter_hz: f64) -> (f64, f64) {
@@ -55,23 +55,50 @@ pub fn misfits(profiles: &[&'static Profile], shift_hz: f64, filter_hz: f64) -> 
 /// plan is sound.
 pub fn warnings(profiles: &[&'static Profile], shift_hz: f64, filter_hz: f64) -> Vec<String> {
     let mut out = Vec::new();
-    let searches_cfo = profiles
-        .first()
-        .is_some_and(|p| family(p.family).carrier.cfo_search_hz > 0.0);
-    if shift_hz != 0.0 && !searches_cfo {
-        out.push(
-            "Le décalage audio RX n'est pris en compte qu'en famille QO-100 : \
-             mettez-le à 0 Hz."
-                .to_string(),
-        );
-    }
     let (pass_lo, pass_hi) = passband_hz(filter_hz);
     for m in misfits(profiles, shift_hz, filter_hz) {
         out.push(format!(
-            "{} occupe {:.0}–{:.0} Hz : hors du filtre {:.0}–{:.0} Hz (décalage ou \
-             largeur SSB à revoir).",
+            "{} occupe {:.0}–{:.0} Hz : hors du filtre {:.0}–{:.0} Hz (bande SSB à \
+             revoir).",
             m.profile, m.lo_hz, m.hi_hz, pass_lo, pass_hi
         ));
+    }
+    out
+}
+
+/// Where the signals of a group of profiles land in the received audio: one
+/// band per symbol rate and centre, centre + shift +- Rs(1+beta)/2.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct ModeBand {
+    /// Symbol rate, e.g. "2000 Bd".
+    pub label: String,
+    pub lo_hz: f64,
+    pub hi_hz: f64,
+    /// The profiles that use this band.
+    pub profiles: Vec<&'static str>,
+}
+
+/// The bands of `profiles` at a receiver shifted by `shift_hz`, lowest
+/// symbol rate first.
+pub fn mode_bands(profiles: &[&'static Profile], shift_hz: f64) -> Vec<ModeBand> {
+    let mut out: Vec<ModeBand> = Vec::new();
+    let mut sorted = profiles.to_vec();
+    sorted.sort_by(|a, b| a.symbol_rate().total_cmp(&b.symbol_rate()));
+    for p in sorted {
+        let half = p.symbol_rate() * (1.0 + p.beta) / 2.0;
+        let (lo_hz, hi_hz) = (p.centre_hz + shift_hz - half, p.centre_hz + shift_hz + half);
+        match out
+            .iter_mut()
+            .find(|b| (b.lo_hz - lo_hz).abs() < 1.0 && (b.hi_hz - hi_hz).abs() < 1.0)
+        {
+            Some(b) => b.profiles.push(p.name),
+            None => out.push(ModeBand {
+                label: format!("{:.0} Bd", p.symbol_rate()),
+                lo_hz,
+                hi_hz,
+                profiles: vec![p.name],
+            }),
+        }
     }
     out
 }
@@ -125,11 +152,23 @@ mod tests {
         assert!(!w.is_empty() && w[0].contains("hors du filtre"), "{w:?}");
     }
 
-    /// A shift in the FM family is not used by the decoder: say so.
+    /// One band per symbol rate, every profile in one of them, at the place
+    /// of an on-frequency signal plus the shift.
     #[test]
-    fn shift_outside_qo100_is_flagged() {
-        let fm: Vec<&'static Profile> = v5_phy::FM_FAMILY.profiles.iter().take(1).collect();
-        let w = warnings(&fm, 1300.0, 5500.0);
-        assert!(w[0].contains("QO-100"), "{w:?}");
+    fn one_band_per_rate_with_its_profiles() {
+        let bands = mode_bands(&all(), 2200.0);
+        let rates: std::collections::BTreeSet<u64> = all()
+            .iter()
+            .map(|p| p.symbol_rate().round() as u64)
+            .collect();
+        assert_eq!(bands.len(), rates.len(), "{bands:?}");
+        let listed: usize = bands.iter().map(|b| b.profiles.len()).sum();
+        assert_eq!(listed, all().len());
+        let p = by_name("HIGH8");
+        let b = bands.iter().find(|b| b.profiles.contains(&"HIGH8")).unwrap();
+        let half = p.symbol_rate() * (1.0 + p.beta) / 2.0;
+        assert!((b.lo_hz - (p.centre_hz + 2200.0 - half)).abs() < 1e-9);
+        assert_eq!(b.label, format!("{:.0} Bd", p.symbol_rate()));
+        assert!(bands.windows(2).all(|w| w[0].label != w[1].label));
     }
 }

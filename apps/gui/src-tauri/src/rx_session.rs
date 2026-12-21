@@ -413,6 +413,9 @@ pub fn start(
                     if channel_hz != sdr_cfg.rx_freq_hz {
                         let _ = control.send(tuner.tune_to(channel_hz));
                     }
+                    let _ = control.send(sdr_core::RadioCommand::SetOperatorRit(f64::from(
+                        sdr_cfg.rit_hz,
+                    )));
                     radio_setup = Some(RadioSetup {
                         telemetry,
                         control,
@@ -594,7 +597,66 @@ impl LevelMeter {
 /// Level-meter period (s): the `audio_level` event rate.
 const LEVEL_PERIOD_S: f64 = 0.1;
 
-/// Forward every chunk unchanged and emit `audio_level` events.
+/// FFT size of the received-audio spectrum (11.7 Hz bins at 48 kHz).
+const SPECTRUM_FFT: usize = 4096;
+
+/// Top of the received-audio spectrum sent to the RX tab (Hz): above the
+/// widest SSB filter (7.2 kHz).
+const SPECTRUM_TOP_HZ: f64 = 8_000.0;
+
+/// Spectrum of the audio the decoder hears, 0 Hz to [`SPECTRUM_TOP_HZ`].
+#[derive(serde::Serialize)]
+struct AudioSpectrum<'a> {
+    bins_db: &'a [f32],
+    hz_per_bin: f64,
+}
+
+/// Keeps the last [`SPECTRUM_FFT`] samples and gives their spectrum.
+struct SpectrumTap {
+    analyzer: sdr_dsp::spectrum::SpectrumAnalyzer,
+    recent: std::collections::VecDeque<f32>,
+    frame: Vec<f32>,
+    bins: Vec<f32>,
+}
+
+impl SpectrumTap {
+    fn new() -> Self {
+        Self {
+            analyzer: sdr_dsp::spectrum::SpectrumAnalyzer::new(SPECTRUM_FFT),
+            recent: std::collections::VecDeque::with_capacity(SPECTRUM_FFT),
+            frame: Vec::with_capacity(SPECTRUM_FFT),
+            bins: Vec::with_capacity(SPECTRUM_FFT / 2),
+        }
+    }
+
+    fn push(&mut self, chunk: &[f32]) {
+        for &x in chunk {
+            if self.recent.len() == SPECTRUM_FFT {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(x);
+        }
+    }
+
+    /// Spectrum of the last samples, once there are enough.
+    fn spectrum(&mut self) -> Option<AudioSpectrum<'_>> {
+        if self.recent.len() < SPECTRUM_FFT {
+            return None;
+        }
+        self.frame.clear();
+        self.frame.extend(self.recent.iter());
+        self.analyzer.process_real(&self.frame, &mut self.bins);
+        let hz_per_bin = crate::FS / SPECTRUM_FFT as f64;
+        let top = ((SPECTRUM_TOP_HZ / hz_per_bin) as usize).min(self.bins.len());
+        Some(AudioSpectrum {
+            bins_db: &self.bins[..top],
+            hz_per_bin,
+        })
+    }
+}
+
+/// Forward every chunk unchanged and emit `audio_level` and
+/// `rx_audio_spectrum` events.
 fn spawn_level_meter(
     chunks: Receiver<Vec<f32>>,
     ui: Arc<dyn EventSink>,
@@ -604,10 +666,15 @@ fn spawn_level_meter(
         .name("v5-level".into())
         .spawn(move || {
             let mut meter = LevelMeter::new((crate::FS * LEVEL_PERIOD_S) as usize);
+            let mut tap = SpectrumTap::new();
             while let Ok(chunk) = chunks.recv() {
+                tap.push(&chunk);
                 if let Some(level) = meter.push(&chunk) {
                     if let Ok(v) = serde_json::to_value(level) {
                         ui.emit_json("audio_level", v);
+                    }
+                    if let Some(Ok(v)) = tap.spectrum().map(serde_json::to_value) {
+                        ui.emit_json("rx_audio_spectrum", v);
                     }
                 }
                 if tx.send(chunk).is_err() {
@@ -877,6 +944,27 @@ mod tests {
         sdr.backend_extras
             .insert("lnb_enabled".into(), json!(false));
         assert!(beacon_setup(&cfg, &sdr, rtl.capabilities(), idle()).is_none());
+    }
+
+    #[test]
+    fn spectrum_tap_finds_a_tone_and_stops_at_8_khz() {
+        let mut tap = SpectrumTap::new();
+        let tone: Vec<f32> = (0..6_000)
+            .map(|k| 0.1 * (std::f32::consts::TAU * 3_650.0 * k as f32 / 48_000.0).sin())
+            .collect();
+        tap.push(&tone[..1_000]);
+        assert!(tap.spectrum().is_none(), "not enough samples yet");
+        tap.push(&tone[1_000..]);
+        let s = tap.spectrum().unwrap();
+        assert!((s.bins_db.len() as f64 * s.hz_per_bin - SPECTRUM_TOP_HZ).abs() < s.hz_per_bin);
+        let peak = s
+            .bins_db
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert!((peak as f64 * s.hz_per_bin - 3_650.0).abs() < s.hz_per_bin, "{peak}");
     }
 
     #[test]
