@@ -2656,5 +2656,5 @@ on its first launches. To see where:
 ## RX tab: progress bar of K slots, holes filled from the right (2026-12-21)
 - The bar always has K slots: a block of ESI < K lights its own slot, so
   blocks missing at the start stay red there; each block of ESI >= K turns
-  one red slot green from the right end, until K are in. No extra blue
-  slots beyond K any more (the surplus stays in the RaptorQ counter text).
+  one red slot green from the right end, until K are in. Blocks beyond K
+  still get extra blue slots.

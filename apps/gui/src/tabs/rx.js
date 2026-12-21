@@ -411,7 +411,8 @@ export function setRxState(state, profile) {
 
 // ── Progress bitmap: one slot per source ESI (0..K-1). ESIs above K
 // (repair, continuation bursts) fill the remaining holes from the right:
-// RaptorQ needs K symbols, not these exact ones.
+// RaptorQ needs K symbols, not these exact ones. Blocks beyond K (surplus)
+// get extra slots of their own colour.
 export let lastProgress = { bitmap: null, expected: 0, converged: 0 };
 
 // TX half-duplex repaints the bitmap; ESM bindings are read-only in tx.js.
@@ -735,8 +736,10 @@ export function drawProgressBlocks() {
   // K slots across the bar. A block of ESI < K lights its own slot, so
   // blocks missing at the start leave red there. Blocks of ESI >= K (repair,
   // continuation bursts) count as much for RaptorQ: each turns one red slot
-  // green, starting from the right end, until K blocks are in.
-  const bw = w / expected;
+  // green, starting from the right end, until K blocks are in. Blocks
+  // beyond K (surplus, also after the file is decoded) get extra blue slots.
+  const extra = Math.max(0, (converged || 0) - expected);
+  const bw = w / (expected + extra);
   const slotConverged = new Array(expected).fill(false);
   let filled = 0;
   if (bitmap) {
@@ -755,8 +758,8 @@ export function drawProgressBlocks() {
       surplus--;
     }
   }
-  for (let i = 0; i < expected; i++) {
-    ctx.fillStyle = slotConverged[i] ? "#9ccc65" : "#c62828";
+  for (let i = 0; i < expected + extra; i++) {
+    ctx.fillStyle = i >= expected ? "#42a5f5" : slotConverged[i] ? "#9ccc65" : "#c62828";
     ctx.fillRect(Math.floor(i * bw), 0, Math.max(1, Math.ceil(bw) - 1), h);
   }
 }
