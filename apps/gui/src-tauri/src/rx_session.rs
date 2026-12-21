@@ -325,7 +325,7 @@ pub fn start(
             .filter(|c| c.rx_demod_mode == sdr_core::DemodMode::SsbUsb)
             .map(|c| {
                 (
-                    f64::from(c.rx_audio_shift_hz),
+                    f64::from(c.rx_audio_shift_hz()),
                     f64::from(c.ssb_bandwidth_hz),
                 )
             }),
@@ -420,7 +420,7 @@ pub fn start(
                         beacon,
                         listen: ListenPlan {
                             mode: sdr_cfg.rx_demod_mode,
-                            audio_shift_hz: sdr_cfg.rx_audio_shift_hz,
+                            audio_shift_hz: sdr_cfg.rx_audio_shift_hz(),
                             ssb_bandwidth_hz: sdr_cfg.ssb_bandwidth_hz,
                         },
                     });

@@ -56,12 +56,6 @@ pub struct SdrConfig {
     /// 2200 / 2400 / 2700 / 3600 / 5500 / 7000, at most 7000. Default 2700.
     #[serde(default = "default_ssb_bandwidth_hz")]
     pub ssb_bandwidth_hz: f32,
-    /// RX audio shift in Hz, `SsbUsb` only (QO-100 station setting, spec
-    /// section 1): the RX LO is tuned this much lower, so a signal at sky
-    /// frequency F (dial + f) comes out at audio f + shift. The TX tuning
-    /// is unchanged. Default 0.
-    #[serde(default)]
-    pub rx_audio_shift_hz: f32,
 
     /// Selected antenna ID — must match one of
     /// `BackendCapabilities::antennas[].id`. Empty `""` when the
@@ -106,6 +100,32 @@ fn default_ssb_bandwidth_hz() -> f32 {
     2_700.0
 }
 
+/// RX audio shift in Hz that goes with an SSB channel of
+/// `ssb_bandwidth_hz` (spec section 1): the RX LO is tuned this much lower,
+/// so a signal at sky frequency F (dial + f) comes out at audio f + shift
+/// and the wide filter holds a station up to 2 kHz off the tuning. A
+/// channel of 3.6 kHz or less is a transceiver-like one: no shift.
+pub fn rx_audio_shift_for(ssb_bandwidth_hz: f32) -> f32 {
+    if ssb_bandwidth_hz >= 7_000.0 {
+        2_200.0
+    } else if ssb_bandwidth_hz >= 5_500.0 {
+        1_300.0
+    } else {
+        0.0
+    }
+}
+
+impl SdrConfig {
+    /// RX audio shift of this receiver: the one of its SSB channel width in
+    /// `SsbUsb`, none in NBFM. The TX tuning is unchanged.
+    pub fn rx_audio_shift_hz(&self) -> f32 {
+        match self.rx_demod_mode {
+            DemodMode::SsbUsb => rx_audio_shift_for(self.ssb_bandwidth_hz),
+            DemodMode::Nbfm => 0.0,
+        }
+    }
+}
+
 impl Default for SdrConfig {
     fn default() -> Self {
         Self {
@@ -118,7 +138,6 @@ impl Default for SdrConfig {
             tx_deviation_hz: 5_000.0,
             rx_demod_mode: DemodMode::default(),
             ssb_bandwidth_hz: default_ssb_bandwidth_hz(),
-            rx_audio_shift_hz: 0.0,
             antenna: String::new(),
             bias_t: false,
             fm_notch: false,
@@ -177,5 +196,34 @@ pub enum ManualGainValue {
 impl Default for ManualGainValue {
     fn default() -> Self {
         Self::Db { db: 0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rx_shift_follows_the_ssb_band() {
+        assert_eq!(rx_audio_shift_for(2_700.0), 0.0);
+        assert_eq!(rx_audio_shift_for(3_600.0), 0.0);
+        assert_eq!(rx_audio_shift_for(5_500.0), 1_300.0);
+        assert_eq!(rx_audio_shift_for(7_000.0), 2_200.0);
+        let mut cfg = SdrConfig {
+            ssb_bandwidth_hz: 7_000.0,
+            ..SdrConfig::default()
+        };
+        assert_eq!(cfg.rx_audio_shift_hz(), 0.0, "no shift in NBFM");
+        cfg.rx_demod_mode = DemodMode::SsbUsb;
+        assert_eq!(cfg.rx_audio_shift_hz(), 2_200.0);
+    }
+
+    #[test]
+    fn an_old_saved_shift_is_ignored() {
+        let cfg: SdrConfig = serde_json::from_str(
+            r#"{"rx_demod_mode":"ssb_usb","ssb_bandwidth_hz":7000.0,"rx_audio_shift_hz":500.0}"#,
+        )
+        .unwrap();
+        assert_eq!(cfg.rx_audio_shift_hz(), 2_200.0);
     }
 }

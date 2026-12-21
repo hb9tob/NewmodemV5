@@ -469,7 +469,7 @@ pub const QO100_SHIFT_HZ: i64 = -8_089_500_000;
 
 /// Default config of a backend for a channel family. QO-100 starts on the
 /// middle beacon with the LNB, the uplink shift, the 7 kHz SSB filter
-/// and the 2200 Hz RX audio shift (spec section 1), and on a Pluto an RF
+/// (so the 2200 Hz RX audio shift, spec section 1), and on a Pluto an RF
 /// filter that passes the whole transponder.
 pub fn default_sdr_config_for(backend_id: &str, family: FamilyId) -> SdrConfig {
     let mut cfg = default_fm_sdr_config_for(backend_id);
@@ -479,7 +479,6 @@ pub fn default_sdr_config_for(backend_id: &str, family: FamilyId) -> SdrConfig {
         cfg.rx_freq_hz = if_hz;
         cfg.tx_freq_hz = (QO100_BEACON_HZ as i64 + QO100_SHIFT_HZ) as u64;
         cfg.ssb_bandwidth_hz = 7_000.0;
-        cfg.rx_audio_shift_hz = 2_200.0;
         if backend_id == "pluto" {
             cfg.rf_bandwidth_hz = Some(540_000);
         }

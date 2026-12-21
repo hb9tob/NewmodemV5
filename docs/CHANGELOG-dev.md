@@ -2594,3 +2594,13 @@ on its first launches. To see where:
   TX failed at once (HB9TOB, 2026-12-21; voice, which never did this, was
   fine). Each block goes out once again; only a transport or server error
   ends the burst.
+
+## RX audio shift set by the SSB band (2026-12-21)
+- The RX shift is no longer typed: `sdr_core::rx_audio_shift_for` gives it
+  from the SSB channel width (7 kHz: 2200 Hz, 5.5 kHz: 1300 Hz, up to
+  3.6 kHz: none), `SdrConfig::rx_audio_shift_hz()` applies it in SSB only.
+  The stored field is gone; an old saved value is ignored.
+- Radio tab: the shift is shown next to the band. A band that changes the
+  shift saves and restarts the RX (NCO and decoder take it at start);
+  otherwise the band is applied live. Command `rx_audio_plan` returns the
+  shift with the plan warnings. INSTALL and README updated.

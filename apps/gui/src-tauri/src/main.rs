@@ -652,14 +652,23 @@ fn set_radio_freq(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::SetFreq(hz))
 }
 
-/// French warnings when the CFO search of a searched profile does not fit
-/// an SSB receiver shifted by `shift_hz` with a `filter_hz` filter (spec
-/// sections 1 and 8); empty when the plan is sound.
+/// RX audio plan of an SSB receiver with a `filter_hz` filter.
+#[derive(serde::Serialize)]
+struct RxPlan {
+    /// The RX audio shift that goes with the filter.
+    shift_hz: f32,
+    /// French warnings when the CFO search of a searched profile does not
+    /// fit (spec sections 1 and 8); empty when the plan is sound.
+    warnings: Vec<String>,
+}
+
 #[tauri::command]
-fn rx_plan_warnings(shift_hz: f64, filter_hz: f64) -> Result<Vec<String>, String> {
+fn rx_audio_plan(filter_hz: f32) -> Result<RxPlan, String> {
     let cfg = settings::load();
     let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.channel.rx_profiles)?;
-    Ok(rx_plan::warnings(&profiles, shift_hz, filter_hz))
+    let shift_hz = sdr_core::rx_audio_shift_for(filter_hz);
+    let warnings = rx_plan::warnings(&profiles, f64::from(shift_hz), f64::from(filter_hz));
+    Ok(RxPlan { shift_hz, warnings })
 }
 
 #[tauri::command]
@@ -1191,7 +1200,7 @@ fn main() {
             calibrate_beacon,
             set_lnb_lo,
             recenter_lo,
-            rx_plan_warnings,
+            rx_audio_plan,
             start_tune,
             stop_tune,
             set_tune_power,

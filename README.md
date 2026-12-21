@@ -449,7 +449,8 @@ les relais, choisir de nouveau *FM (relais NBFM)*.
 - **Verrouillage sur la balise** : LNB activé, le récepteur s'accroche à la
   balise du milieu (10489,750 MHz) et suit la dérive du LNB.
 - **Accord** : avec un récepteur SDR, une station jusqu'à 2 kHz de l'accord
-  est trouvée et décodée (*Bande* 7 kHz, *Décal. RX* 2200 Hz). Le plus près de
+  est trouvée et décodée (*Bande* 7 kHz ; le *Décal. RX*, 2200 Hz, suit la
+  bande). Le plus près de
   l'accord passe d'abord ; au-delà de 300 Hz, le signal le plus fort masque les
   autres.
 - **Plan de bande** : les fichiers ne s'émettent que dans les segments

@@ -75,7 +75,7 @@
   "radio.beacon_correcting": "Beacon found: correcting the LNB LO…",
   "radio.ssb_bw": "Band",
   "radio.rx_shift": "RX shift",
-  "radio.rx_shift_tip": "RX audio shift: the receiver LO sits this much lower, the signal comes out higher in the audio and the decoder looks for it there. QO-100: 2200 Hz with the 7 kHz band, to find a station up to 2 kHz off the tuning. Restarts the reception.",
+  "radio.rx_shift_tip": "RX audio shift, set by the band: 2200 Hz at 7 kHz, 1300 Hz at 5.5 kHz, none up to 3.6 kHz. The receiver LO sits this much lower to find a station up to 2 kHz off the tuning. Changing the band restarts the reception when the shift changes.",
   "radio.tune_tx": "Tune",
   "radio.tune_tx_tip": "Transmit a CW carrier (max 30 s) at the live \"TX power\" level. Pluto only.",
   "radio.tx_freq": "TX frequency",

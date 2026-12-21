@@ -75,7 +75,7 @@
   "radio.beacon_correcting": "Balise trouvée : correction de l'OL LNB…",
   "radio.ssb_bw": "Bande",
   "radio.rx_shift": "Décal. RX",
-  "radio.rx_shift_tip": "Décalage audio RX : l'OL du récepteur est placé d'autant plus bas, le signal sort plus haut dans l'audio et le décodeur le cherche là. QO-100 : 2200 Hz avec la bande 7 kHz, pour trouver une station jusqu'à 2 kHz de l'accord. Redémarre la réception.",
+  "radio.rx_shift_tip": "Décalage audio RX, fixé par la bande : 2200 Hz en 7 kHz, 1300 Hz en 5,5 kHz, aucun jusqu'à 3,6 kHz. L'OL du récepteur est placé d'autant plus bas pour trouver une station jusqu'à 2 kHz de l'accord. Changer de bande redémarre la réception si le décalage change.",
   "radio.tune_tx": "Tune",
   "radio.tune_tx_tip": "Émettre une porteuse CW (max 30 s) au niveau « Puiss. TX » (réglable en direct). Pluto uniquement.",
   "radio.tx_freq": "Fréquence TX",

@@ -152,10 +152,11 @@ satellite QO-100 :
    réglages.
 
 Avec un récepteur SDR, le programme trouve une station jusqu'à 2 kHz de part
-et d'autre de l'accord, à condition de régler dans l'onglet **Radio** la
-**Bande** sur **7 kHz** et **Décal. RX** sur **2200 Hz**. C'est le réglage de
-départ ; si vous aviez déjà des réglages QO-100, ils sont conservés et il faut
-changer ces deux valeurs vous-même.
+et d'autre de l'accord, avec la **Bande** sur **7 kHz** dans l'onglet
+**Radio**. C'est le réglage de départ ; si vous aviez déjà des réglages QO-100,
+ils sont conservés et il faut choisir 7 kHz vous-même. Le décalage RX suit la
+bande (2200 Hz en 7 kHz, 1300 Hz en 5,5 kHz, aucun jusqu'à 3,6 kHz) : il est
+affiché, il ne se règle plus.
 
 Pour revenir sur les relais, remettez **FM (relais NBFM)**. Les deux stations
 doivent être dans le même mode, sinon rien n'est décodé. La suite est dans le

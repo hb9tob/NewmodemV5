@@ -382,7 +382,7 @@ pub fn build_pluto_config(
         rx_max_deviation_hz: cfg.max_deviation_hz,
         rx_demod_mode: cfg.rx_demod_mode,
         rx_ssb_bandwidth_hz: cfg.ssb_bandwidth_hz,
-        rx_audio_shift_hz: cfg.rx_audio_shift_hz,
+        rx_audio_shift_hz: cfg.rx_audio_shift_hz(),
         tx_deviation_hz: cfg.tx_deviation_hz,
         ctcss_freq_hz: cfg.ctcss_freq_hz,
         ctcss_level: cfg.ctcss_level,

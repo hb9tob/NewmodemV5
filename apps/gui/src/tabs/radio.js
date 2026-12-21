@@ -37,6 +37,7 @@ export const radioState = {
   excHist: [], // rolling history of {peak, rms} (Hz) for the scrolling graph
   excLastSeq: -1, // last ingested excursion seq (dedup vs the 60 Hz RAF)
   demodMode: "nbfm", // "nbfm" | "ssb_usb", from the channel family — selects the meter drawn
+  rxShiftHz: 0, // RX audio shift of the SSB filter, from the backend (rx_audio_plan)
   audioLevel: null, // latest SSB level frame {peak, rms, seq} (linear, 1.0 = full scale)
   levelHist: [], // rolling history of {peak, rms} (linear) for the SSB level graph
   levelLastSeq: -1, // last ingested SSB-level seq
@@ -586,30 +587,25 @@ export async function setupRadioTab() {
     }
   });
 
-  // SSB bandwidth (QO-100). Applied live and persisted into the active RX
-  // backend's config.
-  document.getElementById("radio-ssb-bw")?.addEventListener("change", (e) => {
+  // SSB bandwidth (QO-100), persisted into the active RX backend's config.
+  // The RX audio shift goes with it (backend rule); the chain NCO and the
+  // decoder take the shift at capture start, so a width that changes it is
+  // saved to disk and restarts the RX. Otherwise it is applied live.
+  document.getElementById("radio-ssb-bw")?.addEventListener("change", async (e) => {
     const hz = Number(e.target.value);
-    invokeRadio("set_ssb_bandwidth", { hz });
-    const backendId = getSelectedBackendId("rx-device-select");
-    if (backendId) {
-      const cfg = ensureBackendConfig(backendId);
-      cfg.ssb_bandwidth_hz = hz;
-      emit("settings:persist");
-      refreshRxPlanWarning(cfg);
-    }
-  });
-  // RX audio shift: chain NCO and decoder are built at capture start, so a
-  // change is saved to disk and the RX restarted.
-  document.getElementById("radio-rx-shift")?.addEventListener("change", async (e) => {
     const cfg = activeRadioCfg();
-    if (!cfg) return;
-    let v = Math.round(Number(e.target.value));
-    if (!Number.isFinite(v)) v = 0;
-    v = Math.max(-3000, Math.min(3000, v));
-    e.target.value = String(v);
-    cfg.rx_audio_shift_hz = v;
-    refreshRxPlanWarning(cfg);
+    if (!cfg) {
+      invokeRadio("set_ssb_bandwidth", { hz });
+      return;
+    }
+    const shiftBefore = radioState.rxShiftHz;
+    cfg.ssb_bandwidth_hz = hz;
+    const shiftAfter = await refreshRxPlanWarning(cfg);
+    if (shiftAfter === shiftBefore) {
+      invokeRadio("set_ssb_bandwidth", { hz });
+      emit("settings:persist");
+      return;
+    }
     await saveSettingsNow();
     if (isCapturing()) {
       restartRadioCapture().catch((err) => console.error("[radio] rx shift restart", err));
@@ -889,38 +885,42 @@ export function startRadioRender() {
   radioState.rafId = requestAnimationFrame(loop);
 }
 
-/// Reflect the persisted SSB filter and RX audio shift into their controls,
-/// and check the plan.
+/// Reflect the persisted SSB filter into its control, and check the plan.
 export function seedRxAudioPlan(cfg) {
   const bwSel = document.getElementById("radio-ssb-bw");
   if (bwSel && Number.isFinite(cfg.ssb_bandwidth_hz)) {
     bwSel.value = String(Math.round(cfg.ssb_bandwidth_hz));
   }
-  const shift = document.getElementById("radio-rx-shift");
-  if (shift) shift.value = String(Math.round(Number(cfg.rx_audio_shift_hz) || 0));
   refreshRxPlanWarning(cfg);
 }
 
-/// Warn (French, from the backend) when a searched profile does not fit the
-/// SSB filter with the RX audio shift; SSB only.
+/// Read from the backend the RX audio shift that goes with the SSB filter
+/// (kept in `radioState.rxShiftHz` and returned), show it, and warn
+/// (French) when a searched profile does not fit; SSB only, 0 otherwise.
 export async function refreshRxPlanWarning(cfg) {
   const warn = document.getElementById("radio-rx-plan-warn");
-  if (!warn) return;
+  const shown = document.getElementById("radio-rx-shift");
   if (!cfg || familyDemodMode() !== "ssb_usb") {
-    warn.hidden = true;
-    return;
+    radioState.rxShiftHz = 0;
+    if (warn) warn.hidden = true;
+    return 0;
   }
   try {
-    const msgs = await invoke("rx_plan_warnings", {
-      shiftHz: Number(cfg.rx_audio_shift_hz) || 0,
+    const plan = await invoke("rx_audio_plan", {
       filterHz: Number(cfg.ssb_bandwidth_hz) || 2700,
     });
-    warn.hidden = msgs.length === 0;
-    warn.title = msgs.join("\n");
-    warn.textContent = msgs.length ? `⚠ ${msgs.length} profil(s) hors filtre` : "⚠";
+    radioState.rxShiftHz = plan.shift_hz;
+    if (shown) shown.textContent = `${Math.round(plan.shift_hz)} Hz`;
+    if (warn) {
+      const msgs = plan.warnings;
+      warn.hidden = msgs.length === 0;
+      warn.title = msgs.join("\n");
+      warn.textContent = msgs.length ? `⚠ ${msgs.length} profil(s) hors filtre` : "⚠";
+    }
   } catch (err) {
-    console.warn("[radio] rx_plan_warnings", err);
+    console.warn("[radio] rx_audio_plan", err);
   }
+  return radioState.rxShiftHz;
 }
 
 /// Show the controls of the station's channel family: FM band presets and
@@ -1543,7 +1543,7 @@ export function drawSpectrumZoom() {
   // behind the trace) with a line at its upper edge.
   // With an RX audio shift the filter starts that much below the carrier.
   const ssbBw = Number(document.getElementById("radio-ssb-bw")?.value) || 2700;
-  const shiftHz = Number(document.getElementById("radio-rx-shift")?.value) || 0;
+  const shiftHz = radioState.rxShiftHz || 0;
   const pbW = ((ssbBw / hzPerBin) / binSpan) * w;
   const pbX = w * 0.5 + (((SSB_LOW_HZ - shiftHz) / hzPerBin) / binSpan) * w;
   ctx.fillStyle = "rgba(80,200,120,0.10)";

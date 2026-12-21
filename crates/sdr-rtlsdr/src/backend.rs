@@ -287,6 +287,6 @@ pub fn build_rtlsdr_config(
         max_deviation_hz: cfg.max_deviation_hz,
         rx_demod_mode: cfg.rx_demod_mode,
         rx_ssb_bandwidth_hz: cfg.ssb_bandwidth_hz,
-        rx_audio_shift_hz: cfg.rx_audio_shift_hz,
+        rx_audio_shift_hz: cfg.rx_audio_shift_hz(),
     })
 }
