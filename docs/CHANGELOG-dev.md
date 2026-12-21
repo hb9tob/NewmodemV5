@@ -2652,3 +2652,9 @@ on its first launches. To see where:
 - The phase legend showed the CFO with the RX audio shift in it (1300 Hz
   on frequency with the 5.5 kHz band): `Scope.cfo_hz` now leaves the
   shift out, as `Superframe` does. The shifted-receiver tests check both.
+
+## RX tab: progress bar of K slots, holes filled from the right (2026-12-21)
+- The bar always has K slots: a block of ESI < K lights its own slot, so
+  blocks missing at the start stay red there; each block of ESI >= K turns
+  one red slot green from the right end, until K are in. No extra blue
+  slots beyond K any more (the surplus stays in the RaptorQ counter text).
