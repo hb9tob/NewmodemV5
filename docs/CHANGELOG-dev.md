@@ -2609,3 +2609,11 @@ on its first launches. To see where:
 - `cargo test --workspace` and clippy are now required before a release
   only; between releases the touched crates are built and their own tests
   run, a full run on request (user decision).
+
+## Pluto TX: operator XIT, live (2026-12-21)
+- `sdr_dsp::nco::FreqShifter`: phase-continuous complex mixer, frequency
+  changeable between blocks.
+- `sdr_pluto::xit`: the TX I/Q (files FM and SSB, voice) is shifted by the
+  XIT read again at every 21 ms block, so a change moves the running
+  transmission without a gap. TX LO and dial unchanged. Test: an SSB tone
+  moves by the XIT from the next block on.

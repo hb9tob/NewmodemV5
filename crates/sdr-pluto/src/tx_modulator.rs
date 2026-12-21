@@ -11,6 +11,7 @@ use sdr_dsp::pm_mod::PhaseMod;
 use sdr_dsp::{filter_burst, ssb_tx_analytic_taps, ssb_tx_interp_taps, Sideband, AUDIO_RATE};
 
 use crate::device::{NegotiatedRate, PlutoSession};
+use crate::xit::Xit;
 
 /// Audio samples per TX block: ~21 ms at 48 kHz (49 KB on the wire at
 /// 576 kHz), short enough that a full-duplex RX READBUF never waits long
@@ -43,6 +44,7 @@ pub(crate) struct SsbUpconverter {
     scale: f32,
     interp_re: PolyphaseInterpolator,
     interp_im: PolyphaseInterpolator,
+    xit: Xit,
 }
 
 impl SsbUpconverter {
@@ -52,6 +54,7 @@ impl SsbUpconverter {
             scale,
             interp_re: PolyphaseInterpolator::with_taps(taps.clone(), rate.ratio),
             interp_im: PolyphaseInterpolator::with_taps(taps, rate.ratio),
+            xit: Xit::new(rate.sample_rate_hz as f64),
         }
     }
 
@@ -63,11 +66,13 @@ impl SsbUpconverter {
         let im = self
             .interp_im
             .process(&z.iter().map(|c| c.im).collect::<Vec<_>>());
-        to_wire(
-            re.iter()
-                .zip(&im)
-                .map(|(i, q)| (i * self.scale, q * self.scale)),
-        )
+        let mut iq: Vec<Complex32> = re
+            .iter()
+            .zip(&im)
+            .map(|(&i, &q)| Complex32::new(i, q) * self.scale)
+            .collect();
+        self.xit.apply(&mut iq);
+        to_wire(iq.iter().map(|c| (c.re, c.im)))
     }
 }
 
@@ -84,6 +89,7 @@ enum Kind {
         ctcss: Option<CtcssToneGen>,
         interp: PolyphaseInterpolator,
         pm: PhaseMod,
+        xit: Xit,
     },
     Ssb {
         /// Analytic signal at the audio rate.
@@ -117,6 +123,7 @@ impl Modulator {
                     }),
                     interp: PolyphaseInterpolator::with_taps(taps, ratio),
                     pm: PhaseMod::new(k_p),
+                    xit: Xit::new(session.negotiated_rate.sample_rate_hz as f64),
                 }
             }
             DemodMode::SsbUsb => {
@@ -166,6 +173,7 @@ impl Modulator {
                 ctcss,
                 interp,
                 pm,
+                xit,
             } => {
                 let mut block = take_block(audio, from, 0.0);
                 if let Some(tone) = ctcss {
@@ -174,6 +182,7 @@ impl Modulator {
                 let baseband = interp.process(&block);
                 let mut iq = vec![Complex32::new(0.0, 0.0); baseband.len()];
                 pm.process(&baseband, &mut iq);
+                xit.apply(&mut iq);
                 to_wire(iq.iter().map(|c| (c.re * FM_SCALE, c.im * FM_SCALE)))
             }
             Kind::Ssb { z, up } => up.block(&take_block(z, from, Complex32::new(0.0, 0.0))),
@@ -263,5 +272,39 @@ pub(crate) mod tests {
                 assert!(worst < 2.0, "envelope off by {worst}");
             }
         }
+    }
+    /// Mean frequency (Hz) of the I/Q on the wire, from the phase steps.
+    fn wire_freq(wire: &[u8], rate: f64) -> f64 {
+        let iq: Vec<Complex32> = wire
+            .chunks_exact(4)
+            .map(|b| {
+                Complex32::new(
+                    i16::from_le_bytes([b[0], b[1]]) as f32,
+                    i16::from_le_bytes([b[2], b[3]]) as f32,
+                )
+            })
+            .collect();
+        let turns: f64 = iq
+            .windows(2)
+            .map(|w| f64::from((w[1] * w[0].conj()).arg()))
+            .sum::<f64>()
+            / std::f64::consts::TAU;
+        turns * rate / (iq.len() - 1) as f64
+    }
+
+    /// The XIT moves the SSB signal from the next block on, during the
+    /// burst. (The only test that sets it: the value is program-wide.)
+    #[test]
+    fn xit_moves_the_signal_during_the_burst() {
+        let s = session(DemodMode::SsbUsb, 0.0);
+        let rate = s.negotiated_rate.sample_rate_hz as f64;
+        let mut m = Modulator::new(&s, tone(20_000));
+        m.block(4_096 - BLOCK_AUDIO_SAMPLES); // interpolator history
+        let before = wire_freq(&m.block(4_096), rate);
+        crate::xit::set_xit_hz(250.0);
+        let after = wire_freq(&m.block(4_096 + BLOCK_AUDIO_SAMPLES), rate);
+        crate::xit::set_xit_hz(0.0);
+        assert!((before - 1_500.0).abs() < 2.0, "{before}");
+        assert!((after - 1_750.0).abs() < 2.0, "{after}");
     }
 }

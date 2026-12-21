@@ -56,6 +56,7 @@ pub mod freq_xlating;
 pub mod interpolator;
 pub mod listening;
 pub mod nbfm_rx_chain;
+pub mod nco;
 pub mod noise_reduction;
 pub mod pm_mod;
 pub mod rx_chain;

@@ -61,6 +61,7 @@ pub mod tx;
 mod tx_modulator;
 mod uplink;
 mod voice;
+pub mod xit;
 
 pub use backend::{PlutoBackend, PlutoDevice};
 pub use error::PlutoError;
