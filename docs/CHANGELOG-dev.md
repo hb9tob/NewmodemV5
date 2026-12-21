@@ -2640,3 +2640,5 @@ on its first launches. To see where:
   saved XIT is applied at start and at every settings save.
 - rx_plan: the warning about a shift outside QO-100 is gone (the shift
   follows the SSB band, so it cannot happen).
+- Band labels at the left edge of their band, stacked on as many rows as
+  needed: with every band shown they no longer overlap.

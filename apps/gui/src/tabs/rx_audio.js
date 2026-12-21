@@ -175,16 +175,28 @@ export function drawRxAudio() {
   // Mode bands, then the kHz grid, then the spectrum over them.
   ctx.font = `${10 * dpr}px monospace`;
   ctx.textBaseline = "top";
-  ctx.textAlign = "center";
+  ctx.textAlign = "left";
+  // Labels at the left edge of their band, each on the first row where it
+  // clears the labels already there (nested bands share their centre).
+  const rowEnds = [];
   shownBands().forEach((b, i) => {
     const x0 = x(Math.max(0, b.lo_hz));
     const x1 = x(Math.min(span, b.hi_hz));
     if (x1 <= x0) return;
     ctx.fillStyle = BAND_COLOURS[i % BAND_COLOURS.length];
     ctx.fillRect(x0, 0, x1 - x0, h);
+    const tw = ctx.measureText(b.label).width;
+    const xs = Math.max(0, Math.min(w - tw, x0 + 2 * dpr));
+    let row = rowEnds.findIndex((end) => end + 6 * dpr <= xs);
+    if (row < 0) {
+      row = rowEnds.length;
+      rowEnds.push(0);
+    }
+    rowEnds[row] = xs + tw;
     ctx.fillStyle = BAND_COLOURS[i % BAND_COLOURS.length].replace("0.18", "0.9");
-    ctx.fillText(b.label, (x0 + x1) / 2, 2 * dpr + (i % 2) * 11 * dpr);
+    ctx.fillText(b.label, xs, 2 * dpr + row * 11 * dpr);
   });
+  ctx.textAlign = "center";
   ctx.strokeStyle = "#2a2a2a";
   ctx.fillStyle = "#777";
   ctx.lineWidth = 1 * dpr;
