@@ -2665,3 +2665,10 @@ on its first launches. To see where:
   rate in the phase legend, progress bar holes filled from the right.
   QO-100 RX shift set by the SSB band. Pluto file TX fixed (5.7.0 failed at
   once). Nothing changes on the air: interoperable with 5.7.0.
+
+## RX tab: the audio spectrum reaches the top of the SSB filter (2026-12-21)
+- The span stopped at the mode bands + 300 Hz (5.5 kHz with the 2400 Bd
+  band), so the upper part of the searched range (up to 5.7 / 7.2 kHz with
+  the 5.5 / 7 kHz filters) was not shown. `rx_mode_bands` now also gives
+  the top of the SDR receiver's SSB filter, and the span goes up to it.
+  Display only: the RX was already searching the whole range.

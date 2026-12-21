@@ -873,16 +873,23 @@ fn set_squelch(dbfs: f32, enabled: bool, state: State<'_, AppState>) -> Result<(
 }
 
 /// Where the searched profiles land in the received audio, one band per
-/// symbol rate: with the RX audio shift of an SDR receiver in SSB.
+/// symbol rate: with the RX audio shift of an SDR receiver in SSB. Also
+/// the top of that receiver's SSB filter, so that the spectrum shows the
+/// whole searched range.
 #[tauri::command]
-fn rx_mode_bands() -> Result<Vec<rx_plan::ModeBand>, String> {
+fn rx_mode_bands() -> Result<rx_plan::RxAudioView, String> {
     let cfg = settings::load();
     let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.channel.rx_profiles)?;
-    let shift_hz = sdr_registry::parse_composite_name(&cfg.channel.rx_device)
-        .map_or(0.0, |(backend, id)| {
-            cfg.sdr_config_for(backend.id(), id).rx_audio_shift_hz()
-        });
-    Ok(rx_plan::mode_bands(&profiles, f64::from(shift_hz)))
+    let sdr = sdr_registry::parse_composite_name(&cfg.channel.rx_device)
+        .map(|(backend, id)| cfg.sdr_config_for(backend.id(), id));
+    let shift_hz = sdr.as_ref().map_or(0.0, |c| c.rx_audio_shift_hz());
+    let audio_top_hz = sdr
+        .filter(|c| c.rx_demod_mode == sdr_core::DemodMode::SsbUsb)
+        .map(|c| f64::from(sdr_dsp::ssb_rx_chain::ssb_high_hz(c.ssb_bandwidth_hz)));
+    Ok(rx_plan::RxAudioView {
+        bands: rx_plan::mode_bands(&profiles, f64::from(shift_hz)),
+        audio_top_hz,
+    })
 }
 
 /// Operator RIT (Hz) of the SDR receiver, live; the frontend saves it.

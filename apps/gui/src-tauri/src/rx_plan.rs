@@ -78,6 +78,14 @@ pub struct ModeBand {
     pub profiles: Vec<&'static str>,
 }
 
+/// What the RX spectrum shows: the mode bands and, for an SDR receiver in
+/// SSB, the top of its filter (Hz), which the shown span reaches.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct RxAudioView {
+    pub bands: Vec<ModeBand>,
+    pub audio_top_hz: Option<f64>,
+}
+
 /// The bands of `profiles` at a receiver shifted by `shift_hz`, lowest
 /// symbol rate first.
 pub fn mode_bands(profiles: &[&'static Profile], shift_hz: f64) -> Vec<ModeBand> {

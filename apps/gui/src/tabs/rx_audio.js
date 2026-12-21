@@ -39,6 +39,7 @@ const state = {
   floorDb: null,
   topDb: null,
   bands: [],
+  audioTopHz: null, // top of the SDR receiver's SSB filter, null otherwise
   bandsAt: 0,
   txMode: null, // profile on the air (tx_plan), null when not transmitting
 };
@@ -108,7 +109,9 @@ async function refreshBands() {
   if (now - state.bandsAt < BANDS_REFRESH_MS) return;
   state.bandsAt = now;
   try {
-    state.bands = await invoke("rx_mode_bands");
+    const view = await invoke("rx_mode_bands");
+    state.bands = view.bands;
+    state.audioTopHz = view.audio_top_hz ?? null;
   } catch (err) {
     console.warn("[rx] rx_mode_bands", err);
   }
@@ -137,9 +140,10 @@ function shownBands() {
   return state.bands.filter((b) => b.profiles.includes(state.txMode));
 }
 
-/// Shown span (Hz): the bands with a margin, at least 3 kHz.
+/// Shown span (Hz): the bands with a margin, at least 3 kHz, and the whole
+/// filter of an SDR receiver in SSB (the searched range goes up to it).
 function spanHz(maxHz) {
-  const top = Math.max(3000, ...state.bands.map((b) => b.hi_hz + 300));
+  const top = Math.max(3000, state.audioTopHz ?? 0, ...state.bands.map((b) => b.hi_hz + 300));
   return Math.min(maxHz, Math.ceil(top / 500) * 500);
 }
 
