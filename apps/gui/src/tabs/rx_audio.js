@@ -66,7 +66,12 @@ export function refreshRxOffsets() {
   if (ritWrap) ritWrap.hidden = !rxBackend;
   if (xitWrap) xitWrap.hidden = !txBackend;
   if (rit && rxBackend) rit.value = String(clampHz(ensureBackendConfig(rxBackend).rit_hz || 0));
-  if (xit && txBackend) xit.value = String(clampHz(ensureBackendConfig(txBackend).xit_hz || 0));
+  if (xit && txBackend) {
+    const hz = clampHz(ensureBackendConfig(txBackend).xit_hz || 0);
+    xit.value = String(hz);
+    // The XIT in force is the one shown.
+    invoke("set_xit", { hz }).catch((err) => console.warn("[rx] set_xit", err));
+  }
   state.bandsAt = 0;
 }
 

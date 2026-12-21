@@ -2646,3 +2646,6 @@ on its first launches. To see where:
 ## RX tab: CFO and carrier rate in the phase legend (2026-12-21)
 - `RxEvent::Scope` carries the `cfo_hz` and `drift_hz_per_s` of its SF; the
   phase legend shows them next to the residual CFO.
+- XIT: the saved value is applied at start-up and when the box shows, not
+  at every settings save: one save per keystroke, finishing out of order,
+  could leave -80 or -8 Hz in force for a typed -800.

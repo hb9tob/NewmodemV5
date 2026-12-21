@@ -405,17 +405,27 @@ fn store_settings(settings: &Settings, app: &AppHandle, state: &AppState) -> Res
 }
 
 /// Keep the TX LO of a Pluto used for TX on the frequency dialed, so that a
-/// transmission finds it tuned, and its XIT on the saved one.
+/// transmission finds it tuned.
 fn follow_tx_dial(settings: &Settings) {
     if let Some((backend, device_id)) =
         sdr_registry::parse_composite_name(&settings.channel.tx_device)
     {
-        let cfg = settings.sdr_config_for(backend.id(), device_id);
+        let tx_hz = settings.sdr_config_for(backend.id(), device_id).tx_freq_hz;
+        if backend.id() == "pluto" && tx_hz > 0 {
+            sdr_pluto::follow_tx_dial(device_id, tx_hz);
+        }
+    }
+}
+
+/// The saved XIT of a Pluto used for TX, at start-up. Afterwards only
+/// `set_xit` changes it: saves that finish out of order (one per keystroke)
+/// would otherwise put back an older value.
+fn apply_saved_xit(settings: &Settings) {
+    if let Some((backend, device_id)) =
+        sdr_registry::parse_composite_name(&settings.channel.tx_device)
+    {
         if backend.id() == "pluto" {
-            sdr_pluto::xit::set_xit_hz(cfg.xit_hz);
-            if cfg.tx_freq_hz > 0 {
-                sdr_pluto::follow_tx_dial(device_id, cfg.tx_freq_hz);
-            }
+            sdr_pluto::xit::set_xit_hz(settings.sdr_config_for(backend.id(), device_id).xit_hz);
         }
     }
 }
@@ -1119,7 +1129,7 @@ fn main() {
             app_log::log("setup", "window created, loading settings");
             let ptt: SharedPtt = Arc::new(Mutex::new(None));
             let startup = settings::load();
-            follow_tx_dial(&startup);
+            apply_saved_xit(&startup);
             app_log::log(
                 "setup",
                 format!(
