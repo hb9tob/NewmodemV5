@@ -693,16 +693,17 @@ impl RxEngine {
             .prune(end.saturating_sub(samples(TRACK_KEEP_S)));
         self.done_to = end;
 
-        if let Some((p, sc)) = res
+        if let Some((sf, sc)) = res
             .sfs
             .iter()
             .filter(|s| s.ctrl.is_some() || !s.cws.is_empty())
-            .filter_map(|s| s.scope.as_ref().map(|sc| (s.start, s.profile, sc)))
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, p, sc)| (p, sc))
+            .filter_map(|s| s.scope.as_ref().map(|sc| (s, sc)))
+            .max_by(|a, b| a.0.start.total_cmp(&b.0.start))
         {
             out.push(RxEvent::Scope {
-                profile: p.name.to_string(),
+                profile: sf.profile.name.to_string(),
+                cfo_hz: sf.cfo_hz,
+                drift_hz_per_s: sf.drift_hz_per_s,
                 symbols: sc.symbols.clone(),
                 phase_t: sc.phase_t.clone(),
                 phase_obs: sc.phase_obs.clone(),

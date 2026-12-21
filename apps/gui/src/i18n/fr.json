@@ -136,7 +136,7 @@
   "rx.xit_tip": "Décale l'émission du SDR, en Hz, même pendant une émission",
   "rx.phase_waiting": "phase — en attente",
   "rx.phase_axis": "phase (mrad)",
-  "rx.phase_legend": "● pilotes · — Kalman-RTS · CFO résiduel {cfo} Hz",
+  "rx.phase_legend": "● pilotes · — Kalman-RTS · CFO {cfo} Hz · pente {drift} Hz/s · CFO résiduel {residual} Hz",
   "rx.dev_agc": "AGC : ",
   "rx.dev_gain_rx": "Gain RX (dB) : ",
   "rx.dev_gain_tx": "Gain TX (dB) : ",

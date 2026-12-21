@@ -697,13 +697,16 @@ export function drawPhaseScope() {
     else ctx.lineTo(x(ts[i]), y(smooth[i]));
   }
   ctx.stroke();
-  // Legend with the residual CFO (Hz = rad/symbol * Rs / 2 pi).
+  // Legend: CFO and rate of the SF carrier, and the residual CFO left in
+  // the track (Hz = rad/symbol * Rs / 2 pi).
   const prof = modemProfiles.find((p) => p.name === sc.profile);
-  const cfo = prof ? ((slope * prof.symbol_rate) / (2 * Math.PI)).toFixed(2) : "?";
+  const residual = prof ? ((slope * prof.symbol_rate) / (2 * Math.PI)).toFixed(2) : "?";
+  const cfo = Number.isFinite(sc.cfo_hz) ? sc.cfo_hz.toFixed(2) : "?";
+  const drift = Number.isFinite(sc.drift_hz_per_s) ? sc.drift_hz_per_s.toFixed(2) : "?";
   ctx.fillStyle = "#888";
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.fillText(`${sc.profile} · ${t("rx.phase_legend", { cfo })}`, gutter + 6 * dpr, 4 * dpr);
+  ctx.fillText(`${sc.profile} · ${t("rx.phase_legend", { cfo, drift, residual })}`, gutter + 6 * dpr, 4 * dpr);
 }
 
 export function drawProgressBlocks() {

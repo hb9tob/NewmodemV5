@@ -109,6 +109,10 @@ pub enum RxEvent {
         phase_obs: Vec<f32>,
         /// Kalman-RTS smoothed phase (rad).
         phase_smooth: Vec<f32>,
+        /// Carrier offset of the SF at its centre (Hz, as `Superframe`).
+        cfo_hz: f64,
+        /// Rate of the carrier over the SF (Hz/s).
+        drift_hz_per_s: f64,
         at_s: f64,
     },
     /// A superframe demodulated in a window (at most once per window; an

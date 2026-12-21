@@ -136,7 +136,7 @@
   "rx.xit_tip": "Moves the SDR transmission, in Hz, even during a transmission",
   "rx.phase_waiting": "phase — waiting",
   "rx.phase_axis": "phase (mrad)",
-  "rx.phase_legend": "● pilots · — Kalman-RTS · residual CFO {cfo} Hz",
+  "rx.phase_legend": "● pilots · — Kalman-RTS · CFO {cfo} Hz · rate {drift} Hz/s · residual CFO {residual} Hz",
   "rx.dev_agc": "AGC: ",
   "rx.dev_gain_rx": "RX gain (dB): ",
   "rx.dev_gain_tx": "TX gain (dB): ",

@@ -2642,3 +2642,7 @@ on its first launches. To see where:
   follows the SSB band, so it cannot happen).
 - Band labels at the left edge of their band, stacked on as many rows as
   needed: with every band shown they no longer overlap.
+
+## RX tab: CFO and carrier rate in the phase legend (2026-12-21)
+- `RxEvent::Scope` carries the `cfo_hz` and `drift_hz_per_s` of its SF; the
+  phase legend shows them next to the residual CFO.
