@@ -2586,3 +2586,11 @@ on its first launches. To see where:
   across superframes, retry of a missed superframe with the RX shift; Pluto
   TX link loss reported; FM 128APSK / 256APSK profiles (not searched by
   default). Every profile of 5.6.0 sends the same signal: interoperable.
+
+## Pluto TX: each block sent once (2026-12-21)
+- 5.7.0 sent again the "residue" of a block when iiod answered a count
+  shorter than the block. iiod has read the whole payload off the socket
+  whatever it answers, so the second WRITEBUF desynced the stream and file
+  TX failed at once (HB9TOB, 2026-12-21; voice, which never did this, was
+  fine). Each block goes out once again; only a transport or server error
+  ends the burst.

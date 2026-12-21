@@ -412,9 +412,8 @@ impl IiodClient {
     }
 
     /// Push `src.len()` bytes into the device's TX buffer. Returns the
-    /// number of bytes the server accepted (may be less than asked
-    /// if the kernel buffer fills before the client buffer drains —
-    /// caller loops on the residue).
+    /// count the server answers. The whole payload has left on the socket
+    /// either way: a short count is never a residue to send again.
     pub fn write_buffer(&mut self, device: &str, src: &[u8]) -> Result<usize, IiodError> {
         let cmd = format!("WRITEBUF {device} {}", src.len());
         self.transport.send_line(&cmd)?;

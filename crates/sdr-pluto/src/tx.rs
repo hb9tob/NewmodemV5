@@ -337,8 +337,13 @@ impl PlutoTxGuard {
         Ok(())
     }
 
-    pub(crate) fn push(&mut self, wire: &[u8]) -> Result<usize, PlutoError> {
-        Ok(self.client().write_buffer(iio_names::TX_BUFFER, wire)?)
+    /// Send one block. iiod reads the whole payload off the socket whatever
+    /// count it answers, so a short count is no residue to send again: doing
+    /// so would put the block twice on the air and desync the stream. Only a
+    /// transport or server error means the block was lost.
+    pub(crate) fn push(&mut self, wire: &[u8]) -> Result<(), PlutoError> {
+        self.client().write_buffer(iio_names::TX_BUFFER, wire)?;
+        Ok(())
     }
 }
 
@@ -469,7 +474,7 @@ impl Burst {
         let mut from = 0;
         while from < total && !stop.load(Ordering::Relaxed) {
             let wire = self.modulator.block(from);
-            push_all(&mut self.tx, &wire).map_err(lost)?;
+            self.tx.push(&wire).map_err(lost)?;
             from += BLOCK_AUDIO_SAMPLES;
             report(from);
         }
@@ -479,7 +484,7 @@ impl Burst {
         let end = signal_at + audio_duration(total) + TX_DRAIN_MARGIN;
         while Instant::now() < end && !stop.load(Ordering::Relaxed) {
             let silence = self.modulator.silence();
-            push_all(&mut self.tx, &silence).map_err(lost)?;
+            self.tx.push(&silence).map_err(lost)?;
             report(total);
         }
         // The PA is released before the end is reported.
@@ -489,19 +494,6 @@ impl Burst {
         }
         Ok(())
     }
-}
-
-/// Push all of `wire`: the Pluto may take a block in several parts, never
-/// in none.
-fn push_all(tx: &mut PlutoTxGuard, wire: &[u8]) -> Result<(), PlutoError> {
-    let mut sent = 0;
-    while sent < wire.len() {
-        match tx.push(&wire[sent..])? {
-            0 => return Err(PlutoError::Stream("WRITEBUF took no byte".into())),
-            n => sent += n,
-        }
-    }
-    Ok(())
 }
 
 /// Emit an unmodulated CW carrier for antenna/PA/QO-100 "tune": a clean tone
