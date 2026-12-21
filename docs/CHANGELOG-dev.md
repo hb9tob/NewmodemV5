@@ -2617,3 +2617,9 @@ on its first launches. To see where:
   XIT read again at every 21 ms block, so a change moves the running
   transmission without a gap. TX LO and dial unchanged. Test: an SSB tone
   moves by the XIT from the next block on.
+
+## SDR RX: operator RIT, summed with the beacon correction (2026-12-21)
+- `RadioCommand::SetOperatorRit`: added to the channel NCO on top of the
+  beacon RIT (LNB error); the beacon NCO and the dial do not move, so the
+  beacon lock does not undo it. Phase continuous, no restart.
+- `SdrConfig::rit_hz` / `xit_hz` (saved, default 0).

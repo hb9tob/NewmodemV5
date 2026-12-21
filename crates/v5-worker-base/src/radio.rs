@@ -196,6 +196,8 @@ pub enum RadioUiCommand {
     /// LNB LO (Hz) typed by the operator: the dial stays, the receiver
     /// moves, and the beacon is searched again.
     SetLnb(u64),
+    /// Operator RIT (Hz), added to the beacon correction on the channel.
+    SetOperatorRit(f64),
 }
 
 /// Receiver settings the listening audio depends on.
@@ -581,6 +583,9 @@ fn apply_ui_command(
         }
         RadioUiCommand::SetSquelch(t) => {
             let _ = control.send(RadioCommand::SetSquelch(t));
+        }
+        RadioUiCommand::SetOperatorRit(hz) => {
+            let _ = control.send(RadioCommand::SetOperatorRit(hz));
         }
         RadioUiCommand::SetVolume(g) => {
             if let Some(m) = listener.monitor.as_ref() {

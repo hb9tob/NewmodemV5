@@ -151,6 +151,10 @@ pub enum RadioCommand {
     /// added to the channel NCO and to the beacon NCO alike, phase
     /// continuous. The displayed frequency does not move.
     SetRit(f64),
+    /// Set the operator RIT (Hz): added to the channel NCO only, on top of
+    /// [`Self::SetRit`], phase continuous. The beacon NCO and the displayed
+    /// frequency do not move.
+    SetOperatorRit(f64),
     /// Select the I/Q sent for the beacon lock.
     SetBeaconTap(BeaconTap),
     /// Apply a new gain setting live.

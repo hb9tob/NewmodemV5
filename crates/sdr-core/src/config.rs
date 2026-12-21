@@ -56,6 +56,13 @@ pub struct SdrConfig {
     /// 2200 / 2400 / 2700 / 3600 / 5500 / 7000, at most 7000. Default 2700.
     #[serde(default = "default_ssb_bandwidth_hz")]
     pub ssb_bandwidth_hz: f32,
+    /// Operator RIT in Hz: the receive channel NCO moves this much up, on
+    /// top of the beacon correction; the displayed frequency stays. Live.
+    pub rit_hz: f32,
+    /// Operator XIT in Hz: the transmitted signal moves this much up, even
+    /// during a transmission; the displayed frequency stays. TX backends
+    /// only.
+    pub xit_hz: f32,
 
     /// Selected antenna ID — must match one of
     /// `BackendCapabilities::antennas[].id`. Empty `""` when the
@@ -138,6 +145,8 @@ impl Default for SdrConfig {
             tx_deviation_hz: 5_000.0,
             rx_demod_mode: DemodMode::default(),
             ssb_bandwidth_hz: default_ssb_bandwidth_hz(),
+            rit_hz: 0.0,
+            xit_hz: 0.0,
             antenna: String::new(),
             bias_t: false,
             fm_notch: false,
