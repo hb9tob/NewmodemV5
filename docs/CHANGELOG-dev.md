@@ -2658,3 +2658,10 @@ on its first launches. To see where:
   blocks missing at the start stay red there; each block of ESI >= K turns
   one red slot green from the right end, until K are in. Blocks beyond K
   still get extra blue slots.
+
+## Release 5.8.0 (2026-12-21)
+- RX tab: received audio spectrum with the mode bands, SDR RIT (summed with
+  the beacon correction) and Pluto XIT (live during a TX), CFO and carrier
+  rate in the phase legend, progress bar holes filled from the right.
+  QO-100 RX shift set by the SSB band. Pluto file TX fixed (5.7.0 failed at
+  once). Nothing changes on the air: interoperable with 5.7.0.

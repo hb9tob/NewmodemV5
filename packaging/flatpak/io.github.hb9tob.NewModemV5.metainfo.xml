@@ -52,6 +52,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.8.0" date="2026-12-21">
+      <description>
+        <p>RX tab: received audio spectrum with the place of each mode, RIT and XIT for SDR stations, carrier offset and rate in the phase view; QO-100 RX shift follows the SSB band; Pluto file transmission fixed.</p>
+      </description>
+    </release>
     <release version="5.7.0" date="2026-12-20">
       <description>
         <p>QO-100: carrier searched over +-2 kHz and followed when it drifts; Pluto link loss reported; FM 128APSK and 256APSK profiles.</p>
