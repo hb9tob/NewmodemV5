@@ -52,6 +52,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.8.1" date="2026-12-21">
+      <description>
+        <p>RX tab: the audio spectrum reaches the top of the SSB filter, so the whole searched range is shown.</p>
+      </description>
+    </release>
     <release version="5.8.0" date="2026-12-21">
       <description>
         <p>RX tab: received audio spectrum with the place of each mode, RIT and XIT for SDR stations, carrier offset and rate in the phase view; QO-100 RX shift follows the SSB band; Pluto file transmission fixed.</p>

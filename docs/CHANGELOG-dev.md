@@ -2672,3 +2672,8 @@ on its first launches. To see where:
   the 5.5 / 7 kHz filters) was not shown. `rx_mode_bands` now also gives
   the top of the SDR receiver's SSB filter, and the span goes up to it.
   Display only: the RX was already searching the whole range.
+
+## Release 5.8.1 (2026-12-21)
+- RX tab: the audio spectrum reaches the top of the SDR receiver's SSB
+  filter (5.7 / 7.2 kHz with the 5.5 / 7 kHz bands). Display only: nothing
+  changes on the air, interoperable with 5.8.0.
