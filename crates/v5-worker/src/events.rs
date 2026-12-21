@@ -109,7 +109,8 @@ pub enum RxEvent {
         phase_obs: Vec<f32>,
         /// Kalman-RTS smoothed phase (rad).
         phase_smooth: Vec<f32>,
-        /// Carrier offset of the SF at its centre (Hz, as `Superframe`).
+        /// Carrier offset of the SF at its centre, beyond the clock part and
+        /// the station's RX audio shift (Hz, as `Superframe`).
         cfo_hz: f64,
         /// Rate of the carrier over the SF (Hz/s).
         drift_hz_per_s: f64,

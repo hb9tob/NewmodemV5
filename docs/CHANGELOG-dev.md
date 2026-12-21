@@ -2649,3 +2649,6 @@ on its first launches. To see where:
 - XIT: the saved value is applied at start-up and when the box shows, not
   at every settings save: one save per keystroke, finishing out of order,
   could leave -80 or -8 Hz in force for a typed -800.
+- The phase legend showed the CFO with the RX audio shift in it (1300 Hz
+  on frequency with the 5.5 kHz band): `Scope.cfo_hz` now leaves the
+  shift out, as `Superframe` does. The shifted-receiver tests check both.

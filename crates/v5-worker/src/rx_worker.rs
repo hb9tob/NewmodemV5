@@ -702,7 +702,7 @@ impl RxEngine {
         {
             out.push(RxEvent::Scope {
                 profile: sf.profile.name.to_string(),
-                cfo_hz: sf.cfo_hz,
+                cfo_hz: sf.cfo_hz - self.decoder.audio_shift_hz(),
                 drift_hz_per_s: sf.drift_hz_per_s,
                 symbols: sc.symbols.clone(),
                 phase_t: sc.phase_t.clone(),

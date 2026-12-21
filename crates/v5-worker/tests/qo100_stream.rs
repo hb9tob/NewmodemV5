@@ -71,7 +71,7 @@ struct Received {
     cws: u64,
     windows: u64,
     follow: FollowStats,
-    /// CFO of every superframe event (Hz).
+    /// CFO of every superframe and scope event (Hz).
     cfo_hz: Vec<f64>,
 }
 
@@ -112,7 +112,7 @@ fn receive_shifted(audio: &[f32], audio_shift_hz: f64) -> Received {
     let cfo_hz = ev
         .iter()
         .filter_map(|x| match x {
-            RxEvent::Superframe { cfo_hz, .. } => Some(*cfo_hz),
+            RxEvent::Superframe { cfo_hz, .. } | RxEvent::Scope { cfo_hz, .. } => Some(*cfo_hz),
             _ => None,
         })
         .collect();
