@@ -2700,3 +2700,9 @@ on its first launches. To see where:
   domain and the collector deploy notes use hb9tob.ch. The VPS serves both
   names (one nginx site and one Let's Encrypt certificate each, renewed by
   certbot.timer).
+
+## Release 5.8.2 (2026-12-22)
+- Collector at https://hb9tob.ch, saved former URLs move to it at start-up.
+- Settings tab: channel family right after the callsign; the relay follows
+  the family (QO-100: QO100, locked; FM never offers it).
+- Nothing changes on the air: interoperable with 5.8.1.

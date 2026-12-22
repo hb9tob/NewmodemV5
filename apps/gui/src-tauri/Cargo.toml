@@ -1,6 +1,6 @@
 [package]
 name = "v5-gui"
-version = "5.8.1"
+version = "5.8.2"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
