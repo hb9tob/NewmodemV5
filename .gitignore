@@ -10,3 +10,5 @@ crates/collector/secret.txt
 !/results/bench/2026-11-30/
 /dist/
 /.flatpak-builder/
+# On-air audio captures stay local; their README is committed.
+/results/ota/**/*.wav
