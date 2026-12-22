@@ -338,19 +338,34 @@ export function parseRepeaters(text) {
   return out;
 }
 
+/// Relay of the QO-100 family: the transponder, never chosen (same rule as
+/// the backend, settings::fixed_relay).
+const QO100_RELAY = "QO100";
+
+function fixedRelay() {
+  return currentSettings.channel_family === "qo100" ? QO100_RELAY : null;
+}
+
 export function relayChoices() {
-  return [...(currentSettings.repeaters || []), "Simplex"];
+  const fixed = fixedRelay();
+  if (fixed) return [fixed];
+  const repeaters = (currentSettings.repeaters || []).filter((r) => r !== QO100_RELAY);
+  return [...repeaters, "Simplex"];
 }
 
 // Fill the relay <select> of the settings with the repeaters then
 // Simplex, an empty "choose" entry first so the choice is never implicit.
+// A family with its own relay (QO-100) shows only that one, locked.
 export function fillRelaySelect(sel, value) {
   if (!sel) return;
   sel.innerHTML = "";
+  const fixed = fixedRelay();
+  sel.disabled = !!fixed;
+  if (fixed) value = fixed;
   const none = document.createElement("option");
   none.value = "";
   none.textContent = t("settings.relay_choose");
-  sel.appendChild(none);
+  if (!fixed) sel.appendChild(none);
   for (const r of relayChoices()) {
     const opt = document.createElement("option");
     opt.value = r;

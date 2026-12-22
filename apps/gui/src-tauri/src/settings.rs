@@ -114,6 +114,15 @@ impl Default for ChannelSettings {
     }
 }
 
+/// Relay of the QO-100 family: the transponder, never chosen.
+pub const QO100_RELAY: &str = "QO100";
+
+/// The relay a family imposes (QO-100: the transponder); none in FM, where
+/// the operator chooses among the repeaters and Simplex.
+pub fn fixed_relay(family: FamilyId) -> Option<&'static str> {
+    (family == FamilyId::Qo100).then_some(QO100_RELAY)
+}
+
 impl ChannelSettings {
     /// Settings of a family on a new station.
     fn for_family(family: FamilyId) -> Self {
@@ -129,7 +138,9 @@ impl ChannelSettings {
             tx_level_dbfs: v5_phy::modulate::TX_LEVEL_DBFS_DEFAULT,
             tx_rig: String::new(),
             rx_rig: String::new(),
-            relay: DEFAULT_REPEATERS[0].to_string(),
+            relay: fixed_relay(family)
+                .unwrap_or(DEFAULT_REPEATERS[0])
+                .to_string(),
             tx_preemphasis_enabled: false,
             tx_quality: 30,
             tx_repair_pct: v5_framing::raptorq_codec::REPAIR_PCT_DEFAULT,
@@ -150,7 +161,7 @@ impl ChannelSettings {
     /// image encoding, on the equipment in use.
     fn first_use(&self, family: FamilyId) -> Self {
         let new = Self::for_family(family);
-        ChannelSettings {
+        let mut first = ChannelSettings {
             tx_quality: new.tx_quality,
             tx_repair_pct: new.tx_repair_pct,
             tx_mode: new.tx_mode,
@@ -161,6 +172,18 @@ impl ChannelSettings {
             tx_preemphasis_enabled: new.tx_preemphasis_enabled,
             rx_profiles: new.rx_profiles,
             ..self.clone()
+        };
+        first.check_relay(family);
+        first
+    }
+
+    /// The relay of the family: the imposed one, or (FM) a repeater rather
+    /// than the QO-100 transponder.
+    fn check_relay(&mut self, family: FamilyId) {
+        if let Some(relay) = fixed_relay(family) {
+            self.relay = relay.to_string();
+        } else if self.relay.eq_ignore_ascii_case(QO100_RELAY) {
+            self.relay = DEFAULT_REPEATERS[0].to_string();
         }
     }
 
@@ -439,12 +462,20 @@ impl Settings {
         self.station_levels.push(level);
     }
 
-    /// Relays offered: the editable repeater list, then "Simplex".
+    /// Relays offered: the one the family imposes (QO-100), otherwise the
+    /// editable repeater list, then "Simplex".
     pub fn relay_choices(&self) -> Vec<String> {
+        if let Some(relay) = fixed_relay(self.channel_family) {
+            return vec![relay.to_string()];
+        }
         let mut out: Vec<String> = Vec::new();
         for r in &self.repeaters {
             let r = r.trim().to_uppercase();
-            if !r.is_empty() && !r.eq_ignore_ascii_case(SIMPLEX) && !out.contains(&r) {
+            if !r.is_empty()
+                && !r.eq_ignore_ascii_case(SIMPLEX)
+                && !r.eq_ignore_ascii_case(QO100_RELAY)
+                && !out.contains(&r)
+            {
                 out.push(r);
             }
         }
@@ -611,9 +642,11 @@ pub fn load() -> Settings {
         .unwrap_or_default();
     s.split_sdr_configs_by_family();
     s.channel.check_resize();
-    s.other_channels
-        .values_mut()
-        .for_each(ChannelSettings::check_resize);
+    s.channel.check_relay(s.channel_family);
+    for (family, channel) in &mut s.other_channels {
+        channel.check_resize();
+        channel.check_relay(*family);
+    }
     s
 }
 
@@ -758,6 +791,7 @@ mod tests {
         s.switch_family(FamilyId::Qo100);
         assert_eq!(s.channel.rx_device, "pluto:usb:1");
         assert_eq!(s.channel.tx_mode, "TURBO8");
+        assert_eq!(s.channel.relay, QO100_RELAY);
         assert!(s.channel.rx_profiles.is_empty());
         s.channel.rx_device = "USB Audio".into();
         s.channel.relay = "QO100".into();
@@ -806,5 +840,30 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(s.relay_choices(), vec!["HB9MM", "HB9F", "Simplex"]);
+    }
+
+    /// QO-100 has one relay, the transponder; FM never offers it.
+    #[test]
+    fn the_relay_follows_the_family() {
+        let mut s = Settings {
+            repeaters: vec!["QO100".into(), "HB9MM".into()],
+            ..Settings::default()
+        };
+        assert_eq!(s.relay_choices(), vec!["HB9MM", "Simplex"]);
+        s.channel.relay = "HB9MM".into();
+        s.switch_family(FamilyId::Qo100);
+        assert_eq!(s.relay_choices(), vec![QO100_RELAY]);
+        assert_eq!(s.channel.relay, QO100_RELAY);
+        s.switch_family(FamilyId::Fm);
+        assert_eq!(s.channel.relay, "HB9MM");
+
+        let mut c = ChannelSettings {
+            relay: "qo100".into(),
+            ..ChannelSettings::default()
+        };
+        c.check_relay(FamilyId::Fm);
+        assert_eq!(c.relay, DEFAULT_REPEATERS[0]);
+        c.check_relay(FamilyId::Qo100);
+        assert_eq!(c.relay, QO100_RELAY);
     }
 }

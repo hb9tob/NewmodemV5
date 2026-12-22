@@ -2681,3 +2681,11 @@ on its first launches. To see where:
 ## GUI tests: rustfmt (2026-12-22)
 - Two test asserts in `rx_plan.rs` and `rx_session.rs` reformatted;
   `cargo fmt --check` is clean again.
+
+## Settings: the relay follows the channel family (2026-12-22)
+- QO-100 has one relay, the transponder `QO100` (`settings::fixed_relay`):
+  the relay list shows only it, locked; a new QO-100 family starts on it and
+  `load()` puts it back. FM never offers `QO100` and a FM relay left on it
+  becomes the default repeater. Devices, rigs and relay were already kept
+  per family (`switch_family`); the family hint now says so.
+- Settings tab: the channel family comes right after the callsign.
