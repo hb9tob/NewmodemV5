@@ -4,11 +4,12 @@ On-air capture by HB9TOB with the TX level lowered on purpose to make the
 reception fail. 1 dB more at TX and the file goes through: nothing was changed
 in the receiver. Kept for a later study of the low-SNR receiver.
 
-- `capture.wav` (local only, not in git): 65.9 s, mono 48 kHz int16, the
-  audio the decoder hears. QO-100 SSB band 5.5 kHz, RX audio shift 1300 Hz
-  (audio band 200-5900 Hz).
-- Decode: `v5-modem rx --in capture.wav --out OUT --family qo100
-  --rx-audio-shift-hz 1300 --json` (5.8.2).
+- `capture.flac`: 65.9 s, mono 48 kHz 16 bit, the audio the decoder hears
+  (lossless, 1.7 MB instead of 6.3 MB as WAV). QO-100 SSB band 5.5 kHz, RX
+  audio shift 1300 Hz (audio band 200-5900 Hz).
+- Decode: `ffmpeg -i capture.flac capture.wav`, then `v5-modem rx --in
+  capture.wav --out OUT --family qo100 --rx-audio-shift-hz 1300 --json`
+  (5.8.2).
 
 ## Result
 
