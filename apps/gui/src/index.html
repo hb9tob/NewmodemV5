@@ -349,6 +349,28 @@
           <div class="tx-hint" data-i18n="settings.callsign_hint">Affiché dans les en-têtes transmis.</div>
         </fieldset>
         <fieldset>
+          <legend data-i18n="settings.legend_channel_family">Famille de canal</legend>
+          <select id="channel-family-select">
+            <option value="fm" data-i18n="settings.channel_family_fm">FM (relais NBFM)</option>
+            <option value="qo100" data-i18n="settings.channel_family_qo100">QO-100 (transpondeur NB, USB)</option>
+          </select>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.channel_family_hint">
+            Choisit la table de profils de l'émission et de la réception.
+            Elle n'est pas transmise : l'émetteur et le récepteur doivent
+            être réglés sur la même famille. Un changement relance la
+            réception en cours.
+          </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="beacon-messages-enabled">
+            <span data-i18n="settings.beacon_messages">Afficher les messages de la balise QO-100</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.beacon_messages_hint">
+            Ajoute l'onglet Balise, en QO-100 avec un récepteur SDR et le LNB
+            activé : textes envoyés par la balise BPSK, lus quand elle est
+            verrouillée.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend data-i18n="settings.legend_station">Station</legend>
           <div class="sounder-row sounder-meta-grid">
             <label><span data-i18n="settings.station_tx_rig">Rig TX</span>
@@ -386,28 +408,6 @@
           <div id="sdr-backends-list" class="sdr-backends-list">
             <span class="tx-hint" data-i18n="settings.loading">Chargement…</span>
           </div>
-        </fieldset>
-        <fieldset>
-          <legend data-i18n="settings.legend_channel_family">Famille de canal</legend>
-          <select id="channel-family-select">
-            <option value="fm" data-i18n="settings.channel_family_fm">FM (relais NBFM)</option>
-            <option value="qo100" data-i18n="settings.channel_family_qo100">QO-100 (transpondeur NB, USB)</option>
-          </select>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.channel_family_hint">
-            Choisit la table de profils de l'émission et de la réception.
-            Elle n'est pas transmise : l'émetteur et le récepteur doivent
-            être réglés sur la même famille. Un changement relance la
-            réception en cours.
-          </p>
-          <label class="ptt-row" style="margin-top: 0.7rem;">
-            <input type="checkbox" id="beacon-messages-enabled">
-            <span data-i18n="settings.beacon_messages">Afficher les messages de la balise QO-100</span>
-          </label>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.beacon_messages_hint">
-            Ajoute l'onglet Balise, en QO-100 avec un récepteur SDR et le LNB
-            activé : textes envoyés par la balise BPSK, lus quand elle est
-            verrouillée.
-          </p>
         </fieldset>
         <fieldset>
           <legend data-i18n="settings.legend_rx_device">Périphérique réception (RX)</legend>
