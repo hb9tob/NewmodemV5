@@ -13,7 +13,23 @@ use v5_worker_base::sounder::{DEFAULT_REPEATERS, SIMPLEX};
 pub const APP_DIR: &str = "newmodem-v5";
 
 /// Default base URL of the collector. An empty URL disables submission.
-pub const DEFAULT_COLLECTOR_URL: &str = "https://hb9tob.duckdns.org";
+pub const DEFAULT_COLLECTOR_URL: &str = "https://hb9tob.ch";
+
+/// Hosts the collector was reached at before [`DEFAULT_COLLECTOR_URL`]: a
+/// saved URL on one of them moves to the default at load, so that a new
+/// version takes every station to the new address.
+const FORMER_COLLECTOR_HOSTS: &[&str] = &["hb9tob.duckdns.org", "hb9tob-modem.duckdns.org"];
+
+/// True when `url` points at a former collector host (any scheme, case or
+/// trailing slash).
+fn is_former_collector_url(url: &str) -> bool {
+    let url = url.trim().trim_end_matches('/').to_ascii_lowercase();
+    let host = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(&url);
+    FORMER_COLLECTOR_HOSTS.contains(&host)
+}
 
 /// TX level of one station setup, from a sounding (sweet spot - 2 dB) or
 /// set by hand. A station is a callsign with a TX rig through a relay:
@@ -647,6 +663,9 @@ pub fn load() -> Settings {
         channel.check_resize();
         channel.check_relay(*family);
     }
+    if is_former_collector_url(&s.collector_url) {
+        s.collector_url = DEFAULT_COLLECTOR_URL.to_string();
+    }
     s
 }
 
@@ -685,6 +704,28 @@ mod tests {
         assert_eq!(s.collector_url, "");
         let missing: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(missing.collector_url, DEFAULT_COLLECTOR_URL);
+    }
+
+    /// A URL saved on a former collector host moves to the new default; any
+    /// other URL (or none) is the operator's choice and stays.
+    #[test]
+    fn former_collector_urls_are_recognised() {
+        for url in [
+            "https://hb9tob.duckdns.org",
+            "https://hb9tob.duckdns.org/",
+            "http://HB9TOB.duckdns.org",
+            " https://hb9tob-modem.duckdns.org ",
+        ] {
+            assert!(is_former_collector_url(url), "{url}");
+        }
+        for url in [
+            "",
+            DEFAULT_COLLECTOR_URL,
+            "https://example.org",
+            "https://hb9tob.duckdns.org/x",
+        ] {
+            assert!(!is_former_collector_url(url), "{url}");
+        }
     }
 
     #[test]

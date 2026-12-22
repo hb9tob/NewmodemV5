@@ -72,7 +72,7 @@ fn compute_signature(
 pub struct SubmitCaptureArgs {
     pub wav_path: String,
     pub callsign: String,
-    /// Base URL of the collector, no suffix (e.g. `https://hb9tob-modem.duckdns.org`).
+    /// Base URL of the collector, no suffix (e.g. `https://hb9tob.ch`).
     pub collector_url: String,
     #[serde(default)]
     pub profile: Option<String>,

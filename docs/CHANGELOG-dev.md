@@ -2689,3 +2689,14 @@ on its first launches. To see where:
   becomes the default repeater. Devices, rigs and relay were already kept
   per family (`switch_family`); the family hint now says so.
 - Settings tab: the channel family comes right after the callsign.
+
+## Collector: new address hb9tob.ch (2026-12-22)
+- `DEFAULT_COLLECTOR_URL` = `https://hb9tob.ch`. At load, a saved URL on a
+  former collector host (`hb9tob.duckdns.org`, `hb9tob-modem.duckdns.org`,
+  any scheme, case or trailing slash) moves to it, so installing the new
+  version takes every station to the new address. An empty URL (no
+  submission) or any other URL stays.
+- Settings placeholder, `collector_client` doc, `setup-nginx.sh` default
+  domain and the collector deploy notes use hb9tob.ch. The VPS serves both
+  names (one nginx site and one Let's Encrypt certificate each, renewed by
+  certbot.timer).
