@@ -2677,3 +2677,7 @@ on its first launches. To see where:
 - RX tab: the audio spectrum reaches the top of the SDR receiver's SSB
   filter (5.7 / 7.2 kHz with the 5.5 / 7 kHz bands). Display only: nothing
   changes on the air, interoperable with 5.8.0.
+
+## GUI tests: rustfmt (2026-12-22)
+- Two test asserts in `rx_plan.rs` and `rx_session.rs` reformatted;
+  `cargo fmt --check` is clean again.

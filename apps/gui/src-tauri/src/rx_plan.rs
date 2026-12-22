@@ -173,7 +173,10 @@ mod tests {
         let listed: usize = bands.iter().map(|b| b.profiles.len()).sum();
         assert_eq!(listed, all().len());
         let p = by_name("HIGH8");
-        let b = bands.iter().find(|b| b.profiles.contains(&"HIGH8")).unwrap();
+        let b = bands
+            .iter()
+            .find(|b| b.profiles.contains(&"HIGH8"))
+            .unwrap();
         let half = p.symbol_rate() * (1.0 + p.beta) / 2.0;
         assert!((b.lo_hz - (p.centre_hz + 2200.0 - half)).abs() < 1e-9);
         assert_eq!(b.label, format!("{:.0} Bd", p.symbol_rate()));

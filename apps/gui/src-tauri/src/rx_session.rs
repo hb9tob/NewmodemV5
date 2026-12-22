@@ -964,7 +964,10 @@ mod tests {
             .max_by(|a, b| a.1.total_cmp(b.1))
             .unwrap()
             .0;
-        assert!((peak as f64 * s.hz_per_bin - 3_650.0).abs() < s.hz_per_bin, "{peak}");
+        assert!(
+            (peak as f64 * s.hz_per_bin - 3_650.0).abs() < s.hz_per_bin,
+            "{peak}"
+        );
     }
 
     #[test]
