@@ -302,6 +302,45 @@ pub enum Action {
     OtherVersion(u8),
 }
 
+/// What a station is doing, for its operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doing {
+    /// No session.
+    Idle,
+    Sending,
+    Receiving,
+    /// Its host has a moment to add data to the answer.
+    Holding,
+    /// The peer has to answer.
+    Waiting,
+    /// Nothing under way: the peer, or a timer, starts the next exchange.
+    Quiet,
+}
+
+/// The state machine as its operator sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Status {
+    pub doing: Doing,
+    /// Station at the other end, calls included.
+    pub peer: Option<Callsign>,
+    /// This station made the call.
+    pub caller: bool,
+    /// The session is up.
+    pub up: bool,
+    /// The session is being ended.
+    pub closing: bool,
+    /// Transmissions repeated without an answer, and the most there can be.
+    pub tries: (u32, u32),
+    /// Probes repeated because a station was too loud.
+    pub round: u8,
+    /// TX peak level (dBFS).
+    pub level_dbfs: f32,
+    /// What the peer wants to receive, and the MER it expects (dB).
+    pub sends: Option<(Carrier, Option<f32>)>,
+    /// What this station wants to receive, and the MER expected (dB).
+    pub receives: Option<(Carrier, Option<f32>)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     /// Caller: no ACCEPT yet.
@@ -602,6 +641,54 @@ impl Station {
     /// with.
     pub fn level_dbfs(&self) -> f32 {
         self.config.level_dbfs
+    }
+
+    pub fn status(&self) -> Status {
+        let Some(s) = &self.session else {
+            return Status {
+                doing: if self.parting {
+                    Doing::Sending
+                } else {
+                    Doing::Idle
+                },
+                peer: None,
+                caller: false,
+                up: false,
+                closing: false,
+                tries: (0, 0),
+                round: 0,
+                level_dbfs: self.config.level_dbfs,
+                sends: None,
+                receives: None,
+            };
+        };
+        let up = s.phase == Phase::Up;
+        let wanted = s.adapt.wanted();
+        Status {
+            doing: match s.turn {
+                Turn::Free(_) => Doing::Quiet,
+                Turn::Sending { .. } => Doing::Sending,
+                Turn::Holding(_) => Doing::Holding,
+                Turn::Waiting { .. } => Doing::Waiting,
+                Turn::Receiving { .. } => Doing::Receiving,
+            },
+            peer: Some(s.peer),
+            caller: s.caller,
+            up,
+            closing: matches!(s.phase, Phase::Closing(_)),
+            tries: (
+                s.tries,
+                match s.phase {
+                    Phase::Calling => CONNECT_TRIES - 1,
+                    Phase::Closing(_) => DISC_TRIES - 1,
+                    Phase::Called | Phase::Up => POLL_TRIES,
+                },
+            ),
+            round: s.round,
+            level_dbfs: s.level_dbfs,
+            sends: up.then_some((s.carrier, s.mer_db)),
+            receives: up.then_some((wanted.carrier, wanted.mer_db)),
+        }
     }
 
     /// What to look for while nothing is expected.

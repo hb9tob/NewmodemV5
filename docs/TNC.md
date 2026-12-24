@@ -20,7 +20,7 @@ times in UTC.
 |---|---|---|
 | `address`, `port` | 127.0.0.1, 8300 | control port; data on `port + 1` |
 | `input`, `output` | | sound cards, exact names |
-| `level_dbfs` | -8 | peak level at the start of a session; the peer adjusts it |
+| `level_dbfs` | -8 | peak level of the first session, -25 to 0; the peer adjusts it |
 | `max_keydown_s` | 30 | longest transmission |
 | `max_rate` | 2667 | highest symbol rate received: 2000, 2400, 2667 |
 | `preemphasis` | false | true for a radio whose audio input has none |
@@ -28,6 +28,17 @@ times in UTC.
 | `[ptt] port`, `line` | none | serial port; `rts`, `dtr` or `both` |
 | `[ptt] active_low` | false | TX is the low level |
 | `[ptt] guard_ms` | 50 | between PTT and audio, at both ends |
+
+The level found by a session is kept in a file beside the settings
+(`station.level`), and the next session starts there. Changing `level_dbfs` or
+`output` drops it.
+
+- `level ... lower the audio into the radio`: the level is -12 dBFS or less.
+  The link works, but the audio gain (sound card volume, input gain of the
+  radio) is too high.
+- `ended: TooLoud`: distorted even at -25 dBFS, the call was given up.
+  `ended: Disconnected(Overmodulated)`: the same at the other station.
+- `the input clips`: the audio out of the radio is too high.
 
 Without `[ptt]`, the Winlink program may key the radio itself: it is told
 `PTT ON` and `PTT OFF`.

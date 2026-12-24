@@ -152,8 +152,10 @@ impl Bridge {
                 self.tell_buffer(now, &mut out);
             }
             LinkEvent::Ended(_) => {
-                self.state = State::Idle;
-                out.push(Out::Reply(Reply::Disconnected));
+                if self.state != State::Idle {
+                    self.state = State::Idle;
+                    out.push(Out::Reply(Reply::Disconnected));
+                }
             }
             LinkEvent::Ptt(on) => out.push(Out::Reply(Reply::Ptt(on))),
             LinkEvent::Busy(on) => out.push(Out::Reply(Reply::Busy(on))),
@@ -164,7 +166,10 @@ impl Bridge {
                 }
                 out.push(Out::Reply(Reply::MissingSoundcard));
             }
-            LinkEvent::Log(_) => {}
+            LinkEvent::Log(_)
+            | LinkEvent::Status(_)
+            | LinkEvent::Scope(_)
+            | LinkEvent::InputPeak(_) => {}
         }
         out
     }

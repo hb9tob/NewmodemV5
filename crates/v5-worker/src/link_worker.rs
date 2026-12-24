@@ -10,15 +10,15 @@ use std::time::{Duration, Instant};
 
 use io_audio::HeldOutput;
 use v5_arq::frame::{Callsign, SFrame};
-use v5_arq::station::{announced, Action, Config, End, Input, Received, Station};
+use v5_arq::station::{announced, Action, Config, End, Input, Received, Station, Status};
 use v5_dsp::types::AUDIO_RATE;
 use v5_phy::ShortKind;
 use v5_worker_base::ptt::{self, SharedPtt};
 use v5_worker_base::tx_runtime::apply_preemphasis;
 use v5_worker_base::WorkerHandle;
 
-use crate::link_rx::{Heard, LinkReceiver};
-use crate::ring::AudioRing;
+use crate::link_rx::{Heard, LinkReceiver, Scope};
+use crate::ring::{AudioRing, Read};
 use crate::FS;
 
 /// Ring for [`spawn_link_worker`]: more than the longest element (samples).
@@ -26,6 +26,9 @@ pub const LINK_RING: usize = 20 * AUDIO_RATE as usize;
 const POLL: Duration = Duration::from_millis(10);
 /// Without a new sample for this long, the capture is dead.
 const CAPTURE_LOST: Duration = Duration::from_secs(3);
+
+/// Between two measures of the input level.
+const INPUT_LEVEL_EVERY: Duration = Duration::from_millis(200);
 
 /// What the host wants.
 #[derive(Clone, Debug)]
@@ -61,6 +64,13 @@ pub enum LinkEvent {
     Busy(bool),
     /// For the operator.
     Log(String),
+    /// The state machine changed, to begin with its first state.
+    Status(Status),
+    /// A superframe was demodulated.
+    Scope(Scope),
+    /// Peak of the audio received over the last 200 ms, 1.0 = full scale. Not
+    /// while transmitting.
+    InputPeak(f32),
     /// The sound card failed; the worker has stopped.
     Failed(String),
 }
@@ -156,6 +166,9 @@ pub fn spawn_link_worker<A: Air>(
                     origin: Instant::now(),
                     sending: false,
                     busy_until: None,
+                    status: None,
+                    measured: ring.written(),
+                    measure_at: Instant::now(),
                 }
                 .run(&requests, &flag)
             });
@@ -182,6 +195,12 @@ struct Worker<'a, A> {
     sending: bool,
     /// Stream position where the transmission heard ends.
     busy_until: Option<u64>,
+    /// Last one told.
+    status: Option<Status>,
+    /// Stream position up to which the input level was measured, and when to
+    /// go on.
+    measured: u64,
+    measure_at: Instant,
 }
 
 impl<A: Air> Worker<'_, A> {
@@ -217,8 +236,32 @@ impl<A: Air> Worker<'_, A> {
             if self.station.deadline().is_some_and(|d| d <= self.now()) {
                 self.give(Input::Tick);
             }
+            self.tell();
         }
         Ok(())
+    }
+
+    /// What changed, for the operator.
+    fn tell(&mut self) {
+        let status = self.station.status();
+        if self.status != Some(status) {
+            self.status = Some(status);
+            (self.events)(LinkEvent::Status(status));
+        }
+        if let Some(s) = self.receiver.take_scope() {
+            (self.events)(LinkEvent::Scope(s));
+        }
+        if Instant::now() >= self.measure_at {
+            self.measure_at = Instant::now() + INPUT_LEVEL_EVERY;
+            let end = self.ring.written();
+            let from = self.measured.max(end.saturating_sub(AUDIO_RATE as u64));
+            self.measured = end;
+            let mut x = vec![0.0; (end - from) as usize];
+            if !self.sending && !x.is_empty() && matches!(self.ring.read(from, &mut x), Read::Ok) {
+                let peak = x.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+                (self.events)(LinkEvent::InputPeak(peak));
+            }
+        }
     }
 
     fn now(&self) -> u64 {

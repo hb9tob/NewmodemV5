@@ -18,6 +18,7 @@ use v5_phy::rx::probe::ProbeDecoder;
 use v5_phy::rx::short::{ShortDecoder, ShortFrame};
 use v5_phy::rx::window::{CwKind, SfResult};
 use v5_phy::short::GAP_S;
+use v5_phy::Profile;
 use v5_phy::ShortKind;
 
 use crate::ring::{AudioRing, Read};
@@ -117,6 +118,15 @@ enum Under {
     },
 }
 
+/// Constellation of a superframe, for display.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scope {
+    pub profile: &'static Profile,
+    pub mer_db: f64,
+    /// Equalised data symbols (re, im), some of them.
+    pub symbols: Vec<[f32; 2]>,
+}
+
 pub struct LinkReceiver {
     s: Search,
     l: Search,
@@ -132,6 +142,8 @@ pub struct LinkReceiver {
     strays: VecDeque<ShortFrame>,
     /// Elements without an S frame start after this position.
     from: f64,
+    /// Of the last superframe demodulated, until taken.
+    scope: Option<Scope>,
 }
 
 impl Default for LinkReceiver {
@@ -153,7 +165,13 @@ impl LinkReceiver {
             superframes: None,
             strays: VecDeque::new(),
             from: 0.0,
+            scope: None,
         }
+    }
+
+    /// The last superframe demodulated since the previous call.
+    pub fn take_scope(&mut self) -> Option<Scope> {
+        self.scope.take()
     }
 
     /// Elements to look for from now on while none are expected.
@@ -284,6 +302,7 @@ impl LinkReceiver {
                     let from = (sf.at.start as u64).saturating_sub(AROUND);
                     let (t0, samples) = take(ring, from..written.min(ready + AROUND));
                     let got = search.decode(sf, &samples, t0).filter(|s| !s.partial);
+                    self.scope = got.as_ref().and_then(scope).or(self.scope.take());
                     let [object, index] = sf.ctrl.sf_counter.to_be_bytes();
                     let superframe = Superframe {
                         tag,
@@ -361,6 +380,7 @@ impl LinkReceiver {
                     self.s.done = ready;
                     let Some(sf) = sf else { continue };
                     *mer_db = Some(-sf.evm_db);
+                    self.scope = scope(&sf).or(self.scope.take());
                     codewords.extend(data(sf));
                 }
                 Ok(Received::Burst {
@@ -370,6 +390,14 @@ impl LinkReceiver {
             }
         }
     }
+}
+
+fn scope(sf: &SfResult) -> Option<Scope> {
+    sf.scope.as_ref().map(|s| Scope {
+        profile: sf.profile,
+        mer_db: -sf.evm_db,
+        symbols: s.symbols.clone(),
+    })
 }
 
 /// (ESI, bytes) of the codewords of `sf`.

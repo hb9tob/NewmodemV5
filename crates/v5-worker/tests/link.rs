@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use v5_arq::frame::{Callsign, MaxRate, Reason};
-use v5_arq::station::{Config, End};
+use v5_arq::station::{Config, Doing, End};
 use v5_phy::pn::Xorshift64Star;
 use v5_worker::link_worker::LINK_RING;
 use v5_worker::{spawn_link_worker, Air, AudioRing, LinkEvent, LinkRequest};
@@ -128,7 +128,12 @@ impl Side {
             }
             if !matches!(
                 e,
-                LinkEvent::Log(_) | LinkEvent::Ptt(_) | LinkEvent::Busy(_)
+                LinkEvent::Log(_)
+                    | LinkEvent::Ptt(_)
+                    | LinkEvent::Busy(_)
+                    | LinkEvent::Status(_)
+                    | LinkEvent::Scope(_)
+                    | LinkEvent::InputPeak(_)
             ) {
                 got.push(e);
             }
@@ -156,11 +161,23 @@ fn session(noise: f32) {
 
     let object = |n: usize| (0..n).map(|i| ((i * i) >> 3) as u8).collect::<Vec<u8>>();
     let deliver = |n| move |e: &LinkEvent| *e == LinkEvent::Deliver(object(n));
+    let shown = RefCell::new(Vec::new());
     for (from, to, n) in [(&b, &a, 60), (&a, &b, 6000), (&b, &a, 5), (&b, &a, 900)] {
         from.ask(LinkRequest::Send(object(n)));
-        to.until(deliver(n));
+        to.until(|e| {
+            if let LinkEvent::Scope(s) = e {
+                shown.borrow_mut().push(s.clone());
+            }
+            deliver(n)(e)
+        });
         from.until(|e| *e == LinkEvent::Confirmed(n));
     }
+    // The 6000 bytes at least went in superframes.
+    let shown = shown.into_inner();
+    assert!(!shown.is_empty());
+    assert!(shown
+        .iter()
+        .all(|s| s.mer_db > 10.0 && s.symbols.len() > 100));
     a.ask(LinkRequest::Disconnect);
     let end = LinkEvent::Ended(End::Disconnected(Reason::Normal));
     b.until(|e| *e == end);
@@ -188,10 +205,11 @@ fn no_answer() {
     });
     let got = a.until(|e| matches!(e, LinkEvent::Ended(_)));
     assert_eq!(got, [LinkEvent::Ended(End::NoAnswer)]);
-    assert!(b
-        .events
-        .try_iter()
-        .all(|e| matches!(e, LinkEvent::Log(_) | LinkEvent::Busy(_))));
+    assert!(b.events.try_iter().all(|e| match e {
+        LinkEvent::Status(s) => s.doing == Doing::Idle,
+        LinkEvent::Log(_) | LinkEvent::Busy(_) | LinkEvent::InputPeak(_) => true,
+        _ => false,
+    }));
 }
 
 #[test]
@@ -214,8 +232,9 @@ fn a_dead_capture_is_reported() {
             let _ = e.send(x);
         },
     );
-    let got = events.recv_timeout(Duration::from_secs(6)).unwrap();
-    assert!(matches!(got, LinkEvent::Failed(_)));
+    let mut next = || events.recv_timeout(Duration::from_secs(6)).unwrap();
+    assert!(matches!(next(), LinkEvent::Status(s) if s.doing == Doing::Idle));
+    assert!(matches!(next(), LinkEvent::Failed(_)));
 }
 
 /// The start of a burst is lost: the S frame alone, then the first superframe

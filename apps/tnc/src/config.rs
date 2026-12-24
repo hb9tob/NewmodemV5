@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use v5_arq::frame::MaxRate;
-use v5_arq::station::KEYDOWN_MIN_S;
+use v5_arq::station::{KEYDOWN_MIN_S, LEVEL_RANGE_DBFS};
 use v5_worker_base::ptt::{PttConfig, PttController, SharedPtt};
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     /// Address and control port for the Winlink program; data on the next
@@ -22,7 +22,8 @@ pub struct Settings {
     /// Sound card names, as `v5-tnc devices` gives them.
     pub input: String,
     pub output: String,
-    /// Peak level at the start of a session (dBFS); the peer adjusts it.
+    /// Peak level of the first session (dBFS). The peer adjusts it, and the
+    /// next sessions start where it was left.
     #[serde(default = "level")]
     pub level_dbfs: f32,
     /// Longest transmission (s).
@@ -42,7 +43,7 @@ pub struct Settings {
     pub log: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ptt {
     /// Serial port (COM5, /dev/ttyUSB0).
@@ -56,7 +57,7 @@ pub struct Ptt {
     pub guard_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Line {
     Rts,
@@ -94,17 +95,32 @@ impl Settings {
 
     fn parse(text: &str) -> Result<Self, String> {
         let s: Self = toml::from_str(text).map_err(|e| e.to_string())?;
-        s.rate()?;
-        if s.max_keydown_s < KEYDOWN_MIN_S {
+        s.check()?;
+        Ok(s)
+    }
+
+    pub fn write(&self, path: &Path) -> Result<(), String> {
+        self.check()?;
+        let text = toml::to_string(self).map_err(|e| e.to_string())?;
+        std::fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    pub fn check(&self) -> Result<(), String> {
+        self.rate()?;
+        if self.max_keydown_s < KEYDOWN_MIN_S {
             return Err(format!("max_keydown_s: {KEYDOWN_MIN_S} at least"));
         }
-        if !(-60.0..=0.0).contains(&s.level_dbfs) {
-            return Err("level_dbfs: -60 to 0".into());
+        let (lowest, highest) = LEVEL_RANGE_DBFS;
+        if !(lowest..=highest).contains(&self.level_dbfs) {
+            return Err(format!("level_dbfs: {lowest} to {highest}"));
         }
-        if !(5..=500).contains(&s.output_buffer_ms) {
+        if !(5..=500).contains(&self.output_buffer_ms) {
             return Err("output_buffer_ms: 5 to 500".into());
         }
-        Ok(s)
+        if self.port == u16::MAX {
+            return Err("port: 65534 at most, the data port is the next one".into());
+        }
+        Ok(())
     }
 
     pub fn rate(&self) -> Result<MaxRate, String> {
@@ -146,6 +162,15 @@ mod tests {
     }
 
     #[test]
+    fn written_settings_are_read_back() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        for f in ["cable-a.toml", "radio.toml"] {
+            let s = Settings::read(&dir.join(f)).unwrap();
+            assert_eq!(Settings::parse(&toml::to_string(&s).unwrap()), Ok(s));
+        }
+    }
+
+    #[test]
     fn mistakes_are_told() {
         let cards = "input = \"a\"\noutput = \"b\"\n";
         assert!(Settings::parse(cards).is_ok());
@@ -153,6 +178,7 @@ mod tests {
             "max_rate = 9600",
             "max_keydown_s = 2",
             "level_dbfs = 3.0",
+            "level_dbfs = -30.0",
             "outptu_buffer_ms = 40",
         ] {
             assert!(

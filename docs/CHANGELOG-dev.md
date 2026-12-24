@@ -2975,3 +2975,15 @@ on its first launches. To see where:
 - Tests: loud stations in the two-station simulation, with and without
   losses; a radio clipping 30 dB down over the real physical layer goes from
   -8 to -25 dBFS and runs INSANE++.
+
+## 2026-12-24: state of the TNC for a user interface (branch feat/winlink-tnc)
+
+- `v5-arq`: `Station::status()`, what the operator sees of the state machine.
+  `v5-worker`: `LinkEvent::{Status, Scope, InputPeak}`: state changes,
+  constellation of each superframe, input peak every 200 ms.
+- `v5-tnc` is a library (`Tnc`, `Handle`, `Update`) and the program on it.
+- The level found by a session is kept beside the settings (`*.level`). The
+  log says when the level is -12 dBFS or less, and when the input clips.
+- A call that never came up no longer gives the host a DISCONNECTED.
+- Pat to Pat on the cables: 3 kB both ways 19.6 s, caller only receives
+  15.6 s, as before.

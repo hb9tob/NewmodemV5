@@ -65,6 +65,13 @@ pub enum Carrier {
 }
 
 impl Carrier {
+    pub fn name(self) -> &'static str {
+        match self {
+            Carrier::Slices => "slices",
+            Carrier::Burst(p) => p.name,
+        }
+    }
+
     /// Byte of the REPORT.
     pub fn code(self) -> u8 {
         match self {
@@ -386,10 +393,7 @@ mod tests {
     }
 
     fn name(c: Carrier) -> &'static str {
-        match c {
-            Carrier::Slices => "slices",
-            Carrier::Burst(p) => p.name,
-        }
+        c.name()
     }
 
     #[test]
