@@ -4,6 +4,8 @@
 //! This crate is pure logic: no audio, no clock, no IO. The caller gives
 //! the time and what was received, and carries out what comes back.
 //!
+//! - [`adapt`]: profile and level a receiver asks for (section 8).
 //! - [`frame`]: content of the short frames (section 4).
 
+pub mod adapt;
 pub mod frame;

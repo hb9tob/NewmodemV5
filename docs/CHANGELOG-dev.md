@@ -2831,3 +2831,12 @@ on its first launches. To see where:
   before the clipping.
 - `connected::head_to_burst_samples` is now `head_to_element_samples`: the
   probe follows the S frame like a burst.
+
+## 2026-12-24: connected mode, profile and level (branch feat/winlink-tnc)
+
+- `v5-arq::adapt`: the receiver's choice of profile and level (V5_CONNECTED
+  section 8). The probe is split into the noise of the path and the
+  distortion of the transmitter; each burst corrects the first, and the best
+  level and profile follow. Without a probe, only the 2000 Bd profiles.
+- The MER thresholds (one per constellation) and the margins are provisional:
+  they come from the 2026-12-17 study on a channel found too narrow.
