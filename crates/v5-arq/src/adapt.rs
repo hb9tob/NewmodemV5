@@ -44,6 +44,10 @@ const PATH_SHARE_MIN: f64 = 0.1;
 
 const SAMPLE_RATE: f64 = AUDIO_RATE as f64;
 
+/// Most a burst that failed may lower the MER expected (dB): the MER of a
+/// signal that went away for a moment says nothing of the path.
+const FAILED_DROP_MAX_DB: f64 = 3.0;
+
 /// How an object travels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Carrier {
@@ -214,10 +218,12 @@ impl Adapt {
         decoded: usize,
         sent: usize,
     ) {
+        let failed = 2 * decoded < sent;
         if let (Some(m), Some(b)) = (mer_db, self.band(profile)) {
-            self.measured(b, m);
+            let least = self.mer_db(b, self.present) - FAILED_DROP_MAX_DB;
+            self.measured(b, if failed { m.max(least) } else { m });
         }
-        if 2 * decoded < sent {
+        if failed {
             self.failed = Some(profile);
         } else if decoded == sent {
             self.failed = None;
@@ -457,6 +463,22 @@ mod tests {
         // A clean burst opens the ladder again.
         a.burst(FM_FAMILY.profile_by_name("HIGH4").unwrap(), None, 6, 6);
         assert_eq!(name(a.wanted().carrier), "INSANE++");
+    }
+
+    #[test]
+    fn a_dropout_does_not_end_in_slices() {
+        let mut a = after(22.0, 30.0, MaxRate::Bd2667);
+        a.level_changed(3.0);
+        let p = FM_FAMILY.profile_by_name("INSANE++").unwrap();
+        a.burst(p, Some(-2.0), 0, 30);
+        assert_eq!(name(a.wanted().carrier), "TURBO++");
+        // A path that did get worse is followed all the same.
+        for _ in 0..6 {
+            if let Carrier::Burst(p) = a.wanted().carrier {
+                a.burst(p, Some(2.0), 0, 30);
+            }
+        }
+        assert_eq!(a.wanted().carrier, Carrier::Slices);
     }
 
     #[test]

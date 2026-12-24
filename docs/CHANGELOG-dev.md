@@ -2871,3 +2871,15 @@ on its first launches. To see where:
   which leaves out the first LINK and the last acknowledgement.
 - Thresholds of `adapt` are still provisional, and the losses of this test are
   drawn, not measured: it checks the logic, not the throughput.
+
+## 2026-12-24: connected mode, session over the physical layer (branch feat/winlink-tnc)
+
+- `v5-phy`: a transmission may start with several S frames (IDENT and LINK);
+  `ShortDecoder::lead_in_heard` measures the lead-in ahead of an S frame
+  (0.02 s, repeater channel, 8 dB), on which its adaptation depends.
+- `v5-arq::adapt`: a burst that fails lowers the MER expected by 3 dB at most.
+  A dropout read as -2 dB sent the next object in slices, 30 s instead of 6.
+- `tests/session_phy.rs`: whole sessions, modulated and decoded from samples
+  through the repeater-like channel, objects both ways: 2 hops at 22 dB in
+  INSANE++ with and without a dropout, 1 hop at 5 dB in INSANE4. The channel
+  is linear: no FM threshold, no pre-emphasis. Raspberry Pi not measured.

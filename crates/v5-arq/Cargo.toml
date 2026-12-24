@@ -14,5 +14,10 @@ v5-framing = { path = "../v5-framing" }
 v5-link = { path = "../v5-link" }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+sdr-dsp = { path = "../sdr-dsp" }
+rustfft = { workspace = true }
+hound = { workspace = true }
+
 [lints]
 workspace = true
