@@ -6030,6 +6030,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "v5-arq"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "v5-framing",
+ "v5-link",
+ "v5-phy",
+]
+
+[[package]]
 name = "v5-bench"
 version = "0.1.0"
 dependencies = [

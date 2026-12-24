@@ -1,0 +1,17 @@
+[package]
+name = "v5-arq"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+description = "NewModem V5 connected mode (docs/V5_CONNECTED_SPEC.md): link frames and state machine. No audio, no clock, no IO."
+
+[dependencies]
+v5-phy = { path = "../v5-phy" }
+v5-framing = { path = "../v5-framing" }
+v5-link = { path = "../v5-link" }
+thiserror = { workspace = true }
+
+[lints]
+workspace = true

@@ -2811,3 +2811,9 @@ on its first launches. To see where:
 - FM HIGH4, TURBO4 and INSANE4 move from profile_index 15..17 to 21..23:
   HIGH128 ... INSANE256 were released with 15..20. The connected burst uses
   the same table. Both specifications updated.
+
+## 2026-12-24: connected mode, link frames (branch feat/winlink-tnc)
+
+- New crate `v5-arq` (pure logic of the connected mode). `frame`: content of
+  the S and L frames of V5_CONNECTED sections 4.1 to 4.4, with CRC-16,
+  callsign field, REPORT and DESCRIPTOR.
