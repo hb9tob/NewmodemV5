@@ -232,7 +232,7 @@ fn a_dead_capture_is_reported() {
             let _ = e.send(x);
         },
     );
-    let mut next = || events.recv_timeout(Duration::from_secs(6)).unwrap();
+    let next = || events.recv_timeout(Duration::from_secs(6)).unwrap();
     assert!(matches!(next(), LinkEvent::Status(s) if s.doing == Doing::Idle));
     assert!(matches!(next(), LinkEvent::Failed(_)));
 }

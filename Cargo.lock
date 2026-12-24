@@ -6182,6 +6182,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "v5-tnc-gui"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "io-audio",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "v5-arq",
+ "v5-tnc",
+ "v5-worker",
+ "v5-worker-base",
+]
+
+[[package]]
 name = "v5-worker"
 version = "0.1.0"
 dependencies = [

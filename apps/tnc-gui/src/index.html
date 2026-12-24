@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>NewModem V5 TNC</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <strong id="name"></strong>
+    <span class="lamp" id="lamp-host" data-i18n="host"></span>
+    <span class="lamp" id="lamp-ptt">TX</span>
+    <span class="grow"></span>
+    <button id="btn-run"></button>
+    <button id="btn-abort" class="danger" data-i18n="btn.abort"></button>
+    <button id="btn-settings" data-i18n="btn.settings"></button>
+    <select id="lang" aria-label="Language">
+      <option value="fr">FR</option>
+      <option value="en">EN</option>
+    </select>
+  </header>
+
+  <div id="warnings" role="alert"></div>
+
+  <section id="state">
+    <div id="headline"></div>
+    <div id="detail"></div>
+    <div class="steps" id="phases">
+      <span data-step="idle" data-i18n="phase.idle"></span>
+      <span data-step="calling" data-i18n="phase.calling"></span>
+      <span data-step="up" data-i18n="phase.up"></span>
+      <span data-step="closing" data-i18n="phase.closing"></span>
+    </div>
+    <div class="steps" id="turns">
+      <span data-step="sending" data-i18n="turn.sending"></span>
+      <span data-step="waiting" data-i18n="turn.waiting"></span>
+      <span data-step="receiving" data-i18n="turn.receiving"></span>
+      <span data-step="holding" data-i18n="turn.holding"></span>
+      <span data-step="quiet" data-i18n="turn.quiet"></span>
+    </div>
+  </section>
+
+  <main>
+    <section id="values">
+      <div class="value">
+        <span data-i18n="mode.receives"></span>
+        <b id="receives">-</b><small id="receives-mer"></small>
+      </div>
+      <div class="value">
+        <span data-i18n="mode.sends"></span>
+        <b id="sends">-</b><small id="sends-mer"></small>
+      </div>
+      <div class="value">
+        <span data-i18n="level.tx"></span>
+        <b id="level">-</b>
+        <div class="bar"><i id="level-bar"></i></div>
+      </div>
+      <div class="value">
+        <span data-i18n="level.rx"></span>
+        <b id="peak">-</b>
+        <div class="bar"><i id="peak-bar"></i></div>
+      </div>
+    </section>
+    <section id="scope">
+      <canvas id="constellation"></canvas>
+      <div id="scope-label"></div>
+    </section>
+  </main>
+
+  <pre id="log"></pre>
+
+  <dialog id="settings">
+    <form id="form">
+      <h2 data-i18n="btn.settings"></h2>
+      <div class="grid">
+        <label for="input" data-i18n="set.input"></label>
+        <select id="input" required></select>
+        <label for="output" data-i18n="set.output"></label>
+        <select id="output" required></select>
+        <label for="ptt-port" data-i18n="set.ptt_port"></label>
+        <select id="ptt-port"></select>
+        <label for="ptt-line" data-i18n="set.ptt_line"></label>
+        <select id="ptt-line">
+          <option value="rts">RTS</option>
+          <option value="dtr">DTR</option>
+          <option value="both">RTS + DTR</option>
+        </select>
+        <label for="ptt-low" data-i18n="set.ptt_low"></label>
+        <input id="ptt-low" type="checkbox">
+        <label for="ptt-guard" data-i18n="set.ptt_guard"></label>
+        <input id="ptt-guard" type="number" min="0" max="1000" required>
+        <label for="level-start" data-i18n="set.level"></label>
+        <input id="level-start" type="number" min="-25" max="0" step="0.5" required>
+        <label for="preemphasis" data-i18n="set.preemphasis"></label>
+        <input id="preemphasis" type="checkbox">
+        <label for="keydown" data-i18n="set.keydown"></label>
+        <input id="keydown" type="number" min="5" max="180" required>
+        <label for="port" data-i18n="set.port"></label>
+        <input id="port" type="number" min="1" max="65534" required>
+      </div>
+      <p id="form-error" role="alert"></p>
+      <p id="path"></p>
+      <div class="buttons">
+        <button type="button" id="btn-ptt" data-i18n="btn.test_ptt" data-i18n-title="btn.test_ptt_tip"></button>
+        <button type="button" id="btn-refresh" data-i18n="btn.refresh"></button>
+        <span class="grow"></span>
+        <button type="button" id="btn-cancel" data-i18n="btn.cancel"></button>
+        <button type="submit" class="main" data-i18n="btn.save"></button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="main.js"></script>
+</body>
+</html>

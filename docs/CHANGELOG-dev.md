@@ -2987,3 +2987,12 @@ on its first launches. To see where:
 - A call that never came up no longer gives the host a DISCONNECTED.
 - Pat to Pat on the cables: 3 kB both ways 19.6 s, caller only receives
   15.6 s, as before.
+
+## 2026-12-24: window of the TNC (branch feat/winlink-tnc)
+
+- `apps/tnc-gui` (`v5-tnc-gui`, Tauri): state machine, modes, MER, levels,
+  constellation, log; settings of the sound cards and the PTT port with a
+  1 s PTT test; warnings for overmodulation, a level of -12 dBFS or less and a
+  clipping input. One window per radio. French and English.
+- Two windows with two Pat on the cables: 20 kB and 3 kB exchanged, exact; the
+  TNC stops cleanly when the window is closed. Not tried yet: PTT test, radios.

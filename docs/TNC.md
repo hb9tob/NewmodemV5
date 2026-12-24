@@ -43,6 +43,23 @@ The level found by a session is kept in a file beside the settings
 Without `[ptt]`, the Winlink program may key the radio itself: it is told
 `PTT ON` and `PTT OFF`.
 
+## The window
+
+    cargo build --release -p v5-tnc-gui
+    v5-tnc-gui                      # station "station"
+    v5-tnc-gui radio-2              # another radio, in its own window
+    v5-tnc-gui path/station.toml
+
+It runs the same TNC (not beside `v5-tnc run` on the same port) and shows the
+state of the link, the modes, the levels, the constellation of the last
+superframe and the log. `Settings` sets the sound cards, the COM port of the
+PTT and the rest of the table above, in
+`newmodem-v5-tnc/<station>.toml` of the user's configuration directory
+(`%APPDATA%` on Windows). Two radios on one computer need two TCP ports.
+
+`PTT test` keys the radio for one second, without audio. Settings and test are
+refused while a link is up.
+
 ## Winlink programs
 
 - No other modem may hold port 8300.

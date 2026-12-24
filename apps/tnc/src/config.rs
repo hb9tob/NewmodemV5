@@ -93,7 +93,7 @@ impl Settings {
         Self::parse(&text).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    fn parse(text: &str) -> Result<Self, String> {
+    pub fn parse(text: &str) -> Result<Self, String> {
         let s: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         s.check()?;
         Ok(s)
