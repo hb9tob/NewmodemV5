@@ -2840,3 +2840,14 @@ on its first launches. To see where:
   level and profile follow. Without a probe, only the 2000 Bd profiles.
 - The MER thresholds (one per constellation) and the margins are provisional:
   they come from the 2026-12-17 study on a channel found too narrow.
+
+## 2026-12-24: connected mode, objects sent and received (branch feat/winlink-tnc)
+
+- `v5-arq::outgoing`: form of an object (inline, texts, coded), the shortest
+  on the air; repair 5 or 10 %, at least 2 packets; cut at the airtime left;
+  bursts and slices share one ESI count, so none is sent twice.
+- `v5-arq::incoming`: objects handed over once, in order, only when exact;
+  what to report of the object announced last. The number of TEXT frames of a
+  descriptor is the number that follow: the receiver needs it to know the end
+  of the transmission; the total is in each TEXT frame.
+- RaptorQ is optimised in dev and test builds, like the DSP crates.
