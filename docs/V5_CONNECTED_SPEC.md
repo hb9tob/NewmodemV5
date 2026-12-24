@@ -101,8 +101,9 @@ significant, padded with 0. Alphabet: 0 = end, 1-26 = A-Z, 27-36 = 0-9,
 | 17    | lead-in of this transmission (10 ms) | same |
 | 18    | probe segments that follow | same |
 | 19    | attempt, from 0 | 0 |
-| 20-26 | 0 | REPORT on the CONNECT |
-| 27-33 | 0 | 0 |
+| 20-26 | REPORT on the last ACCEPT, meaningless in round 0 | REPORT on the CONNECT |
+| 27    | round: probes repeated so far (section 8) | 0 |
+| 28-33 | 0 | 0 |
 
 ### 4.3 LINK
 | bytes | field |
@@ -136,7 +137,7 @@ DESCRIPTOR: byte 13 is the kind.
 
 ### 4.4 Others
 - DISC: sender's callsign (3-8), reason (9: 0 normal, 1 operator abort,
-  2 link failure). DISC_ACK: sender's callsign (3-8).
+  2 link failure, 3 the sender overmodulates at its lowest level). DISC_ACK: sender's callsign (3-8).
 - IDENT: sender's callsign (3-8). Sent before the LINK frame of the first
   transmission that starts more than 5 min [P] after the station last sent
   its callsign.
@@ -254,6 +255,20 @@ full are ignored. Packets from bursts and from slices add up.
 - The receiver measures, per segment, the MER in the band of each symbol
   rate. The best segment gives the level change, the MERs there give the
   first profile. The level change wanted is limited to +3 dB per report.
+- The level of a station stays within -25 and 0 dBFS. A session starts at the
+  level the last one settled on; the station setting is only for the first
+  one. From -12 dBFS down the operator is told to lower the audio into the
+  radio.
+- Too loud down to the lowest segment: the MER there is under 19 dB [P] and
+  within 1 dB of the best segment (noise would make it the worst one). The
+  receiver then asks for -12 dB, below what the probe covers, and the probe
+  is done again: the caller sends a new CONNECT with the next round number,
+  and the REPORT on the ACCEPT. This goes on until neither station asks for
+  less than -9 dB, 4 rounds [P] at most. The called station follows the
+  REPORT of a round once.
+- A station asked for this although its last probe reached -25 dBFS sends
+  DISC, reason 3, instead: the call ends and both operators are told whose
+  audio is too loud.
 - In session the MER of each burst updates both. The profile wanted is the
   fastest one whose threshold plus margin is met; thresholds and margins are
   a table set at step 3, the rule is judged at step 5.

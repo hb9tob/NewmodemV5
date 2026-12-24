@@ -147,7 +147,8 @@ fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
             Action::Ended(e) => out.ended[who] = Some(e),
             Action::Confirmed(_) => {}
             Action::Called(c) => assert_eq!(c, calls[0]),
-            Action::Missed | Action::Expect(_) | Action::OtherVersion(_) => panic!("{action:?}"),
+            Action::Missed => {}
+            Action::Expect(_) | Action::OtherVersion(_) => panic!("{action:?}"),
             Action::Transmit(t) => {
                 let n = out.log.len();
                 let mut x = t.samples();
@@ -293,6 +294,35 @@ fn session_through_a_repeater_with_a_dropout() {
     // The lead-in shrank to the part lost plus 50 ms.
     let last = clean.leads[clean.leads.len() - 3];
     assert!((0.24..=0.29).contains(&last), "{last}");
+}
+
+/// A radio that clips far below the starting level of both stations: a second
+/// probe finds a level where the fast profiles work. Clipping lower still,
+/// the call is given up.
+#[test]
+fn session_with_a_radio_set_too_loud() {
+    let link = Link {
+        hops: 1,
+        cut_s: 0.03,
+        snr_db: 60.0,
+        clip: 0.03,
+        dropout: None,
+    };
+    let objects = [vec![object(6000, 8)], vec![object(100, 9)]];
+    let o = check(link, objects.clone());
+    assert!(o.log.iter().any(|l| l.contains("round 1")));
+    assert!(!o.log.iter().any(|l| l.contains("round 4")));
+    assert!(o.log.iter().any(|l| l.contains(" x INSANE++")));
+
+    let o = run(
+        Link {
+            clip: 0.003,
+            ..link
+        },
+        objects,
+    );
+    // The called station was never connected.
+    assert_eq!(o.ended[0], Some(End::TooLoud), "{:?}", o.log);
 }
 
 /// The fastest profile of a weak path is slow, and the session works.

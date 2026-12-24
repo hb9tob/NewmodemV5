@@ -74,6 +74,14 @@ const LEAD_IN_EXTRA: u8 = 5;
 const FIND_MS: Time = 300;
 /// Allowance over the announced length for a reception to be handed over.
 const RECEPTION_SLACK_MS: Time = 2000;
+/// Range of the TX peak level (dBFS). A station that is still too loud at the
+/// lowest one gives up.
+pub const LEVEL_RANGE_DBFS: (f32, f32) = (-25.0, 0.0);
+/// Level from which down the operator should lower the audio into the radio
+/// (dBFS).
+pub const LEVEL_WARNING_DBFS: f32 = -12.0;
+/// Probes repeated in one call because a station was too loud.
+const PROBE_ROUNDS_MAX: u8 = 4;
 /// Shortest MAX_KEYDOWN: a superframe of N_MIN codewords in HIGH4 fits.
 pub const KEYDOWN_MIN_S: u8 = 5;
 
@@ -83,7 +91,8 @@ pub struct Config {
     pub max_rate: MaxRate,
     /// Longest transmission (s), [`KEYDOWN_MIN_S`] at least.
     pub max_keydown_s: u8,
-    /// TX peak level at the start of a session (dBFS).
+    /// TX peak level at the start of the first session (dBFS), within
+    /// [`LEVEL_RANGE_DBFS`]. The next ones start where the last one ended.
     pub level_dbfs: f32,
 }
 
@@ -263,6 +272,9 @@ pub enum End {
     Disconnected(Reason),
     /// The call was not answered.
     NoAnswer,
+    /// This station overmodulates even at the lowest level: the operator has
+    /// to lower the audio into the radio.
+    TooLoud,
 }
 
 /// What the caller of [`Station::handle`] has to do.
@@ -325,6 +337,8 @@ struct Session {
     turn: Turn,
     max_rate: MaxRate,
     keydown_s: u8,
+    /// Probes repeated because one of the stations was too loud.
+    round: u8,
     /// Transmissions repeated without an answer.
     tries: u32,
     /// Last LINK sent, and its number.
@@ -407,6 +421,7 @@ impl Session {
             turn: Turn::Free(now),
             max_rate: config.max_rate,
             keydown_s: config.max_keydown_s,
+            round: 0,
             tries: 0,
             tx_seq: 0,
             last_link: None,
@@ -541,11 +556,25 @@ impl Session {
             self.carrier = c;
         }
         self.mer_db = r.mer_db;
-        self.level_dbfs = (self.level_dbfs + r.level_db).min(0.0);
+        let (lowest, highest) = LEVEL_RANGE_DBFS;
+        self.level_dbfs = (self.level_dbfs + r.level_db).clamp(lowest, highest);
         if let Some(heard) = r.lead_in {
             let lost = self.lead_in_sent.saturating_sub(heard);
             self.lead_in = (lost + LEAD_IN_EXTRA).clamp(LEAD_IN_MIN, LEAD_IN_LONG);
         }
+    }
+}
+
+/// The report asks for a level below the probe it is about: only a new probe
+/// tells what that level is worth.
+fn probe_again(r: &Report) -> bool {
+    r.level_db < PROBE_LEVELS_DB[0]
+}
+
+impl Session {
+    /// The probe went down to the lowest level and is still too loud there.
+    fn too_loud(&self, r: &Report) -> bool {
+        probe_again(r) && self.level_dbfs + PROBE_LEVELS_DB[0] <= LEVEL_RANGE_DBFS.0
     }
 }
 
@@ -567,6 +596,12 @@ impl Station {
     /// In a session, or calling.
     pub fn peer(&self) -> Option<Callsign> {
         self.session.as_ref().map(|s| s.peer)
+    }
+
+    /// TX peak level the last session settled on (dBFS), or the one it began
+    /// with.
+    pub fn level_dbfs(&self) -> f32 {
+        self.config.level_dbfs
     }
 
     /// What to look for while nothing is expected.
@@ -623,6 +658,9 @@ impl Station {
             Input::Tick => {}
         }
         self.step(now, &mut out);
+        if let Some(s) = self.session.as_ref().filter(|s| s.phase == Phase::Up) {
+            self.config.level_dbfs = s.level_dbfs;
+        }
         out
     }
 
@@ -723,10 +761,23 @@ impl Station {
             self.closed = Some((s.tag, s.me));
             self.queue.clear();
             self.disconnect = false;
-            out.push(match s.phase {
-                Phase::Called => Action::Missed,
-                _ => Action::Ended(end),
-            });
+            let loud = Reason::Overmodulated;
+            match s.phase {
+                Phase::Called => {
+                    out.push(Action::Missed);
+                    if end == End::Disconnected(loud) {
+                        out.push(Action::Ended(end));
+                    }
+                }
+                // Always before the session is up.
+                Phase::Closing(r) if r == loud => {
+                    if !s.caller {
+                        out.push(Action::Missed);
+                    }
+                    out.push(Action::Ended(End::TooLoud));
+                }
+                _ => out.push(Action::Ended(end)),
+            }
         }
     }
 
@@ -804,10 +855,13 @@ impl Station {
     }
 
     fn send_connect(&mut self, now: Time, out: &mut Vec<Action>) {
-        let attempt = self.session.as_ref().expect("in a session").tries as u8;
+        let call = self.call();
+        let s = self.session.as_mut().expect("in a session");
         let body = SBody::Connect {
-            call: self.call(),
-            attempt,
+            call,
+            attempt: s.tries as u8,
+            round: s.round,
+            report: s.report(),
         };
         self.transmit(now, body, Elements::Probe, LEAD_IN_LONG, true, out);
     }
@@ -917,8 +971,10 @@ impl Station {
             }
             if let Some(s) = &self.session {
                 match s.phase {
-                    // The ACCEPT was not heard.
-                    Phase::Called if s.tag == frame.tag => {}
+                    // The ACCEPT was not heard, or a new probe; or the DISC
+                    // was not heard.
+                    Phase::Called | Phase::Closing(Reason::Overmodulated) if s.tag == frame.tag => {
+                    }
                     _ if s.tag == frame.tag || s.peer != call.caller => return,
                     // Both called each other: this one is answered.
                     Phase::Calling => self.session = None,
@@ -1069,7 +1125,23 @@ impl Station {
         let head = head.clone();
         s.turn = Turn::Free(now);
         match head {
-            SBody::Connect { call, .. } => {
+            SBody::Connect {
+                call,
+                round,
+                report,
+                ..
+            } => {
+                if let Phase::Closing(r) = s.phase {
+                    return self.send_disc(now, r, out);
+                }
+                // The report is on the last ACCEPT: it counts once.
+                if round > s.round {
+                    s.round = round;
+                    if s.too_loud(&report) {
+                        return self.send_disc(now, Reason::Overmodulated, out);
+                    }
+                    s.follow(&report);
+                }
                 s.agree(&call);
                 if let Some(Received::Probe(p)) = got {
                     s.adapt.probe(&p);
@@ -1084,7 +1156,15 @@ impl Station {
                 if let Some(Received::Probe(p)) = got {
                     s.adapt.probe(&p);
                 }
+                if s.too_loud(&report) {
+                    return self.send_disc(now, Reason::Overmodulated, out);
+                }
                 s.follow(&report);
+                let again = probe_again(&report) || s.adapt.wanted().level_db < PROBE_LEVELS_DB[0];
+                if again && s.round < PROBE_ROUNDS_MAX {
+                    s.round += 1;
+                    return self.send_connect(now, out);
+                }
                 s.phase = Phase::Up;
                 out.push(Action::Connected {
                     caller: s.me,

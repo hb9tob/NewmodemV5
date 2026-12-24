@@ -51,6 +51,8 @@ struct Path {
     reaction: [Time; 2],
     /// MER of a 2000 Bd profile at the starting level (dB).
     mer_db: [f64; 2],
+    /// How much louder than that the audio of each radio is (dB).
+    loud: [f64; 2],
     /// Lost whatever the MER: S frame, L frame, codeword, end of a burst.
     lost_s: f64,
     lost_l: f64,
@@ -65,6 +67,7 @@ const SIMPLEX: Path = Path {
     cut: 190,
     reaction: [350, 420],
     mer_db: [22.0, 19.0],
+    loud: [0.0, 0.0],
     lost_s: 0.0,
     lost_l: 0.0,
     lost_cw: 0.0,
@@ -88,12 +91,12 @@ const REPEATER: Path = Path {
 };
 
 /// MER (dB) of `sps` at `level` dB over the start: noise, and saturation from
-/// 4 dB up.
-fn mer(base: f64, sps: usize, level: f64) -> f64 {
+/// 4 dB up; a limiter leaves something to decode.
+fn mer(base: f64, sps: usize, level: f64, loud: f64) -> f64 {
     let loss = [(24, 0.0), (20, 0.9), (18, 1.6)];
     let loss = loss.iter().find(|l| l.0 == sps).unwrap().1;
     let r = |db: f64| 10f64.powf(db / 10.0);
-    -10.0 * (r(loss - base - level) + r(-26.0 + 3.0 * (level - 4.0))).log10()
+    -10.0 * (r(loss - base - level) + r((-26.0 + 3.0 * (level + loud - 4.0)).min(-8.0))).log10()
 }
 
 fn needed(p: &Profile) -> f64 {
@@ -495,7 +498,7 @@ impl Sim {
 
     fn mer_of(&mut self, from: usize, sps: usize, level_dbfs: f32) -> f64 {
         let level = (level_dbfs - self.level0) as f64;
-        mer(self.path.mer_db[from], sps, level) + self.rng.range(-0.4, 0.4)
+        mer(self.path.mer_db[from], sps, level, self.path.loud[from]) + self.rng.range(-0.4, 0.4)
     }
 
     /// The station asked for the elements behind the head it just got.
@@ -742,6 +745,79 @@ fn a_station_that_vanishes_ends_the_session() {
             // The session was over, or never up for the called station.
             None => assert!(left == 1 && s.connected[1].is_none(), "{s}"),
             Some((t, _)) => assert!(t < at + 100_000, "{t}: {s}"),
+        }
+    });
+}
+
+/// A radio whose audio is set too high: the level comes down before any data,
+/// and the next session starts there.
+#[test]
+fn a_loud_station_is_turned_down() {
+    every_seed(300, |seed| {
+        let mut r = Rng::new(seed + 5);
+        let loud = r.range(8.0, 16.0);
+        let both = r.chance(0.3);
+        let who = r.below(2);
+        let mut path = Path {
+            mer_db: [40.0, 40.0],
+            lost_s: if seed % 2 == 0 { 0.0 } else { 0.2 },
+            ..SIMPLEX
+        };
+        path.loud[who] = loud;
+        if both {
+            path.loud = [loud, loud];
+        }
+        let mut s = session(path, seed);
+        if s.connected[0].is_none() {
+            assert!(path.lost_s > 0.0, "{s}");
+            return;
+        }
+        s.check_exact();
+        for i in 0..2 {
+            let level = s.stations[i].level_dbfs() as f64;
+            assert!((-25.0..=0.0).contains(&level));
+            // 19 dB are left 6.3 dB over the start for a radio that is not
+            // loud.
+            if path.loud[i] > 0.0 && path.lost_s == 0.0 {
+                assert!(level < -8.0 + 7.0 - path.loud[i], "{level}: {s}");
+            }
+        }
+        if path.lost_s == 0.0 {
+            s.check_complete();
+            let calls = |s: &Sim| {
+                let c = s.air.iter().filter(|a| a.what.contains(", CONNECT"));
+                c.count()
+            };
+            let before = calls(&s);
+            assert!((1..=3).contains(&before), "{s}");
+            (s.connected, s.ended) = ([None, None], [None, None]);
+            s.host(s.now + 5000, 0, call(0, 4242));
+            s.host(s.now + 30_000, 0, Input::Disconnect);
+            s.run();
+            assert_eq!(calls(&s), before + 1, "{s}");
+        }
+    });
+}
+
+/// Too loud even at the lowest level: no session, and both operators know
+/// whose radio it is.
+#[test]
+fn a_station_too_loud_at_the_lowest_level() {
+    every_seed(200, |seed| {
+        let who = seed as usize % 2;
+        let mut path = Path {
+            mer_db: [40.0, 40.0],
+            lost_s: if seed < 100 { 0.0 } else { 0.2 },
+            ..SIMPLEX
+        };
+        path.loud[who] = 45.0;
+        let s = session(path, seed);
+        assert!(s.connected == [None, None], "{s}");
+        if path.lost_s == 0.0 {
+            let end = s.ended.map(|e| e.map(|e| e.1));
+            let peer = Some(End::Disconnected(Reason::Overmodulated));
+            assert_eq!((end[who], end[1 - who]), (Some(End::TooLoud), peer), "{s}");
+            assert_eq!(s.stations[who].level_dbfs(), -8.0);
         }
     });
 }

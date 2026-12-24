@@ -2962,3 +2962,16 @@ on its first launches. To see where:
   messages one way and two the other 23.0 s.
 - Called station free 52 s after the caller's TNC is killed in a burst (82 s
   before).
+
+## 2026-12-24: probe repeated lower down when a station is too loud (branch feat/winlink-tnc)
+
+- `v5-arq`: a probe distorted down to its lowest segment is done again 12 dB
+  lower (CONNECT with a round number and the REPORT on the ACCEPT), down to
+  -25 dBFS. Still too loud there: DISC with the new reason 3, and
+  `End::TooLoud` for the station at fault. About 3.6 s per round, none when
+  the level is right.
+- A session starts at the level the last one settled on. In-session levels
+  stay within -25 and 0 dBFS too.
+- Tests: loud stations in the two-station simulation, with and without
+  losses; a radio clipping 30 dB down over the real physical layer goes from
+  -8 to -25 dBFS and runs INSANE++.

@@ -11,6 +11,7 @@
 use v5_dsp::profile_types::ConstellationType;
 use v5_dsp::types::AUDIO_RATE;
 use v5_phy::connected::transfer_profiles;
+use v5_phy::probe::PROBE_LEVELS_DB;
 use v5_phy::rx::probe::SegmentMer;
 use v5_phy::{Profile, ShortKind};
 
@@ -39,6 +40,12 @@ const GOOD_MARGIN_DB: f64 = 2.0;
 const LEVEL_RISE_MAX_DB: f64 = 3.0;
 /// Gain of MER worth a change of level (dB).
 const LEVEL_GAIN_MIN_DB: f64 = 1.0;
+/// Asked beyond the lowest segment of a probe that is too loud everywhere
+/// (dB): the next probe goes on where this one ended.
+const PROBE_STEP_DB: f64 = 3.0;
+/// MER (dB) from which a probe is good enough: the fastest profile runs with
+/// a good margin.
+const PROBE_GOOD_DB: f64 = 19.0;
 /// Least share of a measured noise-to-signal ratio put down to the path.
 const PATH_SHARE_MIN: f64 = 0.1;
 
@@ -132,6 +139,8 @@ pub struct Adapt {
     present: usize,
     /// Profile that lost most of its last burst.
     failed: Option<&'static Profile>,
+    /// The last probe is distorted down to its lowest segment.
+    too_loud: bool,
 }
 
 /// What to ask of the peer.
@@ -157,6 +166,7 @@ impl Adapt {
             bands: Vec::new(),
             present: 0,
             failed: None,
+            too_loud: false,
         }
     }
 
@@ -187,6 +197,14 @@ impl Adapt {
                 }
             })
             .collect();
+        // Noise would make the lowest segment the worst one by far.
+        let lowest = self.mean_mer_db(0);
+        let best = (0..self.levels.len())
+            .map(|i| self.mean_mer_db(i))
+            .fold(f64::NEG_INFINITY, f64::max);
+        self.too_loud = self.levels[0] == PROBE_LEVELS_DB[0] as f64
+            && lowest < PROBE_GOOD_DB
+            && lowest > best - LEVEL_GAIN_MIN_DB;
     }
 
     /// A short frame was received at `mer_db`. It only counts as long as no
@@ -232,6 +250,7 @@ impl Adapt {
 
     /// The peer changed its level by `change_db`, as asked.
     pub fn level_changed(&mut self, change_db: f32) {
+        self.too_loud = false;
         let now = self.levels[self.present] + change_db as f64;
         self.present = (0..self.levels.len())
             .min_by(|&a, &b| {
@@ -243,7 +262,8 @@ impl Adapt {
     }
 
     pub fn wanted(&self) -> Wanted {
-        let i = self.best_level();
+        let i = if self.too_loud { 0 } else { self.best_level() };
+        let below = if self.too_loud { PROBE_STEP_DB } else { 0.0 };
         let carrier = self.carrier_at(i);
         let mer = match carrier {
             Carrier::Burst(p) => self.band(p).map(|b| self.mer_db(b, i)),
@@ -251,7 +271,7 @@ impl Adapt {
         };
         Wanted {
             carrier,
-            level_db: (self.levels[i] - self.levels[self.present]) as f32,
+            level_db: (self.levels[i] - self.levels[self.present] - below) as f32,
             mer_db: mer.map(|m| m as f32),
         }
     }
@@ -421,6 +441,28 @@ mod tests {
         // On a noisy path the same transmitter stays higher.
         let w = after(14.0, -3.0, MaxRate::Bd2667).wanted();
         assert!((-3.0..=0.0).contains(&w.level_db), "{w:?}");
+    }
+
+    #[test]
+    fn too_loud_at_every_level_goes_below_the_probe() {
+        // Clipping from the lowest segment on, or as hard everywhere.
+        let flat = |mer_db| {
+            let mut p = probe(40.0, 0.0);
+            p.iter_mut()
+                .flat_map(|s| &mut s.bands)
+                .for_each(|b| b.mer_db = mer_db);
+            let mut a = Adapt::new(MaxRate::Bd2667);
+            a.probe(&p);
+            a
+        };
+        for a in [after(40.0, -11.0, MaxRate::Bd2667), flat(8.0)] {
+            assert_eq!(a.wanted().level_db, -12.0);
+        }
+        // Good enough there, limited by the receiver, or by noise.
+        assert_eq!(flat(30.0).wanted().level_db, 0.0);
+        for mer in [0.0, 5.0, 14.0] {
+            assert_eq!(after(mer, 30.0, MaxRate::Bd2667).wanted().level_db, 3.0);
+        }
     }
 
     #[test]

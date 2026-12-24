@@ -50,14 +50,29 @@ pub enum FrameError {
 impl fmt::Display for SFrame {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.body {
-            SBody::Connect { call, attempt } => write!(
+            SBody::Connect {
+                call,
+                attempt,
+                round,
+                report,
+            } => {
+                write!(
+                    f,
+                    "CONNECT {} {} (attempt {})",
+                    call.caller,
+                    call.called,
+                    attempt + 1
+                )?;
+                if *round > 0 {
+                    write!(f, " round {} (asks {:+.1} dB)", round, report.level_db)?;
+                }
+                Ok(())
+            }
+            SBody::Accept { call, report } => write!(
                 f,
-                "CONNECT {} {} (attempt {})",
-                call.caller,
-                call.called,
-                attempt + 1
+                "ACCEPT {} {} (asks {:+.1} dB)",
+                call.caller, call.called, report.level_db
             ),
-            SBody::Accept { call, .. } => write!(f, "ACCEPT {} {}", call.caller, call.called),
             SBody::Link(l) => write!(
                 f,
                 "LINK {} ack {}{} (asks {:#04x} {:+.1} dB)",
@@ -263,17 +278,37 @@ pub enum Reason {
     Normal,
     Abort,
     LinkFailure,
+    /// The sender overmodulates at its lowest level.
+    Overmodulated,
 }
 
 /// S frame, tag aside.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SBody {
-    Connect { call: Call, attempt: u8 },
-    Accept { call: Call, report: Report },
+    Connect {
+        call: Call,
+        attempt: u8,
+        /// Probes of the caller before this one that were too loud on either
+        /// side.
+        round: u8,
+        /// On the last ACCEPT; says nothing in round 0.
+        report: Report,
+    },
+    Accept {
+        call: Call,
+        report: Report,
+    },
     Link(Link),
-    Disc { from: Callsign, reason: Reason },
-    DiscAck { from: Callsign },
-    Ident { from: Callsign },
+    Disc {
+        from: Callsign,
+        reason: Reason,
+    },
+    DiscAck {
+        from: Callsign,
+    },
+    Ident {
+        from: Callsign,
+    },
 }
 
 /// S frame.
@@ -488,9 +523,16 @@ impl SFrame {
     pub fn encode(&self) -> Vec<u8> {
         let mut b = vec![0; S_BYTES];
         let kind = match &self.body {
-            SBody::Connect { call, attempt } => {
+            SBody::Connect {
+                call,
+                attempt,
+                round,
+                report,
+            } => {
                 call.put(&mut b);
                 b[19] = *attempt;
+                report.put(&mut b[20..27]);
+                b[27] = *round;
                 CONNECT
             }
             SBody::Accept { call, report } => {
@@ -534,6 +576,8 @@ impl SFrame {
             CONNECT => SBody::Connect {
                 call: Call::get(b)?,
                 attempt: b[19],
+                round: b[27],
+                report: Report::get(&b[20..27]),
             },
             ACCEPT => SBody::Accept {
                 call: Call::get(b)?,
@@ -554,6 +598,7 @@ impl SFrame {
                     0 => Reason::Normal,
                     1 => Reason::Abort,
                     2 => Reason::LinkFailure,
+                    3 => Reason::Overmodulated,
                     _ => return Err(FrameError::Field),
                 },
             },
@@ -714,6 +759,8 @@ mod tests {
             SBody::Connect {
                 call: a_call(),
                 attempt: 2,
+                round: 1,
+                report: report(),
             },
             SBody::Accept {
                 call: a_call(),
