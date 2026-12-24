@@ -16,9 +16,9 @@ use sdr_dsp::SpeechProcessor;
 use serde::Serialize;
 
 use crate::event_sink::{EventSink, EventSinkExt};
-use crate::ptt::{SharedPtt, PTT_GUARD_MS};
+use crate::ptt::{self, SharedPtt};
 use crate::radio::RadioUiCommand;
-use crate::tx_runtime::{ptt_engage, ptt_release, TxHandle};
+use crate::tx_runtime::TxHandle;
 
 /// Longest transmission: a forgotten PTT does not hold the transponder.
 pub const VOICE_TX_MAX: Duration = Duration::from_secs(300);
@@ -180,9 +180,9 @@ impl VoiceTx {
                 message: String::new(),
             };
         }
-        let keyed = ptt_engage(&self.ptt);
+        let keyed = ptt::engage(&self.ptt);
         let started = Instant::now();
-        let guard = Duration::from_millis(if keyed { PTT_GUARD_MS } else { 0 });
+        let guard = keyed.unwrap_or_default();
 
         let mut speech = SpeechProcessor::new(self.bandwidth_hz);
         let mut heard = Instant::now();
@@ -222,9 +222,9 @@ impl VoiceTx {
             &mut || self.events.emit("voice_on_air", ()),
             stop,
         );
-        if keyed {
+        if keyed.is_some() {
             thread::sleep(guard);
-            ptt_release(&self.ptt);
+            ptt::release(&self.ptt);
         }
         match result {
             Ok(()) => VoiceEndedEvent {

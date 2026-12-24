@@ -25,7 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use v5_dsp::types::AUDIO_RATE;
 
 use crate::event_sink::{EventSink, EventSinkExt};
-use crate::ptt::{SharedPtt, PTT_GUARD_MS};
+use crate::ptt::{self, SharedPtt};
 
 #[derive(Serialize, Clone)]
 pub struct TxPlanEvent {
@@ -184,43 +184,13 @@ pub fn write_tx_wav(path: &str, samples: &[f32]) {
     }
 }
 
-/// Switch the PTT to TX polarity. Best-effort: if writing to the port
-/// fails (cable unplugged mid-session, ...) we log and keep going — the
-/// worker is not in the business of aborting a transmission for that.
-pub(crate) fn ptt_engage(ptt: &SharedPtt) -> bool {
-    let mut g = match ptt.lock() {
-        Ok(g) => g,
-        Err(_) => return false,
-    };
-    let Some(ctrl) = g.as_mut() else { return false };
-    match ctrl.set_tx() {
-        Ok(()) => true,
-        Err(e) => {
-            eprintln!("[ptt] set_tx: {e}");
-            false
-        }
-    }
-}
-
-pub(crate) fn ptt_release(ptt: &SharedPtt) {
-    let mut g = match ptt.lock() {
-        Ok(g) => g,
-        Err(_) => return,
-    };
-    if let Some(ctrl) = g.as_mut() {
-        if let Err(e) = ctrl.set_rx() {
-            eprintln!("[ptt] set_rx: {e}");
-        }
-    }
-}
-
 /// Play the pre-built audio buffer on `tx_sink`, emitting `tx_progress`
 /// every ~200 ms and observing the `stop` flag. Optional pre-emphasis is
 /// applied first; the processed buffer is also what is written to
 /// `wav_path` (non-empty), so the file is the on-air audio.
 ///
-/// PTT discipline: switch to TX, play no sooner than `PTT_GUARD_MS` later
-/// (the sink opens meanwhile), wait `PTT_GUARD_MS`, switch back to RX. A
+/// PTT discipline: switch to TX, play no sooner than its guard time later
+/// (the sink opens meanwhile), wait as long, switch back to RX. A
 /// failed `play_buffer` flashes the PTT briefly before `tx_error`. A
 /// backend that stops before the end (Pluto link lost) gives `tx_error`
 /// instead of `tx_complete`.
@@ -247,18 +217,14 @@ pub fn run_playback(
     let total_samples = samples.len();
 
     let ordered = Instant::now();
-    let ptt_engaged = ptt_engage(&ptt);
-    let not_before = if ptt_engaged {
-        Instant::now() + Duration::from_millis(PTT_GUARD_MS)
-    } else {
-        ordered
-    };
+    let guard = ptt::engage(&ptt);
+    let not_before = guard.map_or(ordered, |g| Instant::now() + g);
 
     let handle = match tx_sink.play_buffer(device_name, AUDIO_RATE, samples, not_before) {
         Ok(h) => h,
         Err(e) => {
-            if ptt_engaged {
-                ptt_release(&ptt);
+            if guard.is_some() {
+                ptt::release(&ptt);
             }
             sink.emit(
                 "tx_error",
@@ -292,8 +258,8 @@ pub fn run_playback(
             // The backend stopped short: no tx_complete, the burst did not
             // go out whole.
             drop(handle);
-            if ptt_engaged {
-                ptt_release(&ptt);
+            if guard.is_some() {
+                ptt::release(&ptt);
             }
             sink.emit("tx_error", TxErrorEvent { message });
             return;
@@ -333,10 +299,10 @@ pub fn run_playback(
     }
 
     drop(handle);
-    // 200 ms of silence before releasing the PTT, then switch back to RX.
-    if ptt_engaged {
-        thread::sleep(Duration::from_millis(PTT_GUARD_MS));
-        ptt_release(&ptt);
+    // Guard time before releasing the PTT, then switch back to RX.
+    if let Some(g) = guard {
+        thread::sleep(g);
+        ptt::release(&ptt);
     }
     sink.emit(
         "tx_complete",

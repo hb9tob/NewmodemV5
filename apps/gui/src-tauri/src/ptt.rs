@@ -5,7 +5,7 @@
 //! apply the "RX" polarity. The TX runtime flips the polarity around
 //! playback.
 
-use v5_worker_base::ptt::{PttConfig, PttController};
+use v5_worker_base::ptt::{PttConfig, PttController, PTT_GUARD};
 
 pub use v5_worker_base::ptt::{list_ports, SharedPtt};
 
@@ -27,6 +27,7 @@ pub fn config_from_settings(s: &Settings) -> Option<PttConfig> {
         use_dtr: s.channel.ptt_use_dtr,
         rts_tx_high: s.channel.ptt_rts_tx_high,
         dtr_tx_high: s.channel.ptt_dtr_tx_high,
+        guard: PTT_GUARD,
     })
 }
 

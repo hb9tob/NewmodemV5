@@ -2894,3 +2894,10 @@ on its first launches. To see where:
 - V5_CONNECTED section 9: Winlink messages are followed block by block, and
   `BUFFER` leaves out what is still being gathered. Pat stops writing once 7 of
   its 127-byte blocks are in the buffer, and would send 890 bytes at a time.
+
+## 2026-12-24: PTT guard and held audio output (branch feat/winlink-tnc)
+
+- The PTT guard time is part of `PttConfig`; GUI and CLI keep 200 ms.
+- `io_audio::HeldOutput`: sound-card output that stays open and plays silence
+  between buffers, for the turnaround of the connected mode. It shares the
+  opening of the device and the sample formats with `CpalSink`.

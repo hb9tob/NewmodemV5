@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use clap::{Args, ValueEnum};
 use io_audio::AudioBackend;
 use v5_phy::{ChannelFamily, FamilyId, Profile};
-use v5_worker_base::ptt::{PttConfig, PttController, SharedPtt};
+use v5_worker_base::ptt::{PttConfig, PttController, SharedPtt, PTT_GUARD};
 use v5_worker_base::EventSink;
 
 pub type CliResult<T = ()> = Result<T, String>;
@@ -82,6 +82,7 @@ impl PttArgs {
             use_dtr: matches!(self.ptt_line, PttLine::Dtr | PttLine::Both),
             rts_tx_high: high,
             dtr_tx_high: high,
+            guard: PTT_GUARD,
         };
         Ok(Arc::new(Mutex::new(Some(PttController::open(cfg)?))))
     }

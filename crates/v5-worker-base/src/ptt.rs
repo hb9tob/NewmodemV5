@@ -6,7 +6,7 @@
 //! configuration source it owns (in modem-gui that's `crate::ptt::config_from_settings`).
 //!
 //! Lifecycle: open the port -> apply RX polarity (set_rx). Before
-//! transmitting, switch to TX (set_tx) and wait `PTT_GUARD_MS`. After
+//! transmitting, switch to TX (set_tx) and wait the guard time. After
 //! the WAV finishes (and a symmetric guard), switch back to RX. Drop the
 //! controller to release the OS-level port.
 
@@ -14,9 +14,8 @@ use serialport::SerialPort;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-/// Delay between PTT assertion and audio playback (symmetrically, between
-/// end of WAV and PTT release). Covers the radio's TX/RX switching time.
-pub const PTT_GUARD_MS: u64 = 200;
+/// Guard time of one-way transmissions, where a slow start costs nothing.
+pub const PTT_GUARD: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Debug)]
 pub struct PttConfig {
@@ -27,6 +26,9 @@ pub struct PttConfig {
     pub rts_tx_high: bool,
     /// Level of the DTR line when transmitting (true = high).
     pub dtr_tx_high: bool,
+    /// Delay between PTT assertion and audio playback (symmetrically, between
+    /// end of WAV and PTT release). Covers the radio's TX/RX switching time.
+    pub guard: Duration,
 }
 
 /// Active PTT controller: wraps an open serial-port handle plus the
@@ -90,6 +92,30 @@ impl PttController {
 /// Slot shared between the front-end's app state and the TX worker.
 /// `None` = PTT disabled for the session (not configured, or open failed).
 pub type SharedPtt = Arc<Mutex<Option<PttController>>>;
+
+/// Switch the PTT to TX polarity and give its guard time, `None` without a
+/// PTT. Best-effort: if writing to the port fails (cable unplugged
+/// mid-session, ...) we log and keep going, the worker is not in the business
+/// of aborting a transmission for that.
+pub fn engage(ptt: &SharedPtt) -> Option<Duration> {
+    let mut g = ptt.lock().ok()?;
+    let ctrl = g.as_mut()?;
+    match ctrl.set_tx() {
+        Ok(()) => Some(ctrl.cfg.guard),
+        Err(e) => {
+            eprintln!("[ptt] set_tx: {e}");
+            None
+        }
+    }
+}
+
+/// Back to RX polarity.
+pub fn release(ptt: &SharedPtt) {
+    let Ok(mut g) = ptt.lock() else { return };
+    if let Some(Err(e)) = g.as_mut().map(PttController::set_rx) {
+        eprintln!("[ptt] set_rx: {e}");
+    }
+}
 
 /// Enumerate serial ports visible to the OS. Returns a list of names
 /// (`COM3`, `/dev/ttyUSB0`, ...).
