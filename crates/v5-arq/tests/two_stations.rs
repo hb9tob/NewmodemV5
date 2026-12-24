@@ -142,22 +142,34 @@ struct Sim {
     script: std::collections::VecDeque<(usize, usize, Time)>,
 }
 
+fn call(who: usize, tag: u16) -> Input {
+    let c = calls();
+    Input::Connect {
+        from: c[who],
+        to: c[1 - who],
+        tag,
+    }
+}
+
 fn calls() -> [Callsign; 2] {
     ["HB9TOB".parse().unwrap(), "HB9MM-10".parse().unwrap()]
 }
 
 impl Sim {
     fn new(path: Path, seed: u64) -> Self {
-        let config = |i: usize| Config {
-            callsign: calls()[i],
-            max_rate: MaxRate::Bd2667,
-            max_keydown_s: 30,
-            level_dbfs: -8.0,
+        let station = |i: usize| {
+            let mut s = Station::new(Config {
+                max_rate: MaxRate::Bd2667,
+                max_keydown_s: 30,
+                level_dbfs: -8.0,
+            });
+            assert!(s.handle(0, Input::Listen(vec![calls()[i]])).is_empty());
+            s
         };
         Self {
             path,
             rng: Rng::new(seed),
-            stations: [Station::new(config(0)), Station::new(config(1))],
+            stations: [station(0), station(1)],
             events: BinaryHeap::new(),
             payload: Vec::new(),
             pending: [None, None],
@@ -259,8 +271,10 @@ impl Sim {
                 self.say(who);
             }
             Action::Confirmed(n) => self.confirmed[who] += n,
-            Action::Connected(peer) => {
-                assert_eq!(peer, calls()[1 - who]);
+            Action::Called(c) => assert_eq!(c, calls()[1 - who]),
+            Action::Missed => {}
+            Action::Connected { caller, called } => {
+                assert!(calls() == [caller, called] || calls() == [called, caller]);
                 assert!(self.connected[who].is_none(), "connected twice");
                 self.connected[who] = Some(now);
                 self.say(who);
@@ -473,8 +487,7 @@ fn session(path: Path, seed: u64) -> Sim {
     let mut sim = Sim::new(path, seed);
     let mut rng = Rng::new(seed ^ 0xABCD);
     let tag = 1 + rng.below(65_535) as u16;
-    let to = calls()[1];
-    sim.host(rng.below(3000) as Time, 0, Input::Connect { to, tag });
+    sim.host(rng.below(3000) as Time, 0, call(0, tag));
     let objects = 1 + rng.below(8);
     for _ in 0..objects {
         let t = rng.range(0.0, 90_000.0) as Time;
@@ -583,8 +596,7 @@ fn abort_by_either_station() {
     every_seed(100, |seed| {
         let mut sim = Sim::new(SIMPLEX, seed);
         let who = seed as usize % 2;
-        let to = calls()[1];
-        sim.host(0, 0, Input::Connect { to, tag: 9 });
+        sim.host(0, 0, call(0, 9));
         sim.host(12_000, 0, Input::Send(vec![1; 30_000]));
         sim.host(12_000, 1, Input::Send(vec![2; 30_000]));
         let at = 12_500 + seed * 400;
@@ -601,9 +613,8 @@ fn abort_by_either_station() {
 #[test]
 fn crossed_calls() {
     let mut sim = Sim::new(SIMPLEX, 4);
-    let c = calls();
-    sim.host(0, 0, Input::Connect { to: c[1], tag: 9 });
-    sim.host(700, 1, Input::Connect { to: c[0], tag: 10 });
+    sim.host(0, 0, call(0, 9));
+    sim.host(700, 1, call(1, 10));
     sim.host(30_000, 0, Input::Send(vec![1; 500]));
     sim.host(30_000, 1, Input::Send(vec![2; 500]));
     sim.host(40_000, 0, Input::Disconnect);
@@ -616,8 +627,7 @@ fn crossed_calls() {
 #[test]
 fn stations_identify_themselves() {
     let mut sim = Sim::new(SIMPLEX, 6);
-    let to = calls()[1];
-    sim.host(0, 0, Input::Connect { to, tag: 9 });
+    sim.host(0, 0, call(0, 9));
     sim.host(1_500_000, 0, Input::Disconnect);
     sim.run();
     assert!(normal(&sim), "{sim}");
@@ -679,6 +689,7 @@ fn b2f(path: Path, seed: u64, kind: Kind) -> Sim {
         100,
         0,
         Input::Connect {
+            from: calls()[0],
             to: calls()[1],
             tag: 1 + seed as u16,
         },
@@ -733,12 +744,28 @@ fn length_of_a_session() {
         sim.script = [(1, 60), (0, 150), (1, 9), (0, size), (1, 3), (0, 3)]
             .map(|(who, n)| (who, n, 0))
             .into();
-        let to = calls()[1];
-        sim.host(0, 0, Input::Connect { to, tag: 9 });
+        sim.host(0, 0, call(0, 9));
         sim.run();
         sim.check_complete();
         let t = sim.ended[0].unwrap().0 as f64 / 1e3;
         println!("{size} bytes: {t:.1} s, model {model:.1} s");
         assert!((t - model).abs() < 4.0, "{sim}");
     }
+}
+
+/// A station answers under the callsigns it was given, and only then.
+#[test]
+fn listening() {
+    let c = calls();
+    let answers = |listen: Vec<Callsign>| {
+        let mut sim = Sim::new(SIMPLEX, 3);
+        sim.host(0, 1, Input::Listen(listen));
+        sim.host(10, 0, call(0, 9));
+        sim.host(20_000, 0, Input::Disconnect);
+        sim.run();
+        sim.connected[1].is_some()
+    };
+    assert!(answers(vec![c[0], c[1]]));
+    assert!(!answers(vec![]));
+    assert!(!answers(vec![c[0]]));
 }

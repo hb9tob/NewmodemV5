@@ -10,12 +10,14 @@
 //! gets them all at once as [`Input::Elements`], even if none decoded.
 
 use std::collections::VecDeque;
+use std::fmt;
 
-use v5_phy::connected::{BurstPlan, N_MIN};
+use v5_phy::connected::{burst_transmission_samples, BurstPlan, N_MIN};
 use v5_phy::ctrl::BASE_ESI_MAX;
-use v5_phy::probe::PROBE_LEVELS_DB;
+use v5_phy::probe::{probe_transmission_samples, PROBE_LEVELS_DB};
 use v5_phy::rx::probe::SegmentMer;
-use v5_phy::ShortKind;
+use v5_phy::short::{short_transmission_samples, GAP_S};
+use v5_phy::{ShortKind, TxOptions};
 
 use crate::adapt::{Adapt, Carrier};
 use crate::frame::{
@@ -66,7 +68,6 @@ pub const KEYDOWN_MIN_S: u8 = 5;
 /// Settings of a station.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
-    pub callsign: Callsign,
     pub max_rate: MaxRate,
     /// Longest transmission (s), [`KEYDOWN_MIN_S`] at least.
     pub max_keydown_s: u8,
@@ -77,8 +78,16 @@ pub struct Config {
 /// What happens to a station.
 #[derive(Clone, Debug)]
 pub enum Input {
-    /// Call `to`. `tag`: a random number other than 0. Ignored in a session.
-    Connect { to: Callsign, tag: u16 },
+    /// Callsigns under which calls are answered, none to begin with. A session
+    /// under way goes on.
+    Listen(Vec<Callsign>),
+    /// Call `to` as `from`. `tag`: a random number other than 0. Ignored in a
+    /// session.
+    Connect {
+        from: Callsign,
+        to: Callsign,
+        tag: u16,
+    },
     /// Bytes for the peer, sent as one object if they fit.
     Send(Vec<u8>),
     /// End the session once everything was sent.
@@ -125,6 +134,17 @@ pub enum Expect {
     Burst(BurstPlan),
 }
 
+impl Expect {
+    /// From the end of the S frame.
+    pub fn duration_s(&self) -> f64 {
+        match self {
+            Self::Probe => Elements::Probe.duration_s(),
+            Self::Frames(n) => GAP_S + *n as f64 * ShortKind::L.duration_s(),
+            Self::Burst(plan) => GAP_S + plan.duration_s(),
+        }
+    }
+}
+
 /// One transmission.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transmission {
@@ -141,6 +161,48 @@ impl Transmission {
         self.lead_in_s
             + self.heads.len() as f64 * ShortKind::S.duration_s()
             + self.elements.duration_s()
+    }
+
+    /// The transmission as audio (48 kHz).
+    pub fn samples(&self) -> Vec<f32> {
+        let heads: Vec<Vec<u8>> = self.heads.iter().map(SFrame::encode).collect();
+        let lead = self.lead_in_s;
+        let opts = TxOptions {
+            level_dbfs: self.level_dbfs,
+        };
+        match &self.elements {
+            Elements::None => short_transmission_samples(lead, &heads, &[], &opts),
+            Elements::Probe => probe_transmission_samples(lead, &heads, &opts),
+            Elements::Frames(f) => {
+                let f: Vec<Vec<u8>> = f.iter().map(|f| f.encode()).collect();
+                short_transmission_samples(lead, &heads, &f, &opts)
+            }
+            Elements::Burst { plan, packets } => {
+                burst_transmission_samples(lead, &heads, plan, packets, &opts)
+            }
+        }
+    }
+}
+
+/// One line for the operator's log.
+impl fmt::Display for Transmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:+.1} dBFS, lead-in {:.2} s",
+            self.level_dbfs, self.lead_in_s
+        )?;
+        for h in &self.heads {
+            write!(f, ", {h}")?;
+        }
+        match &self.elements {
+            Elements::None => Ok(()),
+            Elements::Probe => f.write_str(" + probe"),
+            Elements::Frames(l) => write!(f, " + {} L", l.len()),
+            Elements::Burst { plan, .. } => {
+                write!(f, " + {} x {}", plan.n_codewords(), plan.profile.name)
+            }
+        }
     }
 }
 
@@ -164,7 +226,15 @@ pub enum Action {
     Deliver(Vec<u8>),
     /// This many more bytes of [`Input::Send`] reached the peer.
     Confirmed(usize),
-    Connected(Callsign),
+    /// A call is being answered: [`Action::Connected`] or [`Action::Missed`]
+    /// follows.
+    Called(Callsign),
+    /// That call did not come up.
+    Missed,
+    Connected {
+        caller: Callsign,
+        called: Callsign,
+    },
     Ended(End),
     /// A station with another version of the link was heard.
     OtherVersion(u8),
@@ -198,6 +268,7 @@ enum Turn {
 #[derive(Clone, Debug)]
 struct Session {
     tag: u16,
+    me: Callsign,
     peer: Callsign,
     caller: bool,
     phase: Phase,
@@ -240,6 +311,7 @@ struct Session {
 #[derive(Clone, Debug)]
 pub struct Station {
     config: Config,
+    listen: Vec<Callsign>,
     session: Option<Session>,
     /// Objects waiting.
     queue: VecDeque<Vec<u8>>,
@@ -249,7 +321,7 @@ pub struct Station {
     busy_changed: Time,
     /// The last session, whose DISC may be repeated, and whether an answer to
     /// it is on the air.
-    closed: Option<u16>,
+    closed: Option<(u16, Callsign)>,
     parting: bool,
 }
 
@@ -262,9 +334,17 @@ fn s_ms() -> Time {
 }
 
 impl Session {
-    fn new(tag: u16, peer: Callsign, caller: bool, now: Time, config: &Config) -> Self {
+    fn new(
+        tag: u16,
+        me: Callsign,
+        peer: Callsign,
+        caller: bool,
+        now: Time,
+        config: &Config,
+    ) -> Self {
         Self {
             tag,
+            me,
             peer,
             caller,
             phase: if caller {
@@ -363,6 +443,7 @@ impl Station {
     pub fn new(config: Config) -> Self {
         Self {
             config,
+            listen: Vec::new(),
             session: None,
             queue: VecDeque::new(),
             disconnect: false,
@@ -381,9 +462,10 @@ impl Station {
     pub fn handle(&mut self, now: Time, input: Input) -> Vec<Action> {
         let mut out = Vec::new();
         match input {
-            Input::Connect { to, tag } => {
+            Input::Listen(calls) => self.listen = calls,
+            Input::Connect { from, to, tag } => {
                 if self.session.is_none() && !self.parting {
-                    self.session = Some(Session::new(tag, to, true, now, &self.config));
+                    self.session = Some(Session::new(tag, from, to, true, now, &self.config));
                     self.queue.clear();
                     self.disconnect = false;
                 }
@@ -516,13 +598,13 @@ impl Station {
 
     fn end(&mut self, end: End, out: &mut Vec<Action>) {
         if let Some(s) = self.session.take() {
-            self.closed = Some(s.tag);
+            self.closed = Some((s.tag, s.me));
             self.queue.clear();
             self.disconnect = false;
-            // A call that never came up was never announced either.
-            if s.phase != Phase::Called {
-                out.push(Action::Ended(end));
-            }
+            out.push(match s.phase {
+                Phase::Called => Action::Missed,
+                _ => Action::Ended(end),
+            });
         }
     }
 
@@ -545,9 +627,7 @@ impl Station {
             SBody::Link(_) if now >= s.last_ident + IDENT_MS => {
                 heads.push(SFrame {
                     tag: s.tag,
-                    body: SBody::Ident {
-                        from: self.config.callsign,
-                    },
+                    body: SBody::Ident { from: s.me },
                 });
                 s.last_ident = now;
             }
@@ -587,9 +667,9 @@ impl Station {
     fn call(&self) -> Call {
         let s = self.session.as_ref().expect("in a session");
         let (caller, called) = if s.caller {
-            (self.config.callsign, s.peer)
+            (s.me, s.peer)
         } else {
-            (s.peer, self.config.callsign)
+            (s.peer, s.me)
         };
         Call {
             caller,
@@ -621,8 +701,7 @@ impl Station {
         let s = self.session.as_mut().expect("in a session");
         s.phase = Phase::Closing(reason);
         let lead_in = if s.tries > 0 { LEAD_IN_LONG } else { s.lead_in };
-        let from = self.config.callsign;
-        let body = SBody::Disc { from, reason };
+        let body = SBody::Disc { from: s.me, reason };
         self.transmit(now, body, Elements::None, lead_in, true, out);
     }
 
@@ -705,9 +784,9 @@ impl Station {
         lead_in: Option<u8>,
         out: &mut Vec<Action>,
     ) {
-        let me = self.config.callsign;
         if let SBody::Connect { call, .. } = &frame.body {
-            if call.called != me {
+            let own = self.session.as_ref().is_some_and(|s| s.me == call.called);
+            if !own && !self.listen.contains(&call.called) {
                 return;
             }
             if let Some(s) = &self.session {
@@ -722,8 +801,16 @@ impl Station {
                 }
             }
             if self.session.is_none() {
-                let s = Session::new(frame.tag, call.caller, false, now, &self.config);
+                let s = Session::new(
+                    frame.tag,
+                    call.called,
+                    call.caller,
+                    false,
+                    now,
+                    &self.config,
+                );
                 self.session = Some(s);
+                out.push(Action::Called(call.caller));
             }
         }
         let Some(s) = &mut self.session else {
@@ -733,35 +820,22 @@ impl Station {
         if s.tag != frame.tag || matches!(s.turn, Turn::Sending { .. }) {
             return;
         }
-        if let SBody::Link(l) = &frame.body {
-            // Not something this station can receive: as if not heard.
-            if l.follows && expected(s.tag, &l.descriptor).is_none() {
-                return;
-            }
+        let expect = announced(&frame);
+        // Not something this station can receive: as if not heard.
+        if matches!(&frame.body, SBody::Link(l) if l.follows) && expect.is_none() {
+            return;
         }
         s.heard(now, lead_in);
         s.adapt.short(mer_db);
-        let expect = match &frame.body {
-            SBody::Connect { call, .. } | SBody::Accept { call, .. } => {
-                (call.probe_segments > 0).then_some(Expect::Probe)
+        if let SBody::Ident { .. } = &frame.body {
+            // The frame it goes with follows at once.
+            if let Turn::Waiting { sent, until } = s.turn {
+                let until = until.max(now + 2 * s_ms());
+                s.turn = Turn::Waiting { sent, until };
             }
-            SBody::Link(l) if l.follows => expected(s.tag, &l.descriptor),
-            SBody::Ident { .. } => {
-                // The frame it goes with follows at once.
-                if let Turn::Waiting { sent, until } = s.turn {
-                    let until = until.max(now + 2 * s_ms());
-                    s.turn = Turn::Waiting { sent, until };
-                }
-                return;
-            }
-            _ => None,
-        };
-        let length = match &expect {
-            None => 0,
-            Some(Expect::Probe) => ms(Elements::Probe.duration_s()),
-            Some(Expect::Frames(n)) => ms((*n as f64 + 1.0) * ShortKind::L.duration_s()),
-            Some(Expect::Burst(plan)) => ms(plan.duration_s()),
-        };
+            return;
+        }
+        let length = expect.as_ref().map_or(0, |e| ms(e.duration_s()));
         s.turn = Turn::Receiving {
             head: frame.body,
             until: now + length + RECEPTION_SLACK_MS,
@@ -774,15 +848,16 @@ impl Station {
 
     /// A frame while no session is open: the DISC of the last one again.
     fn after_the_end(&mut self, frame: &SFrame, out: &mut Vec<Action>) {
-        if let (SBody::Disc { .. }, true, false) =
-            (&frame.body, self.closed == Some(frame.tag), self.parting)
+        if let (SBody::Disc { .. }, Some((tag, me)), false) =
+            (&frame.body, self.closed, self.parting)
         {
-            self.farewell(frame.tag, self.config.level_dbfs, out);
+            if tag == frame.tag {
+                self.farewell(tag, me, self.config.level_dbfs, out);
+            }
         }
     }
 
-    fn farewell(&mut self, tag: u16, level_dbfs: f32, out: &mut Vec<Action>) {
-        let from = self.config.callsign;
+    fn farewell(&mut self, tag: u16, from: Callsign, level_dbfs: f32, out: &mut Vec<Action>) {
         self.parting = true;
         out.push(Action::Transmit(Transmission {
             lead_in_s: LEAD_IN_LONG as f64 / 100.0,
@@ -822,15 +897,18 @@ impl Station {
                 }
                 s.follow(&report);
                 s.phase = Phase::Up;
-                out.push(Action::Connected(s.peer));
+                out.push(Action::Connected {
+                    caller: s.me,
+                    called: s.peer,
+                });
                 // The called station waits for a LINK to be connected.
                 self.send_link(now, true, out);
             }
             SBody::Link(link) => self.link(now, link, got, out),
             SBody::Disc { reason, .. } => {
-                let (tag, level) = (s.tag, s.level_dbfs);
+                let (tag, me, level) = (s.tag, s.me, s.level_dbfs);
                 self.end(End::Disconnected(reason), out);
-                self.farewell(tag, level, out);
+                self.farewell(tag, me, level, out);
             }
             SBody::DiscAck { .. } => {
                 if let Phase::Closing(r) = s.phase {
@@ -851,7 +929,10 @@ impl Station {
                 s.phase = Phase::Up;
                 s.adapt.level_changed(s.level_asked);
                 s.follow(&link.report);
-                out.push(Action::Connected(s.peer));
+                out.push(Action::Connected {
+                    caller: s.peer,
+                    called: s.me,
+                });
             }
             Phase::Up | Phase::Closing(_) => {
                 let new = s.rx_seq != Some(link.tx_seq);
@@ -933,6 +1014,18 @@ impl Station {
                 self.send_link(now, poll, out)
             }
         }
+    }
+}
+
+/// What follows `frame` in its transmission, `None` if nothing does or if
+/// this station cannot receive it.
+pub fn announced(frame: &SFrame) -> Option<Expect> {
+    match &frame.body {
+        SBody::Connect { call, .. } | SBody::Accept { call, .. } => {
+            (call.probe_segments > 0).then_some(Expect::Probe)
+        }
+        SBody::Link(l) if l.follows => expected(frame.tag, &l.descriptor),
+        _ => None,
     }
 }
 

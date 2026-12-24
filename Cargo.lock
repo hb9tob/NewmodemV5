@@ -6182,6 +6182,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "v5-arq",
  "v5-dsp",
  "v5-framing",
  "v5-link",

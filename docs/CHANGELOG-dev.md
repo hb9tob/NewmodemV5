@@ -2901,3 +2901,16 @@ on its first launches. To see where:
 - `io_audio::HeldOutput`: sound-card output that stays open and plays silence
   between buffers, for the turnaround of the connected mode. It shares the
   opening of the device and the sample formats with `CpalSink`.
+
+## 2026-12-24: link worker (branch feat/winlink-tnc)
+
+- `v5_worker::link_rx`: continuous reception of the connected mode from the
+  ring, S frames every 40 ms, then the elements expected, bursts superframe by
+  superframe. `v5_worker::link_worker`: the station on the air, over an `Air`
+  (`SoundCard`: held output and PTT line).
+- `v5-arq`: a station gets its callsigns with `Listen` and `Connect` instead of
+  its configuration, tells of a call being answered or missed, and renders its
+  transmissions.
+- `tests/link.rs`: two workers joined by memory in real time, digital silence
+  or noise between transmissions. An answer starts within 0.1 s of the end of
+  what it answers, sound card and PTT not counted (PC, optimised DSP).

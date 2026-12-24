@@ -42,6 +42,34 @@ pub enum FrameError {
     Field,
 }
 
+/// One line for the operator's log.
+impl fmt::Display for SFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.body {
+            SBody::Connect { call, attempt } => write!(
+                f,
+                "CONNECT {} {} (attempt {})",
+                call.caller,
+                call.called,
+                attempt + 1
+            ),
+            SBody::Accept { call, .. } => write!(f, "ACCEPT {} {}", call.caller, call.called),
+            SBody::Link(l) => write!(
+                f,
+                "LINK {} ack {}{} (asks {:#04x} {:+.1} dB)",
+                l.tx_seq,
+                l.ack_seq,
+                if l.poll { " poll" } else { "" },
+                l.report.profile,
+                l.report.level_db
+            ),
+            SBody::Disc { from, reason } => write!(f, "DISC {from} ({reason:?})"),
+            SBody::DiscAck { from } => write!(f, "DISC_ACK {from}"),
+            SBody::Ident { from } => write!(f, "IDENT {from}"),
+        }
+    }
+}
+
 /// Callsign of 1 to 9 characters among A-Z, 0-9, `-` and `/`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Callsign {

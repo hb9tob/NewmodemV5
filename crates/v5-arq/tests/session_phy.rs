@@ -8,11 +8,9 @@ mod common;
 use std::collections::VecDeque;
 
 use common::{convolve, response_fir, Channel, Gauss, FS, RESPONSE_TAPS};
-use v5_arq::frame::{Callsign, MaxRate, Reason, SBody, SFrame};
+use v5_arq::frame::{Callsign, MaxRate, Reason};
 use v5_arq::outgoing::Elements;
-use v5_arq::station::{Action, Config, End, Expect, Input, Received, Station, Time, Transmission};
-use v5_phy::connected::burst_transmission_samples;
-use v5_phy::probe::probe_transmission_samples;
+use v5_arq::station::{Action, Config, End, Expect, Input, Received, Station, Time};
 use v5_phy::rx::connected::BurstDecoder;
 use v5_phy::rx::probe::ProbeDecoder;
 use v5_phy::rx::short::{ShortDecoder, ShortFrame};
@@ -22,25 +20,6 @@ use v5_phy::{ShortKind, TxOptions};
 
 /// End of reception to PTT, decoding included (ms).
 const REACTION: Time = 200;
-
-/// Samples of a transmission.
-fn modulate(t: &Transmission) -> Vec<f32> {
-    let heads: Vec<Vec<u8>> = t.heads.iter().map(SFrame::encode).collect();
-    let opts = TxOptions {
-        level_dbfs: t.level_dbfs,
-    };
-    match &t.elements {
-        Elements::None => short_transmission_samples(t.lead_in_s, &heads, &[], &opts),
-        Elements::Probe => probe_transmission_samples(t.lead_in_s, &heads, &opts),
-        Elements::Frames(f) => {
-            let f: Vec<Vec<u8>> = f.iter().map(|f| f.encode()).collect();
-            short_transmission_samples(t.lead_in_s, &heads, &f, &opts)
-        }
-        Elements::Burst { plan, packets } => {
-            burst_transmission_samples(t.lead_in_s, &heads, plan, packets, &opts)
-        }
-    }
-}
 
 struct Receiver {
     s: ShortDecoder,
@@ -100,9 +79,8 @@ struct Outcome {
 /// the other, and the caller then ends it.
 fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
     let calls: [Callsign; 2] = ["HB9TOB".parse().unwrap(), "HB9MM".parse().unwrap()];
-    let mut st = calls.map(|callsign| {
+    let mut st = calls.map(|_| {
         Station::new(Config {
-            callsign,
             max_rate: MaxRate::Bd2667,
             max_keydown_s: 30,
             level_dbfs: -8.0,
@@ -142,7 +120,9 @@ fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
     let give = |st: &mut [Station; 2], todo: &mut VecDeque<_>, t, who: usize, i| {
         todo.extend(st[who].handle(t, i).into_iter().map(|a| (who, a)));
     };
+    give(&mut st, &mut todo, now, 1, Input::Listen(vec![calls[1]]));
     let connect = Input::Connect {
+        from: calls[0],
         to: calls[1],
         tag: 0x5EA1,
     };
@@ -157,8 +137,8 @@ fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
             continue;
         };
         match action {
-            Action::Connected(peer) => {
-                assert_eq!(peer, calls[1 - who]);
+            Action::Connected { caller, called } => {
+                assert_eq!([caller, called], calls);
                 for o in &objects[who] {
                     give(&mut st, &mut todo, now, who, Input::Send(o.clone()));
                 }
@@ -166,10 +146,11 @@ fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
             Action::Deliver(b) => out.got[who].extend(b),
             Action::Ended(e) => out.ended[who] = Some(e),
             Action::Confirmed(_) => {}
-            Action::Expect(_) | Action::OtherVersion(_) => panic!("{action:?}"),
+            Action::Called(c) => assert_eq!(c, calls[0]),
+            Action::Missed | Action::Expect(_) | Action::OtherVersion(_) => panic!("{action:?}"),
             Action::Transmit(t) => {
                 let n = out.log.len();
-                let mut x = modulate(&t);
+                let mut x = t.samples();
                 out.leads.push(t.lead_in_s);
                 x[..(link.cut_s * FS) as usize].fill(0.0);
                 if link.dropout == Some(n) {
@@ -209,7 +190,7 @@ fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
                         .filter(|f| f.bytes.is_some())
                         .collect();
                 let mut line = format!("{} {:6.2} s ", ["A", "  B"][who], now as f64 / 1e3);
-                line += &describe(&t);
+                line += &t.to_string();
                 let mut expected = None;
                 let mut later = Vec::new();
                 for (i, h) in heads.iter().enumerate() {
@@ -260,32 +241,6 @@ fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
         }
     }
     out
-}
-
-fn describe(t: &Transmission) -> String {
-    let head = match &t.heads.last().unwrap().body {
-        SBody::Link(l) => format!(
-            "LINK {} ack {} (wants {}, {:+.1} dB)",
-            l.tx_seq, l.ack_seq, l.report.profile, l.report.level_db
-        ),
-        b => format!("{b:?}")
-            .split([' ', '{'])
-            .next()
-            .unwrap()
-            .to_owned(),
-    };
-    let el = match &t.elements {
-        Elements::None => String::new(),
-        Elements::Probe => " + probe".into(),
-        Elements::Frames(f) => format!(" + {} L", f.len()),
-        Elements::Burst { plan, .. } => {
-            format!(" + {} x {}", plan.n_codewords(), plan.profile.name)
-        }
-    };
-    format!(
-        "{:+.1} dBFS, lead-in {:.2}, {head}{el}",
-        t.level_dbfs, t.lead_in_s
-    )
 }
 
 fn object(n: usize, seed: u32) -> Vec<u8> {
