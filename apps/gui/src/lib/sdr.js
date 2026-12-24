@@ -192,8 +192,8 @@ export const QO100_SHIFT_HZ = -8_089_500_000;
 
 /// Default config of a backend for a channel family. Mirrors
 /// `default_sdr_config_for` in settings.rs: QO-100 starts on the middle
-/// beacon, SSB USB, LNB on, uplink shift, 5.5 kHz filter, 1300 Hz RX audio
-/// shift, and a Pluto RF filter passing the whole transponder.
+/// beacon, SSB USB, LNB on, uplink shift, 7 kHz filter (so the 2200 Hz RX
+/// audio shift), and a Pluto RF filter passing the whole transponder.
 export function makeDefaultSdrConfig(backendId, family) {
   const cfg = makeDefaultFmSdrConfig(backendId);
   if (family !== "qo100") return cfg;
@@ -201,8 +201,7 @@ export function makeDefaultSdrConfig(backendId, family) {
   cfg.rx_freq_hz = ifHz;
   cfg.tx_freq_hz = QO100_BEACON_HZ + QO100_SHIFT_HZ;
   cfg.rx_demod_mode = "ssb_usb";
-  cfg.ssb_bandwidth_hz = 5500.0;
-  cfg.rx_audio_shift_hz = 1300;
+  cfg.ssb_bandwidth_hz = 7000.0;
   if (backendId === "pluto") cfg.rf_bandwidth_hz = 540_000;
   Object.assign(cfg.backend_extras, {
     lnb_enabled: true, lnb_lo_hz: QO100_LNB_LO_HZ, tx_rx_shift_hz: QO100_SHIFT_HZ, rx_lo_hz: ifHz,
@@ -217,7 +216,7 @@ function makeDefaultFmSdrConfig(backendId) {
       rx_freq_hz: 145_500_000, tx_freq_hz: 145_500_000,
       gain: { kind: "agc_mode", id: "slow_attack" },
       max_deviation_hz: 5000.0, tx_deviation_hz: 5000.0,
-      rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0, rx_audio_shift_hz: 0,
+      rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0,
       antenna: "",
       bias_t: false, fm_notch: false, dab_notch: false,
       ctcss_freq_hz: 0.0, ctcss_level: 0.1,
@@ -237,7 +236,7 @@ function makeDefaultFmSdrConfig(backendId) {
       rx_freq_hz: 145_500_000, tx_freq_hz: 145_500_000,
       gain: { kind: "manual", shape: "lna_plus_if", lna_state: 4, if_grdb: 40 },
       max_deviation_hz: 5000.0, tx_deviation_hz: 5000.0,
-      rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0, rx_audio_shift_hz: 0,
+      rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0,
       antenna: "fifty",
       bias_t: false, fm_notch: false, dab_notch: false, hdr: false,
       ctcss_freq_hz: 0.0, ctcss_level: 0.1,
@@ -258,7 +257,7 @@ function makeDefaultFmSdrConfig(backendId) {
       rx_freq_hz: 145_500_000, tx_freq_hz: 145_500_000,
       gain: { kind: "manual", shape: "discrete", step_idx: 22 },
       max_deviation_hz: 5000.0, tx_deviation_hz: 5000.0,
-      rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0, rx_audio_shift_hz: 0,
+      rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0,
       antenna: "",
       bias_t: false, fm_notch: false, dab_notch: false,
       ctcss_freq_hz: 0.0, ctcss_level: 0.1,
@@ -274,7 +273,7 @@ function makeDefaultFmSdrConfig(backendId) {
     rx_freq_hz: 0, tx_freq_hz: 0,
     gain: { kind: "manual", shape: "db", db: 0 },
     max_deviation_hz: 5000.0, tx_deviation_hz: 5000.0,
-    rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0, rx_audio_shift_hz: 0,
+    rx_demod_mode: "nbfm", ssb_bandwidth_hz: 2700.0,
     antenna: "",
     bias_t: false, fm_notch: false, dab_notch: false,
     ctcss_freq_hz: 0.0, ctcss_level: 0.1,

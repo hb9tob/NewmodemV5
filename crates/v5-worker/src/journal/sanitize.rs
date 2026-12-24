@@ -41,6 +41,7 @@ fn allowed_fields(event: &str) -> Option<&'static [&'static str]> {
             "cpu_duty", "snr", "ppm", "wall_ms", "cw_total", "hop_s", "window_s", "at_s",
         ],
         "tx_plan" => &["duration_s", "total_blocks", "wire_bytes", "mode"],
+        "tx_stages" => &["signal_ms", "stages", "stages_ms"],
         "tx_complete" => &["duration_s", "stopped_early"],
         "tx_error" => &[],
         "error" => &[],

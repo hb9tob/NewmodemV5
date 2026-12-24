@@ -30,13 +30,13 @@ export let currentSettings = {
   collector_url: "",
   /// Offer to send the modem journal on exit (see tabs/journal.js).
   journal_prompt_on_exit: true,
-  tx_quality: 10,
+  tx_quality: 30,
   tx_repair_pct: 10,
-  tx_mode: "HIGH",
-  tx_resize: "800x600",
+  tx_mode: "INSANE8",
+  tx_resize: "1920x1080",
   tx_free_w: 800,
   tx_free_h: 600,
-  tx_speed: 6,
+  tx_speed: 4,
   /// Channel family (station setting): "fm" or "qo100". Mirror of the
   /// Rust-side `channel_family`.
   channel_family: "fm",
@@ -47,6 +47,9 @@ export let currentSettings = {
   /// while both run concurrently. Mirror of the Rust-side
   /// `full_duplex_enabled`.
   full_duplex_enabled: false,
+  /// Show the Beacon tab (QO-100, SDR receiver). Mirror of the Rust-side
+  /// `beacon_messages`.
+  beacon_messages: false,
   overlays: [],
   active_overlay: 0,
   // Radio-tab monitoring controls (mirror of the Rust RadioUiSettings).
@@ -61,10 +64,14 @@ export let currentSettings = {
 
 export let modemProfiles = [];
 
-/// QO-100 TX gate: French reason why a TX at the dialed frequency is refused
-/// (band plan, qo100_band.rs), or null. Set by the Radio tab, read by the TX
-/// buttons; the backend refuses the same TX on its own.
-export const txBand = { refusal: null };
+/// QO-100 TX gate: French reasons why a TX at the dialed frequency is refused
+/// (band plan, qo100_band.rs), or null, for the modem, voice and the Tune
+/// carrier. Set by the Radio tab, read by the TX buttons; the backend refuses
+/// the same TX on its own.
+export const txBand = { modem: null, voice: null, tune: null };
+
+/// SSB phone on the air (tabs/voice.js): no other transmission meanwhile.
+export const voiceTx = { active: false };
 
 // Reassign the store bindings. Other modules import `currentSettings` /
 // `modemProfiles` as live read-only bindings and must call these to REPLACE the

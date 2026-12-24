@@ -6,6 +6,9 @@
    `legacy`/`v3`/`v4` branches, no "experimental" modes kept alive behind a bool,
    no dead code kept "for reference". One implementation per job. Parameters
    that belong to the physics (profile, channel family) are data, not switches.
+   Single exception: the `sdrplay` cargo feature of the GUI (on by default),
+   turned off only by the Flatpak manifest, because the closed SDRplay SDK
+   headers cannot be in the Flatpak build. No other feature of this kind.
 3. Layered architecture, no cycles:
    v5-dsp (generic DSP, no frame knowledge)
      <- v5-phy (physical layer only: frame format, TX builder, RX window
@@ -30,7 +33,9 @@
    shown to end users in the GUI.
 8. Every DSP module ships unit tests; every PHY feature ships a test that runs
    TX -> channel simulator -> RX. `cargo test --workspace` and
-   `cargo clippy --workspace -- -D warnings` must pass before you finish.
+   `cargo clippy --workspace -- -D warnings` are long: they are required
+   before a release only. Between releases, build the crates touched and
+   run their own tests; ask the user before running the full suite.
 9. Performance budget: RX must run at <= 0.5x realtime on a Raspberry Pi 4
    (aarch64, release-fast profile) for the most expensive profile.
 10. Small commits, one concern each. Update docs/V5_FRAME_SPEC.md only when

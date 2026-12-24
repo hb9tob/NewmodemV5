@@ -42,9 +42,11 @@ pub use capabilities::{
     AgcMode, AntennaChoice, BackendCapabilities, BackendFeatures, ManualGainShape, RadioTuning,
     SampleRateStrategy, TunerOption,
 };
-pub use config::{GainSetting, ManualGainValue, SdrConfig};
+pub use config::{rx_audio_shift_for, GainSetting, ManualGainValue, SdrConfig};
 pub use device::DeviceDescriptor;
 pub use error::SdrError;
 pub use handle::SdrCaptureHandle;
-pub use telemetry::{DemodMode, RadioCommand, RadioTelemetry, SpectrumFrame, TuneState};
-pub use traits::{SdrBackend, SdrDevice};
+pub use telemetry::{
+    BeaconIq, BeaconTap, DemodMode, RadioCommand, RadioTelemetry, SpectrumFrame, TuneState,
+};
+pub use traits::{SdrBackend, SdrDevice, VoiceSink};

@@ -11,13 +11,17 @@
 //!
 //! Frequency model. The wideband FFT is taken on the raw I/Q, physically
 //! centred on the hardware LO, so the RF [`SpectrumFrame`] is stamped with
-//! `center_hz = lo_hz`. The operator listens at
+//! `center_hz = lo_hz` (minus the RIT, below). The operator listens at
 //! `displayed_rf = lo_hz + digital_offset_hz`. On a zero-IF backend the LO
 //! is programmed `lo_offset` above the user frequency (to dodge the DC
 //! spike) and the chain's NCO sits at `-lo_offset`; the runtime is seeded
 //! with `digital_offset_hz = -lo_offset` so `displayed_rf` equals the user
 //! frequency. Pluto has `lo_offset = 0`, so the runtime behaves exactly as
 //! its former private copy did.
+//!
+//! RIT. The LNB error measured on the QO-100 beacon is added to the channel
+//! NCO and to the beacon NCO; every frequency reported (tuned frequency,
+//! spectrum centre) leaves it out, so the dial reads the corrected one.
 //!
 //! Threading. The runtime is `Send` but not internally synchronised: each
 //! backend owns it (behind its own mutex for callback-driven backends) and
@@ -34,7 +38,11 @@ use std::time::{Duration, Instant};
 use num_complex::Complex32;
 
 use sdr_core::config::GainSetting;
-use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry, SpectrumFrame, TuneState};
+use sdr_core::telemetry::{
+    BeaconIq, BeaconTap, DemodMode, RadioCommand, RadioTelemetry, SpectrumFrame, TuneState,
+};
+use sdr_dsp::beacon::{beacon_ddc, BEACON_RATE_HZ};
+use sdr_dsp::freq_xlating::FreqXlatingFir;
 use sdr_dsp::{NbfmRxChainConfig, RxChain, SpectrumAnalyzer, SsbRxChainConfig, AUDIO_RATE};
 
 /// FFT size for the wideband RF spectrum / waterfall. 8192 bins over a
@@ -57,6 +65,11 @@ const SMETER_PERIOD: Duration = Duration::from_millis(100);
 /// Faster than the spectra so brief over-deviation transients still show;
 /// the peak is held between emits so none is missed even at this cadence.
 const EXCURSION_PERIOD: Duration = Duration::from_millis(50);
+
+/// Samples per beacon I/Q block: raw (~57 ms at 576 kHz) and beacon NCO
+/// output (50 ms).
+const BEACON_WIDE_BLOCK: usize = 32_768;
+const BEACON_NARROW_BLOCK: usize = BEACON_RATE_HZ as usize / 20;
 
 /// Backend-specific live hardware writes the runtime delegates to. Calls
 /// are best-effort: implementations log their own failures and return,
@@ -132,6 +145,17 @@ pub struct RadioRuntime {
     /// `f32::NEG_INFINITY` = squelch off.
     squelch_dbfs: f32,
 
+    /// Receiver error on top of every NCO, Hz (see [`RadioCommand::SetRit`]).
+    rit_hz: f64,
+    /// Operator RIT on the channel NCO only, Hz (see
+    /// [`RadioCommand::SetOperatorRit`]).
+    operator_rit_hz: f64,
+    beacon_tap: BeaconTap,
+    /// Beacon NCO, while the tap is narrow.
+    beacon_nco: Option<FreqXlatingFir>,
+    /// Beacon I/Q not sent yet.
+    beacon_iq: Vec<[f32; 2]>,
+
     rf_seq: u64,
     audio_seq: u64,
     smeter_seq: u64,
@@ -169,6 +193,11 @@ impl RadioRuntime {
             ssb_bandwidth_hz: init.ssb_bandwidth_hz,
             audio_shift_hz: init.audio_shift_hz,
             squelch_dbfs: f32::NEG_INFINITY,
+            rit_hz: 0.0,
+            operator_rit_hz: 0.0,
+            beacon_tap: BeaconTap::Off,
+            beacon_nco: None,
+            beacon_iq: Vec::new(),
             rf_seq: 0,
             audio_seq: 0,
             smeter_seq: 0,
@@ -192,6 +221,64 @@ impl RadioRuntime {
     /// Programmed hardware LO, Hz (centre of the RF spectrum).
     pub fn lo_hz(&self) -> u64 {
         self.lo_hz
+    }
+
+    /// Channel NCO: the dialed offset plus both RITs (receiver error and
+    /// operator).
+    fn channel_nco_hz(&self) -> f32 {
+        (self.digital_offset_hz + self.rit_hz + self.operator_rit_hz) as f32
+    }
+
+    /// Centre of the beacon I/Q, from the LO (Hz).
+    fn beacon_nco_hz(&self) -> f64 {
+        match self.beacon_tap {
+            BeaconTap::Narrow { beacon_hz } => beacon_hz - self.lo_hz as f64 + self.rit_hz,
+            BeaconTap::Off | BeaconTap::Wide => 0.0,
+        }
+    }
+
+    /// Move both NCOs after a change of offset, LO or RIT.
+    fn place_ncos(&mut self, chain: &mut RxChain) {
+        chain.set_channel_freq(self.channel_nco_hz());
+        let hz = self.beacon_nco_hz() as f32;
+        if let Some(nco) = self.beacon_nco.as_mut() {
+            nco.set_center_freq(hz, self.input_rate_hz as f32);
+        }
+    }
+
+    /// Send the beacon I/Q gathered so far: a block has one LO and centre.
+    fn flush_beacon_iq(&mut self) {
+        if self.beacon_iq.is_empty() {
+            return;
+        }
+        let rate_hz = match self.beacon_tap {
+            BeaconTap::Narrow { .. } => f64::from(BEACON_RATE_HZ),
+            BeaconTap::Off | BeaconTap::Wide => f64::from(self.input_rate_hz),
+        };
+        let _ = self.telemetry_tx.send(RadioTelemetry::BeaconIq(BeaconIq {
+            iq: std::mem::take(&mut self.beacon_iq),
+            rate_hz,
+            lo_hz: self.lo_hz,
+            center_hz: self.lo_hz as f64 + self.beacon_nco_hz(),
+        }));
+    }
+
+    fn tap_beacon(&mut self, iq: &[Complex32]) {
+        let block = match (&self.beacon_tap, self.beacon_nco.as_mut()) {
+            (BeaconTap::Off, _) => return,
+            (BeaconTap::Narrow { .. }, Some(nco)) => {
+                let z = nco.process(iq);
+                self.beacon_iq.extend(z.iter().map(|c| [c.re, c.im]));
+                BEACON_NARROW_BLOCK
+            }
+            _ => {
+                self.beacon_iq.extend(iq.iter().map(|c| [c.re, c.im]));
+                BEACON_WIDE_BLOCK
+            }
+        };
+        if self.beacon_iq.len() >= block {
+            self.flush_beacon_iq();
+        }
     }
 
     fn send_tune(&self) {
@@ -226,8 +313,8 @@ impl RadioRuntime {
     pub fn apply_command(&mut self, cmd: RadioCommand, chain: &mut RxChain) {
         match cmd {
             RadioCommand::SetDigitalOffset(d) => {
-                chain.set_channel_freq(d);
                 self.digital_offset_hz = d as f64;
+                self.place_ncos(chain);
                 self.send_tune();
             }
             RadioCommand::RetuneLo {
@@ -237,11 +324,28 @@ impl RadioRuntime {
                 // The LO was already programmed by `run_hardware`. The old
                 // chain state (FIR history, NCO phase, IIR) is now stale;
                 // reset before re-applying the offset.
+                self.flush_beacon_iq();
                 chain.reset();
-                chain.set_channel_freq(new_digital_offset_hz);
                 self.lo_hz = lo_hz;
                 self.digital_offset_hz = new_digital_offset_hz as f64;
+                self.place_ncos(chain);
                 self.send_tune();
+            }
+            RadioCommand::SetRit(hz) => {
+                self.flush_beacon_iq();
+                self.rit_hz = hz;
+                self.place_ncos(chain);
+            }
+            RadioCommand::SetOperatorRit(hz) => {
+                self.operator_rit_hz = hz;
+                self.place_ncos(chain);
+            }
+            RadioCommand::SetBeaconTap(tap) => {
+                self.beacon_iq.clear();
+                self.beacon_tap = tap;
+                let center = self.beacon_nco_hz() as f32;
+                self.beacon_nco = matches!(tap, BeaconTap::Narrow { .. })
+                    .then(|| beacon_ddc(self.input_rate_hz, center));
             }
             // Hardware-only — handled by `run_hardware`, no DSP state change.
             RadioCommand::SetGain(_) | RadioCommand::SetAntenna(_) => {}
@@ -257,7 +361,7 @@ impl RadioRuntime {
                     dev,
                     self.lo_offset_hz,
                 ));
-                chain.set_channel_freq(self.digital_offset_hz as f32);
+                chain.set_channel_freq(self.channel_nco_hz());
                 self.max_deviation_hz = dev;
                 self.demod_mode = DemodMode::Nbfm;
             }
@@ -282,7 +386,7 @@ impl RadioRuntime {
                         self.audio_shift_hz,
                     )),
                 };
-                chain.set_channel_freq(self.digital_offset_hz as f32);
+                chain.set_channel_freq(self.channel_nco_hz());
             }
             RadioCommand::SetSsbBandwidth(bw) => {
                 self.ssb_bandwidth_hz = bw;
@@ -294,7 +398,7 @@ impl RadioRuntime {
                         self.lo_offset_hz,
                         self.audio_shift_hz,
                     ));
-                    chain.set_channel_freq(self.digital_offset_hz as f32);
+                    chain.set_channel_freq(self.channel_nco_hz());
                 }
             }
         }
@@ -304,6 +408,7 @@ impl RadioRuntime {
     /// [`RF_FRAME_PERIOD`]. `iq` is the raw capture (pre-chain), physically
     /// centred on the LO.
     pub fn on_iq(&mut self, iq: &[Complex32]) {
+        self.tap_beacon(iq);
         // Keep a ring of the most recent RF_FFT_SIZE raw samples so the RF
         // spectrum works whatever the per-callback chunk size.
         self.rf_accum.extend_from_slice(iq);
@@ -321,7 +426,7 @@ impl RadioRuntime {
             .telemetry_tx
             .send(RadioTelemetry::RfSpectrum(SpectrumFrame {
                 bins_db: self.rf_bins.clone(),
-                center_hz: self.lo_hz as f64,
+                center_hz: self.lo_hz as f64 - self.rit_hz,
                 span_hz: self.input_rate_hz as f64,
                 seq: self.rf_seq,
             }));
@@ -598,5 +703,135 @@ mod tests {
         assert_eq!(rt.displayed_rf_hz(), 146_000_000);
         let s = drain_tune(&rx).expect("tune after retune");
         assert_eq!(s.lo_hz, 146_000_000);
+    }
+
+    /// The RIT moves the channel and the beacon NCO together, survives a
+    /// chain rebuild and an LO change, and stays out of the dial.
+    #[test]
+    fn rit_moves_both_ncos_and_not_the_dial() {
+        let (tx, rx) = mpsc::channel();
+        let mut rt = RadioRuntime::new(
+            tx,
+            RadioInit {
+                input_rate_hz: 576_000,
+                lo_hz: 739_750_000,
+                digital_offset_hz: -120_000.0,
+                lo_offset_hz: 0.0,
+                max_deviation_hz: 5_000.0,
+                dc_tunable: true,
+                demod_mode: DemodMode::SsbUsb,
+                ssb_bandwidth_hz: 2_700.0,
+                audio_shift_hz: 0.0,
+            },
+        );
+        let mut ch = RxChain::ssb(SsbRxChainConfig::new(576_000, 2_700.0, 0.0, 0.0));
+        let lnb_error = 3_210.0f64;
+        rt.apply_command(RadioCommand::SetRit(lnb_error), &mut ch);
+        rt.apply_command(
+            RadioCommand::SetBeaconTap(BeaconTap::Narrow {
+                beacon_hz: 739_750_000.0,
+            }),
+            &mut ch,
+        );
+        // Rebuild after the RIT: it must still apply.
+        rt.apply_command(RadioCommand::SetSsbBandwidth(2_400.0), &mut ch);
+        // 1 kHz USB tone in the channel and a tone 100 Hz over the beacon,
+        // both carried off by the LNB error.
+        let tone = |hz: f64, n: usize| {
+            let p = std::f64::consts::TAU * ((hz * n as f64 / 576_000.0) % 1.0);
+            Complex32::new(p.cos() as f32, p.sin() as f32)
+        };
+        let iq: Vec<Complex32> = (0..576_000)
+            .map(|n| tone(-120_000.0 + lnb_error + 1_000.0, n) + tone(lnb_error + 100.0, n))
+            .collect();
+        let mut audio = Vec::new();
+        for c in iq.chunks(8_192) {
+            rt.on_iq(c);
+            audio.extend(ch.process(c));
+        }
+        assert_eq!(rt.displayed_rf_hz(), 739_630_000);
+        let rising = audio[24_000..]
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        assert!((rising as i64 - 500).abs() <= 2, "{rising}");
+        let (mut turns, mut n, mut last) = (0.0f64, 0usize, None::<Complex32>);
+        for t in rx.try_iter() {
+            match t {
+                RadioTelemetry::BeaconIq(b) => {
+                    assert_eq!(b.rate_hz, 4_800.0);
+                    assert_eq!(b.lo_hz, 739_750_000);
+                    assert!((b.center_hz - 739_753_210.0).abs() < 1e-3);
+                    for s in b.iq {
+                        let z = Complex32::new(s[0], s[1]);
+                        n += 1;
+                        if let (Some(l), true) = (last, n > 100) {
+                            turns += f64::from((z * l.conj()).arg()) / std::f64::consts::TAU;
+                        }
+                        last = Some(z);
+                    }
+                }
+                RadioTelemetry::RfSpectrum(f) => {
+                    assert!((f.center_hz - 739_746_790.0).abs() < 1e-3);
+                }
+                _ => {}
+            }
+        }
+        let hz = turns * 4_800.0 / (n - 100) as f64;
+        assert!((hz - 100.0).abs() < 0.5, "{hz} Hz over {n} samples");
+    }
+    /// The operator RIT adds to the receiver error on the channel NCO only:
+    /// the channel tone moves, the beacon centre and the dial do not.
+    #[test]
+    fn operator_rit_adds_to_the_channel_only() {
+        let (tx, rx) = mpsc::channel();
+        let mut rt = RadioRuntime::new(
+            tx,
+            RadioInit {
+                input_rate_hz: 576_000,
+                lo_hz: 739_750_000,
+                digital_offset_hz: -120_000.0,
+                lo_offset_hz: 0.0,
+                max_deviation_hz: 5_000.0,
+                dc_tunable: true,
+                demod_mode: DemodMode::SsbUsb,
+                ssb_bandwidth_hz: 2_700.0,
+                audio_shift_hz: 0.0,
+            },
+        );
+        let mut ch = RxChain::ssb(SsbRxChainConfig::new(576_000, 2_700.0, 0.0, 0.0));
+        let lnb_error = 3_210.0f64;
+        rt.apply_command(RadioCommand::SetRit(lnb_error), &mut ch);
+        rt.apply_command(
+            RadioCommand::SetBeaconTap(BeaconTap::Narrow {
+                beacon_hz: 739_750_000.0,
+            }),
+            &mut ch,
+        );
+        rt.apply_command(RadioCommand::SetOperatorRit(200.0), &mut ch);
+        let tone = |hz: f64, n: usize| {
+            let p = std::f64::consts::TAU * ((hz * n as f64 / 576_000.0) % 1.0);
+            Complex32::new(p.cos() as f32, p.sin() as f32)
+        };
+        // A USB tone 1 kHz over the dial: heard 200 Hz lower.
+        let iq: Vec<Complex32> = (0..576_000)
+            .map(|n| tone(-120_000.0 + lnb_error + 1_000.0, n))
+            .collect();
+        let mut audio = Vec::new();
+        for c in iq.chunks(8_192) {
+            rt.on_iq(c);
+            audio.extend(ch.process(c));
+        }
+        assert_eq!(rt.displayed_rf_hz(), 739_630_000);
+        let rising = audio[24_000..]
+            .windows(2)
+            .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
+            .count();
+        assert!((rising as i64 - 400).abs() <= 2, "{rising}");
+        for t in rx.try_iter() {
+            if let RadioTelemetry::BeaconIq(b) = t {
+                assert!((b.center_hz - 739_753_210.0).abs() < 1e-3);
+            }
+        }
     }
 }

@@ -219,6 +219,7 @@ fn teardown(app: &AppHandle) {
             tx.stop.store(true, Ordering::Relaxed);
         }
         release_ptt_sounder(&state.ptt);
+        state.voice.close_mic();
         let session = lock(&state.session).take();
         if let Some(session) = session {
             session.stop(StopReason::Exit);

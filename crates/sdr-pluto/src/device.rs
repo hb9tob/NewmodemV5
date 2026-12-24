@@ -28,7 +28,11 @@
 use crate::error::PlutoError;
 use sdr_core::telemetry::DemodMode;
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, PoisonError};
+
 use crate::iiod::{ChanDir, IiodClient};
+use crate::uplink;
 
 /// Names of the three IIO devices the Pluto exposes that we drive.
 ///
@@ -116,7 +120,14 @@ pub struct PlutoConfig {
     /// level. Bump to ~0.2 for narrower channels (NFM 2.5 kHz).
     /// Default 0.1.
     pub ctcss_level: f32,
+    /// Silence sent between keying the PA and the first sample of a burst,
+    /// ms: the relays of the amplifier chain close during it. Default
+    /// [`DEFAULT_TX_CHAIN_DELAY_MS`].
+    pub tx_chain_delay_ms: u32,
 }
+
+/// Default of [`PlutoConfig::tx_chain_delay_ms`].
+pub const DEFAULT_TX_CHAIN_DELAY_MS: u32 = 100;
 
 impl Default for PlutoConfig {
     fn default() -> Self {
@@ -136,6 +147,7 @@ impl Default for PlutoConfig {
             tx_deviation_hz: 5000.0,
             ctcss_freq_hz: 0.0,
             ctcss_level: 0.1,
+            tx_chain_delay_ms: DEFAULT_TX_CHAIN_DELAY_MS,
         }
     }
 }
@@ -239,188 +251,258 @@ pub struct PlutoSession {
     pub ctcss_level: f32,
 }
 
+impl PlutoSession {
+    pub(crate) fn new(config: &PlutoConfig, negotiated_rate: NegotiatedRate) -> Self {
+        Self {
+            config: config.clone(),
+            negotiated_rate,
+            rx_max_deviation_hz: config.rx_max_deviation_hz,
+            rx_demod_mode: config.rx_demod_mode,
+            rx_ssb_bandwidth_hz: config.rx_ssb_bandwidth_hz,
+            rx_audio_shift_hz: config.rx_audio_shift_hz,
+            tx_deviation_hz: config.tx_deviation_hz,
+            ctcss_freq_hz: config.ctcss_freq_hz,
+            ctcss_level: config.ctcss_level,
+        }
+    }
+}
+
 /// Open a control connection to the Pluto, apply `config`, and drop
 /// the connection. Returns a [`PlutoSession`] snapshot.
 ///
-/// Sequence (matches the `pyadi-iio` / `gr-iio` recipe):
-///
-/// 1. TCP-connect to `config.uri` and run the VERSION handshake.
-/// 2. Program RX gain mode + manual gain (if mode = Manual).
-/// 3. Program TX attenuation.
-/// 4. Program RX/TX RF bandwidths.
-/// 5. Program RX_LO and TX_LO frequencies.
-/// 6. Generate a 4× decimating FIR + format the .ftr blob, write to
-///    the device-attribute `filter_fir_config`.
-/// 7. Enable per-channel `filter_fir_en = 1` on the RX/TX baseband
-///    channels.
-/// 8. Try `sampling_frequency = 576000` on both directions; if either
-///    rejects with `EINVAL`, retry at `2304000`.
-/// 9. Drop the connection — the chip retains its programmed state.
+/// Programs the RX gain, the RF bandwidths, the RX LO, the 4× FIR and the
+/// sample rate, and leaves the TX side at rest on its frequency: TX LO
+/// powered down (PA released), full attenuation. A transmission in progress
+/// on this Pluto keeps its TX side.
 pub fn open(config: &PlutoConfig) -> Result<PlutoSession, PlutoError> {
-    open_inner(config, true)
-}
-
-/// Same as [`open`] but **does not touch the RX LO** (`altvoltage0`).
-///
-/// A transmitter has no business reprogramming the receive LO: on a
-/// full-duplex QO-100 setup the RX session owns `altvoltage0` (tuned to
-/// the 10 GHz downlink IF via the Radio tab), and the persisted
-/// `config.rx_freq_hz` reaching a TX open is stale (last-saved / default,
-/// e.g. 145.5 MHz). Writing it here yanked the running RX off the
-/// downlink the instant TX started — TX radiated on the right uplink but
-/// the operator could no longer hear themselves. Everything else (TX_LO,
-/// TX atten, bandwidths, FIR, sample rate) is programmed exactly as in
-/// [`open`], so the bench-validated SSB TX sequence is unchanged.
-pub fn open_tx(config: &PlutoConfig) -> Result<PlutoSession, PlutoError> {
-    open_inner(config, false)
-}
-
-fn open_inner(config: &PlutoConfig, write_rx_lo: bool) -> Result<PlutoSession, PlutoError> {
     let mut client = IiodClient::connect(&config.uri)?;
+    program_rx_gain(&mut client, config)?;
+    let uplink = uplink::of(&config.uri);
+    if !uplink.is_on_air() {
+        set_tx_gain_db(&mut client, TX_REST_GAIN_DB)?;
+        write_tx_lo(&mut client, config.tx_freq_hz)?;
+        power_down_tx_lo(&mut client);
+        uplink.lo_written(config.tx_freq_hz);
+    }
+    write_attr(
+        &mut client,
+        ChanDir::Output,
+        "altvoltage0",
+        "frequency",
+        &config.rx_freq_hz.to_string(),
+        "altvoltage0/frequency (RX_LO)",
+    )?;
+    let negotiated_rate = program_baseband(&mut client, config)?;
+    // Chip state is retained server-side.
+    client.close()?;
+    Ok(PlutoSession::new(config, negotiated_rate))
+}
 
-    // RX gain: program the chosen AGC mode, then in `manual` mode
-    // also push the explicit gain. In any AGC mode we leave the chip
-    // to do its thing — writing `hardwaregain` in non-manual modes
-    // would be ignored by the driver anyway.
+/// Make the chip ready to transmit `config`, without touching the RX LO nor
+/// the RX gain: a full-duplex RX owns them, and the saved `rx_freq_hz` may
+/// be stale. What the chip already holds is read back and left alone (1 ms
+/// per attribute): rewriting the rate and the FIR, common to both
+/// directions, takes 0.2 s and disturbs a running RX. The TX attenuation is
+/// set by the burst itself.
+pub(crate) fn open_tx(config: &PlutoConfig) -> Result<PlutoSession, PlutoError> {
+    let mut client = IiodClient::connect(&config.uri)?;
+    let negotiated_rate = match baseband_in_place(&mut client, config) {
+        Some(rate) => rate,
+        None => program_baseband(&mut client, config)?,
+    };
+    tune_tx_lo(&mut client, config.tx_freq_hz)?;
+    uplink::of(&config.uri).lo_written(config.tx_freq_hz);
+    client.close()?;
+    Ok(PlutoSession::new(config, negotiated_rate))
+}
+
+/// TX gain between transmissions, dB: the largest attenuation.
+pub(crate) const TX_REST_GAIN_DB: f64 = -89.75;
+
+/// The AD9361 synthesizer rounds an LO by up to ~2.4 Hz: two frequencies
+/// this close are the same setting.
+const LO_STEP_HZ: u64 = 5;
+
+fn write_attr(
+    client: &mut IiodClient,
+    dir: ChanDir,
+    channel: &str,
+    name: &str,
+    value: &str,
+    attr: &'static str,
+) -> Result<(), PlutoError> {
     client
-        .write_chn_attr(
-            iio_names::PHY,
-            ChanDir::Input,
-            "voltage0",
-            "gain_control_mode",
-            config.rx_gain_mode.as_iio_str(),
-        )
+        .write_chn_attr(iio_names::PHY, dir, channel, name, value)
         .map_err(|e| PlutoError::Attribute {
             device: iio_names::PHY,
-            attr: "voltage0/gain_control_mode",
-            detail: format!("mode '{}' rejected: {e}", config.rx_gain_mode.as_iio_str()),
-        })?;
-    if config.rx_gain_mode == RxGainMode::Manual {
-        client
-            .write_chn_attr(
-                iio_names::PHY,
-                ChanDir::Input,
-                "voltage0",
-                "hardwaregain",
-                &config.rx_gain_db.to_string(),
-            )
-            .map_err(|e| PlutoError::Attribute {
-                device: iio_names::PHY,
-                attr: "voltage0/hardwaregain (RX)",
-                detail: format!("rx_gain_db = {} rejected: {e}", config.rx_gain_db),
-            })?;
-    }
+            attr,
+            detail: format!("'{value}' rejected: {e}"),
+        })
+}
 
-    // TX attenuation: AD9361 driver expects a negative dB value
-    // (gain semantics — more negative = more attenuation).
-    let tx_hw_gain = -config.tx_attenuation_db.abs();
-    client
-        .write_chn_attr(
-            iio_names::PHY,
-            ChanDir::Output,
+fn program_rx_gain(client: &mut IiodClient, config: &PlutoConfig) -> Result<(), PlutoError> {
+    write_attr(
+        client,
+        ChanDir::Input,
+        "voltage0",
+        "gain_control_mode",
+        config.rx_gain_mode.as_iio_str(),
+        "voltage0/gain_control_mode",
+    )?;
+    // The driver ignores the gain in the AGC modes.
+    if config.rx_gain_mode == RxGainMode::Manual {
+        write_attr(
+            client,
+            ChanDir::Input,
             "voltage0",
             "hardwaregain",
-            &format!("{tx_hw_gain}"),
-        )
-        .map_err(|e| PlutoError::Attribute {
-            device: iio_names::PHY,
-            attr: "voltage0/hardwaregain (TX)",
-            detail: format!(
-                "tx_attenuation_db = {} rejected: {e}",
-                config.tx_attenuation_db
-            ),
-        })?;
-
-    // RF bandwidths.
-    client
-        .write_chn_attr(
-            iio_names::PHY,
-            ChanDir::Input,
-            "voltage0",
-            "rf_bandwidth",
-            &config.rf_bandwidth_hz.to_string(),
-        )
-        .map_err(|e| PlutoError::Attribute {
-            device: iio_names::PHY,
-            attr: "voltage0/rf_bandwidth (RX)",
-            detail: format!("{} rejected: {e}", config.rf_bandwidth_hz),
-        })?;
-    client
-        .write_chn_attr(
-            iio_names::PHY,
-            ChanDir::Output,
-            "voltage0",
-            "rf_bandwidth",
-            &config.rf_bandwidth_hz.to_string(),
-        )
-        .map_err(|e| PlutoError::Attribute {
-            device: iio_names::PHY,
-            attr: "voltage0/rf_bandwidth (TX)",
-            detail: format!("{} rejected: {e}", config.rf_bandwidth_hz),
-        })?;
-
-    // LO frequencies. RX_LO = altvoltage0, TX_LO = altvoltage1.
-    // The RX_LO is skipped on a TX open (`write_rx_lo == false`) so a
-    // concurrent full-duplex RX keeps its downlink tuning — see `open_tx`.
-    if write_rx_lo {
-        client
-            .write_chn_attr(
-                iio_names::PHY,
-                ChanDir::Output,
-                "altvoltage0",
-                "frequency",
-                &config.rx_freq_hz.to_string(),
-            )
-            .map_err(|e| PlutoError::Attribute {
-                device: iio_names::PHY,
-                attr: "altvoltage0/frequency (RX_LO)",
-                detail: format!("{} Hz rejected: {e}", config.rx_freq_hz),
-            })?;
+            &config.rx_gain_db.to_string(),
+            "voltage0/hardwaregain (RX)",
+        )?;
     }
-    client
-        .write_chn_attr(
-            iio_names::PHY,
-            ChanDir::Output,
-            "altvoltage1",
-            "frequency",
-            &config.tx_freq_hz.to_string(),
-        )
-        .map_err(|e| PlutoError::Attribute {
-            device: iio_names::PHY,
-            attr: "altvoltage1/frequency (TX_LO)",
-            detail: format!("{} Hz rejected: {e}", config.tx_freq_hz),
-        })?;
+    Ok(())
+}
 
-    // FIR: load taps + enable per-direction, then negotiate rate. The default
-    // 0.10 (≈230 kHz at 576 kS/s) is relaxed for NBFM and clips the outer ~20%
-    // of the band — visible on a wideband signal like the QO-100 NB transponder
-    // (±250 kHz). Wideband captures get the near-Nyquist passband a 4× decimator
-    // supports (≈f_out/2 = 0.125, the same the AD9361 standard / SDR Console use
-    // to show the full 576 kHz span); narrow NBFM keeps the byte-identical 0.10.
-    // Tied to rf_bandwidth as the operator's "wide" signal (set together for QO-100).
-    let fir_fc_norm = if config.rf_bandwidth_hz >= 450_000 {
+/// TX gain in dB, negative: the opposite of the attenuation.
+pub(crate) fn set_tx_gain_db(client: &mut IiodClient, gain_db: f64) -> Result<(), PlutoError> {
+    write_attr(
+        client,
+        ChanDir::Output,
+        "voltage0",
+        "hardwaregain",
+        &gain_db.to_string(),
+        "voltage0/hardwaregain (TX)",
+    )
+}
+
+fn write_tx_lo(client: &mut IiodClient, hz: u64) -> Result<(), PlutoError> {
+    write_attr(
+        client,
+        ChanDir::Output,
+        "altvoltage1",
+        "frequency",
+        &hz.to_string(),
+        "altvoltage1/frequency (TX_LO)",
+    )
+}
+
+/// Put the TX LO on `hz`, unless the chip is there already.
+pub(crate) fn tune_tx_lo(client: &mut IiodClient, hz: u64) -> Result<(), PlutoError> {
+    let now = client
+        .read_chn_attr(iio_names::PHY, ChanDir::Output, "altvoltage1", "frequency")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok());
+    if now.is_some_and(|now| now.abs_diff(hz) <= LO_STEP_HZ) {
+        return Ok(());
+    }
+    write_tx_lo(client, hz)
+}
+
+/// Power the TX LO down if it is up. The F5OEO firmware pulls the relays of
+/// the amplifier chain on this attribute: it is written only when needed.
+fn power_down_tx_lo(client: &mut IiodClient) {
+    let state = client.read_chn_attr(iio_names::PHY, ChanDir::Output, "altvoltage1", "powerdown");
+    if state.is_ok_and(|v| v.trim() == "1") {
+        return;
+    }
+    let _ = client.write_chn_attr(
+        iio_names::PHY,
+        ChanDir::Output,
+        "altvoltage1",
+        "powerdown",
+        "1",
+    );
+}
+
+/// Move the TX LO of a Pluto that is not transmitting; it stays powered
+/// down.
+pub(crate) fn write_tx_lo_at_rest(uri: &str, hz: u64) -> Result<(), PlutoError> {
+    let mut client = IiodClient::connect(uri)?;
+    tune_tx_lo(&mut client, hz)?;
+    power_down_tx_lo(&mut client);
+    client.close()?;
+    Ok(())
+}
+
+/// FIR cutoff loaded in each Pluto by this program; the chip does not
+/// tell which taps it runs.
+static LOADED_FIR: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(Mutex::default);
+
+/// FIR cutoff for `config`, in units of the FIR rate. 0.10 (≈230 kHz at
+/// 576 kS/s) is relaxed for NBFM and clips the outer ~20% of the band,
+/// visible on a wideband signal like the QO-100 NB transponder (±250 kHz).
+/// Wideband captures get the near-Nyquist passband a 4× decimator supports.
+/// `rf_bandwidth` tells which: both are set together for QO-100.
+fn fir_cutoff(config: &PlutoConfig) -> f64 {
+    if config.rf_bandwidth_hz >= 450_000 {
         0.124
     } else {
         0.10
-    };
-    load_decim4_fir(&mut client, fir_fc_norm)?;
-    let negotiated_rate = negotiate_sample_rate(&mut client, config.prefer_low_rate)?;
+    }
+}
 
-    // Tear the control connection down — chip state is retained
-    // server-side.
-    client.close()?;
+/// RF bandwidths, FIR and sample rate, common to both directions.
+fn program_baseband(
+    client: &mut IiodClient,
+    config: &PlutoConfig,
+) -> Result<NegotiatedRate, PlutoError> {
+    let bandwidth = config.rf_bandwidth_hz.to_string();
+    for (dir, attr) in [
+        (ChanDir::Input, "voltage0/rf_bandwidth (RX)"),
+        (ChanDir::Output, "voltage0/rf_bandwidth (TX)"),
+    ] {
+        write_attr(client, dir, "voltage0", "rf_bandwidth", &bandwidth, attr)?;
+    }
+    let cutoff = fir_cutoff(config);
+    load_decim4_fir(client, cutoff)?;
+    LOADED_FIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(config.uri.clone(), cutoff);
+    negotiate_sample_rate(client, config.prefer_low_rate)
+}
 
-    Ok(PlutoSession {
-        config: config.clone(),
-        negotiated_rate,
-        rx_max_deviation_hz: config.rx_max_deviation_hz,
-        rx_demod_mode: config.rx_demod_mode,
-        rx_ssb_bandwidth_hz: config.rx_ssb_bandwidth_hz,
-        rx_audio_shift_hz: config.rx_audio_shift_hz,
-        tx_deviation_hz: config.tx_deviation_hz,
-        ctcss_freq_hz: config.ctcss_freq_hz,
-        ctcss_level: config.ctcss_level,
-    })
+/// The sample rate of the chip when [`program_baseband`] would change
+/// nothing, `None` when it has to run: another setting, a Pluto restarted
+/// or taken by another program, a transceiver out of its running state.
+fn baseband_in_place(client: &mut IiodClient, config: &PlutoConfig) -> Option<NegotiatedRate> {
+    let fir = LOADED_FIR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&config.uri)
+        .copied();
+    if fir != Some(fir_cutoff(config)) {
+        return None;
+    }
+    if client
+        .read_dev_attr(iio_names::PHY, "ensm_mode")
+        .ok()?
+        .trim()
+        != "fdd"
+    {
+        return None;
+    }
+    let mut rate_hz = None;
+    for dir in [ChanDir::Input, ChanDir::Output] {
+        let mut number = |name: &str| -> Option<u64> {
+            let value = client.read_chn_attr(iio_names::PHY, dir, "voltage0", name);
+            value.ok()?.trim().parse().ok()
+        };
+        if number("filter_fir_en")? != 1 || number("rf_bandwidth")? != config.rf_bandwidth_hz {
+            return None;
+        }
+        let hz = number("sampling_frequency")?;
+        if rate_hz.is_some_and(|other| other != hz) {
+            return None;
+        }
+        rate_hz = Some(hz);
+    }
+    // The chip reports 575999 for 576000.
+    let running = |r: &NegotiatedRate| rate_hz.is_some_and(|hz| hz.abs_diff(r.sample_rate_hz) <= 2);
+    rate_candidates(config.prefer_low_rate)
+        .iter()
+        .copied()
+        .find(running)
 }
 
 /// Generate the 4× decimating FIR + load it onto the AD9361.
@@ -469,6 +551,15 @@ fn load_decim4_fir(client: &mut IiodClient, fc_norm: f64) -> Result<(), PlutoErr
     Ok(())
 }
 
+/// Rates to try, in order.
+fn rate_candidates(prefer_low_rate: bool) -> &'static [NegotiatedRate] {
+    if prefer_low_rate {
+        &[NegotiatedRate::PREFERRED, NegotiatedRate::FALLBACK]
+    } else {
+        &[NegotiatedRate::FALLBACK]
+    }
+}
+
 /// Try [`crate::PREFERRED_SAMPLE_RATE_HZ`] first; on `EINVAL` (or any
 /// other write failure) retry [`crate::FALLBACK_SAMPLE_RATE_HZ`]. The
 /// rate is set on both RX and TX baseband channels, which on the
@@ -478,11 +569,7 @@ fn negotiate_sample_rate(
     client: &mut IiodClient,
     prefer_low_rate: bool,
 ) -> Result<NegotiatedRate, PlutoError> {
-    let candidates: &[NegotiatedRate] = if prefer_low_rate {
-        &[NegotiatedRate::PREFERRED, NegotiatedRate::FALLBACK]
-    } else {
-        &[NegotiatedRate::FALLBACK]
-    };
+    let candidates = rate_candidates(prefer_low_rate);
 
     let mut last_err: Option<String> = None;
     for cand in candidates {

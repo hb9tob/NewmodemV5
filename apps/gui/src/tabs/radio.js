@@ -5,8 +5,8 @@
 // capture:started on the bus so it never imports Settings/RX directly.
 import { invoke } from "../lib/ipc.js";
 import { t } from "../i18n.js";
-import { currentSettings, txBand } from "../lib/state.js";
-import { getSelectedBackendId } from "../lib/dom.js";
+import { currentSettings, txBand, voiceTx } from "../lib/state.js";
+import { getSelectedBackendId, showToast } from "../lib/dom.js";
 import { escapeHtml } from "../lib/format.js";
 import { on, emit } from "../lib/bus.js";
 import { sdrBackends, getCapsForSelected, ensureBackendConfig, QO100_BEACON_HZ, QO100_LNB_LO_HZ, txPowerMaxDb, limitTxAttenuationDb, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
@@ -32,10 +32,12 @@ export const radioState = {
   audio: null, // latest audio SpectrumFrame
   smeterDb: null, // EMA-smoothed channel power, dBFS
   tune: null, // latest TuneState
+  beacon: null, // QO-100 beacon lock status {state, rit_hz, quality_db}, null without one
   excursion: null, // latest FM-excursion frame {peak_hz, rms_hz, max_dev_hz, seq}
   excHist: [], // rolling history of {peak, rms} (Hz) for the scrolling graph
   excLastSeq: -1, // last ingested excursion seq (dedup vs the 60 Hz RAF)
   demodMode: "nbfm", // "nbfm" | "ssb_usb", from the channel family — selects the meter drawn
+  rxShiftHz: 0, // RX audio shift of the SSB filter, from the backend (rx_audio_plan)
   audioLevel: null, // latest SSB level frame {peak, rms, seq} (linear, 1.0 = full scale)
   levelHist: [], // rolling history of {peak, rms} (linear) for the SSB level graph
   levelLastSeq: -1, // last ingested SSB-level seq
@@ -128,39 +130,47 @@ export function updateTxFreqDisplay(skyHz, cfg) {
 let txBandSky = null; // sky frequency txBand was computed for (null: none, undefined: stale)
 
 /// QO-100: ask the backend whether a TX dialed at `skyHz` (downlink) lies in
-/// a segment open to the modem, show the reason when not, and let the TX
-/// buttons follow. Other families, or no known dial: no refusal.
+/// a segment open to the modem, to voice, to a Tune, and let the TX buttons follow; they give the
+/// reason when pressed. Other families, or no known dial: no refusal.
 export async function refreshTxBand(skyHz) {
   const sky = isQo100() && Number.isFinite(skyHz) ? Math.round(skyHz) : null;
   if (sky === txBandSky) return;
   txBandSky = sky;
-  let refusal = null;
+  let refusals = {};
   if (sky !== null) {
     try {
-      refusal = await invoke("qo100_tx_refusal", { skyHz: sky });
+      refusals = await invoke("qo100_tx_refusals", { skyHz: sky });
     } catch (err) {
-      console.warn("[radio] qo100_tx_refusal", err);
+      console.warn("[radio] qo100_tx_refusals", err);
     }
     if (txBandSky !== sky) return; // a newer dial superseded this answer
   }
-  txBand.refusal = refusal || null;
-  const el = document.getElementById("radio-tx-band");
-  if (el) {
-    el.hidden = !txBand.refusal;
-    el.textContent = txBand.refusal ? `⛔ ${txBand.refusal}` : "";
-  }
-  refreshTuneBtn();
+  txBand.modem = refusals.modem || null;
+  txBand.voice = refusals.voice || null;
+  txBand.tune = refusals.tune || null;
   emit("tx:band-changed");
 }
 
-/// Tune is a transmission too: refused where TX is.
-function refreshTuneBtn() {
-  const btn = document.getElementById("radio-tune-tx");
-  if (!btn) return;
-  btn.disabled = !radioState.tuning && !!txBand.refusal;
-  btn.title = txBand.refusal && !radioState.tuning
-    ? txBand.refusal
-    : t("radio.tune_tx_tip");
+/// Steps of the frequency buttons (Hz), smallest first: channels in FM, fine
+/// tuning of an SSB signal in QO-100.
+const FREQ_STEPS_HZ = {
+  nbfm: [1_000, 12_500, 25_000],
+  ssb_usb: [10, 100, 1_000],
+};
+
+/// Signed step of a button for the family shown.
+function freqStepHz(btn) {
+  const rank = Number(btn.dataset.step);
+  const steps = FREQ_STEPS_HZ[familyDemodMode() === "ssb_usb" ? "ssb_usb" : "nbfm"];
+  return Math.sign(rank) * steps[Math.abs(rank) - 1];
+}
+
+function labelFreqSteps() {
+  for (const b of document.querySelectorAll(".radio-step[data-step]")) {
+    const hz = freqStepHz(b);
+    const size = Math.abs(hz);
+    b.textContent = (hz < 0 ? "−" : "+") + (size >= 1_000 ? `${size / 1_000}k` : size);
+  }
 }
 
 export const RADIO_WF_PALETTE = (() => {
@@ -391,7 +401,7 @@ export async function setupRadioTab() {
   // .radio-step look, and a NaN step would poison the saved frequencies.
   for (const b of document.querySelectorAll(".radio-step[data-step]")) {
     b.addEventListener("click", () => {
-      tuneRadioTo(currentRadioHz() + Number(b.dataset.step));
+      tuneRadioTo(currentRadioHz() + freqStepHz(b));
     });
   }
   // Amateur-band presets (FM family only, see applyFamilyUi).
@@ -402,12 +412,26 @@ export async function setupRadioTab() {
     invokeRadio("recenter_lo");
   });
 
-  // LNB local oscillator (enable + LO MHz). Pure display offset: the hardware
-  // does NOT retune — we only relabel IF↔sky, re-seed the dialed value and
-  // refresh the read-outs. The freq scale / band-plan overlay redraw on the RAF.
-  const onLnbChange = () => {
+  // LNB local oscillator (enable + LO MHz). QO-100: the dial stays on its sky
+  // frequency and the receiver moves; a running RX does it itself and searches
+  // the beacon again (radio_lnb_corrected comes back). Else a pure display
+  // offset: we only relabel IF↔sky, re-seed the dialed value and refresh the
+  // read-outs. The freq scale / band-plan overlay redraw on the RAF.
+  const onLnbChange = async (e) => {
     const cfg = activeRadioCfg();
     if (!cfg) return;
+    if (isQo100() && cfg.backend_extras?.lnb_enabled && e.target.id === "radio-lnb-lo") {
+      const hz = Math.round(parseFloat(e.target.value) * 1e6);
+      if (!(hz > 0 && hz < QO100_BEACON_HZ)) {
+        seedSatControls(cfg);
+      } else if (radioState.beacon) {
+        invokeRadio("set_lnb_lo", { hz });
+      } else {
+        applyLnbCorrection({ lnb_lo_hz: hz, rx_freq_hz: currentRadioHz() - hz });
+        emit("settings:persist");
+      }
+      return;
+    }
     cfg.backend_extras = cfg.backend_extras || {};
     const en = document.getElementById("radio-lnb-enable");
     cfg.backend_extras.lnb_enabled = !!(en && en.checked);
@@ -418,7 +442,13 @@ export async function setupRadioTab() {
     // The sky frequency for the fixed IF changed → recompute the derived uplink.
     deriveUplink(cfg, currentRadioHz());
     updateTxFreqDisplay(currentRadioHz(), cfg);
-    emit("settings:persist");
+    // QO-100: the beacon lock exists behind an LNB only, set up at RX start.
+    if (isQo100() && isCapturing()) {
+      await saveSettingsNow();
+      restartRadioCapture().catch((err) => console.error("[radio] lnb restart", err));
+    } else {
+      emit("settings:persist");
+    }
   };
   document.getElementById("radio-lnb-enable")?.addEventListener("change", onLnbChange);
   document.getElementById("radio-lnb-lo")?.addEventListener("change", onLnbChange);
@@ -453,26 +483,34 @@ export async function setupRadioTab() {
   // The Settings TX power limit moved: re-seed the slider range and value.
   on("sdr:tx-power-limit", () => seedSatControls(activeRadioCfg()));
 
-  // Calibrate the LNB LO on the BPSK beacon (shown only near it, in SSB).
-  document.getElementById("radio-beacon-cal")?.addEventListener("click", calibrateToBeacon);
+  // Calibrate the LNB LO on the BPSK beacon by hand, then search it again.
+  document.getElementById("radio-beacon-cal")?.addEventListener("click", () => {
+    invokeRadio("calibrate_beacon");
+  });
   // CW tune carrier (TX) — toggle. Safety: stop it if the RX capture stops.
   document.getElementById("radio-tune-tx")?.addEventListener("click", () => {
     if (radioState.tuning) stopTuneTx();
+    else if (txBand.tune) showToast(txBand.tune); // a transmission too
+    else if (voiceTx.active) showToast(t("voice.err_busy"));
     else startTuneTx();
   });
   // TX / TX more / Stop of the TX tab, to watch the downlink while sending.
-  // Stop ends whatever transmits: the burst and a Tune.
+  // Stop ends whatever transmits: the burst, a Tune, voice.
   document.getElementById("radio-tx-start")?.addEventListener("click", () => emit("tx:start"));
   document.getElementById("radio-tx-more")?.addEventListener("click", () => emit("tx:more"));
   document.getElementById("radio-tx-stop")?.addEventListener("click", () => {
     if (radioState.txButtons?.active) emit("tx:stop");
     if (radioState.tuning) stopTuneTx();
+    if (voiceTx.active) emit("voice:stop");
   });
+  on("voice:changed", () => refreshRadioTxButtons());
   on("tx:buttons", (state) => {
     radioState.txButtons = state;
     refreshRadioTxButtons();
   });
   on("capture:stopped", () => {
+    radioState.beacon = null;
+    renderBeaconStatus();
     if (radioState.tuning) stopTuneTx();
   });
 
@@ -549,30 +587,25 @@ export async function setupRadioTab() {
     }
   });
 
-  // SSB bandwidth (QO-100). Applied live and persisted into the active RX
-  // backend's config.
-  document.getElementById("radio-ssb-bw")?.addEventListener("change", (e) => {
+  // SSB bandwidth (QO-100), persisted into the active RX backend's config.
+  // The RX audio shift goes with it (backend rule); the chain NCO and the
+  // decoder take the shift at capture start, so a width that changes it is
+  // saved to disk and restarts the RX. Otherwise it is applied live.
+  document.getElementById("radio-ssb-bw")?.addEventListener("change", async (e) => {
     const hz = Number(e.target.value);
-    invokeRadio("set_ssb_bandwidth", { hz });
-    const backendId = getSelectedBackendId("rx-device-select");
-    if (backendId) {
-      const cfg = ensureBackendConfig(backendId);
-      cfg.ssb_bandwidth_hz = hz;
-      emit("settings:persist");
-      refreshRxPlanWarning(cfg);
-    }
-  });
-  // RX audio shift: chain NCO and decoder are built at capture start, so a
-  // change is saved to disk and the RX restarted.
-  document.getElementById("radio-rx-shift")?.addEventListener("change", async (e) => {
     const cfg = activeRadioCfg();
-    if (!cfg) return;
-    let v = Math.round(Number(e.target.value));
-    if (!Number.isFinite(v)) v = 0;
-    v = Math.max(-3000, Math.min(3000, v));
-    e.target.value = String(v);
-    cfg.rx_audio_shift_hz = v;
-    refreshRxPlanWarning(cfg);
+    if (!cfg) {
+      invokeRadio("set_ssb_bandwidth", { hz });
+      return;
+    }
+    const shiftBefore = radioState.rxShiftHz;
+    cfg.ssb_bandwidth_hz = hz;
+    const shiftAfter = await refreshRxPlanWarning(cfg);
+    if (shiftAfter === shiftBefore) {
+      invokeRadio("set_ssb_bandwidth", { hz });
+      emit("settings:persist");
+      return;
+    }
     await saveSettingsNow();
     if (isCapturing()) {
       restartRadioCapture().catch((err) => console.error("[radio] rx shift restart", err));
@@ -631,8 +664,9 @@ export async function setupRadioTab() {
     });
   }
   // Click-to-tune on the SSB spectrum-zoom panel: map the clicked x within the
-  // ±ZOOM_HALF_HZ window (centred on the tuned point) to a sky frequency. SSB
-  // only — in NBFM the same canvas shows the FM-excursion graph. 10 Hz step.
+  // ±ZOOM_HALF_HZ window (centred on the tuned point) to a sky frequency,
+  // rounded to 100 Hz (10 Hz with the step buttons). SSB only — in NBFM the
+  // same canvas shows the FM-excursion graph.
   const zoomCv = document.getElementById("radio-fm-excursion");
   zoomCv?.addEventListener("click", (e) => {
     if (radioState.demodMode !== "ssb_usb" || !radioState.tune) return;
@@ -641,7 +675,7 @@ export async function setupRadioTab() {
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const sky =
       radioState.tune.displayed_rf_hz + (frac - 0.5) * 2 * ZOOM_HALF_HZ + currentSkyOffsetHz();
-    tuneRadioTo(Math.round(sky / 10) * 10);
+    tuneRadioTo(Math.round(sky / 100) * 100);
   });
 
   // Monitor output device list + selection.
@@ -713,7 +747,10 @@ export function restoreRadioControls() {
   // has populated the select; setting an absent value is a no-op (stays
   // "off"), which is the safe fallback when the device is unplugged.
   const monSel = document.getElementById("radio-monitor-out");
-  if (monSel && r.monitor_device) monSel.value = r.monitor_device;
+  if (monSel) {
+    monSel.value = r.monitor_device || "";
+    if (monSel.selectedIndex < 0) monSel.value = "";
+  }
 
   // Spectrum-display controls: smoothing, peak hang/decay, and the level window.
   const sm = document.getElementById("radio-fft-smooth");
@@ -728,6 +765,7 @@ export function restoreRadioControls() {
   const lmax = document.getElementById("radio-level-max");
   if (lmin) lmin.value = String(r.level_min_dbfs);
   if (lmax) lmax.value = String(r.level_max_dbfs);
+  emit("radio:controls-restored");
 }
 
 export function pushRadioControlsLive() {
@@ -737,6 +775,7 @@ export function pushRadioControlsLive() {
     invokeRadio("set_monitor_output", { device: r.monitor_device });
     invokeRadio("set_monitor_volume", { gain: r.monitor_volume });
   }
+  emit("radio:push-live");
 }
 
 export function renderRadioGain() {
@@ -846,38 +885,42 @@ export function startRadioRender() {
   radioState.rafId = requestAnimationFrame(loop);
 }
 
-/// Reflect the persisted SSB filter and RX audio shift into their controls,
-/// and check the plan.
+/// Reflect the persisted SSB filter into its control, and check the plan.
 export function seedRxAudioPlan(cfg) {
   const bwSel = document.getElementById("radio-ssb-bw");
   if (bwSel && Number.isFinite(cfg.ssb_bandwidth_hz)) {
     bwSel.value = String(Math.round(cfg.ssb_bandwidth_hz));
   }
-  const shift = document.getElementById("radio-rx-shift");
-  if (shift) shift.value = String(Math.round(Number(cfg.rx_audio_shift_hz) || 0));
   refreshRxPlanWarning(cfg);
 }
 
-/// Warn (French, from the backend) when the CFO search of a searched profile
-/// does not fit the SSB filter with the RX audio shift; SSB only.
+/// Read from the backend the RX audio shift that goes with the SSB filter
+/// (kept in `radioState.rxShiftHz` and returned), show it, and warn
+/// (French) when a searched profile does not fit; SSB only, 0 otherwise.
 export async function refreshRxPlanWarning(cfg) {
   const warn = document.getElementById("radio-rx-plan-warn");
-  if (!warn) return;
+  const shown = document.getElementById("radio-rx-shift");
   if (!cfg || familyDemodMode() !== "ssb_usb") {
-    warn.hidden = true;
-    return;
+    radioState.rxShiftHz = 0;
+    if (warn) warn.hidden = true;
+    return 0;
   }
   try {
-    const msgs = await invoke("rx_plan_warnings", {
-      shiftHz: Number(cfg.rx_audio_shift_hz) || 0,
+    const plan = await invoke("rx_audio_plan", {
       filterHz: Number(cfg.ssb_bandwidth_hz) || 2700,
     });
-    warn.hidden = msgs.length === 0;
-    warn.title = msgs.join("\n");
-    warn.textContent = msgs.length ? `⚠ ${msgs.length} profil(s) hors filtre` : "⚠";
+    radioState.rxShiftHz = plan.shift_hz;
+    if (shown) shown.textContent = `${Math.round(plan.shift_hz)} Hz`;
+    if (warn) {
+      const msgs = plan.warnings;
+      warn.hidden = msgs.length === 0;
+      warn.title = msgs.join("\n");
+      warn.textContent = msgs.length ? `⚠ ${msgs.length} profil(s) hors filtre` : "⚠";
+    }
   } catch (err) {
-    console.warn("[radio] rx_plan_warnings", err);
+    console.warn("[radio] rx_audio_plan", err);
   }
+  return radioState.rxShiftHz;
 }
 
 /// Show the controls of the station's channel family: FM band presets and
@@ -888,6 +931,7 @@ export function applyFamilyUi() {
   radioState.demodMode = mode;
   const ssb = mode === "ssb_usb";
   for (const b of document.querySelectorAll(".radio-band")) b.hidden = ssb;
+  labelFreqSteps();
   const devWrap = document.getElementById("radio-deviation-wrap");
   const bwWrap = document.getElementById("radio-ssb-bw-wrap");
   if (devWrap) devWrap.hidden = ssb;
@@ -901,8 +945,8 @@ export function applyFamilyUi() {
       ? "Zoom du spectre RF autour du point de réception (±15 kHz) — pour affiner l'accord"
       : "Déviation FM crête (avant dé-emphase) — rouge = surmodulation";
   }
-  // The beacon-cal button is SSB-only; updateBeaconCalButton gates it on the
-  // ±10 kHz proximity, but hide it outright when leaving SSB.
+  // The beacon-cal button is SSB-only; updateBeaconCalButton shows it there,
+  // but hide it outright when leaving SSB.
   if (!ssb) {
     const btn = document.getElementById("radio-beacon-cal");
     if (btn) btn.hidden = true;
@@ -942,6 +986,7 @@ export function reseedRadioForFamily() {
   refreshTxBand(NaN);
   const input = document.getElementById("radio-freq-input");
   if (input) input.value = "";
+  restoreRadioControls();
   renderRadioGain();
   seedRadioFreqInput();
 }
@@ -1273,32 +1318,100 @@ export function drawFmExcursion() {
 // Half-width of the SSB fine-tuning zoom around the tuned point.
 export const ZOOM_HALF_HZ = 10000; // ±10 kHz
 
-/// Show the QO-100 beacon-calibration button only in SSB and within ±10 kHz of
-/// the BPSK beacon (10489.750 MHz sky).
+// Lowest audio frequency of the SSB receiver (SSB_LOW_HZ, sdr-dsp).
+const SSB_LOW_HZ = 200;
+
+/// Show the QO-100 beacon-calibration button in SSB: at any tuned point while
+/// the beacon is not locked, as the LNB may be off by more than the search
+/// reaches; within ±10 kHz of the BPSK beacon (10489.750 MHz sky) otherwise.
+/// Only the running lock can do it, and it has nothing to do while the beacon
+/// is locked.
 export function updateBeaconCalButton() {
   const btn = document.getElementById("radio-beacon-cal");
   if (!btn) return;
   const ssb = radioState.demodMode === "ssb_usb";
   const near = Math.abs(currentRadioHz() - QO100_BEACON_HZ) <= 10_000;
-  btn.hidden = !(ssb && near);
+  const unlocked = !!radioState.beacon && radioState.beacon.state !== "locked";
+  btn.hidden = !(ssb && (near || unlocked));
+  btn.disabled = !unlocked;
 }
 
-/// Calibrate the LNB LO on the QO-100 BPSK beacon. Assumes the operator centred
-/// the zoom on the beacon: shift the LNB LO so the dialed point reads exactly
-/// 10489.750 MHz, then recentre the LO on it (beacon at the spectrum centre).
-export function calibrateToBeacon() {
+/// State line of the beacon lock, under the spectrum zoom.
+export function renderBeaconStatus() {
+  const el = document.getElementById("radio-beacon-status");
+  if (!el) return;
+  const b = radioState.beacon;
+  el.hidden = !b;
+  if (!b) return;
+  const rit = `${b.rit_hz >= 0 ? "+" : "−"}${Math.abs(b.rit_hz).toFixed(0)}`;
+  el.textContent = t(`radio.beacon_${b.state}`, { rit });
+  el.classList.toggle("locked", b.state === "locked");
+}
+
+let ritSavedMs = -Infinity; // performance.now() of the last RIT save
+let beaconRestarts = 0; // RX restarts in a row asked by the beacon lock
+
+/// Status of the beacon lock (radio_beacon): show it, and keep the RIT for the
+/// next start: at the lock, then at most every 10 s when it moved.
+export function noteBeacon(status) {
+  const was = radioState.beacon?.state;
+  radioState.beacon = status;
+  renderBeaconStatus();
+  if (status.state !== "locked") return;
+  beaconRestarts = 0;
   const cfg = activeRadioCfg();
   if (!cfg) return;
   cfg.backend_extras = cfg.backend_extras || {};
-  const sky = currentRadioHz();
-  const loOld = Number(cfg.backend_extras.lnb_lo_hz);
-  const delta = QO100_BEACON_HZ - sky;
-  cfg.backend_extras.lnb_lo_hz =
-    Math.round((Number.isFinite(loOld) ? loOld : QO100_LNB_LO_HZ) + delta);
-  tuneRadioTo(QO100_BEACON_HZ); // relabel the channel + persist
-  invokeRadio("recenter_lo"); // centre the LO on the beacon
+  const rit = Math.round(status.rit_hz);
+  const moved = Math.abs(rit - (Number(cfg.backend_extras.rx_rit_hz) || 0)) >= 5;
+  const now = performance.now();
+  if (moved && (was !== "locked" || now - ritSavedMs >= 10_000)) {
+    ritSavedMs = now;
+    cfg.backend_extras.rx_rit_hz = rit;
+    emit("settings:persist");
+  }
+}
+
+/// Take a corrected LNB LO into the config and the read-outs: the receiver
+/// frequencies move with it, the sky and TX frequencies do not.
+function applyLnbCorrection(c) {
+  const cfg = activeRadioCfg();
+  if (!cfg) return;
+  cfg.backend_extras = cfg.backend_extras || {};
+  cfg.backend_extras.lnb_lo_hz = c.lnb_lo_hz;
+  cfg.backend_extras.rx_rit_hz = 0;
+  if (c.rx_lo_hz > 0) cfg.backend_extras.rx_lo_hz = c.rx_lo_hz;
+  cfg.rx_freq_hz = c.rx_freq_hz;
+  if (radioState.tune) {
+    const lo = c.rx_lo_hz > 0 ? c.rx_lo_hz : radioState.tune.lo_hz;
+    radioState.tune = {
+      ...radioState.tune,
+      displayed_rf_hz: c.rx_freq_hz,
+      lo_hz: lo,
+      digital_offset_hz: c.rx_freq_hz - lo,
+    };
+  }
+  const sky = c.rx_freq_hz + c.lnb_lo_hz;
+  const input = document.getElementById("radio-freq-input");
+  if (input) input.value = (sky / 1e6).toFixed(6);
+  deriveUplink(cfg, sky);
   seedSatControls(cfg);
   updateRadioTuneDisplay();
+}
+
+/// The receiver corrected the LNB LO (radio_lnb_corrected), from the beacon or
+/// on the operator's order. At the start of the RX it asks for a restart on the
+/// saved values; no more than two in a row.
+export async function noteLnbCorrected(c) {
+  applyLnbCorrection(c);
+  if (!c.restart) {
+    emit("settings:persist");
+    return;
+  }
+  await saveSettingsNow();
+  if (!isCapturing() || beaconRestarts >= 2) return;
+  beaconRestarts += 1;
+  await restartRadioCapture();
 }
 
 /// Show a TX attenuation on the power slider; the label reads it as power
@@ -1323,7 +1436,8 @@ export function setTxAttenuation(attenDb, commit) {
     invoke("set_tune_power", { attenDb: v }).catch(() => {});
   } else {
     const now = performance.now();
-    if (commit || now - (radioState.lastTxPowerSend || 0) >= 120) {
+    // Voice has its own power (tabs/voice.js).
+    if (!voiceTx.active && (commit || now - (radioState.lastTxPowerSend || 0) >= 120)) {
       radioState.lastTxPowerSend = now;
       const deviceName = document.getElementById("rx-device-select")?.value;
       if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
@@ -1337,7 +1451,7 @@ export function setTxAttenuation(attenDb, commit) {
 }
 
 /// Mirror the TX tab's TX / TX more / Stop state; Stop is also live during a
-/// Tune.
+/// Tune and voice.
 export function refreshRadioTxButtons() {
   const s = radioState.txButtons;
   const apply = (id, look) => {
@@ -1353,7 +1467,7 @@ export function refreshRadioTxButtons() {
     document.getElementById("radio-tx-start")?.classList.toggle("tx-on", s.active);
   }
   const stop = document.getElementById("radio-tx-stop");
-  if (stop) stop.disabled = !(s && s.active) && !radioState.tuning;
+  if (stop) stop.disabled = !(s && s.active) && !radioState.tuning && !voiceTx.active;
 }
 
 /// Reflect the TX-tune button state (idle vs transmitting).
@@ -1364,7 +1478,6 @@ export function setTuneBtnState(on) {
   if (!btn) return;
   btn.classList.toggle("tx-on", on);
   btn.textContent = on ? "■ TX" : "Tune";
-  refreshTuneBtn();
 }
 
 /// Start the CW tune carrier (TX). Pluto only, full-duplex; auto-stops after
@@ -1425,14 +1538,14 @@ export function drawSpectrumZoom() {
   const binSpan = 2 * halfBins || 1;
   const [loDb, hiDb] = radioLevelRange();
   const dbSpan = (hiDb - loDb) || 1;
-  // USB received passband: the SSB filter keeps the upper sideband, from the
-  // tuned carrier up to +ssb_bw. Faint green band (drawn behind the trace) with
-  // an edge line at +ssb_bw — shows exactly what's being received.
+  // USB received passband: the SSB filter keeps the upper sideband, ssb_bw
+  // wide from SSB_LOW_HZ above the tuned carrier. Faint green band (drawn
+  // behind the trace) with a line at its upper edge.
   // With an RX audio shift the filter starts that much below the carrier.
   const ssbBw = Number(document.getElementById("radio-ssb-bw")?.value) || 2700;
-  const shiftHz = Number(document.getElementById("radio-rx-shift")?.value) || 0;
+  const shiftHz = radioState.rxShiftHz || 0;
   const pbW = ((ssbBw / hzPerBin) / binSpan) * w;
-  const pbX = w * 0.5 - ((shiftHz / hzPerBin) / binSpan) * w;
+  const pbX = w * 0.5 + (((SSB_LOW_HZ - shiftHz) / hzPerBin) / binSpan) * w;
   ctx.fillStyle = "rgba(80,200,120,0.10)";
   ctx.fillRect(pbX, 0, Math.max(1, pbW), h);
   // ±kHz grid relative to the centre.
@@ -1466,12 +1579,12 @@ export function drawSpectrumZoom() {
     else ctx.lineTo(x, y);
   }
   ctx.stroke();
-  // Passband upper edge line at +ssb_bw.
+  // Passband upper edge line.
   ctx.strokeStyle = "rgba(80,200,120,0.6)";
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.moveTo(w * 0.5 + pbW, 0);
-  ctx.lineTo(w * 0.5 + pbW, h);
+  ctx.moveTo(pbX + pbW, 0);
+  ctx.lineTo(pbX + pbW, h);
   ctx.stroke();
   // Centre line = the tuned frequency (the carrier / tuning reference) — bold.
   ctx.strokeStyle = "rgba(127,209,255,0.95)";
@@ -1712,9 +1825,10 @@ export function radioSnapHz(canvas, clientX) {
   const offset = currentSkyOffsetHz();
   // In SSB you tune to the suppressed carrier (the signal sits ABOVE it as
   // USB), so the strongest RF bin is ~1 kHz off the carrier — peak-snap would
-  // mistune. Honor the clicked frequency instead, rounded to the 100 Hz.
+  // mistune. Honor the clicked frequency instead, its sky value rounded to
+  // the kHz: the zoom panel and the step buttons do the fine tuning.
   if (radioState.demodMode === "ssb_usb") {
-    return Math.round(clickHz / 100) * 100 + offset;
+    return Math.round((clickHz + offset) / 1000) * 1000;
   }
   const frame = radioState.rf;
   if (frame && frame.bins_db && frame.bins_db.length) {
@@ -1766,7 +1880,7 @@ export function radioSnapHz(canvas, clientX) {
 
 // QO-100 NB transponder band-plan overlay, drawn on the RF spectrum in the
 // QO-100 family. Segments come from the backend (qo100_band.rs, AMSAT-DL plan
-// of December 2020): the ones open to this modem's TX are green, beacons and
+// of December 2020): the ones open to the modem's TX are green, beacons and
 // reserved frequencies red, voice (SSB) blue. Sky frequencies are mapped to
 // the IF-domain pixel axis via `ifHz = sky − skyOffset` so they track the
 // tuning and the LNB offset; anything off-screen is clipped.
@@ -1777,7 +1891,7 @@ export const QO100_BAND_MARKERS = [
 ];
 
 function bandSegmentColor(seg) {
-  if (seg.tx) return "rgba(90,220,110,0.16)";
+  if (seg.modem) return "rgba(90,220,110,0.16)";
   if (seg.kind === "beacon" || seg.kind === "reserved") return "rgba(255,90,70,0.14)";
   if (seg.kind === "ssb") return "rgba(110,160,230,0.08)";
   return "rgba(180,180,180,0.06)";

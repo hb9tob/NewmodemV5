@@ -35,6 +35,7 @@
 //! only, no opposite-side noise folded in.
 
 use num_complex::Complex32;
+use rustfft::FftPlanner;
 
 use crate::decimator::kaiser_sinc_taps;
 
@@ -171,9 +172,81 @@ impl ComplexFir {
     }
 }
 
+/// Filter a whole real signal at once: the same samples as a fresh
+/// [`ComplexFir`] fed with it, by FFT overlap-save. The long SSB filters
+/// cost seconds per minute of audio in the direct form.
+pub fn filter_burst(taps: &[Complex32], input: &[f32]) -> Vec<Complex32> {
+    assert!(!taps.is_empty(), "filter_burst needs at least one tap");
+    let zero = Complex32::new(0.0, 0.0);
+    let overlap = taps.len() - 1;
+    let n_fft = (4 * taps.len()).next_power_of_two();
+    let step = n_fft - overlap;
+    let mut planner = FftPlanner::<f32>::new();
+    let forward = planner.plan_fft_forward(n_fft);
+    let inverse = planner.plan_fft_inverse(n_fft);
+    let mut scratch = vec![
+        zero;
+        forward
+            .get_inplace_scratch_len()
+            .max(inverse.get_inplace_scratch_len())
+    ];
+
+    let mut response = vec![zero; n_fft];
+    let norm = 1.0 / n_fft as f32;
+    for (r, &t) in response.iter_mut().zip(taps) {
+        *r = t * norm;
+    }
+    forward.process_with_scratch(&mut response, &mut scratch);
+
+    let mut out = Vec::with_capacity(input.len());
+    let mut block = vec![zero; n_fft];
+    for start in (0..input.len()).step_by(step) {
+        // The block holds input[start - overlap .. start + step], zeros
+        // outside the signal.
+        for (k, b) in block.iter_mut().enumerate() {
+            let sample = (start + k)
+                .checked_sub(overlap)
+                .and_then(|i| input.get(i))
+                .copied()
+                .unwrap_or(0.0);
+            *b = Complex32::new(sample, 0.0);
+        }
+        forward.process_with_scratch(&mut block, &mut scratch);
+        for (b, r) in block.iter_mut().zip(&response) {
+            *b *= r;
+        }
+        inverse.process_with_scratch(&mut block, &mut scratch);
+        let wanted = step.min(input.len() - start);
+        out.extend_from_slice(&block[overlap..overlap + wanted]);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The burst form gives the samples of the streaming form, whatever the
+    /// length against the FFT blocks.
+    #[test]
+    fn burst_and_streaming_filters_agree() {
+        let taps = analytic_bandpass_taps(48_000.0, 100.0, 2700.0, Sideband::Usb, 80.0);
+        for len in [0, 1, taps.len() - 1, 20_000] {
+            let audio: Vec<f32> = (0..len)
+                .map(|k| ((k * 7919) % 2003) as f32 / 1001.5 - 1.0)
+                .collect();
+            let complex: Vec<Complex32> = audio.iter().map(|&a| Complex32::new(a, 0.0)).collect();
+            let direct = ComplexFir::new(taps.clone()).process(&complex);
+            let fast = filter_burst(&taps, &audio);
+            assert_eq!(fast.len(), len);
+            let worst = direct
+                .iter()
+                .zip(&fast)
+                .map(|(a, b)| (a - b).norm())
+                .fold(0.0, f32::max);
+            assert!(worst < 1e-5, "length {len}: differs by {worst}");
+        }
+    }
     use std::f32::consts::PI;
 
     /// Steady-state magnitude gain of the analytic filter for a complex

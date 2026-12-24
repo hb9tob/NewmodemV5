@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -18,12 +18,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use io_audio::cpal_capture::CaptureHandle;
 use sdr_core::{DeviceDescriptor, SdrCaptureHandle, SdrDevice};
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State};
-use v5_dsp::profile_types::LdpcRate;
+use tauri::{AppHandle, Emitter, Manager, State};
+use v5_dsp::profile_types::{ConstellationType, LdpcRate};
 use v5_phy::{ChannelFamily, Profile};
 use v5_worker::journal::{Journal, JournalSink, RingQueue};
 use v5_worker::{spawn_capture_pump, spawn_rx_worker, AudioRing, RxConfig};
-use v5_worker_base::radio::{self, RadioSessionHandle, RadioTuner, RadioUiCommand};
+use v5_worker_base::beacon::{Activity, ActivityProbe, BeaconConfig, ZERO_IF_LO_OFFSET_HZ};
+use v5_worker_base::radio::{
+    self, BeaconSetup, ListenPlan, RadioSessionHandle, RadioTuner, RadioUiCommand,
+};
 use v5_worker_base::{EventSink, SharedWavSink, WorkerHandle};
 
 use crate::{
@@ -39,6 +42,10 @@ pub const RX_HISTORY_FILE: &str = "rx_history.jsonl";
 /// `backend_extras` key of the hardware LO (Hz) the Radio tab last reported;
 /// `rx_freq_hz` stays the channel the operator listens to.
 const RX_LO_KEY: &str = "rx_lo_hz";
+/// `backend_extras` key of the RIT (Hz) the beacon lock last had.
+const RX_RIT_KEY: &str = "rx_rit_hz";
+/// Largest RIT taken back from the settings (Hz).
+const RX_RIT_MAX_HZ: f64 = 25_000.0;
 
 /// Active RX source. Dropping or stopping it releases the hardware.
 pub enum CaptureKind {
@@ -137,9 +144,15 @@ impl CaptureSession {
 }
 
 /// Searched by default (empty list in the settings): every profile but the
-/// LDPC 5/6 ones, which the operator may still check by hand.
+/// LDPC 5/6 ones and the 128APSK / 256APSK ones (they need a full-duplex
+/// station free of its own carrier), which the operator may still check by
+/// hand.
 pub fn default_rx(p: &Profile) -> bool {
     p.ldpc_rate != LdpcRate::R5_6
+        && !matches!(
+            p.constellation,
+            ConstellationType::Apsk128 | ConstellationType::Apsk256
+        )
 }
 
 /// Profiles searched by the RX worker: the names in the settings, the
@@ -202,6 +215,93 @@ struct RadioSetup {
     telemetry: Receiver<sdr_core::RadioTelemetry>,
     control: Sender<sdr_core::RadioCommand>,
     tuner: RadioTuner,
+    beacon: Option<BeaconSetup>,
+    listen: ListenPlan,
+}
+
+/// A burst being received, from the RX worker's events: how long the last
+/// one keeps the station busy when nothing ends it.
+pub struct BurstWatch {
+    t0: Instant,
+    /// Busy until this time after `t0` (ms); 0 = no burst.
+    until_ms: AtomicU64,
+    hold: Duration,
+}
+
+impl BurstWatch {
+    /// `hold`: longer than the time between two events of a burst.
+    pub fn new(hold: Duration) -> Self {
+        Self {
+            t0: Instant::now(),
+            until_ms: AtomicU64::new(0),
+            hold,
+        }
+    }
+
+    pub fn active(&self) -> bool {
+        (self.t0.elapsed().as_millis() as u64) < self.until_ms.load(Ordering::Relaxed)
+    }
+
+    fn note(&self, event: &str) {
+        match event {
+            "SignalDetected" | "Superframe" | "CwDecoded" => {
+                let until = (self.t0.elapsed() + self.hold).as_millis() as u64;
+                self.until_ms.store(until, Ordering::Relaxed);
+            }
+            "BurstEnd" | "SignalLost" => self.until_ms.store(0, Ordering::Relaxed),
+            _ => {}
+        }
+    }
+}
+
+/// Feeds a [`BurstWatch`], then forwards every event unchanged.
+struct BurstWatchSink {
+    inner: Arc<dyn EventSink>,
+    watch: Arc<BurstWatch>,
+}
+
+impl EventSink for BurstWatchSink {
+    fn emit_json(&self, name: &str, payload: Value) {
+        self.watch.note(name);
+        self.inner.emit_json(name, payload);
+    }
+}
+
+/// Beacon lock of an SDR receiver behind an LNB in the QO-100 family.
+fn beacon_setup(
+    cfg: &settings::Settings,
+    sdr: &sdr_core::SdrConfig,
+    caps: &sdr_core::BackendCapabilities,
+    activity: ActivityProbe,
+) -> Option<BeaconSetup> {
+    let extra = |key: &str| sdr.backend_extras.get(key);
+    if cfg.channel_family != v5_phy::FamilyId::Qo100
+        || !extra("lnb_enabled").and_then(Value::as_bool)?
+    {
+        return None;
+    }
+    let lnb_lo_hz = extra("lnb_lo_hz")
+        .and_then(Value::as_f64)
+        .filter(|lo| *lo > 0.0 && *lo < settings::QO100_BEACON_HZ as f64)
+        .map_or(settings::QO100_LNB_LO_HZ, |lo| lo.round() as u64);
+    let rit_hz = extra(RX_RIT_KEY)
+        .and_then(Value::as_f64)
+        .filter(|r| r.abs() <= RX_RIT_MAX_HZ)
+        .unwrap_or(0.0);
+    Some(BeaconSetup {
+        config: BeaconConfig {
+            beacon_sky_hz: settings::QO100_BEACON_HZ,
+            lnb_lo_hz,
+            rit_hz,
+            input_rate_hz: caps.sample_rate_strategy.host_iq_rate_hz as u32,
+        },
+        lo_offset_hz: if caps.radio_tuning.dc_tunable {
+            0
+        } else {
+            ZERO_IF_LO_OFFSET_HZ
+        },
+        activity,
+    })
 }
 
 /// Open `source`, start the pump and the RX worker.
@@ -214,7 +314,7 @@ pub fn start(
     // The family fixes the profile table: a new family means a new
     // decoder (templates, acquirer), built here at every RX start.
     let family = cfg.channel_family.family();
-    let profiles = rx_profiles(family, &cfg.rx_profiles)?;
+    let profiles = rx_profiles(family, &cfg.channel.rx_profiles)?;
     let save_dir = state.save_dir.lock().map_err(|e| e.to_string())?.clone();
     std::fs::create_dir_all(&save_dir).map_err(|e| format!("{}: {e}", save_dir.display()))?;
     // RX audio shift (spec section 1): an SDR receiver in SSB may be tuned
@@ -225,7 +325,7 @@ pub fn start(
             .filter(|c| c.rx_demod_mode == sdr_core::DemodMode::SsbUsb)
             .map(|c| {
                 (
-                    f64::from(c.rx_audio_shift_hz),
+                    f64::from(c.rx_audio_shift_hz()),
                     f64::from(c.ssb_bandwidth_hz),
                 )
             }),
@@ -235,6 +335,21 @@ pub fn start(
         audio_shift_hz: ssb_plan.map_or(0.0, |(shift, _)| shift),
         profiles,
         out_dir: Some(save_dir.clone()),
+    };
+
+    // Two superframes of the slowest profile searched, and a margin.
+    let sf_s = rx_cfg
+        .profiles
+        .iter()
+        .map(|p| p.symbols_to_s(p.l_sf()))
+        .fold(0.0, f64::max);
+    let burst = Arc::new(BurstWatch::new(Duration::from_secs_f64(2.0 * sf_s + 2.0)));
+    let activity: ActivityProbe = {
+        let (burst, app) = (Arc::clone(&burst), app.clone());
+        Arc::new(move || Activity {
+            rx_burst: burst.active(),
+            tx: app.state::<AppState>().transmitting(),
+        })
     };
 
     let mut radio_setup = None;
@@ -250,16 +365,25 @@ pub fn start(
                     device_id,
                     format!("{}:{device_id}", backend.id()),
                 );
-                // Reopen on the hardware LO the operator left (QO-100: the
-                // beacon at the spectrum centre), then tune the channel
-                // they left digitally from there.
+                // QO-100: the hardware LO is placed by the beacon. Else
+                // reopen on the LO the operator left. The channel is then
+                // tuned digitally from there.
                 let channel_hz = sdr_cfg.rx_freq_hz;
-                let saved_lo = sdr_cfg
-                    .backend_extras
-                    .get(RX_LO_KEY)
-                    .and_then(Value::as_u64)
-                    .filter(|&lo| lo > 0);
-                if let Some(lo) = saved_lo {
+                let beacon = beacon_setup(
+                    &cfg,
+                    &sdr_cfg,
+                    backend.capabilities_for(&descriptor),
+                    activity,
+                );
+                let open_lo = match &beacon {
+                    Some(b) => Some(b.rx_lo_hz(b.config.lnb_lo_hz)),
+                    None => sdr_cfg
+                        .backend_extras
+                        .get(RX_LO_KEY)
+                        .and_then(Value::as_u64)
+                        .filter(|&lo| lo > 0),
+                };
+                if let Some(lo) = open_lo {
                     let tuning = &backend.capabilities_for(&descriptor).radio_tuning;
                     sdr_cfg.rx_freq_hz = RadioTuner::open_rf_for_lo(tuning, lo);
                 }
@@ -282,18 +406,26 @@ pub fn start(
                     let input_rate = caps.sample_rate_strategy.host_iq_rate_hz as u32;
                     let mut tuner =
                         RadioTuner::new(&caps.radio_tuning, sdr_cfg.rx_freq_hz, input_rate);
-                    // Wideband captures (QO-100) keep the LO fixed across the
-                    // transponder: widen the digital window toward Nyquist.
-                    if sdr_cfg.rf_bandwidth_hz.is_some_and(|bw| bw >= 450_000) {
-                        tuner.set_digital_window_hz(280_000.0);
+                    // Keep the LO fixed across the transponder (QO-100).
+                    if beacon.is_some() || sdr_cfg.rf_bandwidth_hz.is_some_and(|bw| bw >= 450_000) {
+                        tuner.pin_lo();
                     }
                     if channel_hz != sdr_cfg.rx_freq_hz {
                         let _ = control.send(tuner.tune_to(channel_hz));
                     }
+                    let _ = control.send(sdr_core::RadioCommand::SetOperatorRit(f64::from(
+                        sdr_cfg.rit_hz,
+                    )));
                     radio_setup = Some(RadioSetup {
                         telemetry,
                         control,
                         tuner,
+                        beacon,
+                        listen: ListenPlan {
+                            mode: sdr_cfg.rx_demod_mode,
+                            audio_shift_hz: sdr_cfg.rx_audio_shift_hz(),
+                            ssb_bandwidth_hz: sdr_cfg.ssb_bandwidth_hz,
+                        },
                     });
                 }
                 (
@@ -344,6 +476,8 @@ pub fn start(
                 ui_rx,
                 Arc::clone(&ui),
                 setup.tuner,
+                setup.beacon,
+                setup.listen,
             );
             *state.radio.lock().map_err(|e| e.to_string())? = Some(RadioControl { ui_tx });
             (audio, Some(handle))
@@ -374,11 +508,12 @@ pub fn start(
             .into(),
     );
     let run = state.journal.worker_started(queue.clone(), about);
-    let history: Arc<dyn EventSink> = Arc::new(RxHistorySink::new(
-        Arc::clone(&ui),
-        family,
-        history_path(&save_dir),
-    ));
+    let watched: Arc<dyn EventSink> = Arc::new(BurstWatchSink {
+        inner: Arc::clone(&ui),
+        watch: burst,
+    });
+    let history: Arc<dyn EventSink> =
+        Arc::new(RxHistorySink::new(watched, family, history_path(&save_dir)));
     let sink: Arc<dyn EventSink> =
         Arc::new(JournalSink::new(history, state.journal.clone(), Some(run)).with_queue(queue));
 
@@ -462,7 +597,66 @@ impl LevelMeter {
 /// Level-meter period (s): the `audio_level` event rate.
 const LEVEL_PERIOD_S: f64 = 0.1;
 
-/// Forward every chunk unchanged and emit `audio_level` events.
+/// FFT size of the received-audio spectrum (11.7 Hz bins at 48 kHz).
+const SPECTRUM_FFT: usize = 4096;
+
+/// Top of the received-audio spectrum sent to the RX tab (Hz): above the
+/// widest SSB filter (7.2 kHz).
+const SPECTRUM_TOP_HZ: f64 = 8_000.0;
+
+/// Spectrum of the audio the decoder hears, 0 Hz to [`SPECTRUM_TOP_HZ`].
+#[derive(serde::Serialize)]
+struct AudioSpectrum<'a> {
+    bins_db: &'a [f32],
+    hz_per_bin: f64,
+}
+
+/// Keeps the last [`SPECTRUM_FFT`] samples and gives their spectrum.
+struct SpectrumTap {
+    analyzer: sdr_dsp::spectrum::SpectrumAnalyzer,
+    recent: std::collections::VecDeque<f32>,
+    frame: Vec<f32>,
+    bins: Vec<f32>,
+}
+
+impl SpectrumTap {
+    fn new() -> Self {
+        Self {
+            analyzer: sdr_dsp::spectrum::SpectrumAnalyzer::new(SPECTRUM_FFT),
+            recent: std::collections::VecDeque::with_capacity(SPECTRUM_FFT),
+            frame: Vec::with_capacity(SPECTRUM_FFT),
+            bins: Vec::with_capacity(SPECTRUM_FFT / 2),
+        }
+    }
+
+    fn push(&mut self, chunk: &[f32]) {
+        for &x in chunk {
+            if self.recent.len() == SPECTRUM_FFT {
+                self.recent.pop_front();
+            }
+            self.recent.push_back(x);
+        }
+    }
+
+    /// Spectrum of the last samples, once there are enough.
+    fn spectrum(&mut self) -> Option<AudioSpectrum<'_>> {
+        if self.recent.len() < SPECTRUM_FFT {
+            return None;
+        }
+        self.frame.clear();
+        self.frame.extend(self.recent.iter());
+        self.analyzer.process_real(&self.frame, &mut self.bins);
+        let hz_per_bin = crate::FS / SPECTRUM_FFT as f64;
+        let top = ((SPECTRUM_TOP_HZ / hz_per_bin) as usize).min(self.bins.len());
+        Some(AudioSpectrum {
+            bins_db: &self.bins[..top],
+            hz_per_bin,
+        })
+    }
+}
+
+/// Forward every chunk unchanged and emit `audio_level` and
+/// `rx_audio_spectrum` events.
 fn spawn_level_meter(
     chunks: Receiver<Vec<f32>>,
     ui: Arc<dyn EventSink>,
@@ -472,10 +666,15 @@ fn spawn_level_meter(
         .name("v5-level".into())
         .spawn(move || {
             let mut meter = LevelMeter::new((crate::FS * LEVEL_PERIOD_S) as usize);
+            let mut tap = SpectrumTap::new();
             while let Ok(chunk) = chunks.recv() {
+                tap.push(&chunk);
                 if let Some(level) = meter.push(&chunk) {
                     if let Ok(v) = serde_json::to_value(level) {
                         ui.emit_json("audio_level", v);
+                    }
+                    if let Some(Ok(v)) = tap.spectrum().map(serde_json::to_value) {
+                        ui.emit_json("rx_audio_spectrum", v);
                     }
                 }
                 if tx.send(chunk).is_err() {
@@ -649,14 +848,19 @@ mod tests {
     use v5_worker_base::RecordingSink;
 
     #[test]
-    fn empty_profile_list_means_all_but_5_6() {
+    fn empty_profile_list_means_all_but_5_6_128_and_256() {
         let fm: Vec<&str> = rx_profiles(&FM_FAMILY, &[])
             .unwrap()
             .iter()
             .map(|p| p.name)
             .collect();
-        assert_eq!(fm.len(), FM_FAMILY.profiles.len() - 2);
-        assert!(!fm.contains(&"HIGH56") && !fm.contains(&"HIGH+56"));
+        assert_eq!(fm.len(), FM_FAMILY.profiles.len() - 8);
+        for name in ["HIGH56", "HIGH+56", "HIGH128", "TURBO256", "INSANE128"] {
+            assert!(!fm.contains(&name), "{name}");
+        }
+        assert!(fm.contains(&"INSANE++") && fm.contains(&"HIGH8"));
+        let by_hand = rx_profiles(&FM_FAMILY, &["TURBO128".into()]).unwrap();
+        assert_eq!(by_hand[0].name, "TURBO128");
         let by_hand = rx_profiles(&FM_FAMILY, &["HIGH56".into()]).unwrap();
         assert_eq!(by_hand[0].name, "HIGH56");
         assert_eq!(
@@ -704,6 +908,66 @@ mod tests {
         let h = read_history(dir.path());
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].session_id, 8);
+    }
+
+    #[test]
+    fn burst_watch_follows_the_worker_events() {
+        let w = BurstWatch::new(Duration::from_millis(200));
+        assert!(!w.active());
+        w.note("Stats");
+        assert!(!w.active());
+        w.note("SignalDetected");
+        assert!(w.active());
+        w.note("BurstEnd");
+        assert!(!w.active());
+        w.note("Superframe");
+        assert!(w.active());
+        std::thread::sleep(Duration::from_millis(250));
+        assert!(!w.active(), "expires on its own");
+    }
+
+    #[test]
+    fn beacon_lock_for_qo100_behind_an_lnb_only() {
+        let mut cfg = settings::Settings::default();
+        let rtl = sdr_registry::parse_composite_name("rtlsdr:0").unwrap().0;
+        let idle = || -> ActivityProbe { Arc::new(Activity::default) };
+        let sdr = cfg.sdr_config_for("rtlsdr", "0");
+        assert!(beacon_setup(&cfg, &sdr, rtl.capabilities(), idle()).is_none());
+        cfg.channel_family = v5_phy::FamilyId::Qo100;
+        let mut sdr = cfg.sdr_config_for("rtlsdr", "0");
+        sdr.backend_extras
+            .insert(RX_RIT_KEY.into(), json!(-1_234.5));
+        let b = beacon_setup(&cfg, &sdr, rtl.capabilities(), idle()).unwrap();
+        assert_eq!(b.config.rit_hz, -1_234.5);
+        // Zero-IF tuner: LO 75 kHz over the beacon.
+        assert_eq!(b.rx_lo_hz(b.config.lnb_lo_hz), 739_825_000);
+        sdr.backend_extras
+            .insert("lnb_enabled".into(), json!(false));
+        assert!(beacon_setup(&cfg, &sdr, rtl.capabilities(), idle()).is_none());
+    }
+
+    #[test]
+    fn spectrum_tap_finds_a_tone_and_stops_at_8_khz() {
+        let mut tap = SpectrumTap::new();
+        let tone: Vec<f32> = (0..6_000)
+            .map(|k| 0.1 * (std::f32::consts::TAU * 3_650.0 * k as f32 / 48_000.0).sin())
+            .collect();
+        tap.push(&tone[..1_000]);
+        assert!(tap.spectrum().is_none(), "not enough samples yet");
+        tap.push(&tone[1_000..]);
+        let s = tap.spectrum().unwrap();
+        assert!((s.bins_db.len() as f64 * s.hz_per_bin - SPECTRUM_TOP_HZ).abs() < s.hz_per_bin);
+        let peak = s
+            .bins_db
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap()
+            .0;
+        assert!(
+            (peak as f64 * s.hz_per_bin - 3_650.0).abs() < s.hz_per_bin,
+            "{peak}"
+        );
     }
 
     #[test]

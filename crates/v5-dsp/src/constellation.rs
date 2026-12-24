@@ -1,5 +1,5 @@
 //! Constellations: QPSK Gray, 8PSK Gray, 16-APSK DVB-S2 (4,12), 32-APSK DVB-S2 (4,12,16),
-//! 64-APSK DVB-S2X (4,12,20,28).
+//! 64-APSK DVB-S2X (4,12,20,28), 128-APSK and 256-APSK DVB-S2X.
 //!
 //! 16-APSK: port of modem_apsk16_ftn_bench.py lines 30-245.
 //! 32-APSK: ETSI EN 302 307-1 sec. 5.4.4 Figure 12, table taken from
@@ -7,6 +7,8 @@
 //! 64-APSK: ETSI EN 302 307-2 V1.4.1 sec. 5.4.5 Tables 13e (mapping) and
 //! 13f (radii) -- no reference SDR port (gr-dvbs2/rx/acm do not
 //! implement this layout, verified 2026-04).
+//! 128-APSK / 256-APSK: ETSI EN 302 307-2 V1.4.1 secs. 5.4.6 / 5.4.7,
+//! Tables 14a-b and 15a-c.
 //! All normalised to Es = 1.
 
 use std::f64::consts::PI;
@@ -78,8 +80,8 @@ impl Constellation {
     /// - `ring_of_point[i]` is the index in `ring_radii` of the ring
     ///   containing `self.points[i]`.
     ///
-    /// QPSK and 8PSK return a single ring at |s|=1. APSK-16/32/64
-    /// return 2/3/4 rings respectively. Supports per-ring LS gain
+    /// QPSK and 8PSK return a single ring at |s|=1. APSK-16/32/64/128/256
+    /// return 2/3/4/6/8 rings respectively. Supports per-ring LS gain
     /// estimation (synchronous-substream decoder, Meyr/Moeneclaey/
     /// Fechtel, Wiley 1998 §8.4): for each ring a separate LS gain on
     /// the data symbols that
@@ -437,6 +439,125 @@ pub fn apsk64_dvbs2x(gamma1: f64, gamma2: f64, gamma3: f64) -> Constellation {
     }
 }
 
+/// Point of an S2X quadrant-symmetric label: `phi` is the angle of the
+/// p = q = 0 column; q mirrors it across the real axis, p across the
+/// imaginary axis (EN 302 307-2 Tables 14b and 15c).
+fn s2x_quadrant_point(r: f64, phi: f64, p: bool, q: bool) -> Complex64 {
+    let angle = match (p, q) {
+        (false, false) => phi,
+        (false, true) => -phi,
+        (true, false) => PI - phi,
+        (true, true) => PI + phi,
+    };
+    Complex64::from_polar(r, angle)
+}
+
+/// Ring radii `[1, gamma...]` scaled to Es = 1 for a ring population
+/// `count[i]` points on ring `i`.
+fn unit_energy_radii(gamma: &[f64], count: &[usize]) -> Vec<f64> {
+    let raw: Vec<f64> = std::iter::once(1.0).chain(gamma.iter().copied()).collect();
+    assert_eq!(raw.len(), count.len());
+    assert!(
+        raw.windows(2).all(|w| w[1] > w[0]),
+        "expected strictly increasing radius ratios"
+    );
+    let n: usize = count.iter().sum();
+    let es: f64 = raw
+        .iter()
+        .zip(count)
+        .map(|(r, &c)| r * r * c as f64)
+        .sum::<f64>()
+        / n as f64;
+    raw.iter().map(|r| r / es.sqrt()).collect()
+}
+
+/// 128-APSK (16+16+16+16+16+48) DVB-S2X, normalised Es = 1.
+///
+/// `gamma = [R2/R1, R3/R1, R4/R1, R5/R1, R6/R1]` (EN 302 307-2 V1.4.1
+/// Table 14a; LDPC 135/180 = 3/4: 1.715, 2.118, 2.681, 2.75, 3.819).
+/// Label `qp b4..b0` (MSB first) per Table 14b: the five low bits pick
+/// ring and angle, q and p the quadrant mirror. The outer ring has no
+/// point at the QPSK angles.
+pub fn apsk128_dvbs2x(gamma: &[f64; 5]) -> Constellation {
+    // (ring 1..6, num, den): angle = num * pi / den for p = q = 0.
+    // Transcribed from Table 14b by script; the three mirrored columns
+    // were checked against phi, 2 - phi, 1 - phi, 1 + phi.
+    const DEF: [(usize, u32, u32); 32] = [
+        (1, 83, 1260),   //  0  00000
+        (6, 11, 105),    //  1  00001
+        (6, 37, 1680),   //  2  00010
+        (6, 11, 168),    //  3  00011
+        (2, 121, 2520),  //  4  00100
+        (3, 23, 280),    //  5  00101
+        (5, 19, 720),    //  6  00110
+        (4, 61, 720),    //  7  00111
+        (1, 103, 560),   //  8  01000
+        (6, 61, 420),    //  9  01001
+        (6, 383, 1680),  // 10  01010
+        (6, 929, 5040),  // 11  01011
+        (2, 113, 560),   // 12  01100
+        (3, 169, 1008),  // 13  01101
+        (5, 563, 2520),  // 14  01110
+        (4, 139, 840),   // 15  01111
+        (1, 243, 560),   // 16  10000
+        (6, 1993, 5040), // 17  10001
+        (6, 43, 90),     // 18  10010
+        (6, 73, 168),    // 19  10011
+        (2, 1139, 2520), // 20  10100
+        (3, 117, 280),   // 21  10101
+        (5, 341, 720),   // 22  10110
+        (4, 349, 840),   // 23  10111
+        (1, 177, 560),   // 24  11000
+        (6, 1789, 5040), // 25  11001
+        (6, 49, 180),    // 26  11010
+        (6, 53, 168),    // 27  11011
+        (2, 167, 560),   // 28  11100
+        (3, 239, 720),   // 29  11101
+        (5, 199, 720),   // 30  11110
+        (4, 281, 840),   // 31  11111
+    ];
+    let radii = unit_energy_radii(gamma, &[16, 16, 16, 16, 16, 48]);
+    let points = (0..128usize)
+        .map(|label| {
+            let (ring, num, den) = DEF[label & 0x1F];
+            let phi = num as f64 * PI / den as f64;
+            s2x_quadrant_point(radii[ring - 1], phi, label & 0x20 != 0, label & 0x40 != 0)
+        })
+        .collect();
+    Constellation {
+        points,
+        bits_per_sym: 7,
+        bit_map: make_bit_map(128, 7),
+    }
+}
+
+/// 256-APSK (8 rings of 32) DVB-S2X, normalised Es = 1.
+///
+/// `gamma = [R2/R1, ..., R8/R1]` (EN 302 307-2 V1.4.1 Table 15a; LDPC
+/// 135/180 = 3/4: 1.794, 2.409, 2.986, 3.579, 4.045, 4.5, 5.2).
+/// Label `rrr q p aaa` (MSB first): rrr picks the ring (Table 15b), aaa
+/// the angle (Table 15c), q and p the quadrant mirror. Angles are odd
+/// multiples of pi/32: no point at the QPSK angles.
+pub fn apsk256_dvbs2x(gamma: &[f64; 7]) -> Constellation {
+    // Table 15b: rrr -> ring index (0 = R1).
+    const RING: [usize; 8] = [0, 1, 3, 2, 7, 6, 4, 5];
+    // Table 15c: aaa -> phi = num * pi / 32 for p = q = 0.
+    const NUM: [u32; 8] = [1, 3, 7, 5, 15, 13, 9, 11];
+    let radii = unit_energy_radii(gamma, &[32; 8]);
+    let points = (0..256usize)
+        .map(|label| {
+            let phi = NUM[label & 0x7] as f64 * PI / 32.0;
+            let r = radii[RING[label >> 5]];
+            s2x_quadrant_point(r, phi, label & 0x08 != 0, label & 0x10 != 0)
+        })
+        .collect();
+    Constellation {
+        points,
+        bits_per_sym: 8,
+        bit_map: make_bit_map(256, 8),
+    }
+}
+
 fn make_bit_map(n_points: usize, bits_per_sym: usize) -> Vec<Vec<u8>> {
     (0..n_points)
         .map(|i| {
@@ -450,6 +571,90 @@ fn make_bit_map(n_points: usize, bits_per_sym: usize) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const G128: [f64; 5] = [1.715, 2.118, 2.681, 2.75, 3.819];
+    const G256: [f64; 7] = [1.794, 2.409, 2.986, 3.579, 4.045, 4.5, 5.2];
+
+    fn check_s2x(c: &Constellation, n: usize, bps: usize, gamma: &[f64], counts: &[usize]) {
+        assert_eq!(c.points.len(), n);
+        assert_eq!(c.bits_per_sym, bps);
+        let es = c.points.iter().map(|p| p.norm_sqr()).sum::<f64>() / n as f64;
+        assert!((es - 1.0).abs() < 1e-10, "Es = {es}");
+        let (radii, ring_of) = c.rings();
+        assert_eq!(radii.len(), counts.len());
+        for (r, &want) in counts.iter().enumerate() {
+            assert_eq!(
+                ring_of.iter().filter(|&&x| x == r).count(),
+                want,
+                "ring {r}"
+            );
+        }
+        for (k, g) in gamma.iter().enumerate() {
+            assert!((radii[k + 1] / radii[0] - g).abs() < 1e-10, "gamma {k}");
+        }
+        // Distinct points, and every label decodes back to itself.
+        let mut dmin = f64::MAX;
+        for i in 0..n {
+            for j in i + 1..n {
+                dmin = dmin.min((c.points[i] - c.points[j]).norm());
+            }
+        }
+        assert!(dmin > 1e-3, "dmin = {dmin}");
+        let idx: Vec<usize> = (0..n).collect();
+        let bits = c.symbols_to_bits(&idx);
+        assert_eq!(c.slice_nearest(&c.map_bits(&bits)), idx);
+    }
+
+    #[test]
+    fn apsk128_dvbs2x_layout() {
+        let c = apsk128_dvbs2x(&G128);
+        check_s2x(&c, 128, 7, &G128, &[16, 16, 16, 16, 16, 48]);
+    }
+
+    #[test]
+    fn apsk256_dvbs2x_layout() {
+        let c = apsk256_dvbs2x(&G256);
+        check_s2x(&c, 256, 8, &G256, &[32; 8]);
+    }
+
+    #[test]
+    fn apsk128_dvbs2x_reference_points() {
+        let c = apsk128_dvbs2x(&G128);
+        let (radii, _) = c.rings();
+        let at = |r: f64, f: f64| Complex64::from_polar(r, f * PI);
+        // Table 14b: qp00000 R1 at 83/1260 in the four quadrant columns.
+        assert!((c.points[0b0000000] - at(radii[0], 83.0 / 1260.0)).norm() < 1e-10);
+        assert!((c.points[0b1000000] - at(radii[0], 2437.0 / 1260.0)).norm() < 1e-10);
+        assert!((c.points[0b0100000] - at(radii[0], 1177.0 / 1260.0)).norm() < 1e-10);
+        assert!((c.points[0b1100000] - at(radii[0], 1343.0 / 1260.0)).norm() < 1e-10);
+        // qp10010 R6 at 43/90 (p = 1, q = 0: 47/90); qp01110 R5 at 563/2520.
+        assert!((c.points[0b0110010] - at(radii[5], 47.0 / 90.0)).norm() < 1e-10);
+        assert!((c.points[0b0001110] - at(radii[4], 563.0 / 2520.0)).norm() < 1e-10);
+        // qp00111 R4, qp00101 R3 (R4/R1 = 2.681 < R5/R1 = 2.75).
+        assert!((c.points[0b0000111].norm() - radii[3]).abs() < 1e-10);
+        assert!((c.points[0b0000101].norm() - radii[2]).abs() < 1e-10);
+    }
+
+    #[test]
+    fn apsk256_dvbs2x_reference_points() {
+        let c = apsk256_dvbs2x(&G256);
+        let (radii, _) = c.rings();
+        let at = |r: f64, f: f64| Complex64::from_polar(r, f * PI);
+        // Labels are rrr q p aaa. 000 q p 000: R1 at pi/32 and its
+        // mirrors (Table 15c).
+        assert!((c.points[0b00000000] - at(radii[0], 1.0 / 32.0)).norm() < 1e-10);
+        assert!((c.points[0b00010000] - at(radii[0], -1.0 / 32.0)).norm() < 1e-10);
+        assert!((c.points[0b00001000] - at(radii[0], 31.0 / 32.0)).norm() < 1e-10);
+        assert!((c.points[0b00011000] - at(radii[0], 33.0 / 32.0)).norm() < 1e-10);
+        // Table 15b ring order: 010 -> R4, 011 -> R3, 100 -> R8, 110 -> R5.
+        assert!((c.points[0b01000000].norm() - radii[3]).abs() < 1e-10);
+        assert!((c.points[0b01100000].norm() - radii[2]).abs() < 1e-10);
+        assert!((c.points[0b10000000].norm() - radii[7]).abs() < 1e-10);
+        assert!((c.points[0b11000000].norm() - radii[4]).abs() < 1e-10);
+        // aaa = 100 -> 15 pi / 32, aaa = 111 -> 11 pi / 32.
+        assert!((c.points[0b10100100] - at(radii[6], 15.0 / 32.0)).norm() < 1e-10);
+        assert!((c.points[0b11100111] - at(radii[5], 11.0 / 32.0)).norm() < 1e-10);
+    }
 
     #[test]
     fn qpsk_es_unity() {

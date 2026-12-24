@@ -1,8 +1,8 @@
 # Deploy newmodem-collector on Debian 13 (Trixie) — agent notes
 
 Cible : Infomaniak VPS Lite (1 vCPU / 2 GB RAM), Debian 13, accès SSH par
-clé publique. URL exposée via DuckDNS (`<sub>.duckdns.org` → A-record IPv4
-du VPS). nginx en front, TLS Let's Encrypt, binaire Rust derrière.
+clé publique. URL exposée : `hb9tob.ch` (enregistrements A et AAAA vers le
+VPS). nginx en front, TLS Let's Encrypt, binaire Rust derrière.
 
 Coexistence avec WireGuard (UDP/51820) déjà en place : aucune
 interférence — on n'utilise que TCP/80 (HTTP-01 challenge + redirect) et
@@ -132,18 +132,21 @@ curl http://127.0.0.1:8080/api/v1/health
 # → "ok"
 ```
 
-## 5. DuckDNS
+## 5. DNS
 
-Côté DuckDNS, crée un sous-domaine (par ex. `hb9tob-modem`) et pointe
-l'A-record vers l'IPv4 publique du VPS. Vérifie depuis le VPS :
+Chez le registraire de `hb9tob.ch`, pointe l'enregistrement A vers l'IPv4
+publique du VPS et l'enregistrement AAAA vers son IPv6. Vérifie :
 
 ```bash
-dig +short hb9tob-modem.duckdns.org
-# Doit renvoyer l'IP publique du VPS.
+dig +short hb9tob.ch A
+dig +short hb9tob.ch AAAA
+# Doivent renvoyer les adresses publiques du VPS.
 ```
 
-Optionnel : cron de mise à jour DuckDNS sur le VPS si l'IP est dynamique
-(non pertinent pour un VPS qui a une IP fixe — case typique Infomaniak).
+L'ancien nom `hb9tob.ch` reste servi (site nginx
+`newmodem-collector`, son propre certificat) pour les versions du GUI qui
+l'ont encore. Depuis la 5.8.2, le GUI remplace une URL enregistrée sur
+cet ancien nom par `https://hb9tob.ch` au démarrage.
 
 ## 6. nginx + TLS
 
@@ -153,7 +156,7 @@ Crée `/etc/nginx/sites-available/newmodem-collector` :
 server {
     listen 80;
     listen [::]:80;
-    server_name hb9tob-modem.duckdns.org;
+    server_name hb9tob.ch;
 
     # certbot challenge
     location /.well-known/acme-challenge/ {
@@ -169,7 +172,7 @@ server {
 server {
     listen 443 ssl http2;
     listen [::]:443 ssl http2;
-    server_name hb9tob-modem.duckdns.org;
+    server_name hb9tob.ch;
 
     # ssl_certificate / ssl_certificate_key seront ajoutés par certbot
     # à la première exécution de `certbot --nginx`.
@@ -202,7 +205,7 @@ nginx -t && systemctl reload nginx
 Génère le cert Let's Encrypt :
 
 ```bash
-certbot --nginx -d hb9tob-modem.duckdns.org \
+certbot --nginx -d hb9tob.ch \
     --agree-tos --no-eff-email -m hb9tob@gmail.com
 # → Choisis "redirect" si proposé. Le bloc 443 sera complété en place.
 ```
@@ -213,10 +216,10 @@ install).
 Vérifie :
 
 ```bash
-curl https://hb9tob-modem.duckdns.org/api/v1/health
+curl https://hb9tob.ch/api/v1/health
 # → "ok"
 
-curl https://hb9tob-modem.duckdns.org/
+curl https://hb9tob.ch/
 # → page HTML "NewModem — sondages canal collectés", 0 entrée.
 ```
 
@@ -229,7 +232,7 @@ le flux complet HMAC + multipart :
 /c/Users/tous/radioconda/python.exe - <<'PY'
 import hashlib, hmac, json, time, requests
 SECRET = open('crates/collector/secret.txt').read().strip().encode()
-URL = 'https://hb9tob-modem.duckdns.org/api/v1/sondage'
+URL = 'https://hb9tob.ch/api/v1/sondage'
 ts = int(time.time())
 callsign = 'HB9TOB'
 metadata = json.dumps({
@@ -300,7 +303,7 @@ sudo nginx -t && sudo systemctl reload nginx
 
 # 4. confirmer
 sudo systemctl status newmodem-collector --no-pager | head -15
-curl -s https://hb9tob.duckdns.org/api/v1/health
+curl -s https://hb9tob.ch/api/v1/health
 ```
 
 Pour pousser au-delà de 200, change les deux valeurs en parallèle :
@@ -323,16 +326,16 @@ silencieusement (413) si l'upload dépasse `client_max_body_size` —
   puis vérifier :
 
 ```bash
-curl -sI https://hb9tob.duckdns.org/journals | head -1   # → 200
-curl -s https://hb9tob.duckdns.org/api/v1/journals       # → {"journals":[...]}
+curl -sI https://hb9tob.ch/journals | head -1   # → 200
+curl -s https://hb9tob.ch/api/v1/journals       # → {"journals":[...]}
 ```
 
 Téléchargement pour analyse (HTTP ou HTTPS, depuis n'importe quel poste avec
 Python 3.10+, sans dépendance) :
 
 ```bash
-python3 -I study/fetch_modem_journals.py https://hb9tob.duckdns.org --list
-python3 -I study/fetch_modem_journals.py https://hb9tob.duckdns.org   # les nouveaux, dans ./journals
+python3 -I study/fetch_modem_journals.py https://hb9tob.ch --list
+python3 -I study/fetch_modem_journals.py https://hb9tob.ch   # les nouveaux, dans ./journals
 python3 -I study/analyze_modem_journal.py journals/<date>/<dossier>/journal.jsonl.gz
 ```
 

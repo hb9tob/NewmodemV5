@@ -7,7 +7,7 @@ Tous les fichiers se téléchargent sur la page des versions :
 **<https://github.com/hb9tob/NewmodemV5/releases/latest>**
 
 Descendez jusqu'à la rubrique **Assets** : c'est la liste des fichiers.
-Le numéro (par exemple `5.1.1`) change à chaque nouvelle version ; prenez
+Le numéro (par exemple `5.8.2`) change à chaque nouvelle version ; prenez
 toujours la plus récente.
 
 > **Important** : les deux stations doivent avoir NewModem **V5**. L'ancien
@@ -104,7 +104,7 @@ dans le README.
    numéro doit correspondre à votre fichier) :
 
    ```bash
-   sudo apt install ./newmodem-v5_5.1.1_amd64.deb
+   sudo apt install ./newmodem-v5_5.8.2_amd64.deb
    ```
 
 3. Le programme apparaît dans le menu des applications (*newmodem-v5*).
@@ -113,17 +113,54 @@ Autres distributions (Arch, Fedora…) : téléchargez le fichier `.AppImage`,
 clic droit → *Propriétés* → *Permissions* → cochez **Autoriser l'exécution**
 (ou `chmod +x` dans un terminal), puis double-cliquez dessus.
 
+Ou bien le fichier `.flatpak` (toutes distributions où Flatpak est installé) :
+
+```bash
+flatpak install --user ./NewModemV5_5.8.2_x86_64.flatpak
+flatpak run io.github.hb9tob.NewModemV5
+```
+
+Le runtime GNOME est téléchargé depuis Flathub à la première installation.
+Pour la clé RTL-SDR, les règles udev doivent être installées sur la machine
+elle-même (paquet `rtl-sdr`). **Le Flatpak ne gère pas le SDRplay** : pour un
+SDRplay, prenez le `.deb` ou l'AppImage. Avec Flatpak, les réglages sont
+rangés dans `~/.var/app/io.github.hb9tob.NewModemV5/` : ils sont séparés de
+ceux du `.deb`.
+
 ## Raspberry Pi (Raspberry Pi OS 64 bits)
 
 1. Téléchargez `newmodem-v5_…_arm64.deb`.
 2. Dans un terminal, dans le dossier **Téléchargements** :
 
    ```bash
-   sudo apt install ./newmodem-v5_5.1.1_arm64.deb
+   sudo apt install ./newmodem-v5_5.8.2_arm64.deb
    ```
 
 Il faut la version **64 bits** de Raspberry Pi OS (la version 32 bits ne
 convient pas).
+
+---
+
+## Aller sur QO-100 : changer de mode
+
+Au premier lancement, le programme est en mode **FM** (relais). Pour le
+satellite QO-100 :
+
+1. Ouvrez l'onglet **Paramètres**.
+2. Dans **Famille de canal**, choisissez **QO-100 (transpondeur NB, USB)**.
+3. Choisissez ensuite les périphériques RX et TX : chaque mode a ses propres
+   réglages.
+
+Avec un récepteur SDR, le programme trouve une station jusqu'à 2 kHz de part
+et d'autre de l'accord, avec la **Bande** sur **7 kHz** dans l'onglet
+**Radio**. C'est le réglage de départ ; si vous aviez déjà des réglages QO-100,
+ils sont conservés et il faut choisir 7 kHz vous-même. Le décalage RX suit la
+bande (2200 Hz en 7 kHz, 1300 Hz en 5,5 kHz, aucun jusqu'à 3,6 kHz) : il est
+affiché, il ne se règle plus.
+
+Pour revenir sur les relais, remettez **FM (relais NBFM)**. Les deux stations
+doivent être dans le même mode, sinon rien n'est décodé. La suite est dans le
+[README](README.md#mode-qo-100).
 
 ---
 

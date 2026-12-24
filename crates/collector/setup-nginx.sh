@@ -22,7 +22,7 @@
 
 set -euo pipefail
 
-DOMAIN="${1:-hb9tob.duckdns.org}"
+DOMAIN="${1:-hb9tob.ch}"
 EMAIL="${2:-hb9tob@gmail.com}"
 
 VHOST="/etc/nginx/sites-available/newmodem-collector"

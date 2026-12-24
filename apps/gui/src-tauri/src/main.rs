@@ -26,6 +26,7 @@ mod settings;
 mod sounder_cmd;
 mod tx_encode;
 mod tx_session;
+mod voice_cmd;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -34,6 +35,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use io_audio::devices::{list_input_devices, list_output_devices, DeviceInfo};
+use qo100_band::TxUse;
 use sdr_core::{DeviceDescriptor, GainSetting, ManualGainValue};
 use tauri::{AppHandle, Emitter, Manager, State};
 use v5_worker::journal::Journal;
@@ -73,7 +75,7 @@ pub struct AppState {
     /// Bumped whenever the TX source changes, so a late encode of an old
     /// source does not become the payload.
     pub tx_source_gen: AtomicU64,
-    /// File TX or sounder probe in progress.
+    /// File TX, sounder probe or voice in progress.
     pub tx_handle: Mutex<Option<TxHandle>>,
     pub ptt: SharedPtt,
     pub sounder_capture: Mutex<Option<SounderCapture>>,
@@ -83,6 +85,26 @@ pub struct AppState {
     /// Live TX attenuation of the tune carrier, in 1/100 dB, and the
     /// lowest attenuation (dB) its config allows.
     pub tune_atten: Mutex<Option<(Arc<AtomicU32>, f64)>>,
+    /// Microphone and processing of the SSB phone.
+    pub voice: voice_cmd::VoiceState,
+}
+
+impl AppState {
+    /// A file, a sounder probe, voice or a tune carrier is on the air.
+    pub fn transmitting(&self) -> bool {
+        let slot = self
+            .tx_handle
+            .lock()
+            .is_ok_and(|h| h.as_ref().is_some_and(|h| !h.is_finished()));
+        slot || self.tuning()
+    }
+
+    /// A tune carrier is on the air.
+    pub fn tuning(&self) -> bool {
+        self.tune_stop
+            .lock()
+            .is_ok_and(|s| s.as_ref().is_some_and(|s| !s.load(Ordering::Relaxed)))
+    }
 }
 
 /// `EventSink` onto the Tauri event bus.
@@ -211,6 +233,7 @@ fn get_backend_library_status(backend_id: String) -> BackendLibraryStatus {
     app_log::log("sdr", format!("loading the {backend_id} library"));
     let (available, missing) = match backend_id.as_str() {
         "pluto" => (true, ""),
+        #[cfg(feature = "sdrplay")]
         "sdrplay" => (
             sdr_sdrplay::backend::SdrplayBackend.library_available(),
             "Bibliothèque libsdrplay_api introuvable : installer le SDK depuis https://www.sdrplay.com/api/.",
@@ -339,23 +362,79 @@ fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<(), String> {
+    store_settings(&settings, &app, &state)
+}
+
+/// Change the channel family and return the settings, with those of the new
+/// family as they were left. Refused during a transmission: the PTT and the
+/// TX device may change with the family.
+#[tauri::command]
+fn set_channel_family(
+    family: v5_phy::FamilyId,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Settings, String> {
+    if state.transmitting() {
+        return Err("transmitting".into());
+    }
+    let mut settings = settings::load();
+    settings.switch_family(family);
+    store_settings(&settings, &app, &state)?;
+    Ok(settings)
+}
+
+fn store_settings(settings: &Settings, app: &AppHandle, state: &AppState) -> Result<(), String> {
     let previous = settings::load();
-    settings::save(&settings)?;
-    modem_journal::record_settings_change(&state.journal, &previous, &settings);
+    settings::save(settings)?;
+    modem_journal::record_settings_change(&state.journal, &previous, settings);
     // Re-opening the serial port flips RTS/DTR for a few ms and keys the
     // radio: only when a PTT field changed, or to recover a failed open.
-    let ptt_changed = previous.ptt_enabled != settings.ptt_enabled
-        || previous.ptt_port != settings.ptt_port
-        || previous.ptt_use_rts != settings.ptt_use_rts
-        || previous.ptt_use_dtr != settings.ptt_use_dtr
-        || previous.ptt_rts_tx_high != settings.ptt_rts_tx_high
-        || previous.ptt_dtr_tx_high != settings.ptt_dtr_tx_high;
+    let ptt_changed = previous.channel.ptt_enabled != settings.channel.ptt_enabled
+        || previous.channel.ptt_port != settings.channel.ptt_port
+        || previous.channel.ptt_use_rts != settings.channel.ptt_use_rts
+        || previous.channel.ptt_use_dtr != settings.channel.ptt_use_dtr
+        || previous.channel.ptt_rts_tx_high != settings.channel.ptt_rts_tx_high
+        || previous.channel.ptt_dtr_tx_high != settings.channel.ptt_dtr_tx_high;
     let needs_recovery =
-        settings.ptt_enabled && state.ptt.lock().map(|g| g.is_none()).unwrap_or(false);
+        settings.channel.ptt_enabled && state.ptt.lock().map(|g| g.is_none()).unwrap_or(false);
     if (ptt_changed || needs_recovery) && !state.exit.is_quitting() {
-        let _ = app.emit("ptt_status", compute_ptt_status(&state.ptt, &settings));
+        let _ = app.emit("ptt_status", compute_ptt_status(&state.ptt, settings));
     }
+    follow_tx_dial(settings);
     Ok(())
+}
+
+/// Keep the TX LO of a Pluto used for TX on the frequency dialed, so that a
+/// transmission finds it tuned.
+fn follow_tx_dial(settings: &Settings) {
+    if let Some((backend, device_id)) =
+        sdr_registry::parse_composite_name(&settings.channel.tx_device)
+    {
+        let tx_hz = settings.sdr_config_for(backend.id(), device_id).tx_freq_hz;
+        if backend.id() == "pluto" && tx_hz > 0 {
+            sdr_pluto::follow_tx_dial(device_id, tx_hz);
+        }
+    }
+}
+
+/// The saved XIT of a Pluto used for TX, at start-up. Afterwards only
+/// `set_xit` changes it: saves that finish out of order (one per keystroke)
+/// would otherwise put back an older value.
+fn apply_saved_xit(settings: &Settings) {
+    if let Some((backend, device_id)) =
+        sdr_registry::parse_composite_name(&settings.channel.tx_device)
+    {
+        if backend.id() == "pluto" {
+            sdr_pluto::xit::set_xit_hz(settings.sdr_config_for(backend.id(), device_id).xit_hz);
+        }
+    }
+}
+
+/// Operator XIT (Hz) of the SDR transmitter, live, the running
+/// transmission included; the frontend saves it.
+#[tauri::command]
+fn set_xit(hz: f32) {
+    sdr_pluto::xit::set_xit_hz(hz);
 }
 
 #[tauri::command]
@@ -368,7 +447,7 @@ fn list_serial_ports() -> Vec<String> {
 
 #[tauri::command]
 fn ptt_status(state: State<'_, AppState>) -> PttStatusEvent {
-    if !settings::load().ptt_enabled {
+    if !settings::load().channel.ptt_enabled {
         return PttStatusEvent {
             state: "off",
             message: "PTT désactivée".into(),
@@ -457,6 +536,7 @@ fn start_capture_from_wav(
 
 #[tauri::command]
 fn stop_capture(reason: StopReason, state: State<'_, AppState>) -> Result<(), String> {
+    state.voice.close_mic();
     let session = state.session.lock().map_err(|e| e.to_string())?.take();
     if let Some(s) = session {
         s.stop(reason);
@@ -592,19 +672,42 @@ fn set_radio_freq(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::SetFreq(hz))
 }
 
-/// French warnings when the CFO search of a searched profile does not fit
-/// an SSB receiver shifted by `shift_hz` with a `filter_hz` filter (spec
-/// sections 1 and 8); empty when the plan is sound.
+/// RX audio plan of an SSB receiver with a `filter_hz` filter.
+#[derive(serde::Serialize)]
+struct RxPlan {
+    /// The RX audio shift that goes with the filter.
+    shift_hz: f32,
+    /// French warnings when the CFO search of a searched profile does not
+    /// fit (spec sections 1 and 8); empty when the plan is sound.
+    warnings: Vec<String>,
+}
+
 #[tauri::command]
-fn rx_plan_warnings(shift_hz: f64, filter_hz: f64) -> Result<Vec<String>, String> {
+fn rx_audio_plan(filter_hz: f32) -> Result<RxPlan, String> {
     let cfg = settings::load();
-    let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.rx_profiles)?;
-    Ok(rx_plan::warnings(&profiles, shift_hz, filter_hz))
+    let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.channel.rx_profiles)?;
+    let shift_hz = sdr_core::rx_audio_shift_for(filter_hz);
+    let warnings = rx_plan::warnings(&profiles, f64::from(shift_hz), f64::from(filter_hz));
+    Ok(RxPlan { shift_hz, warnings })
 }
 
 #[tauri::command]
 fn recenter_lo(state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::Recenter)
+}
+
+/// The tuned point is the QO-100 beacon: correct the LNB LO from it, put
+/// the receiver back on the beacon and search it again. Ignored while the
+/// beacon is locked. The result comes as `radio_lnb_corrected`.
+#[tauri::command]
+fn calibrate_beacon(state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::CalibrateBeacon)
+}
+
+/// LNB LO (Hz) typed by the operator: the receiver moves, the dial stays.
+#[tauri::command]
+fn set_lnb_lo(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetLnb(hz))
 }
 
 /// TX attenuation in 1/100 dB, clamped to the AD9361 range and to `floor_db`
@@ -629,7 +732,10 @@ fn start_tune(
         return Err("La fonction Tune n'est disponible que sur le Pluto.".into());
     }
     let settings = settings::load();
-    qo100_band::check_station_tx(&settings, &device_name)?;
+    qo100_band::check_station_tx(&settings, &device_name, TxUse::Tune)?;
+    if !v5_worker_base::tx_slot_free(&mut *state.tx_handle.lock().map_err(|e| e.to_string())?) {
+        return Err("TX déjà en cours".into());
+    }
     let cfg = settings.sdr_config_for("pluto", device_id);
     if cfg.tx_freq_hz == 0 {
         return Err("Fréquence TX nulle — accordez d'abord (QO-100).".into());
@@ -653,6 +759,8 @@ fn start_tune(
         ) {
             eprintln!("[tune] {e}");
         }
+        // Ended by itself (30 s, error): no longer on the air.
+        stop_t.store(true, Ordering::Relaxed);
     });
     *state.tune_stop.lock().map_err(|e| e.to_string())? = Some(stop);
     *state.tune_atten.lock().map_err(|e| e.to_string())? = Some((atten, floor_db));
@@ -666,13 +774,27 @@ fn qo100_band_plan() -> Vec<qo100_band::Segment> {
 }
 
 /// Why a QO-100 transmission dialed at `sky_hz` (downlink) is refused
-/// (French), or `None` when it may go.
+/// (French), or `None` when it may go, for each use.
+#[derive(serde::Serialize)]
+struct TxRefusals {
+    modem: Option<String>,
+    voice: Option<String>,
+    tune: Option<String>,
+}
+
 #[tauri::command]
-fn qo100_tx_refusal(sky_hz: f64) -> Option<String> {
-    if !sky_hz.is_finite() || sky_hz < 0.0 {
-        return Some("Fréquence TX inconnue.".into());
+fn qo100_tx_refusals(sky_hz: f64) -> TxRefusals {
+    let refusal = |what| {
+        if !sky_hz.is_finite() || sky_hz < 0.0 {
+            return Some("Fréquence TX inconnue.".into());
+        }
+        qo100_band::tx_refusal(sky_hz.round() as u64, what)
+    };
+    TxRefusals {
+        modem: refusal(TxUse::Modem),
+        voice: refusal(TxUse::Voice),
+        tune: refusal(TxUse::Tune),
     }
-    qo100_band::tx_refusal(sky_hz.round() as u64)
 }
 
 /// Stop the CW tune carrier, if any.
@@ -750,6 +872,32 @@ fn set_squelch(dbfs: f32, enabled: bool, state: State<'_, AppState>) -> Result<(
     send_radio_cmd(&state, RadioUiCommand::SetSquelch(threshold))
 }
 
+/// Where the searched profiles land in the received audio, one band per
+/// symbol rate: with the RX audio shift of an SDR receiver in SSB. Also
+/// the top of that receiver's SSB filter, so that the spectrum shows the
+/// whole searched range.
+#[tauri::command]
+fn rx_mode_bands() -> Result<rx_plan::RxAudioView, String> {
+    let cfg = settings::load();
+    let profiles = rx_session::rx_profiles(cfg.channel_family.family(), &cfg.channel.rx_profiles)?;
+    let sdr = sdr_registry::parse_composite_name(&cfg.channel.rx_device)
+        .map(|(backend, id)| cfg.sdr_config_for(backend.id(), id));
+    let shift_hz = sdr.as_ref().map_or(0.0, |c| c.rx_audio_shift_hz());
+    let audio_top_hz = sdr
+        .filter(|c| c.rx_demod_mode == sdr_core::DemodMode::SsbUsb)
+        .map(|c| f64::from(sdr_dsp::ssb_rx_chain::ssb_high_hz(c.ssb_bandwidth_hz)));
+    Ok(rx_plan::RxAudioView {
+        bands: rx_plan::mode_bands(&profiles, f64::from(shift_hz)),
+        audio_top_hz,
+    })
+}
+
+/// Operator RIT (Hz) of the SDR receiver, live; the frontend saves it.
+#[tauri::command]
+fn set_rit(hz: f64, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetOperatorRit(hz))
+}
+
 #[tauri::command]
 fn set_monitor_output(device: Option<String>, state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(
@@ -761,6 +909,12 @@ fn set_monitor_output(device: Option<String>, state: State<'_, AppState>) -> Res
 #[tauri::command]
 fn set_monitor_volume(gain: f32, state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::SetVolume(gain))
+}
+
+/// Noise reduction of the SSB listening, strength 0 to 1; `None` = off.
+#[tauri::command]
+fn set_noise_reduction(strength: Option<f32>, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetNoiseReduction(strength))
 }
 
 // ------------------------------------------------------------ history
@@ -939,10 +1093,15 @@ fn main() {
 
     // WebKitGTK on the Pi: the DMA-BUF renderer corrupts the surface after a
     // fullscreen switch, and native Wayland drops the compositor link; both
-    // are process settings of the web view, not modem switches.
+    // are process settings of the web view, not modem switches. A value
+    // already set by the environment wins: newer WebKitGTK (the Flatpak
+    // runtime) renders in software without the DMA-BUF renderer, so the
+    // Flatpak sets WEBKIT_DISABLE_DMABUF_RENDERER=0.
     #[cfg(target_os = "linux")]
     {
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
         if std::env::var_os("GDK_BACKEND").is_none() {
             std::env::set_var("GDK_BACKEND", "x11");
         }
@@ -977,16 +1136,17 @@ fn main() {
             app_log::log("setup", "window created, loading settings");
             let ptt: SharedPtt = Arc::new(Mutex::new(None));
             let startup = settings::load();
+            apply_saved_xit(&startup);
             app_log::log(
                 "setup",
                 format!(
                     "settings: family {}, rx_device {:?}, tx_device {:?}, audio backend {:?}, PTT {} on {:?}",
                     startup.channel_family.as_str(),
-                    startup.rx_device,
-                    startup.tx_device,
+                    startup.channel.rx_device,
+                    startup.channel.tx_device,
                     startup.audio_backend,
-                    if startup.ptt_enabled { "on" } else { "off" },
-                    startup.ptt_port
+                    if startup.channel.ptt_enabled { "on" } else { "off" },
+                    startup.channel.ptt_port
                 ),
             );
             let status = compute_ptt_status(&ptt, &startup);
@@ -1013,6 +1173,7 @@ fn main() {
                 radio: Mutex::new(None),
                 tune_stop: Mutex::new(None),
                 tune_atten: Mutex::new(None),
+                voice: voice_cmd::VoiceState::default(),
             });
             setup_kiosk(app);
             app_log::log("setup", "done, loading the interface");
@@ -1034,6 +1195,7 @@ fn main() {
             ptt_status,
             get_settings,
             save_settings,
+            set_channel_family,
             effective_tx_level,
             start_capture,
             start_capture_from_wav,
@@ -1082,8 +1244,13 @@ fn main() {
             overlays_import_logo,
             overlays_logos_dir,
             set_radio_freq,
+            calibrate_beacon,
+            set_lnb_lo,
             recenter_lo,
-            rx_plan_warnings,
+            rx_audio_plan,
+            set_rit,
+            rx_mode_bands,
+            set_xit,
             start_tune,
             stop_tune,
             set_tune_power,
@@ -1093,11 +1260,17 @@ fn main() {
             set_antenna,
             set_deviation,
             qo100_band_plan,
-            qo100_tx_refusal,
+            qo100_tx_refusals,
+            voice_cmd::set_voice_mic,
+            voice_cmd::set_voice_processing,
+            voice_cmd::set_voice_return,
+            voice_cmd::voice_start,
+            voice_cmd::voice_stop,
             set_ssb_bandwidth,
             set_squelch,
             set_monitor_output,
             set_monitor_volume,
+            set_noise_reduction,
             frontend_log,
             startup_status,
         ])

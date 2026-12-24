@@ -5,7 +5,7 @@
 mod common;
 
 use common::{parallel, Channel, Gauss, FS};
-use v5_phy::connected::{burst_transmission_samples, BurstPlan, N_MIN};
+use v5_phy::connected::{burst_transmission_samples, transfer_profiles, BurstPlan, N_MIN};
 use v5_phy::modulate::TxOptions;
 use v5_phy::profile::Profile;
 use v5_phy::rx::connected::BurstDecoder;
@@ -16,13 +16,8 @@ use v5_phy::{ShortKind, FM_FAMILY};
 const HEAD: [u8; 36] = [0x5C; 36];
 const FIRST_ESI: u32 = 1000;
 
-/// The transfer profiles (LDPC 3/4).
 fn transfer_set() -> Vec<&'static Profile> {
-    let set: Vec<_> = FM_FAMILY
-        .profiles
-        .iter()
-        .filter(|p| p.k_bytes() == 216)
-        .collect();
+    let set: Vec<_> = transfer_profiles().collect();
     assert_eq!(set.len(), 13);
     set
 }

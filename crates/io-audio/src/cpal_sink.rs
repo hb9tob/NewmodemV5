@@ -7,11 +7,12 @@
 //! reaches the sound card is identical to what the OTA-validated
 //! pipeline produced before the extraction.
 
-use crate::traits::{IoError, PlaybackHandle, SampleSink};
+use crate::traits::{sleep_until, IoError, PlaybackHandle, SampleSink};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, SampleFormat, SampleRate, SupportedBufferSize};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
 
 /// Target ALSA/WASAPI output period, in ms. Mirrors the capture side's
 /// `TARGET_BUFFER_MS`: the default period the backend negotiates can be
@@ -38,6 +39,7 @@ impl SampleSink for CpalSink {
         device_name: &str,
         sample_rate: u32,
         samples: Vec<f32>,
+        not_before: Instant,
     ) -> Result<PlaybackHandle, IoError> {
         let host = cpal::default_host();
         let device = host
@@ -152,6 +154,7 @@ impl SampleSink for CpalSink {
             Err(e) => return Err(e),
         };
 
+        sleep_until(not_before);
         stream
             .play()
             .map_err(|e| IoError::Backend(format!("stream.play: {e}")))?;

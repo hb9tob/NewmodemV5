@@ -15,18 +15,18 @@ use crate::settings::Settings;
 /// user has disabled PTT (checkbox off, no port chosen, or no line
 /// selected).
 pub fn config_from_settings(s: &Settings) -> Option<PttConfig> {
-    if !s.ptt_enabled || s.ptt_port.trim().is_empty() {
+    if !s.channel.ptt_enabled || s.channel.ptt_port.trim().is_empty() {
         return None;
     }
-    if !s.ptt_use_rts && !s.ptt_use_dtr {
+    if !s.channel.ptt_use_rts && !s.channel.ptt_use_dtr {
         return None;
     }
     Some(PttConfig {
-        port: s.ptt_port.trim().to_string(),
-        use_rts: s.ptt_use_rts,
-        use_dtr: s.ptt_use_dtr,
-        rts_tx_high: s.ptt_rts_tx_high,
-        dtr_tx_high: s.ptt_dtr_tx_high,
+        port: s.channel.ptt_port.trim().to_string(),
+        use_rts: s.channel.ptt_use_rts,
+        use_dtr: s.channel.ptt_use_dtr,
+        rts_tx_high: s.channel.ptt_rts_tx_high,
+        dtr_tx_high: s.channel.ptt_dtr_tx_high,
     })
 }
 

@@ -17,7 +17,8 @@
 //!     that polls progress and releases PTT), so this is fine.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 #[derive(Debug)]
 pub enum IoError {
@@ -42,6 +43,15 @@ impl std::fmt::Display for IoError {
 
 impl std::error::Error for IoError {}
 
+/// How a playback started, from a backend that can tell.
+#[derive(Clone, Debug)]
+pub struct PlaybackStart {
+    /// When the first sample leaves the device.
+    pub signal_at: Instant,
+    /// Steps of the backend before it and their durations, in order.
+    pub stages: Vec<(&'static str, Duration)>,
+}
+
 /// Live handle on a running playback. Reads `pos` from the cpal callback
 /// (samples already drained into the device buffer). Drop the handle to
 /// stop audio output.
@@ -51,6 +61,9 @@ pub struct PlaybackHandle {
     /// Samples `pos` must run past `total_samples` before the last one has
     /// left the device buffer.
     drain: usize,
+    start: Option<PlaybackStart>,
+    /// Why the backend stopped before the end, once it has.
+    failure: Arc<Mutex<Option<String>>>,
     /// Holds the backend stream object alive (cpal::Stream today). Drop
     /// = stream stop. Boxed-as-Any to keep the trait backend-agnostic.
     _stream: Box<dyn std::any::Any>,
@@ -66,6 +79,8 @@ impl PlaybackHandle {
             pos,
             total_samples,
             drain: 0,
+            start: None,
+            failure: Arc::default(),
             _stream: stream,
         }
     }
@@ -76,6 +91,29 @@ impl PlaybackHandle {
     pub fn with_drain(mut self, drain: usize) -> Self {
         self.drain = drain;
         self
+    }
+
+    /// The backend knows when its first sample leaves the device, and what it
+    /// did before.
+    pub fn with_start(mut self, signal_at: Instant, stages: Vec<(&'static str, Duration)>) -> Self {
+        self.start = Some(PlaybackStart { signal_at, stages });
+        self
+    }
+
+    /// The backend writes into `failure` why it stopped before the end.
+    pub fn with_failure(mut self, failure: Arc<Mutex<Option<String>>>) -> Self {
+        self.failure = failure;
+        self
+    }
+
+    /// Why the playback stopped before the end, if it did: it will not
+    /// reach [`Self::is_done`].
+    pub fn failure(&self) -> Option<String> {
+        self.failure.lock().ok().and_then(|f| f.clone())
+    }
+
+    pub fn start(&self) -> Option<&PlaybackStart> {
+        self.start.as_ref()
     }
 
     /// Number of samples consumed by the cpal callback so far. Capped at
@@ -103,10 +141,19 @@ pub trait SampleSink: Send + Sync {
     /// `samples` must already include any DSP the caller wants applied
     /// (pre-emphasis, ATT, normalization). The sink only does the
     /// per-format clip-and-write to the device buffer.
+    ///
+    /// Nothing goes out before `not_before`, the end of the PTT guard time:
+    /// a backend that is slow to open prepares itself meanwhile.
     fn play_buffer(
         &self,
         device_name: &str,
         sample_rate: u32,
         samples: Vec<f32>,
+        not_before: Instant,
     ) -> Result<PlaybackHandle, IoError>;
+}
+
+/// Sleep until `instant`, if it is still ahead.
+pub(crate) fn sleep_until(instant: Instant) {
+    std::thread::sleep(instant.saturating_duration_since(Instant::now()));
 }

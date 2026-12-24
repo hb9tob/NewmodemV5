@@ -15,7 +15,7 @@ fn meminfo_available_mib() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/meminfo").ok()?;
     for line in s.lines() {
         if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            let kib: u64 = rest.trim().split_whitespace().next()?.parse().ok()?;
+            let kib: u64 = rest.split_whitespace().next()?.parse().ok()?;
             return Some(kib / 1024);
         }
     }
@@ -33,7 +33,7 @@ fn self_rss_mib() -> Option<u64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;
     for line in s.lines() {
         if let Some(rest) = line.strip_prefix("VmRSS:") {
-            let kib: u64 = rest.trim().split_whitespace().next()?.parse().ok()?;
+            let kib: u64 = rest.split_whitespace().next()?.parse().ok()?;
             return Some(kib / 1024);
         }
     }

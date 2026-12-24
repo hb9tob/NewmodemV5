@@ -208,7 +208,7 @@ pub fn tx_start(
     };
     *state.tx_archive.lock().map_err(|e| e.to_string())? = Some(archive_path.clone());
 
-    let wav_path = if cfg.tx_save_wav {
+    let wav_path = if cfg.channel.tx_save_wav {
         build_tx_wav_path(&save_dir, &args.filename, first_esi)
     } else {
         String::new()
@@ -216,7 +216,7 @@ pub fn tx_start(
     let out = TxOutput {
         device: args.tx_device.clone(),
         sink: tx_sink,
-        preemphasis: cfg.tx_preemphasis_enabled,
+        preemphasis: cfg.channel.tx_preemphasis_enabled,
         wav_path,
     };
     let sink = tx_event_sink(

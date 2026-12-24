@@ -10,6 +10,9 @@
 //! `sqrt(sum_p (E / E_p) |c_p|^2)` over `m_det` parts of the SF, and the
 //! peak is compared with the median of its own frequency row: `prior_k`
 //! within [`expected_tolerance`] of the prediction, `detection_k` beyond.
+//! The carrier moves along a line within the SF (an oscillator warming up at
+//! the start of a transmission: 1.7 Hz/s seen on air): its predicted rate is
+//! taken out first, then what is left of it.
 //! Timing (envelope peaks of the parts, slope fixed to the SFO), fine CFO
 //! and CTRL check are those of the search.
 //!
@@ -19,7 +22,7 @@
 
 use std::f64::consts::PI;
 
-use v5_dsp::acquisition::cfo::{coarse_psd, estimate_coarse_cfo_from_psd};
+use v5_dsp::acquisition::cfo::{coarse_psd, estimate_coarse_cfo_from_psd, CfoBand};
 use v5_dsp::acquisition::fd_acquire::{max_grid_step_hz, parabolic_peak};
 use v5_dsp::acquisition::rate_line::WindowSpectrum;
 use v5_dsp::demodulator::{downmix, matched_filter};
@@ -27,8 +30,8 @@ use v5_dsp::farrow::interp_complex;
 use v5_dsp::types::{Complex64, AUDIO_RATE};
 
 use super::acquire::{
-    expected_tolerance, median_positive, weighted_mean_fit, Acquirer, Detection, ProfileAcq,
-    BLOCK_GAIN_MIN, MAX_RESIDUAL_SYM, SFO_MAX_PPM,
+    drift_phase, expected_tolerance, median_positive, weighted_mean_fit, Acquirer, Detection,
+    ProfileAcq, BLOCK_GAIN_MIN, MAX_RESIDUAL_SYM, SFO_MAX_PPM,
 };
 
 /// Line SFO within this distance of the predicted one: same clock, the
@@ -48,15 +51,23 @@ const LAGS_PER_SYMBOL: usize = 4;
 pub enum SfSearch {
     /// Around the predicted start, +-`span_hz` plus one grid step around
     /// the predicted CFO, at most the policy's `cfo_track_max_hz`.
+    /// `cfo_hz`: at the SF centre, moving by `drift_hz_per_s`.
     Near {
         start: f64,
         sfo_ppm: f64,
         cfo_hz: f64,
+        drift_hz_per_s: f64,
         span_hz: f64,
     },
     /// Around the predicted start, on the full grid around the coarse CFO
-    /// of the span, SFO from the symbol-rate line.
-    Coarse { start: f64, sfo_ppm: f64 },
+    /// of the span, searched +-the policy's `cfo_near_hz` around the
+    /// predicted CFO; SFO from the symbol-rate line.
+    Coarse {
+        start: f64,
+        sfo_ppm: f64,
+        cfo_hz: f64,
+        drift_hz_per_s: f64,
+    },
     /// Exactly there: estimates from the neighbouring SFs, nothing searched.
     Exact {
         start: f64,
@@ -79,6 +90,15 @@ impl Baseband {
             self.y.get(i as usize).copied().unwrap_or_default()
         } else {
             Complex64::default()
+        }
+    }
+
+    /// Takes a carrier rate of `drift` Hz/s out; the carrier keeps its
+    /// frequency at window position `centre`.
+    fn remove_drift(&mut self, centre: f64, drift: f64) {
+        for (n, v) in self.y.iter_mut().enumerate() {
+            let at = self.first + n as f64 - centre;
+            *v *= Complex64::from_polar(1.0, drift_phase(at, drift));
         }
     }
 }
@@ -110,32 +130,45 @@ impl Acquirer {
         let fc = pa.profile.centre_hz;
         // Carrier part of a clock offset.
         let clock = |sfo_ppm: f64| fc / (1.0 + sfo_ppm * 1e-6) - fc;
-        let (start, sfo_ppm, offset, span_hz, confirm) = match *search {
+        let (start, sfo_ppm, offset, drift, span_hz, confirm) = match *search {
             SfSearch::Exact {
                 start,
                 sfo_ppm,
                 cfo_hz,
-            } => return self.detection_at(pa, window, start, sfo_ppm, cfo_hz),
+            } => return self.detection_at(pa, window, start, sfo_ppm, cfo_hz, 0.0),
             SfSearch::Near {
                 start,
                 sfo_ppm,
                 cfo_hz,
+                drift_hz_per_s,
                 span_hz,
             } => (
                 start,
                 sfo_ppm,
                 cfo_hz + clock(sfo_ppm),
+                drift_hz_per_s,
                 {
                     let part_s = pa.len as f64 / AUDIO_RATE as f64 / self.policy.m_det as f64;
                     (span_hz + max_grid_step_hz(part_s)).min(self.policy.cfo_track_max_hz)
                 },
                 true,
             ),
-            SfSearch::Coarse { start, sfo_ppm } => {
-                let band = &self.cfo_bands[self.band_of[slot]];
-                let offset = estimate_coarse_cfo_from_psd(&coarse_psd(window)?, band);
+            SfSearch::Coarse {
+                start,
+                sfo_ppm,
+                cfo_hz,
+                drift_hz_per_s,
+            } => {
+                let predicted = cfo_hz + clock(sfo_ppm);
+                let b = self.cfo_bands[self.band_of[slot]];
+                let band = CfoBand {
+                    center_hz: b.center_hz + predicted,
+                    search_radius_hz: self.policy.cfo_near_hz,
+                    ..b
+                };
+                let offset = predicted + estimate_coarse_cfo_from_psd(&coarse_psd(window)?, &band);
                 let span = self.policy.cfo_grid_span_hz + SFO_MAX_PPM * 1e-6 * fc;
-                (start, sfo_ppm, offset, span, false)
+                (start, sfo_ppm, offset, drift_hz_per_s, span, false)
             }
         };
         let line = self.line_of(&WindowSpectrum::new(window), self.rate_of[slot], offset);
@@ -162,17 +195,26 @@ impl Acquirer {
         if a >= b {
             return None;
         }
-        let bb = Baseband {
+        let mut bb = Baseband {
             y: matched_filter(&downmix(&window[a..b], fc + offset), &pa.taps),
             first: a as f64,
         };
+        // The predicted rate out of the carrier, then what the SF shows of it.
+        let half = self.half_sf(pa, eps);
+        bb.remove_drift(start + half, drift);
         let peak = self.known_symbol_peak(pa, &bb, start, eps, span_hz)?;
-        let (shift, residual, blocks_used) =
-            self.part_timing(pa, &bb, start + peak.u, eps, peak.f)?;
-        let start = start + peak.u + shift;
-        let rest = self.fine_cfo_on(pa, &bb.y, bb.first, start, eps, peak.f)?;
-        let cfo_hz = offset + peak.f + rest - clock(sfo_ppm);
-        let found = self.detection_at(pa, window, start, sfo_ppm, cfo_hz)?;
+        let predicted = start;
+        let found_at = start + peak.u;
+        let (f, rest) = self.carrier_line(pa, &bb.y, bb.first, found_at, eps, peak.f);
+        bb.remove_drift(found_at + half, rest);
+        let found_drift = drift + rest;
+        let (shift, residual, blocks_used) = self.part_timing(pa, &bb, found_at, eps, f)?;
+        let start = found_at + shift;
+        let rest = self.fine_cfo_on(pa, &bb.y, bb.first, start, eps, f)?;
+        // The predicted rate was taken out around the predicted centre.
+        let moved = drift * (start - predicted) / AUDIO_RATE as f64;
+        let cfo_hz = offset + moved + f + rest - clock(sfo_ppm);
+        let found = self.detection_at(pa, window, start, sfo_ppm, cfo_hz, found_drift)?;
         // Correlation normalised by the energy of the span.
         let e_known: f64 = pa.known.iter().map(|k| k.1.norm_sqr()).sum();
         let e_span = bb.y.iter().map(|v| v.norm_sqr()).sum::<f64>() / bb.y.len() as f64;
@@ -193,9 +235,12 @@ impl Acquirer {
         start: f64,
         sfo_ppm: f64,
         cfo_hz: f64,
+        drift_hz_per_s: f64,
     ) -> Option<Detection> {
         let eps = sfo_ppm * 1e-6;
-        let ctrl = self.ctrl_check(pa, window, start, eps, cfo_hz);
+        // The CTRL is at the start of the SF, the CFO at its centre.
+        let at_start = cfo_hz - drift_hz_per_s * self.half_sf(pa, eps) / AUDIO_RATE as f64;
+        let ctrl = self.ctrl_check(pa, window, start, eps, at_start);
         if ctrl.is_some_and(|c| !self.accepts(pa.profile, &c)) {
             return None;
         }
@@ -205,6 +250,7 @@ impl Acquirer {
             start,
             sfo_ppm,
             cfo_hz,
+            drift_hz_per_s,
             ratio: 0.0,
             rho: 0.0,
             fit_residual: 0.0,

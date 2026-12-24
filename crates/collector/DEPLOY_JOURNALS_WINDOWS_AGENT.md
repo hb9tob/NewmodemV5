@@ -30,7 +30,7 @@ Aucune nouvelle dépendance système. Le secret HMAC ne change pas.
 - L'adresse SSH du VPS n'est pas dans le dépôt : la lire dans
   `%USERPROFILE%\.ssh\config` (hôte du collecteur) ou la demander à Olivier.
   Ci-dessous : `<vps>` (connexion root, ou utilisateur avec `sudo`).
-- Domaine public : `hb9tob.duckdns.org`.
+- Domaine public : `hb9tob.ch` (l'ancien `hb9tob.duckdns.org` reste servi).
 
 Commandes à lancer depuis PowerShell (OpenSSH est livré avec Windows 11) ou
 Git Bash.
@@ -39,8 +39,8 @@ Git Bash.
 
 ```powershell
 ssh <vps> "hostname; uptime; df -h / /var/lib; free -m"
-curl.exe -s https://hb9tob.duckdns.org/api/v1/health          # → ok
-curl.exe -s -o NUL -w "%{http_code}\n" https://hb9tob.duckdns.org/journals   # 404 tant que l'ancienne version tourne
+curl.exe -s https://hb9tob.ch/api/v1/health          # → ok
+curl.exe -s -o NUL -w "%{http_code}\n" https://hb9tob.ch/journals   # 404 tant que l'ancienne version tourne
 ```
 
 Il faut au moins 1,5 Go libre sur `/` (build) et de la RAM + swap libres
@@ -120,10 +120,10 @@ ssh <vps> "systemctl restart newmodem-collector && sleep 2 && systemctl is-activ
 ## 7. Contrôles depuis le poste
 
 ```powershell
-curl.exe -s https://hb9tob.duckdns.org/api/v1/health                         # → ok
-curl.exe -s -o NUL -w "%{http_code}\n" https://hb9tob.duckdns.org/journals    # → 200
-curl.exe -s https://hb9tob.duckdns.org/api/v1/journals                        # → {"journals":[...]}
-curl.exe -s -o NUL -w "%{http_code}\n" https://hb9tob.duckdns.org/            # → 200 (sondages, inchangé)
+curl.exe -s https://hb9tob.ch/api/v1/health                         # → ok
+curl.exe -s -o NUL -w "%{http_code}\n" https://hb9tob.ch/journals    # → 200
+curl.exe -s https://hb9tob.ch/api/v1/journals                        # → {"journals":[...]}
+curl.exe -s -o NUL -w "%{http_code}\n" https://hb9tob.ch/            # → 200 (sondages, inchangé)
 ```
 
 ### Envoi de test d'un journal
@@ -136,7 +136,7 @@ VPS) sans l'afficher.
 /c/Users/tous/radioconda/python.exe - <<'PY'
 import gzip, hashlib, hmac, json, time, requests
 SECRET = open('crates/collector/secret.txt').read().strip().encode()
-URL = 'https://hb9tob.duckdns.org/api/v1/journal'
+URL = 'https://hb9tob.ch/api/v1/journal'
 callsign = 'HB9TOB'
 ts = int(time.time())
 metadata = json.dumps({"callsign": callsign, "gui_version": "deploy-smoke-test",
@@ -167,7 +167,7 @@ renvoyé dans `folder` :
 
 ```powershell
 ssh <vps> "rm -rf /var/lib/newmodem-collector/journals/<folder>"
-curl.exe -s https://hb9tob.duckdns.org/api/v1/journals    # ne doit plus le lister
+curl.exe -s https://hb9tob.ch/api/v1/journals    # ne doit plus le lister
 ```
 
 ## 8. Retour arrière
@@ -188,5 +188,5 @@ Le dépôt peut rester sur `feat/modem-journal` : seul le binaire installé comp
 - toute anomalie, sans jamais citer le contenu du secret.
 
 Ensuite, côté GUI : l'URL du collecteur dans Paramètres doit être
-`https://hb9tob.duckdns.org` (un POST en http est redirigé par nginx et perd son
+`https://hb9tob.ch` (un POST en http est redirigé par nginx et perd son
 contenu).

@@ -320,6 +320,7 @@ impl RxEngine {
         let prior = Prior {
             sfo_ppm: self.sfo_prior(),
             cfo_hz: self.cfo_hz,
+            near_only: lock && !self.windows.is_multiple_of(self.policy.far_every),
             expected: if self.follows() {
                 Vec::new()
             } else {
@@ -437,20 +438,29 @@ impl RxEngine {
                 start,
                 sfo_ppm,
                 cfo_hz,
+                drift_hz_per_s,
                 span_hz,
             } => (
                 SfSearch::Near {
                     start: start - t0,
                     sfo_ppm,
                     cfo_hz,
+                    drift_hz_per_s,
                     span_hz,
                 },
                 start,
             ),
-            SfSearch::Coarse { start, sfo_ppm } => (
+            SfSearch::Coarse {
+                start,
+                sfo_ppm,
+                cfo_hz,
+                drift_hz_per_s,
+            } => (
                 SfSearch::Coarse {
                     start: start - t0,
                     sfo_ppm,
+                    cfo_hz,
+                    drift_hz_per_s,
                 },
                 start,
             ),
@@ -506,10 +516,13 @@ impl RxEngine {
         let span = (span_from(f.start), end);
         let advance_s = end.saturating_sub(self.done_to) as f64 / FS;
         let drift = self.policy.cfo_drift_hz_per_s * (f.start - f.cfo_at).abs() / FS;
+        let cfo_hz = f.predicted_cfo(self.cfo_hz.unwrap_or(self.decoder.audio_shift_hz()));
+        let drift_hz_per_s = f.drift_hz_per_s;
         let near = SfSearch::Near {
             start: f.start,
             sfo_ppm,
-            cfo_hz: self.cfo_hz.unwrap_or(self.decoder.audio_shift_hz()),
+            cfo_hz,
+            drift_hz_per_s,
             span_hz: drift,
         };
         let Some((mut found, _)) = self.attempt(p, f.counter, near, span, end, out) else {
@@ -543,6 +556,8 @@ impl RxEngine {
             let coarse = SfSearch::Coarse {
                 start: f.start,
                 sfo_ppm,
+                cfo_hz,
+                drift_hz_per_s,
             };
             if let Some((again, gained)) = self.attempt(p, f.counter, coarse, span, end, out) {
                 self.follow_stats.retries[0] += 1;
@@ -677,16 +692,17 @@ impl RxEngine {
             .prune(end.saturating_sub(samples(TRACK_KEEP_S)));
         self.done_to = end;
 
-        if let Some((p, sc)) = res
+        if let Some((sf, sc)) = res
             .sfs
             .iter()
             .filter(|s| s.ctrl.is_some() || !s.cws.is_empty())
-            .filter_map(|s| s.scope.as_ref().map(|sc| (s.start, s.profile, sc)))
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, p, sc)| (p, sc))
+            .filter_map(|s| s.scope.as_ref().map(|sc| (s, sc)))
+            .max_by(|a, b| a.0.start.total_cmp(&b.0.start))
         {
             out.push(RxEvent::Scope {
-                profile: p.name.to_string(),
+                profile: sf.profile.name.to_string(),
+                cfo_hz: sf.cfo_hz - self.decoder.audio_shift_hz(),
+                drift_hz_per_s: sf.drift_hz_per_s,
                 symbols: sc.symbols.clone(),
                 phase_t: sc.phase_t.clone(),
                 phase_obs: sc.phase_obs.clone(),

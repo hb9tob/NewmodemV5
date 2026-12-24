@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.hb9tob.NewModemV5</id>
+  <name>NewModem V5</name>
+  <summary>Send files and images over amateur radio</summary>
+  <summary xml:lang="fr">Transmission de fichiers et d'images en radioamateur</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.hb9tob">
+    <name>HB9TOB</name>
+  </developer>
+  <description>
+    <p>
+      NewModem V5 is a data modem for radio amateurs. It sends files and
+      images through a narrow-band FM transceiver or the QO-100
+      geostationary satellite, with LDPC and RaptorQ coding so that a file
+      can be completed from several transmissions.
+    </p>
+    <ul>
+      <li>Sound card, RTL-SDR or ADALM-Pluto (SDRplay only outside the Flatpak)</li>
+      <li>Profiles from robust to fast, for weak and strong signals</li>
+      <li>QO-100: lock on the beacon, band plan, Pluto transmitter, SSB phone</li>
+      <li>Images encoded in AVIF before sending</li>
+    </ul>
+    <p xml:lang="fr">
+      NewModem V5 est un modem de données pour radioamateurs. Il transmet
+      fichiers et images par un émetteur-récepteur FM à bande étroite ou par
+      le satellite géostationnaire QO-100, avec un codage LDPC et RaptorQ qui
+      permet de compléter un fichier sur plusieurs transmissions.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.hb9tob.NewModemV5.desktop</launchable>
+  <url type="homepage">https://github.com/hb9tob/NewmodemV5</url>
+  <url type="bugtracker">https://github.com/hb9tob/NewmodemV5/issues</url>
+  <url type="vcs-browser">https://github.com/hb9tob/NewmodemV5</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/hb9tob/NewmodemV5/main/docs/rx.png</image>
+      <caption>An image received from an RTL-SDR, decoded with RaptorQ</caption>
+    </screenshot>
+  </screenshots>
+  <categories>
+    <category>HamRadio</category>
+    <category>Network</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="5.8.2" date="2026-12-22">
+      <description>
+        <p>Collector moved to https://hb9tob.ch (saved former addresses follow); Settings: channel family after the callsign, relay kept per family (QO100 in QO-100).</p>
+      </description>
+    </release>
+    <release version="5.8.1" date="2026-12-21">
+      <description>
+        <p>RX tab: the audio spectrum reaches the top of the SSB filter, so the whole searched range is shown.</p>
+      </description>
+    </release>
+    <release version="5.8.0" date="2026-12-21">
+      <description>
+        <p>RX tab: received audio spectrum with the place of each mode, RIT and XIT for SDR stations, carrier offset and rate in the phase view; QO-100 RX shift follows the SSB band; Pluto file transmission fixed.</p>
+      </description>
+    </release>
+    <release version="5.7.0" date="2026-12-20">
+      <description>
+        <p>QO-100: carrier searched over +-2 kHz and followed when it drifts; Pluto link loss reported; FM 128APSK and 256APSK profiles.</p>
+      </description>
+    </release>
+    <release version="5.6.0" date="2026-12-19">
+      <description>
+        <p>SSB phone on QO-100 with the ADALM-Pluto: microphone, speech compressor, own power.</p>
+      </description>
+    </release>
+    <release version="5.5.0" date="2026-12-17">
+      <description>
+        <p>QO-100 beacon lock and TURBO++ profile, Pluto TX in 0.4 s.</p>
+      </description>
+    </release>
+  </releases>
+</component>

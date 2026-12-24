@@ -160,7 +160,6 @@ pub fn band_signal_ratio(psd: &[f64], band: &CfoBand) -> f64 {
 pub fn estimate_coarse_cfo_from_psd(psd: &[f64], band: &CfoBand) -> f64 {
     let n = COARSE_FFT_SIZE;
     let bin_hz = AUDIO_RATE as f64 / n as f64;
-    let half = psd.len();
 
     // Raised-cosine power template, sampled at bin spacing, ±edge_out around 0.
     let edge_out = band.half_bw_hz();
@@ -169,37 +168,31 @@ pub fn estimate_coarse_cfo_from_psd(psd: &[f64], band: &CfoBand) -> f64 {
         .map(|b| band.rc_power(b as f64 * bin_hz))
         .collect();
 
-    let lo_center = ((band.center_hz - band.search_radius_hz) / bin_hz).floor() as isize;
+    // A centre under Rs / 2 would put the band below 0 Hz.
+    let lowest = band.center_hz - band.search_radius_hz;
+    let lo_center = (lowest.max(band.symbol_rate / 2.0) / bin_hz).floor() as isize;
     let hi_center = ((band.center_hz + band.search_radius_hz) / bin_hz).ceil() as isize;
-
-    let corr = |center_bin: isize| -> f64 {
-        let mut acc = 0.0;
-        for (j, &w) in tmpl.iter().enumerate() {
-            let bin = center_bin - tmpl_half + j as isize;
-            if bin >= 0 && (bin as usize) < half {
-                acc += psd[bin as usize] * w;
-            }
-        }
-        acc
-    };
-
-    let mut best_bin = lo_center;
-    let mut best_corr = f64::NEG_INFINITY;
-    for c in lo_center..=hi_center {
-        let v = corr(c);
-        if v > best_corr {
-            best_corr = v;
-            best_bin = c;
-        }
+    if hi_center < lo_center || psd.iter().all(|&p| p <= 0.0) {
+        return 0.0;
     }
+
+    let first = lo_center - tmpl_half;
+    let n_centers = (hi_center - lo_center + 1) as usize;
+    let span: Vec<f64> = (first..first + (n_centers + tmpl.len() - 1) as isize)
+        .map(|b| usize::try_from(b).ok().and_then(|b| psd.get(b)))
+        .map(|p| p.copied().unwrap_or(0.0))
+        .collect();
+    let corr = sliding_correlation(&span, &tmpl);
+    let best = (0..n_centers)
+        .max_by(|&i, &j| corr[i].total_cmp(&corr[j]))
+        .unwrap_or(0);
+    let best_bin = lo_center + best as isize;
 
     // Parabolic interpolation on the correlation curve for sub-bin resolution
     // (only when the peak is interior to the search range).
     let mut frac = 0.0f64;
-    if best_bin > lo_center && best_bin < hi_center {
-        let pm = corr(best_bin - 1);
-        let p0 = best_corr;
-        let pp = corr(best_bin + 1);
+    if best > 0 && best + 1 < n_centers {
+        let (pm, p0, pp) = (corr[best - 1], corr[best], corr[best + 1]);
         let denom = pm - 2.0 * p0 + pp;
         if denom.abs() > f64::EPSILON {
             frac = (0.5 * (pm - pp) / denom).clamp(-0.5, 0.5);
@@ -208,6 +201,25 @@ pub fn estimate_coarse_cfo_from_psd(psd: &[f64], band: &CfoBand) -> f64 {
 
     let best_center_hz = (best_bin as f64 + frac) * bin_hz;
     best_center_hz - band.center_hz
+}
+
+/// `sum_j x[i + j] t[j]` for every `i` where `t` lies inside `x`, by FFT: the
+/// cost hardly depends on the number of positions.
+fn sliding_correlation(x: &[f64], t: &[f64]) -> Vec<f64> {
+    let n = x.len().next_power_of_two();
+    let plans = get_or_build_plans(n);
+    let spectrum = |v: &[f64]| {
+        let mut b: Vec<Complex64> = v.iter().map(|&v| Complex64::new(v, 0.0)).collect();
+        b.resize(n, Complex64::new(0.0, 0.0));
+        plans.forward.process(&mut b);
+        b
+    };
+    let mut prod = spectrum(x);
+    for (a, b) in prod.iter_mut().zip(spectrum(t)) {
+        *a *= b.conj() / n as f64;
+    }
+    plans.inverse.process(&mut prod);
+    prod[..=x.len() - t.len()].iter().map(|c| c.re).collect()
 }
 
 /// `x` (real passband at [`AUDIO_RATE`]) moved up by `shift_hz` (down when
@@ -344,6 +356,21 @@ fn welch_psd(window: &[f32], nfft: usize) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sliding_correlation_is_the_direct_sum() {
+        for (nx, nt) in [(1600, 205), (1024, 1024), (300, 1)] {
+            let v = |i: usize, k: f64| ((i as f64 * k).sin() + 1.0) * 1e3;
+            let x: Vec<f64> = (0..nx).map(|i| v(i, 1.7)).collect();
+            let t: Vec<f64> = (0..nt).map(|i| v(i, 0.9)).collect();
+            let got = sliding_correlation(&x, &t);
+            assert_eq!(got.len(), nx - nt + 1);
+            for (i, g) in got.iter().enumerate() {
+                let want: f64 = t.iter().zip(&x[i..]).map(|(a, b)| a * b).sum();
+                assert!((g - want).abs() <= 1e-9 * want.abs(), "{i}: {g} {want}");
+            }
+        }
+    }
 
     fn test_band() -> CfoBand {
         // Rs=1500, beta=0.20 → occupied ≈ 1800 Hz.

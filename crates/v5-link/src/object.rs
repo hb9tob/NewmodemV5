@@ -116,7 +116,7 @@ mod tests {
             .iter()
             .filter(|p| p.k_bytes() == OBJECT_T_BYTES)
             .count();
-        assert_eq!(n, 13);
+        assert_eq!(n, 19);
     }
 
     #[test]

@@ -38,6 +38,10 @@
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="2"/><path d="M12 16v4"/><path d="M8 8.5a5 5 0 018 0"/><path d="M5.5 6a8.5 8.5 0 0113 0"/></svg>
       <span class="tab-label" data-i18n="tabs.radio">Radio</span>
     </button>
+    <button class="tab" id="tab-btn-beacon" data-tab="beacon" data-i18n-title="tabs.beacon" title="Balise" hidden>
+      <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9.5" y="9.5" width="5" height="5"/><path d="M9.5 12H3M14.5 12H21M3 9.5v5M21 9.5v5"/><path d="M12 14.5v3"/><path d="M9 20a4.5 4.5 0 016 0"/></svg>
+      <span class="tab-label" data-i18n="tabs.beacon">Balise</span>
+    </button>
     <button class="tab" data-tab="sessions" data-i18n-title="tabs.sessions" title="Sessions">
       <svg class="tab-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/></svg>
       <span class="tab-label" data-i18n="tabs.sessions">Sessions</span>
@@ -100,7 +104,28 @@
         <div class="rx-placeholder" data-i18n="rx.placeholder">En attente d'image…</div>
       </div>
       <canvas id="constellation-canvas" class="rx-constellation" width="260" height="260"></canvas>
-      <canvas id="pilot-phase-canvas" class="rx-pilot-phase" width="600" height="120"></canvas>
+      <!-- Bottom strip: phase estimate of the SF (left half), received audio
+           spectrum with the mode bands and the SDR RIT / XIT (right half). -->
+      <div class="rx-scopes">
+        <canvas id="pilot-phase-canvas" class="rx-pilot-phase" width="600" height="120"></canvas>
+        <div class="rx-audio">
+          <div class="rx-offsets">
+            <label id="rx-rit-wrap" hidden data-i18n-title="rx.rit_tip"
+                   title="Décale la réception du SDR, en Hz, sans couper la réception">
+              <span data-i18n="rx.rit">RIT</span>
+              <input type="number" id="rx-rit" min="-3000" max="3000" step="10" value="0" />
+              <span>Hz</span>
+            </label>
+            <label id="rx-xit-wrap" hidden data-i18n-title="rx.xit_tip"
+                   title="Décale l'émission du SDR, en Hz, même pendant une émission">
+              <span data-i18n="rx.xit">XIT</span>
+              <input type="number" id="rx-xit" min="-3000" max="3000" step="10" value="0" />
+              <span>Hz</span>
+            </label>
+          </div>
+          <canvas id="rx-audio-canvas" class="rx-audio-spectrum" width="600" height="120"></canvas>
+        </div>
+      </div>
     </section>
     <section id="tab-tx" class="tab-panel tx-layout">
       <div class="tx-image-area">
@@ -130,8 +155,8 @@
         <fieldset>
           <legend data-i18n="tx.legend_resize">Redimensionnement</legend>
           <label><input type="radio" name="tx-resize" value="none"> <span data-i18n="tx.resize_none">Aucun</span></label>
-          <label><input type="radio" name="tx-resize" value="1920x1024"> 1920 × 1024</label>
-          <label><input type="radio" name="tx-resize" value="800x600" checked> 800 × 600</label>
+          <label><input type="radio" name="tx-resize" value="1920x1080" checked> 1920 × 1080</label>
+          <label><input type="radio" name="tx-resize" value="800x600"> 800 × 600</label>
           <label><input type="radio" name="tx-resize" value="free"> <span data-i18n="tx.resize_free">Libre</span></label>
           <div id="tx-resize-free" class="tx-resize-free" hidden>
             <input type="number" id="tx-free-w" min="16" step="1"> ×
@@ -141,19 +166,19 @@
 
         <fieldset>
           <legend data-i18n="tx.legend_quality">Qualité AVIF</legend>
-          <input type="range" id="tx-quality" min="0" max="100" value="10">
+          <input type="range" id="tx-quality" min="0" max="100" value="30">
           <div class="tx-quality-row">
-            <span>q = <span id="tx-quality-val">10</span></span>
+            <span>q = <span id="tx-quality-val">30</span></span>
             <span class="tx-hint" data-i18n="tx.quality_hint">AVIF 4:2:0</span>
           </div>
           <label class="tx-speed-label" for="tx-speed">
             <span data-i18n="tx.speed_label">Vitesse encodeur</span>
             <span class="tx-hint" data-i18n="tx.speed_hint">1 = max compression/lent · 10 = rapide/moins bon</span>
           </label>
-          <input type="range" id="tx-speed" min="1" max="10" value="6">
+          <input type="range" id="tx-speed" min="1" max="10" value="4">
           <div class="tx-quality-row">
-            <span>speed = <span id="tx-speed-val">6</span></span>
-            <span class="tx-hint" id="tx-speed-hint" data-i18n="tx.speed_balanced">équilibré</span>
+            <span>speed = <span id="tx-speed-val">4</span></span>
+            <span class="tx-hint" id="tx-speed-hint">—</span>
           </div>
         </fieldset>
 
@@ -324,6 +349,28 @@
           <div class="tx-hint" data-i18n="settings.callsign_hint">Affiché dans les en-têtes transmis.</div>
         </fieldset>
         <fieldset>
+          <legend data-i18n="settings.legend_channel_family">Famille de canal</legend>
+          <select id="channel-family-select">
+            <option value="fm" data-i18n="settings.channel_family_fm">FM (relais NBFM)</option>
+            <option value="qo100" data-i18n="settings.channel_family_qo100">QO-100 (transpondeur NB, USB)</option>
+          </select>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.channel_family_hint">
+            Choisit la table de profils de l'émission et de la réception.
+            Elle n'est pas transmise : l'émetteur et le récepteur doivent
+            être réglés sur la même famille. Un changement relance la
+            réception en cours.
+          </p>
+          <label class="ptt-row" style="margin-top: 0.7rem;">
+            <input type="checkbox" id="beacon-messages-enabled">
+            <span data-i18n="settings.beacon_messages">Afficher les messages de la balise QO-100</span>
+          </label>
+          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.beacon_messages_hint">
+            Ajoute l'onglet Balise, en QO-100 avec un récepteur SDR et le LNB
+            activé : textes envoyés par la balise BPSK, lus quand elle est
+            verrouillée.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend data-i18n="settings.legend_station">Station</legend>
           <div class="sounder-row sounder-meta-grid">
             <label><span data-i18n="settings.station_tx_rig">Rig TX</span>
@@ -363,19 +410,6 @@
           </div>
         </fieldset>
         <fieldset>
-          <legend data-i18n="settings.legend_channel_family">Famille de canal</legend>
-          <select id="channel-family-select">
-            <option value="fm" data-i18n="settings.channel_family_fm">FM (relais NBFM)</option>
-            <option value="qo100" data-i18n="settings.channel_family_qo100">QO-100 (transpondeur NB, USB)</option>
-          </select>
-          <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.channel_family_hint">
-            Choisit la table de profils de l'émission et de la réception.
-            Elle n'est pas transmise : l'émetteur et le récepteur doivent
-            être réglés sur la même famille. Un changement relance la
-            réception en cours.
-          </p>
-        </fieldset>
-        <fieldset>
           <legend data-i18n="settings.legend_rx_device">Périphérique réception (RX)</legend>
           <select id="rx-device-select">
             <option data-i18n="settings.loading">Chargement…</option>
@@ -385,7 +419,7 @@
             <div id="rx-profiles-list" class="rx-profiles-list"></div>
             <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.rx_profiles_hint">
               Par défaut : tous sauf les profils LDPC 5/6 (FM : HIGH56,
-              HIGH+56). Moins de profils = moins de calcul (utile sur
+              HIGH+56) et les 128/256APSK. Moins de profils = moins de calcul (utile sur
               Raspberry Pi). L'onglet TX ne propose que les profils cochés.
               Pris en compte au prochain démarrage RX.
             </p>
@@ -516,7 +550,7 @@
           <legend data-i18n="settings.legend_collector">Collecteur de sondages (Phase D)</legend>
           <label class="ptt-row">
             <span data-i18n="settings.collector_url">URL :</span>
-            <input type="url" id="collector-url" placeholder="https://hb9tob-modem.duckdns.org">
+            <input type="url" id="collector-url" placeholder="https://hb9tob.ch">
           </label>
           <p class="tx-hint" style="margin: 0.4rem 0 0;" data-i18n="settings.collector_hint">
             Si renseigné, à la fin de chaque capture brute le GUI propose
@@ -587,6 +621,11 @@
         </fieldset>
         <div class="settings-status" id="settings-status">—</div>
       </div>
+    </section>
+    <section id="tab-beacon" class="tab-panel beacon-layout">
+      <div id="beacon-status" class="radio-beacon-status"></div>
+      <p id="beacon-empty" class="tx-hint" data-i18n="beacon.empty">Aucun message reçu. La balise en envoie un toutes les 23 secondes environ.</p>
+      <div id="beacon-messages" class="beacon-messages"></div>
     </section>
     <section id="tab-sessions" class="tab-panel sessions-layout">
       <div class="sessions-toolbar">
@@ -922,12 +961,14 @@
             <button id="radio-freq-set" data-i18n="radio.tune">Accorder</button>
           </div>
           <div class="radio-step-row">
-            <button class="radio-step" data-step="-25000">−25k</button>
-            <button class="radio-step" data-step="-12500">−12.5k</button>
-            <button class="radio-step" data-step="-1000">−1k</button>
-            <button class="radio-step" data-step="1000">+1k</button>
-            <button class="radio-step" data-step="12500">+12.5k</button>
-            <button class="radio-step" data-step="25000">+25k</button>
+            <!-- Rank in the family's steps (FREQ_STEPS_HZ, radio.js), which
+                 also writes the labels. -->
+            <button class="radio-step" data-step="-3"></button>
+            <button class="radio-step" data-step="-2"></button>
+            <button class="radio-step" data-step="-1"></button>
+            <button class="radio-step" data-step="1"></button>
+            <button class="radio-step" data-step="2"></button>
+            <button class="radio-step" data-step="3"></button>
           </div>
           <div id="radio-band-presets" class="radio-band-presets">
             <button class="radio-band" data-freq="145500000">2 m</button>
@@ -945,8 +986,6 @@
               <span data-i18n="radio.tx_freq">Fréquence TX</span>
               <span id="radio-tx-freq-display" class="radio-tx-freq">—</span>
             </div>
-            <!-- QO-100: why a TX at the dialed frequency is refused (band plan). -->
-            <div id="radio-tx-band" class="radio-tx-band" hidden></div>
           </div>
         </div>
         <!-- Top-right: audio spectrum + monitoring -->
@@ -961,11 +1000,14 @@
                    data-i18n-title="radio.fm_excursion_tip"
                    title="Déviation FM crête (avant dé-emphase) — rouge = surmodulation">Excursion FM</div>
               <canvas id="radio-fm-excursion" class="radio-fm-excursion"></canvas>
-              <!-- Calibrate the LNB LO on the QO-100 BPSK beacon: shown only in
-                   SSB within ±10 kHz of 10489.750 — see updateBeaconCalButton. -->
+              <!-- Calibrate the LNB LO on the QO-100 BPSK beacon by hand: shown
+                   only in SSB, at any tuned point while the beacon is not
+                   locked, greyed while it is — see updateBeaconCalButton. -->
               <button id="radio-beacon-cal" class="radio-beacon-cal" hidden
                       data-i18n="radio.beacon_cal" data-i18n-title="radio.beacon_cal_tip"
-                      title="Caler l'OL LNB sur la balise BPSK (10489.750) et recentrer dessus">⌖ Caler sur balise</button>
+                      title="Le point accordé est la balise BPSK (10489.750) : corrige l'OL LNB, recentre et relance la recherche. Inactif si la balise est verrouillée.">⌖ Caler sur balise</button>
+              <!-- QO-100 beacon lock: searching / locked + RIT / lost. -->
+              <div id="radio-beacon-status" class="radio-beacon-status" hidden></div>
             </div>
           </div>
           <div class="radio-monitor-row">
@@ -1007,14 +1049,14 @@
               <option value="2700" selected>2,7 kHz</option>
               <option value="3600">3,6 kHz</option>
               <option value="5500">5,5 kHz</option>
+              <option value="7000">7 kHz</option>
             </select>
-            <!-- RX audio shift (spec section 1): the SDR LO sits this much
-                 lower, the modem audio comes out higher and the decoder
-                 searches there. Open-time: a change restarts the RX. -->
+            <!-- RX audio shift (spec section 1), set by the band: the SDR LO
+                 sits this much lower, the modem audio comes out higher and
+                 the decoder searches there. Shown, not typed. -->
             <span data-i18n="radio.rx_shift" data-i18n-title="radio.rx_shift_tip"
-                  title="Décalage audio RX : l'OL du récepteur est placé d'autant plus bas, le signal sort plus haut dans l'audio et le décodeur le cherche là. QO-100 : 1300 Hz avec la bande 5,5 kHz. Redémarre la réception.">Décal. RX</span>
-            <input type="number" id="radio-rx-shift" min="-3000" max="3000" step="50" value="0" />
-            <span>Hz</span>
+                  title="Décalage audio RX, fixé par la bande : 2200 Hz en 7 kHz, 1300 Hz en 5,5 kHz, aucun jusqu'à 3,6 kHz. L'OL du récepteur est placé d'autant plus bas pour trouver une station jusqu'à 2 kHz de l'accord. Changer de bande redémarre la réception si le décalage change.">Décal. RX</span>
+            <span id="radio-rx-shift">0 Hz</span>
             <span id="radio-rx-plan-warn" class="radio-rx-plan-warn" hidden>⚠</span>
           </label>
           <label class="radio-ctl">
@@ -1081,8 +1123,56 @@
                     data-i18n="tx.btn_more">TX more</button>
             <button id="radio-tx-stop" class="radio-tx-btn radio-tx-stop" type="button" disabled
                     data-i18n="tx.btn_stop" data-i18n-title="radio.tx_stop_tip"
-                    title="Arrêter l'émission (TX et Tune)">Stop</button>
+                    title="Arrêter l'émission (TX, Tune et phonie)">Stop</button>
           </span>
+        </div>
+        <!-- SSB phone (QO-100): tabs/voice.js. -->
+        <div id="voice-row" class="radio-controls" hidden>
+          <label class="radio-ctl">
+            <span data-i18n="voice.mic">Micro</span>
+            <select id="voice-mic" class="voice-mic" data-i18n-title="voice.mic_tip"
+                    title="Microphone de la phonie, en 48 kHz">
+              <option value="" data-i18n="voice.mic_off">— Aucun —</option>
+            </select>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.gain_tip"
+                 title="Gain du micro : la voix doit atteindre le haut de la barre sans passer au rouge">
+            <span data-i18n="voice.gain">Gain micro</span>
+            <input type="range" id="voice-gain" min="-20" max="40" step="1" value="0" />
+            <span id="voice-gain-label">0 dB</span>
+            <span class="voice-vu"><span id="voice-vu-bar"></span></span>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.comp_tip"
+                 title="Compresseur de parole : plus de puissance moyenne, mieux compris quand c'est faible">
+            <input type="checkbox" id="voice-comp-on" />
+            <span data-i18n="voice.comp">Compresseur</span>
+            <input type="range" id="voice-comp" min="0" max="20" step="1" value="12" />
+            <span id="voice-comp-label">12 dB</span>
+          </label>
+          <!-- Pluto attenuation for voice, shown as power like radio-tx-att. -->
+          <label class="radio-ctl">
+            <span data-i18n="voice.tx_power" data-i18n-title="voice.tx_power_tip"
+                  title="Puissance d'émission de la voix, séparée de celle du numérique">Puiss. voix</span>
+            <button type="button" class="radio-step" data-voice-pwr-step="-1"
+                    data-i18n-title="radio.tx_power_down" title="−1 dB">▼</button>
+            <input type="range" id="voice-tx-att" min="20" max="89.75" step="0.25" value="36" dir="rtl" />
+            <button type="button" class="radio-step" data-voice-pwr-step="1"
+                    data-i18n-title="radio.tx_power_up" title="+1 dB">▲</button>
+            <span id="voice-tx-att-label">-36 dB</span>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.nr_tip"
+                 title="Réduit le bruit de fond de l'écoute. Le décodeur n'est pas concerné.">
+            <input type="checkbox" id="voice-nr-on" />
+            <span data-i18n="voice.nr">Antibruit</span>
+            <input type="range" id="voice-nr" min="5" max="100" step="5" value="50" />
+            <span id="voice-nr-label">50 %</span>
+          </label>
+          <label class="radio-ctl" data-i18n-title="voice.return_tip"
+                 title="Entendre la descente du satellite pendant l'émission (casque conseillé)">
+            <input type="checkbox" id="voice-return" />
+            <span data-i18n="voice.return">Écouter le retour</span>
+          </label>
+          <button id="voice-ptt" class="voice-ptt" type="button" disabled>PTT</button>
         </div>
         <div class="radio-spectrum-wrap">
           <canvas id="radio-rf-fft" class="radio-rf-fft"></canvas>

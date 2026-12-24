@@ -108,6 +108,9 @@ pub struct Prior {
     pub sfo_ppm: Option<f64>,
     /// CFO of the last superframe decoded (Hz, as [`SfResult::cfo_hz`]).
     pub cfo_hz: Option<f64>,
+    /// Search the carrier only near the expected audio centre (the
+    /// policy's `cfo_near_hz`), and around `cfo_hz`.
+    pub near_only: bool,
     /// Predicted SF starts (absolute sample of the centre of CTRL sync
     /// symbol 0).
     pub expected: Vec<ExpectedSf>,
@@ -197,6 +200,8 @@ pub struct SfResult {
     /// `centre_hz / (1 + sfo) + cfo_hz`. 0 for a family whose carrier is
     /// tied to the clock (FM).
     pub cfo_hz: f64,
+    /// Rate of the carrier (Hz/s); `cfo_hz` is at the SF centre.
+    pub drift_hz_per_s: f64,
     /// The SF span leaves the window: nothing was decoded.
     pub partial: bool,
     pub ctrl: Option<CtrlPayload>,
@@ -423,9 +428,13 @@ impl WindowDecoder {
                 start: e.start - t0 as f64,
             })
             .collect();
-        let dets =
-            self.acquirer
-                .acquire_with_prior(samples, prior.sfo_ppm, prior.cfo_hz, &expected);
+        let dets = self.acquirer.acquire_with_prior(
+            samples,
+            prior.sfo_ppm,
+            prior.cfo_hz,
+            prior.near_only,
+            &expected,
+        );
         diag.times.acquire = t.elapsed();
         diag.detections = dets.len();
         let mut sfs = Vec::with_capacity(dets.len());
@@ -516,7 +525,7 @@ impl WindowDecoder {
         }];
         let found = self
             .acquirer
-            .acquire_with_prior(samples, Some(sfo_ppm), None, &expected)
+            .acquire_with_prior(samples, Some(sfo_ppm), None, false, &expected)
             .into_iter()
             .filter(|d| (d.start - start).abs() <= expected_tolerance(profile))
             .min_by(|a, b| (a.start - start).abs().total_cmp(&(b.start - start).abs()));
@@ -592,6 +601,7 @@ impl WindowDecoder {
             start: det.start,
             sfo_ppm: det.sfo_ppm,
             cfo_hz: det.cfo_hz,
+            drift_hz_per_s: det.drift_hz_per_s,
             partial: true,
             ctrl,
             has_meta,
@@ -656,6 +666,7 @@ impl WindowDecoder {
             start: det.start,
             sfo_ppm: det.sfo_ppm,
             cfo_hz: det.cfo_hz,
+            drift_hz_per_s: det.drift_hz_per_s,
             partial: false,
             ctrl,
             has_meta: false,

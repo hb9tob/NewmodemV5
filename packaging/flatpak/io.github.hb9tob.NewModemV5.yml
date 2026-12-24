@@ -1,0 +1,90 @@
+# Flatpak of the V5 GUI, built from source (the Flathub way: offline, crates
+# vendored from cargo-sources.json). This copy builds the local checkout; the
+# Flathub copy of this file swaps the `dir` source for the git tag.
+# Local build: scripts/build_flatpak.sh <out.flatpak>
+# After a Cargo.lock change, regenerate cargo-sources.json (see the script).
+app-id: io.github.hb9tob.NewModemV5
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: v5-modem-gui
+finish-args:
+  - --share=ipc
+  # The GUI forces GDK_BACKEND=x11 (WebKitGTK rendering), so X11/XWayland.
+  - --socket=x11
+  # The WebKitGTK of the runtime renders in software (100 % CPU on the
+  # spectrum) when the DMA-BUF renderer is disabled, which the GUI does by
+  # default unless the variable is already set.
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=0
+  # Sound card (cpal/ALSA through the PulseAudio/PipeWire socket).
+  - --socket=pulseaudio
+  # GPU, RTL-SDR USB, serial and CM108 PTT.
+  - --device=all
+  # Pluto (iiod over TCP), collector uploads.
+  - --share=network
+  # Received files go to ~/Downloads/newmodem-v5 by default; the save folder
+  # can be changed to any place in the home folder.
+  - --filesystem=home
+modules:
+  # librtlsdr is loaded at runtime (dlopen) and is not in the runtime. The
+  # RTL-SDR Blog fork also drives the V4 (R828D tuner).
+  - name: librtlsdr
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DCMAKE_INSTALL_LIBDIR=lib
+      - -DINSTALL_UDEV_RULES=OFF
+      - -DDETACH_KERNEL_DRIVER=ON
+    cleanup:
+      - /bin
+      - /include
+      - /lib/pkgconfig
+      - /lib/cmake
+      - '*.a'
+    sources:
+      - type: git
+        url: https://github.com/rtlsdrblog/rtl-sdr-blog
+        tag: v1.3.6
+        commit: 240bd0e1e6d9f64361b6949047468958cd08aa31
+
+  - name: newmodem-v5
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/newmodem-v5/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      # custom-protocol: serve the embedded front-end (what tauri-cli adds).
+      # No SDRplay: its closed SDK headers cannot be in this build (the one
+      # feature exception of CLAUDE.md rule 2).
+      - cargo --offline build --release -j "$FLATPAK_BUILDER_N_JOBS" -p v5-gui
+        --no-default-features --features tauri/custom-protocol
+      - install -Dm755 target/release/v5-modem-gui /app/bin/v5-modem-gui
+      - |
+        for size in 32 128 256 512; do
+          case $size in
+            32) src=32x32.png ;;
+            128) src=128x128.png ;;
+            256) src=128x128@2x.png ;;
+            512) src=icon.png ;;
+          esac
+          install -Dm644 "apps/gui/src-tauri/icons/$src" \
+            "/app/share/icons/hicolor/${size}x${size}/apps/io.github.hb9tob.NewModemV5.png"
+        done
+      - install -Dm644 packaging/flatpak/io.github.hb9tob.NewModemV5.desktop
+        /app/share/applications/io.github.hb9tob.NewModemV5.desktop
+      - install -Dm644 packaging/flatpak/io.github.hb9tob.NewModemV5.metainfo.xml
+        /app/share/metainfo/io.github.hb9tob.NewModemV5.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - results
+          - study
+          - .flatpak-builder
+      - cargo-sources.json

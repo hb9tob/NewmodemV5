@@ -43,7 +43,8 @@ pub struct SpectrumFrame {
     /// `bins_db[0]` = 0 Hz, last bin ≈ `span_hz`.
     pub bins_db: Vec<f32>,
     /// Centre frequency the bins are referenced to, in Hz. For RF this
-    /// is the displayed tuned frequency; for audio it is `span_hz / 2`
+    /// is the hardware LO minus the RIT, so a signal reads the frequency to
+    /// dial; for audio it is `span_hz / 2`
     /// (the band centre) — the GUI mostly ignores it for audio.
     pub center_hz: f64,
     /// Total frequency span the bins cover, in Hz. RF: the captured I/Q
@@ -73,9 +74,35 @@ pub struct TuneState {
     pub dc_tunable: bool,
 }
 
+/// What the capture thread sends for the QO-100 beacon lock.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum BeaconTap {
+    /// Nothing.
+    #[default]
+    Off,
+    /// The raw I/Q, to search the beacon.
+    Wide,
+    /// The output of the beacon NCO, placed on `beacon_hz` plus the RIT,
+    /// decimated: to follow it.
+    Narrow { beacon_hz: f64 },
+}
+
+/// A contiguous block of I/Q for the beacon lock.
+#[derive(Clone, Debug)]
+pub struct BeaconIq {
+    /// Samples (I, Q).
+    pub iq: Vec<[f32; 2]>,
+    pub rate_hz: f64,
+    /// Hardware LO the block was captured with (Hz).
+    pub lo_hz: u64,
+    /// Receiver frequency at the centre of the block's band (Hz): the LO,
+    /// or the beacon NCO on top of it.
+    pub center_hz: f64,
+}
+
 /// Telemetry the capture thread streams up to the worker, which
 /// re-emits it to the GUI as named events.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug)]
 pub enum RadioTelemetry {
     /// Wideband RF magnitude spectrum (raw I/Q before downmix).
     RfSpectrum(SpectrumFrame),
@@ -100,6 +127,8 @@ pub enum RadioTelemetry {
     /// meaningless for a linear mode). Replaces `FmExcursion` while the chain
     /// is in [`DemodMode::SsbUsb`]. Radio tab only.
     AudioLevel { peak: f32, rms: f32, seq: u64 },
+    /// I/Q for the beacon lock, as asked by [`RadioCommand::SetBeaconTap`].
+    BeaconIq(BeaconIq),
 }
 
 /// Commands the worker sends down to the capture thread to retune /
@@ -118,6 +147,16 @@ pub enum RadioCommand {
         lo_hz: u64,
         new_digital_offset_hz: f32,
     },
+    /// Set the RIT (Hz): the receiver error (LNB) measured on the beacon,
+    /// added to the channel NCO and to the beacon NCO alike, phase
+    /// continuous. The displayed frequency does not move.
+    SetRit(f64),
+    /// Set the operator RIT (Hz): added to the channel NCO only, on top of
+    /// [`Self::SetRit`], phase continuous. The beacon NCO and the displayed
+    /// frequency do not move.
+    SetOperatorRit(f64),
+    /// Select the I/Q sent for the beacon lock.
+    SetBeaconTap(BeaconTap),
     /// Apply a new gain setting live.
     SetGain(GainSetting),
     /// Select a new antenna (by capability `id`). No-op on single-port

@@ -8,7 +8,8 @@
 //! matches on a name.
 
 use v5_dsp::constellation::{
-    apsk16_dvbs2, apsk32_dvbs2, apsk64_dvbs2x, psk8_gray, qpsk_gray, Constellation,
+    apsk128_dvbs2x, apsk16_dvbs2, apsk256_dvbs2x, apsk32_dvbs2, apsk64_dvbs2x, psk8_gray,
+    qpsk_gray, Constellation,
 };
 use v5_dsp::profile_types::{ConstellationType, LdpcRate};
 use v5_dsp::types::AUDIO_RATE;
@@ -36,6 +37,8 @@ pub const LEAD_IN_MS: u32 = 400;
 pub const APSK16_GAMMA: f64 = 2.85;
 pub const APSK32_GAMMA: (f64, f64) = (2.84, 5.27);
 pub const APSK64_GAMMA: (f64, f64, f64) = (2.4, 4.3, 7.0);
+pub const APSK128_GAMMA: [f64; 5] = [1.715, 2.118, 2.681, 2.75, 3.819];
+pub const APSK256_GAMMA: [f64; 7] = [1.794, 2.409, 2.986, 3.579, 4.045, 4.5, 5.2];
 
 /// RRC filter span used by the TX pulse shaper, in symbols.
 pub const RRC_SPAN_SYM: usize = v5_dsp::types::RRC_SPAN_SYM;
@@ -93,7 +96,7 @@ use FamilyId::{Fm as FM, Qo100 as QO};
 use LdpcRate as R;
 
 /// The FM family table of spec section 2, indexed by `profile_index`.
-pub(crate) static FM_PROFILES: [Profile; 18] = [
+pub(crate) static FM_PROFILES: [Profile; 24] = [
     row(FM, 0, "ULTRA", C::Qpsk, R::R1_2, 96, 0.25, 16, 2, 1200.0),
     row(FM, 1, "ROBUST", C::Qpsk, R::R1_2, 48, 0.25, 32, 2, 1300.0),
     row(FM, 2, "NORMAL", C::Psk8, R::R1_2, 32, 0.20, 32, 2, 1400.0),
@@ -153,9 +156,81 @@ pub(crate) static FM_PROFILES: [Profile; 18] = [
     row(FM, 12, "HIGH8", C::Psk8, R::R3_4, 24, 0.20, 32, 2, 1500.0),
     row(FM, 13, "TURBO8", C::Psk8, R::R3_4, 20, 0.20, 32, 2, 1740.0),
     row(FM, 14, "INSANE8", C::Psk8, R::R3_4, 18, 0.20, 32, 2, 1900.0),
-    row(FM, 15, "HIGH4", C::Qpsk, R::R3_4, 24, 0.20, 32, 2, 1500.0),
-    row(FM, 16, "TURBO4", C::Qpsk, R::R3_4, 20, 0.20, 32, 2, 1740.0),
-    row(FM, 17, "INSANE4", C::Qpsk, R::R3_4, 18, 0.20, 32, 2, 1900.0),
+    row(
+        FM,
+        15,
+        "HIGH128",
+        C::Apsk128,
+        R::R3_4,
+        24,
+        0.20,
+        16,
+        2,
+        1500.0,
+    ),
+    row(
+        FM,
+        16,
+        "HIGH256",
+        C::Apsk256,
+        R::R3_4,
+        24,
+        0.20,
+        16,
+        2,
+        1500.0,
+    ),
+    row(
+        FM,
+        17,
+        "TURBO128",
+        C::Apsk128,
+        R::R3_4,
+        20,
+        0.20,
+        16,
+        2,
+        1740.0,
+    ),
+    row(
+        FM,
+        18,
+        "TURBO256",
+        C::Apsk256,
+        R::R3_4,
+        20,
+        0.20,
+        16,
+        2,
+        1740.0,
+    ),
+    row(
+        FM,
+        19,
+        "INSANE128",
+        C::Apsk128,
+        R::R3_4,
+        18,
+        0.20,
+        16,
+        2,
+        1900.0,
+    ),
+    row(
+        FM,
+        20,
+        "INSANE256",
+        C::Apsk256,
+        R::R3_4,
+        18,
+        0.20,
+        16,
+        2,
+        1900.0,
+    ),
+    row(FM, 21, "HIGH4", C::Qpsk, R::R3_4, 24, 0.20, 32, 2, 1500.0),
+    row(FM, 22, "TURBO4", C::Qpsk, R::R3_4, 20, 0.20, 32, 2, 1740.0),
+    row(FM, 23, "INSANE4", C::Qpsk, R::R3_4, 18, 0.20, 32, 2, 1900.0),
 ];
 
 /// The QO-100 family table of spec section 2.2, in `profile_index` order.
@@ -206,6 +281,8 @@ pub fn constellation_of(ct: ConstellationType) -> Constellation {
         C::Apsk16 => apsk16_dvbs2(APSK16_GAMMA),
         C::Apsk32 => apsk32_dvbs2(APSK32_GAMMA.0, APSK32_GAMMA.1),
         C::Apsk64 => apsk64_dvbs2x(APSK64_GAMMA.0, APSK64_GAMMA.1, APSK64_GAMMA.2),
+        C::Apsk128 => apsk128_dvbs2x(&APSK128_GAMMA),
+        C::Apsk256 => apsk256_dvbs2x(&APSK256_GAMMA),
     }
 }
 
@@ -339,7 +416,7 @@ mod tests {
         let idx = |f: &crate::family::ChannelFamily| -> Vec<u8> {
             f.profiles.iter().map(|p| p.index).collect()
         };
-        assert_eq!(idx(&FM_FAMILY), (0..18).collect::<Vec<u8>>());
+        assert_eq!(idx(&FM_FAMILY), (0..24).collect::<Vec<u8>>());
         // Spec section 2.2: index 5 (former HIGH56) is not assigned.
         assert_eq!(idx(&QO100_FAMILY), [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12]);
     }
@@ -366,7 +443,7 @@ mod tests {
             fm,
             [
                 500.0, 1000.0, 1500.0, 2000.0, 2000.0, 2000.0, 2000.0, 2000.0, 2400.0, 2400.0, r,
-                r, 2000.0, 2400.0, r, 2000.0, 2400.0, r
+                r, 2000.0, 2400.0, r, 2000.0, 2000.0, 2400.0, 2400.0, r, r, 2000.0, 2400.0, r
             ]
         );
         let qo: Vec<f64> = QO100_FAMILY
@@ -473,6 +550,18 @@ mod tests {
                 (816, 9, 7472),
                 (816, 11, 9104),
                 (816, 12, 9920),
+                // HIGH128: 330 data, 16/2: 21 groups * 18 = 378;
+                //          (8000 - 128) / 378 = 20.8 -> 20.
+                (378, 20, 7688),
+                // HIGH256: 288 data, 16/2: 18 groups * 18 = 324;
+                //          (8000 - 128) / 324 = 24.3 -> 24.
+                (324, 24, 7904),
+                // TURBO: (9600 - 128) / 378 = 25.06 -> 25; / 324 = 29.2 -> 29.
+                (378, 25, 9578),
+                (324, 29, 9524),
+                // INSANE: (10666.67 - 128) / 378 = 27.9 -> 27; / 324 = 32.5 -> 32.
+                (378, 27, 10334),
+                (324, 32, 10496),
                 (1224, 6, 7472),
                 (1224, 7, 8696),
                 (1224, 8, 9920),
@@ -543,12 +632,19 @@ mod tests {
         let r16 = (4.0 / (1.0 / (g * g) + 3.0)).sqrt();
         let r32 = g2 * (8.0 / (1.0 + 3.0 * g1 * g1 + 4.0 * g2 * g2)).sqrt();
         let r64 = h3 * (16.0 / (1.0 + 3.0 * h1 * h1 + 5.0 * h2 * h2 + 7.0 * h3 * h3)).sqrt();
+        let [k1, k2, k3, k4, k5] = APSK128_GAMMA;
+        let r128 =
+            k5 * (8.0 / (1.0 + k1 * k1 + k2 * k2 + k3 * k3 + k4 * k4 + 3.0 * k5 * k5)).sqrt();
+        let g256 = APSK256_GAMMA;
+        let r256 = g256[6] * (8.0 / (1.0 + g256.iter().map(|g| g * g).sum::<f64>())).sqrt();
         for p in all_profiles() {
             let want = match p.constellation {
                 C::Qpsk | C::Psk8 => 1.0,
                 C::Apsk16 => r16,
                 C::Apsk32 => r32,
                 C::Apsk64 => r64,
+                C::Apsk128 => r128,
+                C::Apsk256 => r256,
             };
             assert!(
                 (p.r_out() - want).abs() < 1e-9,
@@ -561,7 +657,9 @@ mod tests {
 
     #[test]
     fn outer_ring_has_the_four_qpsk_angles() {
-        for p in all_profiles() {
+        // Up to 64APSK only: the DVB-S2X 128APSK and 256APSK outer rings
+        // have no point at the QPSK angles (spec section 5).
+        for p in all_profiles().filter(|p| p.constellation.bits_per_sym() <= 6) {
             let c = p.data_constellation();
             let r = p.r_out();
             for q in 0..4 {

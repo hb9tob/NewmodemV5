@@ -50,6 +50,7 @@ use sdr_radio::{RadioHardware, RadioInit, RadioRuntime};
 use crate::device::{self, NegotiatedRate, PlutoConfig, PlutoSession, RxGainMode};
 use crate::error::PlutoError;
 use crate::iiod::{ChanDir, IiodClient};
+use crate::uplink;
 
 /// Audio rate the chain produces. Locked to the modem core's
 /// `AUDIO_RATE`. Decimation ratio against the AD9361's IF rate is
@@ -240,6 +241,8 @@ fn capture_loop(
     stop: Arc<AtomicBool>,
     radio: Option<RadioWiring>,
 ) -> Result<NegotiatedRate, PlutoError> {
+    // The TX LO follows the dial as long as this stream lasts.
+    let _receiving = uplink::of(&session.config.uri).receiving();
     // Open the streaming connection — distinct from the control
     // connection that `device::open` used and dropped. iiod allocates
     // one server thread per client, so this is contention-free.

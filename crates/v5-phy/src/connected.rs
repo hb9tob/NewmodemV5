@@ -11,11 +11,13 @@
 //! numbers in the S frame, derives from it where every superframe lies and
 //! what its CTRL says ([`crate::rx::connected`]).
 
+use v5_dsp::profile_types::LdpcRate;
 use v5_dsp::types::{Complex64, AUDIO_RATE};
 
 use crate::burst::SfLayout;
 use crate::codeword::CwEncoder;
 use crate::ctrl::{CtrlFormat, CtrlPayload, BASE_ESI_MAX, FLAG_LAST_SF};
+use crate::family::FM_FAMILY;
 use crate::modulate::{modulate_symbols, symbol0_sample, TxOptions};
 use crate::profile::{Profile, CTRL_SYMS};
 use crate::short::{short_transmission, ShortKind, GAP_S};
@@ -23,6 +25,14 @@ use crate::superframe::build_superframe;
 
 /// N_MIN: fewest codewords of a connected superframe.
 pub const N_MIN: usize = 4;
+
+/// The profiles objects are sent in (section 2): FM, LDPC 3/4, up to 64APSK.
+pub fn transfer_profiles() -> impl Iterator<Item = &'static Profile> {
+    FM_FAMILY
+        .profiles
+        .iter()
+        .filter(|p| p.ldpc_rate == LdpcRate::R3_4 && p.constellation.bits_per_sym() <= 6)
+}
 
 /// Codewords of each superframe of a burst of `n_codewords`: full
 /// superframes, then what is left, joined to the last full one when it is
@@ -206,7 +216,6 @@ pub fn burst_transmission_samples(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::family::FM_FAMILY;
 
     fn fm(name: &str) -> &'static Profile {
         FM_FAMILY.profile_by_name(name).expect("profile")

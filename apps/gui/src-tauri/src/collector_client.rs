@@ -5,9 +5,10 @@
 //! `<base_url>/api/v1/sondage`. Modem journals go gzipped to
 //! `<base_url>/api/v1/journal`.
 //!
-//! The HMAC secret is shared with the collector through two twin
-//! `secret.txt` files (gitignored) - the "near-mandatory NewModem"
-//! anti-abuse contract. Server: `crates/collector/`.
+//! The HMAC secret is shared with the collector: `secret.txt` is committed
+//! and public (it ships in every binary anyway), it only keeps out casual
+//! abuse; it is replaced if the collector gets flooded. Server:
+//! `crates/collector/`.
 
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -66,25 +67,12 @@ fn compute_signature(
     Ok(hex::encode(mac.finalize().into_bytes()))
 }
 
-/// Validate the HMAC secret is present and not a placeholder. Both
-/// submit paths refuse to run with an unconfigured secret rather than
-/// silently shipping an HMAC the server will reject anyway.
-fn checked_secret() -> Result<&'static str, String> {
-    let secret = HMAC_SECRET.trim();
-    if secret.len() < 32 || secret.chars().all(|c| c == '0') {
-        return Err("secret HMAC non configuré (placeholder dans secret.txt). \
-             Génère via `openssl rand -hex 32` côté GUI ET côté collector."
-            .into());
-    }
-    Ok(secret)
-}
-
 /// Args passed from the frontend via the Tauri command `submit_capture`.
 #[derive(Debug, Deserialize)]
 pub struct SubmitCaptureArgs {
     pub wav_path: String,
     pub callsign: String,
-    /// Base URL of the collector, no suffix (e.g. `https://hb9tob-modem.duckdns.org`).
+    /// Base URL of the collector, no suffix (e.g. `https://hb9tob.ch`).
     pub collector_url: String,
     #[serde(default)]
     pub profile: Option<String>,
@@ -111,7 +99,7 @@ pub struct SubmitResult {
 }
 
 pub async fn submit(args: SubmitCaptureArgs) -> Result<SubmitResult, String> {
-    let secret = checked_secret()?;
+    let secret = HMAC_SECRET.trim();
     let callsign = args.callsign.trim().to_uppercase();
     if callsign.is_empty() {
         return Err("indicatif vide (Paramètres → Indicatif)".into());
@@ -240,7 +228,7 @@ pub struct SubmitSoundingArgs {
 /// the server side; a fresh metadata.json is generated here (callsign,
 /// source=`sounding`, rig-chain notes, gui version, timestamp).
 pub async fn submit_sounding(args: SubmitSoundingArgs) -> Result<SubmitResult, String> {
-    let secret = checked_secret()?;
+    let secret = HMAC_SECRET.trim();
     let callsign = args.callsign.trim().to_uppercase();
     if callsign.is_empty() {
         return Err("indicatif vide (Paramètres → Indicatif)".into());
@@ -386,7 +374,7 @@ pub async fn submit_journal(
     notes: &str,
     audio: Option<Vec<u8>>,
 ) -> Result<SubmitResult, String> {
-    let secret = checked_secret()?;
+    let secret = HMAC_SECRET.trim();
     let callsign = checked_callsign(callsign)?;
     let base = collector_url.trim().trim_end_matches('/');
     if base.is_empty() {

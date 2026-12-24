@@ -72,3 +72,11 @@ MPL-2.0 or dual-licensed combinations thereof. MPL-2.0 crates are
 GPL-compatible by their own section 3.3 ("Secondary Licenses"). Note that the
 presence of Apache-2.0-only crates makes this work incompatible with
 GPL-2.0-**only**; GPLv3 is required.
+
+
+4. Adapted source code
+----------------------
+
+`crates/sdr-dsp/src/noise_reduction.rs` is adapted from the `spectral_nr_ff`
+block of gr-anr (GNU Radio noise reduction module), GPL-3.0, with the
+settings of Langstone-V3 (https://github.com/hb9tob/Langstone-V3, GPL-3.0).

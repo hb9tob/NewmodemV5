@@ -57,11 +57,16 @@ fn hash_detection(h: &mut Fnv, d: &Detection) {
     }
 }
 
-/// Golden hash of the FM acquisition (see the module doc) on the captures
-/// of profiles 0..15.
-const GOLDEN: u64 = 0x162e_7f7f_2ba8_a82e;
-/// The same hash continued over profiles 15..18 (QPSK 3/4), added later.
-const GOLDEN_QPSK34: u64 = 0x5f22_d727_9ea6_dd09;
+/// Golden hash of the FM acquisition (see the module doc). Retaken when
+/// HIGH128 / HIGH256 joined the table: the hash of the first 15 profiles,
+/// acquired with all 17 templates, still gave the previous value
+/// 0x162e_7f7f_2ba8_a82e. Retaken again for TURBO / INSANE 128 / 256: the
+/// first 17 profiles give the same detections (count, profile, CTRL), with
+/// last-digit changes only (start < 1e-7 sample, ratio < 2e-6 relative)
+/// because the TURBO128 template is the longest and enlarges the FFT.
+const GOLDEN: u64 = 0xac4f_4c1b_9a47_2063;
+/// The same hash continued over profiles 21..24 (QPSK 3/4).
+const GOLDEN_QPSK34: u64 = 0xc8c5_cb78_8830_2962;
 
 #[test]
 fn fm_acquisition_unchanged() {
@@ -87,7 +92,7 @@ fn fm_acquisition_unchanged() {
             println!("  {d:?}");
             hash_detection(&mut h, d);
         }
-        if p.index == 14 {
+        if p.index == 20 {
             assert_eq!(h.0, GOLDEN, "FM acquisition changed");
         }
     }

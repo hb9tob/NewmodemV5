@@ -58,9 +58,14 @@ pub mod iiod;
 pub mod rx;
 pub mod sample_sink_adapter;
 pub mod tx;
+mod tx_modulator;
+mod uplink;
+mod voice;
+pub mod xit;
 
 pub use backend::{PlutoBackend, PlutoDevice};
 pub use error::PlutoError;
+pub use uplink::follow_tx_dial;
 
 /// Default Pluto iiod URI. Pluto over USB exposes itself as a
 /// USB-NCM virtual NIC at this address — works identically on

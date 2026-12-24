@@ -299,7 +299,10 @@ impl SessionStore {
         }
         // A codeword of another symbol size (a 16-bit tag shared with
         // another session) never enters the RaptorQ decoder.
-        if s.header.as_ref().is_some_and(|h| bytes.len() != usize::from(h.t_bytes)) {
+        if s.header
+            .as_ref()
+            .is_some_and(|h| bytes.len() != usize::from(h.t_bytes))
+        {
             return;
         }
         if let (Some(disk), Some(h), State::Collecting) = (&self.disk, &s.header, s.state) {

@@ -330,7 +330,17 @@ fn worker_thread_delivers_events() {
         ring.push(chunk);
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::thread::sleep(Duration::from_millis(300));
+    // Wait for the file rather than a fixed delay: an unoptimised build
+    // searching every profile runs behind the 5x realtime feed.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline
+        && !sink
+            .events()
+            .iter()
+            .any(|(_, v)| matches!(RxEvent::from_json(v), Some(RxEvent::FileComplete { .. })))
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
     h.stop();
     let ev: Vec<RxEvent> = sink
         .events()
@@ -376,10 +386,22 @@ fn more_burst_in_another_profile_of_the_same_rate() {
     // First burst: one superframe, fewer than K codewords.
     let a = part(high_plus, 0, high_plus.n_cw() as u32);
     let k = usize::from(a.header.k_symbols);
-    assert!(a.packets.len() < k, "{} packets for K = {k}", a.packets.len());
+    assert!(
+        a.packets.len() < k,
+        "{} packets for K = {k}",
+        a.packets.len()
+    );
     // "More": what is missing plus 2, neither burst decodes alone.
-    let b = part(high8, a.packets.len() as u32, (k - a.packets.len() + 2) as u32);
-    assert!(b.packets.len() < k, "{} packets for K = {k}", b.packets.len());
+    let b = part(
+        high8,
+        a.packets.len() as u32,
+        (k - a.packets.len() + 2) as u32,
+    );
+    assert!(
+        b.packets.len() < k,
+        "{} packets for K = {k}",
+        b.packets.len()
+    );
     assert_eq!(a.header.session_id, b.header.session_id);
 
     let mut audio = Vec::new();
@@ -410,7 +432,10 @@ fn more_burst_in_another_profile_of_the_same_rate() {
             _ => None,
         })
         .unwrap();
-    assert!(done_at > second_at_s, "complete at {done_at:.1} s, before the second burst");
+    assert!(
+        done_at > second_at_s,
+        "complete at {done_at:.1} s, before the second burst"
+    );
     let n1 = a.packets.len() as u32;
     let esis: Vec<u32> = ev
         .iter()

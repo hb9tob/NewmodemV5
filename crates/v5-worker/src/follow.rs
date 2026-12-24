@@ -90,6 +90,8 @@ pub struct Follow {
     pub last: Option<Estimate>,
     /// Centre (absolute sample) of the superframe the CFO was read on.
     pub cfo_at: f64,
+    /// Rate of the carrier there (Hz/s).
+    pub drift_hz_per_s: f64,
     /// Superframes missed in a row.
     pub missed: usize,
     /// Audio received up to there: the search resumes there if the burst
@@ -110,6 +112,7 @@ impl Follow {
             delayed: false,
             last: None,
             cfo_at: centre(sf),
+            drift_hz_per_s: sf.drift_hz_per_s,
             missed: 0,
             resume: sf.start.max(0.0) as u64,
             pending: None,
@@ -158,7 +161,15 @@ impl Follow {
         self.missed = 0;
         if here.is_some() {
             self.cfo_at = centre(sf);
+            self.drift_hz_per_s = sf.drift_hz_per_s;
         }
+    }
+
+    /// Carrier (Hz) at the centre of the next superframe, from the CFO
+    /// `cfo_hz` read at `cfo_at`.
+    pub fn predicted_cfo(&self, cfo_hz: f64) -> f64 {
+        let centre = self.start + half_sf(self.profile);
+        cfo_hz + self.drift_hz_per_s * (centre - self.cfo_at) / FS
     }
 
     /// Past the superframe just missed.
@@ -171,7 +182,11 @@ impl Follow {
 }
 
 fn centre(sf: &SfResult) -> f64 {
-    sf.start + 0.5 * (sf.profile.l_sf() * sf.profile.sps) as f64
+    sf.start + half_sf(sf.profile)
+}
+
+fn half_sf(p: &Profile) -> f64 {
+    0.5 * (p.l_sf() * p.sps) as f64
 }
 
 /// Absolute sample up to which `sf` was received: its end, or the end of

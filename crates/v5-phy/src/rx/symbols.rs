@@ -19,7 +19,6 @@ use v5_dsp::phase_smoother::{
     group_observation, mpsk_observation, smooth_level, smooth_phase, Observation, Track,
     TrackParams,
 };
-use v5_dsp::profile_types::ConstellationType;
 use v5_dsp::rrc::rrc_taps;
 use v5_dsp::scrambler::descramble;
 use v5_dsp::soft_demod::llr_maxlog_per_ring;
@@ -56,10 +55,10 @@ pub const LEVEL_Q_PER_S3: f64 = 1e-2;
 pub const RING_MIN_SYMBOLS: usize = 16;
 
 /// T/2 taps of the equaliser (LS FFE study, results/ls_ffe): 17 for the
-/// fast profiles (sps <= 32), 25 for 64APSK (needed on 2 hops) and the
-/// slower profiles.
+/// fast profiles (sps <= 32), 25 for 64APSK (needed on 2 hops), the denser
+/// 128/256APSK and the slower profiles.
 pub fn ffe_taps(profile: &Profile) -> usize {
-    if profile.sps <= 32 && profile.constellation != ConstellationType::Apsk64 {
+    if profile.sps <= 32 && profile.constellation.bits_per_sym() < 6 {
         17
     } else {
         25
@@ -553,6 +552,7 @@ impl SymbolRx {
 mod tests {
     use super::*;
     use crate::family::FM_FAMILY;
+    use v5_dsp::profile_types::ConstellationType;
 
     #[test]
     fn groups_split_runs_and_chunks() {

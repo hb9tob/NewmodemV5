@@ -17,12 +17,15 @@
 //! incrementally and we can move forward without re-debugging the
 //! framing layer underneath.
 
-use std::net::TcpStream;
 use std::time::Duration;
 
+use crate::iiod::address;
 use crate::iiod::codec::{parse_status, status_to_size, IiodTransport};
 use crate::iiod::error::IiodError;
 use crate::iiod::target::{parse_pluto_target, PlutoTarget};
+
+/// Longest wait for one connection attempt to a resolved address.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Direction of an IIO channel attribute. Maps to the wire tokens
 /// `INPUT` and `OUTPUT` in the iiod grammar (`parser.y`).
@@ -106,14 +109,12 @@ impl IiodClient {
         let parsed = parse_pluto_target(target)?;
         let addr = parsed.socket_addr_str();
 
-        let stream = TcpStream::connect(&addr).map_err(|e| IiodError::Resolve {
+        let stream = address::connect(&addr, CONNECT_TIMEOUT).map_err(|e| IiodError::Resolve {
             host: parsed.host.clone(),
             source: e,
         })?;
-        // 5-second default — control-plane attrs return in <50 ms,
-        // but mDNS resolution behind the scenes can stall for a
-        // second on first connect. Streaming connections override
-        // this with a longer timeout when they're set up.
+        // Control-plane attrs return in <50 ms. Streaming connections
+        // override this with a longer timeout when they're set up.
         let read_timeout = Duration::from_secs(5);
         let write_timeout = Duration::from_secs(5);
         stream.set_read_timeout(Some(read_timeout))?;
@@ -411,9 +412,8 @@ impl IiodClient {
     }
 
     /// Push `src.len()` bytes into the device's TX buffer. Returns the
-    /// number of bytes the server accepted (may be less than asked
-    /// if the kernel buffer fills before the client buffer drains —
-    /// caller loops on the residue).
+    /// count the server answers. The whole payload has left on the socket
+    /// either way: a short count is never a residue to send again.
     pub fn write_buffer(&mut self, device: &str, src: &[u8]) -> Result<usize, IiodError> {
         let cmd = format!("WRITEBUF {device} {}", src.len());
         self.transport.send_line(&cmd)?;

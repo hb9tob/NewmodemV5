@@ -42,6 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         tx_deviation_hz: 5000.0,
         ctcss_freq_hz: 0.0,
         ctcss_level: 0.1,
+        tx_chain_delay_ms: sdr_pluto::device::DEFAULT_TX_CHAIN_DELAY_MS,
     };
     println!("device::open (configure) on {uri}");
     let _session = device::open(&config)?;

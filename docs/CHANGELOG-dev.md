@@ -2311,3 +2311,503 @@ on its first launches. To see where:
   To be run again once the simulator is redone from a new measurement session.
 - Processing time (PC, one thread): a full superframe decodes in 22 to 32 ms,
   under 1 % of real time. Raspberry Pi not measured.
+
+## 2026-12-17: lock on the QO-100 BPSK beacon (branch feat/beacon-lock)
+
+- `sdr-dsp::beacon`: measurement of the middle QO-100 beacon (400 Bd
+  Manchester BPSK) on raw I/Q. `BeaconFinder` searches +-200 kHz in a 0.9 s
+  block: spectrum shape (two balanced lobes, dip at the carrier, quiet
+  guard band), then the squared line at twice the carrier over its median.
+  `beacon_ddc` + `SquaredLine` measure the residual in a 4.8 kHz baseband
+  for tracking. Tests: within 2 Hz at 45 and 38 dBHz, 10 Hz/s drift, DC
+  spike on the beacon, no detection on noise, carrier, CW, BPSK, QPSK.
+- `sdr-radio`, every SDR backend: RIT (`SetRit`) added to the channel NCO
+  and to a second NCO placed on the beacon (`SetBeaconTap`), phase
+  continuous, kept across a chain rebuild and an LO change. The dial leaves
+  it out and the RF spectrum is labelled LO - RIT, so signals read (and
+  click-tune) at the corrected frequency.
+- `v5-worker-base::beacon`: the lock logic, counted in samples. Search of
+  at most 30 s: two agreeing blocks (~1.9 s) set the RIT at once up to
+  5 kHz, else correct the LNB LO and ask for an RX restart; nothing found
+  keeps the last session's values. Tracking: second-order filter (10 s),
+  the RIT follows the LNB slope and catches the remaining error up at
+  0.2 Hz/s under a burst (5 Hz/s idle), never a jump; measured residual
+  drift under 0.25 Hz/s at 0..2 Hz/s of LNB drift (the decoder follows
+  0.5 Hz/s). RIT past 20 kHz: moved to the LNB LO once the station neither
+  receives a burst nor transmits. Beacon lost: RIT held, search +-5 kHz.
+- `v5-worker-base::radio`: the session runs the lock in its own thread and
+  carries out its actions (`BeaconSetup`). The receiver LO follows the LNB
+  LO so that the beacon keeps its place in the capture: on it, or 75 kHz
+  under the LO for tuners that cannot receive on DC. `RadioTuner::pin_lo`
+  keeps that LO for every channel. Events `radio_beacon` (state, RIT,
+  quality) and `radio_lnb_corrected` (settings to keep); commands
+  `CalibrateBeacon` (ignored while locked) and `SetLnb`.
+- GUI backend: in QO-100 behind an LNB, the RX opens with the LO placed on
+  the beacon for the saved LNB LO (RTL-SDR and SDRplay: 75 kHz over it),
+  starts from the saved RIT (`rx_rit_hz`) and runs the lock. The station is
+  busy while a file, a probe or a tune carrier is on the air, or a burst is
+  received (`BurstWatch`, from the RX worker's events). Tauri commands
+  `calibrate_beacon` and `set_lnb_lo`.
+- Test `v5-worker/tests/qo100_beacon.rs`: transponder I/Q (beacon 45 dBHz,
+  burst, noise) with a 2 kHz LNB error through the runtime, the SSB chain
+  and the RX engine, the lock closing the loop. HIGH (14 dB) and TURBO++
+  64APSK (22 dB), at 0 and 0.3 Hz/s of LNB drift: as many codewords
+  following the beacon as with the RIT held. HIGH at 4 Hz/s decodes.
+- GUI, Radio tab: state line of the beacon lock under the spectrum zoom
+  (searching, locked + RIT, lost, not found). A correction of the LNB LO is
+  saved with the receiver frequencies, and restarts the RX when it comes
+  from the search (two in a row at most); the RIT is saved at the lock,
+  then every 10 s when it moved. "Caler sur balise" hands the tuned point
+  to the lock and is greyed while locked. An LNB LO typed in QO-100 keeps
+  the dial and moves the receiver. "Recentrer OL" puts the LO back on the
+  beacon's place. A restart waits for the end of a transmission.
+
+## 2026-12-17: beacon far from its place (branch feat/beacon-lock)
+
+- On air with the Pluto the lock works; a beacon more than 200 kHz off was
+  hard to bring back. While it is not locked, "Caler sur balise" is now
+  offered at any tuned point (it was hidden beyond 10 kHz from 10489.750) and
+  "Recentrer OL" puts the LO on the dial (it went back to the computed place
+  of the beacon). Locked, both are as before. The automatic search still
+  covers +-200 kHz.
+
+## 2026-12-17: no more lock on FT8 (branch feat/beacon-lock)
+
+- On air the lock took FT8 contacts for the beacon: two narrow signals 300 to
+  1300 Hz apart have its two lobes and its squared line. `has_beacon_bits`
+  now demodulates the 400 Bd Manchester bits: the phase must flip in the
+  middle of the bits far more than between them. Beacon 0.55 (34 dBHz) to
+  0.78, groups of 2 to 20 FT8, FT4 or CW signals 0.15 at most, threshold
+  0.35. Asked by the search and by the tracking, so a wrong lock does not
+  last.
+
+## 2026-12-17: messages of the QO-100 beacon (branch feat/beacon-lock)
+
+- `sdr-dsp::beacon_message`: the uncoded text blocks of the middle beacon
+  (8 lines of 64 characters, AO-40 format: differential Manchester BPSK at
+  400 Bd, sync word 0x3915ED30, CRC-16), read from the tracking I/Q. Only
+  blocks with a right CRC come out. The blocks with error correction sent
+  between them are not decoded.
+- `v5-worker-base`: read whenever the beacon is locked, event
+  `radio_beacon_message`.
+- GUI: Beacon tab with the lock state and the last 50 different messages, in
+  QO-100 with an SDR receiver, when asked in the settings
+  (`beacon_messages`, off by default). The tab bar scrolls sideways when the
+  tabs do not fit; at 800x480 they all do.
+
+## 2026-12-17: QO-100 tuning and TX refusal in the GUI (branch feat/beacon-lock)
+
+- Frequency buttons of 10, 100 and 1000 Hz in QO-100 (1, 12.5 and 25 kHz in
+  FM). A click on the spectrum or the waterfall tunes to the kHz, a click on
+  the zoom to 100 Hz, both on the sky frequency.
+- The warning on profiles out of the SSB filter assumes a signal on
+  frequency: centre +- Rs/2, no longer the whole roll-off plus the +-300 Hz
+  of the CFO search.
+- A TX refused by the QO-100 band plan no longer writes in the Radio tab: TX,
+  TX more and Tune stay live and a press shows the reason for 5 s.
+
+## 2026-12-17: SSB receiver filters as true widths (branch feat/beacon-lock)
+
+- `SsbRxChain`: the bandwidth is the width of the received audio band, from
+  200 Hz up (2.7 kHz = 200-2900 Hz), as on a transceiver. It was the upper
+  edge, with a 300 Hz high-pass (300-2700 Hz). FM and the TX filter are
+  unchanged.
+- The warning on profiles out of the filter and the green band of the zoom
+  use the same edges; the line at the upper edge now follows the RX audio
+  shift.
+
+## 2026-12-17: settings per channel family, new defaults (branch feat/beacon-lock)
+
+- Defaults in FM and on QO-100: RaptorQ repair 10 %, AVIF quality 30, speed
+  4, 1920x1080 (replaces the 1920x1024 choice); TX profile INSANE8 in FM,
+  TURBO8 on QO-100.
+- `ChannelSettings`: devices, PTT, rigs, relay, TX level, pre-emphasis, image
+  encoding, profiles, full duplex and Radio tab monitoring belong to the
+  family, like the SDR config already did. `set_channel_family` exchanges
+  them as a whole; a family used for the first time starts on the equipment
+  in use with its own profile and encoding defaults. Refused while
+  transmitting.
+- `settings.json` keeps its flat form for the family in use; the other one is
+  under `other_channels`.
+
+## 2026-12-17: Pluto latency, kept address (branch feat/pluto-latency)
+
+- `sdr-pluto`: the address behind a Pluto name is resolved once and kept for
+  the life of the program. `pluto.local` takes 2.7 s to resolve on Windows
+  and the OS forgets it within seconds, so every TX paid it at the start and
+  again before the PA was released. The name is resolved again only when the
+  address stops answering.
+
+## 2026-12-17: Pluto latency, TX ready at the click (branch feat/pluto-latency)
+
+- `sdr_dsp::filter_burst`: the analytic SSB filter of a whole burst by FFT
+  overlap-save, the same samples as `ComplexFir` (test); 8.5 ms for a 32 s
+  burst against about 1.3 s.
+- Pluto TX: the chip is read back (1 ms per attribute) and the sample rate,
+  the FIR and the RF bandwidths are rewritten only when they differ: no more
+  0.2 s of reprogramming per TX, nor the jump it caused in a running RX. The
+  TX LO is written only when it moved; a TX never writes the RX gain.
+- The TX LO follows the dial while this program receives from the Pluto, on
+  each settings save, once the dial is still for 100 ms, never under a
+  transmission; it stays powered down. The RIT, the LNB LO and the RX LO do
+  not move it.
+- One lifecycle for FM and SSB bursts, with the guard that frees the buffer
+  and releases the PA on every way out (FM had none). The PA keys at the end
+  of the PTT guard time, the opening being done meanwhile, then
+  `tx_chain_delay_ms` of silence (Pluto `backend_extras`, default 100 ms)
+  before the burst. Only one transmission takes a Pluto at a time; at rest
+  its TX side has the full attenuation.
+- The progress of a Pluto TX follows the DAC clock, not the blocks the Pluto
+  accepted, and its end is reported once the PA is released. A failure after
+  the start of the thread (OPEN, keying) is now a `tx_error`, it left the
+  progress hanging.
+- `SampleSink::play_buffer` takes the end of the PTT guard time: the sound
+  cards open during it. Journal: `tx_stages`, time from the order to the
+  first sample of the burst and the steps of the sink.
+
+## Version 5.5.0 (2026-12-17)
+- `v5-modem-gui` and `v5-modem` CLI at 5.5.0. Since 5.4.0: QO-100 TURBO++
+  profile; session_id keyed by the codeword size, so TX more may switch to
+  another profile of the same LDPC rate; LDPC 5/6 out of the default RX
+  set; lock on the QO-100 beacon with its messages; QO-100 tuning steps,
+  SSB filters as true widths, settings per channel family; Pluto TX starts
+  in ~0.4 s instead of ~5 s. Interoperable with 5.4.x (see the session_id
+  entry); TURBO++ needs 5.5.0 at both ends.
+
+## Flatpak package (2026-12-19)
+- `packaging/flatpak/org.hb9tob.newmodem-v5.yml` and
+  `scripts/build_flatpak.sh <deb> <out.flatpak>`: repackages the release
+  binary of the amd64 .deb on `org.gnome.Platform//50` (WebKitGTK 4.1) and
+  builds librtlsdr (RTL-SDR Blog fork v1.3.6, V4 support) into `/app/lib`.
+  Sandbox: X11 socket (the GUI forces `GDK_BACKEND=x11`), PulseAudio,
+  `--device=all` (SDR USB, PTT), network (Pluto), home folder (save dir).
+  Build needs `flatpak-builder` and the GNOME 50 Platform + Sdk in the user
+  installation; work files under `target/flatpak`.
+
+## Flatpak: GPU rendering of the web view (2026-12-19)
+- The GUI sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` only when the variable is
+  not already set (as for `GDK_BACKEND`). The WebKitGTK of the GNOME 50
+  runtime falls back to software rendering without the DMA-BUF renderer:
+  the web process ran at 100 % CPU and the Radio-tab spectrum crawled. The
+  Flatpak manifest sets the variable to 0: Mesa (gallium) is loaded, ~20 %
+  CPU. deb, AppImage and Pi keep the previous behaviour.
+- The 5.5.0 Flatpak on the release was rebuilt with this binary.
+
+## Collector secret made public (2026-12-19)
+- `apps/gui/src-tauri/secret.txt` is committed: a from-source build (Flathub)
+  must sign collector uploads, and the secret ships in every binary anyway.
+  It will be replaced if the collector gets flooded. `build.rs` no longer
+  writes a placeholder; the placeholder check of `collector_client` is gone.
+
+## Flatpak built from source, for Flathub (2026-12-19)
+- App id `io.github.hb9tob.NewModemV5` (was `org.hb9tob.newmodem-v5`).
+  `packaging/flatpak/` holds the manifest, `cargo-sources.json` (crates
+  vendored for the offline build, regenerated with flatpak-cargo-generator
+  after a Cargo.lock change), the desktop file and the AppStream metainfo
+  with the screenshot `docs/rx.png`. `scripts/build_flatpak.sh <out>` builds
+  the local checkout; it no longer repackages the .deb.
+- GUI cargo feature `sdrplay` (default on): the Flatpak builds with
+  `--no-default-features`, the closed SDRplay SDK headers cannot be in its
+  build. The SDRplay backend then is not registered. This is the single
+  feature exception written into CLAUDE.md rule 2.
+- Runtime GNOME 51 (freedesktop 26.08, rust-stable//26.08); `--device=dri`
+  dropped (covered by `--device=all`). Built with org.flatpak.Builder: the
+  manifest passes flatpak-builder-lint; the repo check only reports the
+  screenshot not yet mirrored, which the Flathub build does.
+- `docs/FLATPAK.md`: the Flatpak procedure (setup, cargo-sources.json,
+  build, test, lint, release upload, Flathub submission, pitfalls).
+
+## 2026-12-19: SSB phone on QO-100 (branch feat/qo100-voice)
+
+- Listening in SSB goes through `sdr_dsp::SsbListening`: the RX audio shift
+  is taken out, so speech is heard at its natural frequency, through a voice
+  filter of at most 2.7 kHz and a gain control. The audio of the decoder is
+  unchanged. The gain control comes out of `SsbRxChain` (`audio_agc`), where
+  it was never used.
+- Noise reduction of the SSB listening (`sdr_dsp::noise_reduction`, spectral
+  over-subtraction of gr-anr as tuned in Langstone-V3, at 8 kHz), strength
+  set by `set_noise_reduction`. The noise is tracked on a smoothed power:
+  11 dB of noise removed at the usual setting instead of 3.
+- `sdr_dsp::SpeechProcessor`: microphone to analytic SSB signal, gain,
+  high-pass, equaliser of Langstone-V3, compressor on the envelope, look-ahead
+  peak limiter.
+- Live SSB phone on the Pluto: `sdr_core::VoiceSink`, given by
+  `SdrDevice::voice_sink`. Keying, power, chain delay and release are those
+  of a burst; the DAC is kept 120 ms ahead, and 150 ms of voice ride out the
+  deliveries of the sound card and the drift of its clock. Every cut of the
+  voice is faded (5 ms).
+- Voice in the application: `v5_worker_base::voice` (microphone open with the
+  radio session, level events, one transmission of 5 min at most, listening
+  cut meanwhile unless asked for), commands `set_voice_mic`,
+  `set_voice_processing`, `set_voice_return`, `voice_start`, `voice_stop`,
+  settings `radio.voice` per channel family. It shares the TX slot, so it
+  excludes file TX, sounder and Tune.
+- QO-100 band plan by use: the modem as before, voice in the SSB and mixed
+  segments, Tune wherever one of the two may go.
+- Phone row in the Radio tab (QO-100): microphone, gain with its level,
+  compressor, noise reduction, downlink return (off by default), PTT by
+  button or space bar held. The receiver keeps running.
+- Speech compressor: looks 8 ms ahead instead of following the envelope, and
+  holds the level with the compression off too. The first word after a pause
+  went out 2-3 dB too loud and at -37 dB outside the channel, now as the rest
+  and at -74 dB.
+- Voice has its own TX power (`voice_tx_attenuation_db` of the Pluto, 6 dB
+  under the modem until set, same limit), with a slider in the phone row.
+- Voice TX band 300-2700 Hz with edges of 120 Hz instead of 300: 200 Hz was
+  only 9 dB down.
+- Speech compressor like the one of a mixing console: RMS detector, curve that
+  flattens through a 12 dB knee to 20:1, attack 3 ms, release 30 ms, make-up
+  gain, in three bands, after a phase rotator. A whistle goes out 6 dB lower
+  for the same mean level of the voice; nothing is clipped.
+- Voice: 1 dB more mean level, 1.3 dB more bass in the balance.
+
+## Beacon: calibration right after a change of the LNB LO (2026-12-19)
+- The session kept the old RIT until the lock thread answered: a second
+  calibration within that time was off by it. Seen as a test that failed now
+  and then since 5.5.0.
+
+## Release 5.6.0 (2026-12-19)
+- SSB phone on QO-100 with the Pluto, Flatpak built from source. The modem is
+  unchanged: interoperable with 5.5.0.
+- README rewritten: English first, QO-100 mode and how to switch to it,
+  nothing left about earlier versions. INSTALL: switching to QO-100.
+
+## FM: HIGH128 and HIGH256, DVB-S2X 128APSK / 256APSK (2026-12-20)
+- v5-dsp: `apsk128_dvbs2x` (16+16+16+16+16+48) and `apsk256_dvbs2x`
+  (8 rings of 32), EN 302 307-2 V1.4.1 Tables 14a-b / 15a-c with the
+  135/180 (= 3/4) radius ratios; the 128APSK label table is transcribed by
+  script from the standard and its mirrored columns checked. Bit
+  interleaver: Table 9a read-out orders 4250316 / 50743612. 128APSK pads
+  the codeword with 6 zero bits (2310), as 32APSK pads 1.
+- Spec: FM profiles 15 HIGH128 and 16 HIGH256 (3/4, 2000 Bd, pilots 16/2,
+  1500 Hz), for on-air trials on the best links. Their outer rings have
+  no point at the QPSK angles: pilots stay QPSK at R_out, between data
+  points (section 5). The codeword zero-bit padding and the S2X
+  interleaver patterns are now written in section 7.
+- Net rate without META: HIGH128 8991 bit/s, HIGH256 10494 bit/s
+  (HIGH++ 7870). In the default RX search set (every profile but 5/6).
+- RX equaliser: 25 taps for 64APSK and denser.
+- Not done (later): channel study and comparison with QAM / ATSC 3.0
+  non-uniform constellations at equal peak power, FM and QO-100. The
+  simulator is known to be pessimistic; the study needs a new channel
+  measurement and a faster machine.
+
+## FM: TURBO / INSANE 128 and 256 (2026-12-20)
+- Profiles 17 TURBO128, 18 TURBO256 (2400 Bd, 1740 Hz), 19 INSANE128,
+  20 INSANE256 (2666.67 Bd, 1900 Hz): 3/4, pilots 16/2, for on-air trials.
+  Net rate without META: 10825 / 12628 / 12040 / 14049 bit/s.
+- The 15 older FM profiles are bit-identical in TX. Acquisition: same
+  detections; the TURBO128 template is the longest and enlarges the
+  correlation FFT, which moves the last digits (fingerprint retaken).
+- `every_profile_every_scenario` runs the 256APSK profiles at 25 dB: at
+  20 dB TURBO256 / INSANE256 sit at Es/N0 20.1-20.5 dB, the 256APSK 3/4
+  threshold (TURBO256 23-26 of 30 CWs, INSANE256 15-30 of 33, no wrong
+  payload); at 25 dB every CW decodes.
+- Acquisition cost grows ~3.4 ms per searched profile per 4.43 s window
+  (Surface, release): 15 / 17 / 21 FM profiles 53 / 58 / 72 ms.
+- `worker_thread_delivers_events` waits for the file (30 s at most)
+  instead of a fixed 300 ms: the debug build with 21 profiles ran behind
+  the 5x realtime feed when the other tests ran in parallel (no backlog).
+
+## QO-100: further attempt at a missed superframe (2026-12-20)
+- The coarse attempt searched +-300 Hz around the profile centre, without the
+  RX audio shift: on the default 1300 Hz shift it could not find the signal.
+  It now searches +-`cfo_retry_hz` (300 Hz) around the CFO of the last
+  superframe decoded.
+- Test with a 1300 Hz shift and a neighbour 10 dB stronger 2.7 kHz higher
+  (fails with the old centre).
+
+## QO-100 search over +-2 kHz (2026-12-20)
+- Coarse CFO: the band template slides over the spectrum by FFT, so the cost
+  hardly depends on the range searched. Same values as the direct sum (unit
+  test). Centres under Rs / 2 are left out; a silent window gives 0.
+- The carrier is searched +-2 kHz (`cfo_search_hz`) instead of +-300 Hz: every
+  profile found from -2000 to +2000 Hz with a 2200 Hz shift and a 7 kHz filter,
+  same tolerances. Coarse CFO as reliable as over +-300 Hz down to -9 dB.
+- Keeping only the strongest signal of the range hid the station tuned to: a
+  modem 3 dB stronger, or speech of the same level, on the next channel (2.7
+  or 3 kHz) was enough for HIGH. So +-300 Hz (`cfo_near_hz`) comes first, and
+  one search window in three (`far_every`) goes on to +-2 kHz when nothing is
+  found. The last CFO heard comes after the near range when it is outside it.
+- CPU, Ryzen: 180 s of noise, duty 0.023 -> 0.026; 13 on-air captures (690 s)
+  16.8 -> 17.1 s, same 6 files and 675 codewords. Searched beyond at every
+  window, the noise costs 0.036.
+- SDR receiver: 7 kHz SSB filter (new widest preset) and 2200 Hz RX audio
+  shift by default, so that the band of every profile stays in the filter over
+  the whole range. Saved settings are kept: an older 5.5 kHz / 1300 Hz setting
+  works over a shorter range (about -1.4 / +1.7 kHz at 2400 Bd).
+- Spec sections 1, 8 and 9 (user request).
+- Bench `qo100.toml` (HIGH8), plus two cases at +1900 and -1900 Hz on a
+  2200 Hz / 7 kHz receiver: 158/158 codewords and the file everywhere.
+
+## QO-100: carrier that moves within a superframe (2026-12-20)
+- On-air recording: a Pluto warming up moved by 1.7 Hz/s at the start of its
+  burst, 5 Hz within a superframe. The first superframe was detected, then
+  rejected (the blocks of the timing fit cancel); 7 Hz from one superframe to
+  the next was beyond the +-5 Hz of the following.
+- The carrier of a superframe is now a line: offset at its centre and rate, up
+  to +-3 Hz/s (`cfo_rate_max_hz_per_s`), both fitted on the known symbols and
+  taken out before the timing. Following predicts the next carrier with that
+  rate; `cfo_drift_hz_per_s` is the error allowed on the prediction.
+- That recording: 349 codewords instead of 330, no superframe missed or tried
+  twice. Simulated at 14 dB, -2.5 to +1.7 Hz/s: no superframe missed while
+  following, 11 profiles (TURBO++ needs more than 14 dB even without drift).
+  The slow profiles may still lose the first superframe of the burst.
+- The 12 captures of 2026-12-12: same files, 672 codewords instead of 675.
+  CPU, Ryzen: noise unchanged (duty 0.026), up to +0.007 on a capture.
+- Receiver only: nothing changes on the air.
+
+## Pluto TX: a lost link ends the burst with an error (2026-12-20)
+- A block the Pluto did not take was only counted: after the 5 s iiod
+  timeout every further block failed at once, the end of the burst raced
+  through, and the GUI showed a normal end (HB9TOB, 2026-12-20: progress
+  frozen, then "done" at 67 of 84 s). The burst now stops at the first
+  failed block, the PA is released and `tx_error` says how far it went
+  ("Pluto link lost N s into the burst"); no `tx_complete`.
+- A block the Pluto takes in several parts is sent whole.
+- `PlaybackHandle::failure`: a backend tells why it stopped short. Test with
+  a sink that fails mid-burst.
+
+## Spec: carrier line within a superframe (2026-12-20)
+- Section 8: the carrier line of step 2 (offset at the SF centre, rate up to
+  +-3 Hz/s, taken out before the timing), following around the predicted
+  carrier with the last rate taken out, CFO_DRIFT as the error allowed on
+  that prediction. Section 9: drift targets. User request.
+
+## GUI: 128APSK and 256APSK not searched by default (2026-12-20)
+- In full duplex on a repeater the station's own 145.000 carrier gets into
+  its receiver: the six 128/256APSK FM profiles leave the default RX set (as
+  the LDPC 5/6 ones), so the TX tab does not offer them either until ticked.
+  Settings hint (fr/en) and README updated, README tables list them.
+
+## Release 5.7.0 (2026-12-20)
+- QO-100: carrier search over +-2 kHz, carrier drift followed within and
+  across superframes, retry of a missed superframe with the RX shift; Pluto
+  TX link loss reported; FM 128APSK / 256APSK profiles (not searched by
+  default). Every profile of 5.6.0 sends the same signal: interoperable.
+
+## Pluto TX: each block sent once (2026-12-21)
+- 5.7.0 sent again the "residue" of a block when iiod answered a count
+  shorter than the block. iiod has read the whole payload off the socket
+  whatever it answers, so the second WRITEBUF desynced the stream and file
+  TX failed at once (HB9TOB, 2026-12-21; voice, which never did this, was
+  fine). Each block goes out once again; only a transport or server error
+  ends the burst.
+
+## RX audio shift set by the SSB band (2026-12-21)
+- The RX shift is no longer typed: `sdr_core::rx_audio_shift_for` gives it
+  from the SSB channel width (7 kHz: 2200 Hz, 5.5 kHz: 1300 Hz, up to
+  3.6 kHz: none), `SdrConfig::rx_audio_shift_hz()` applies it in SSB only.
+  The stored field is gone; an old saved value is ignored.
+- Radio tab: the shift is shown next to the band. A band that changes the
+  shift saves and restarts the RX (NCO and decoder take it at start);
+  otherwise the band is applied live. Command `rx_audio_plan` returns the
+  shift with the plan warnings. INSTALL and README updated.
+
+## CLAUDE.md: full test and clippy runs at release time (2026-12-21)
+- `cargo test --workspace` and clippy are now required before a release
+  only; between releases the touched crates are built and their own tests
+  run, a full run on request (user decision).
+
+## Pluto TX: operator XIT, live (2026-12-21)
+- `sdr_dsp::nco::FreqShifter`: phase-continuous complex mixer, frequency
+  changeable between blocks.
+- `sdr_pluto::xit`: the TX I/Q (files FM and SSB, voice) is shifted by the
+  XIT read again at every 21 ms block, so a change moves the running
+  transmission without a gap. TX LO and dial unchanged. Test: an SSB tone
+  moves by the XIT from the next block on.
+
+## SDR RX: operator RIT, summed with the beacon correction (2026-12-21)
+- `RadioCommand::SetOperatorRit`: added to the channel NCO on top of the
+  beacon RIT (LNB error); the beacon NCO and the dial do not move, so the
+  beacon lock does not undo it. Phase continuous, no restart.
+- `SdrConfig::rit_hz` / `xit_hz` (saved, default 0).
+
+## RX tab: received audio spectrum, mode bands, RIT and XIT (2026-12-21)
+- The bottom strip is split: phase estimate on the left, spectrum of the
+  audio the decoder hears on the right (sound card or SDR, shifted with a
+  wide SDR band). `rx_audio_spectrum` events (4096-point FFT, 0-8 kHz,
+  10/s) from the level meter thread; the page smooths the power (~0.5 s)
+  and puts the noise floor near the bottom with a 20-50 dB span, so a weak
+  signal stands well out of the noise.
+- Mode bands (`rx_mode_bands`): one coloured zone per symbol rate of the
+  searched profiles, centre + RX shift +- Rs(1+beta)/2. Receiving during
+  its own transmission (full duplex), the station sees only the band of
+  the profile on the air.
+- RIT box (SDR receiver, `set_rit`) and XIT box (Pluto transmitter,
+  `set_xit`) left of the spectrum, +-3000 Hz, saved per SDR config; the
+  saved XIT is applied at start and at every settings save.
+- rx_plan: the warning about a shift outside QO-100 is gone (the shift
+  follows the SSB band, so it cannot happen).
+- Band labels at the left edge of their band, stacked on as many rows as
+  needed: with every band shown they no longer overlap.
+
+## RX tab: CFO and carrier rate in the phase legend (2026-12-21)
+- `RxEvent::Scope` carries the `cfo_hz` and `drift_hz_per_s` of its SF; the
+  phase legend shows them next to the residual CFO.
+- XIT: the saved value is applied at start-up and when the box shows, not
+  at every settings save: one save per keystroke, finishing out of order,
+  could leave -80 or -8 Hz in force for a typed -800.
+- The phase legend showed the CFO with the RX audio shift in it (1300 Hz
+  on frequency with the 5.5 kHz band): `Scope.cfo_hz` now leaves the
+  shift out, as `Superframe` does. The shifted-receiver tests check both.
+
+## RX tab: progress bar of K slots, holes filled from the right (2026-12-21)
+- The bar always has K slots: a block of ESI < K lights its own slot, so
+  blocks missing at the start stay red there; each block of ESI >= K turns
+  one red slot green from the right end, until K are in. Blocks beyond K
+  still get extra blue slots.
+
+## Release 5.8.0 (2026-12-21)
+- RX tab: received audio spectrum with the mode bands, SDR RIT (summed with
+  the beacon correction) and Pluto XIT (live during a TX), CFO and carrier
+  rate in the phase legend, progress bar holes filled from the right.
+  QO-100 RX shift set by the SSB band. Pluto file TX fixed (5.7.0 failed at
+  once). Nothing changes on the air: interoperable with 5.7.0.
+
+## RX tab: the audio spectrum reaches the top of the SSB filter (2026-12-21)
+- The span stopped at the mode bands + 300 Hz (5.5 kHz with the 2400 Bd
+  band), so the upper part of the searched range (up to 5.7 / 7.2 kHz with
+  the 5.5 / 7 kHz filters) was not shown. `rx_mode_bands` now also gives
+  the top of the SDR receiver's SSB filter, and the span goes up to it.
+  Display only: the RX was already searching the whole range.
+
+## Release 5.8.1 (2026-12-21)
+- RX tab: the audio spectrum reaches the top of the SDR receiver's SSB
+  filter (5.7 / 7.2 kHz with the 5.5 / 7 kHz bands). Display only: nothing
+  changes on the air, interoperable with 5.8.0.
+
+## GUI tests: rustfmt (2026-12-22)
+- Two test asserts in `rx_plan.rs` and `rx_session.rs` reformatted;
+  `cargo fmt --check` is clean again.
+
+## Settings: the relay follows the channel family (2026-12-22)
+- QO-100 has one relay, the transponder `QO100` (`settings::fixed_relay`):
+  the relay list shows only it, locked; a new QO-100 family starts on it and
+  `load()` puts it back. FM never offers `QO100` and a FM relay left on it
+  becomes the default repeater. Devices, rigs and relay were already kept
+  per family (`switch_family`); the family hint now says so.
+- Settings tab: the channel family comes right after the callsign.
+
+## Collector: new address hb9tob.ch (2026-12-22)
+- `DEFAULT_COLLECTOR_URL` = `https://hb9tob.ch`. At load, a saved URL on a
+  former collector host (`hb9tob.duckdns.org`, `hb9tob-modem.duckdns.org`,
+  any scheme, case or trailing slash) moves to it, so installing the new
+  version takes every station to the new address. An empty URL (no
+  submission) or any other URL stays.
+- Settings placeholder, `collector_client` doc, `setup-nginx.sh` default
+  domain and the collector deploy notes use hb9tob.ch. The VPS serves both
+  names (one nginx site and one Let's Encrypt certificate each, renewed by
+  certbot.timer).
+
+## Release 5.8.2 (2026-12-22)
+- Collector at https://hb9tob.ch, saved former URLs move to it at start-up.
+- Settings tab: channel family right after the callsign; the relay follows
+  the family (QO-100: QO100, locked; FM never offers it).
+- Nothing changes on the air: interoperable with 5.8.1.
+
+## 2026-12-24: main (5.8.2) merged into feat/winlink-tnc
+
+- FM HIGH4, TURBO4 and INSANE4 move from profile_index 15..17 to 21..23:
+  HIGH128 ... INSANE256 were released with 15..20. The connected burst uses
+  the same table. Both specifications updated.

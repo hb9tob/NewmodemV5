@@ -4563,6 +4563,7 @@ name = "sdr-core"
 version = "0.1.0"
 dependencies = [
  "io-audio",
+ "num-complex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6046,7 +6047,7 @@ dependencies = [
 
 [[package]]
 name = "v5-cli"
-version = "5.4.0"
+version = "5.8.2"
 dependencies = [
  "clap",
  "ctrlc",
@@ -6083,7 +6084,7 @@ dependencies = [
 
 [[package]]
 name = "v5-gui"
-version = "5.4.0"
+version = "5.8.2"
 dependencies = [
  "ab_glyph",
  "dirs 5.0.1",
@@ -6155,8 +6156,11 @@ dependencies = [
  "hound",
  "io-audio",
  "libc",
+ "num-complex",
  "rustfft",
+ "sdr-core",
  "sdr-dsp",
+ "sdr-radio",
  "serde",
  "serde_json",
  "tempfile",
@@ -6175,6 +6179,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "io-audio",
+ "num-complex",
  "sdr-core",
  "sdr-dsp",
  "serde",

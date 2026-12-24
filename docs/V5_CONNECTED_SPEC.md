@@ -29,9 +29,9 @@ everything not redefined here. The broadcast mode of FRAME is unchanged.
 
 | idx | name    | const | LDPC | Rs (Bd) | sps | beta | pilots d/p | centre Hz | N | net bit/s, no META |
 |-----|---------|-------|------|---------|-----|------|------------|-----------|---|--------------------|
-| 15  | HIGH4   | QPSK  | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      | 6 | 2775 |
-| 16  | TURBO4  | QPSK  | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      | 7 | 3338 |
-| 17  | INSANE4 | QPSK  | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      | 8 | 3716 |
+| 21  | HIGH4   | QPSK  | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      | 6 | 2775 |
+| 22  | TURBO4  | QPSK  | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      | 7 | 3338 |
+| 23  | INSANE4 | QPSK  | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      | 8 | 3716 |
 
 - Below HIGH4, objects go as slices in L frames (section 6.3).
 

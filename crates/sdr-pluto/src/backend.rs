@@ -32,6 +32,8 @@
 //! - `tx_attenuation_db: f64` — AD9361 TX hardware-gain attenuation.
 //!   Range `[0.0, 89.75]` dB step 0.25. Default `10.0`, never below the
 //!   floor set by `tx_power_max_db`.
+//! - `voice_tx_attenuation_db: f64` — the same for SSB phone. Default: 6 dB
+//!   more than `tx_attenuation_db`.
 //! - `tx_power_max_db: f64` — highest TX power the operator allows, dB
 //!   relative to full output (`<= 0`). Default `-20.0`, so a wrong slider
 //!   cannot drive a QO-100 PA at full power.
@@ -47,11 +49,11 @@ use std::time::Duration;
 use sdr_core::{
     AgcMode, AntennaChoice, BackendCapabilities, BackendFeatures, DeviceDescriptor, GainSetting,
     ManualGainShape, ManualGainValue, RadioTuning, SampleRateStrategy, SdrBackend,
-    SdrCaptureHandle, SdrConfig, SdrDevice, SdrError,
+    SdrCaptureHandle, SdrConfig, SdrDevice, SdrError, VoiceSink,
 };
 
-use crate::device::{PlutoConfig, RxGainMode};
-use crate::iiod::target::IIOD_DEFAULT_PORT;
+use crate::device::{PlutoConfig, RxGainMode, DEFAULT_TX_CHAIN_DELAY_MS};
+use crate::iiod::{connect_stream, IIOD_DEFAULT_PORT};
 use crate::rx;
 use crate::tx::PlutoSink;
 
@@ -204,16 +206,8 @@ impl SdrBackend for PlutoBackend {
 /// handshake: anything listening on port 30431 is iiod by convention,
 /// and the full handshake happens later in `device::open`.
 fn probe_iiod(host: &str) -> bool {
-    use std::net::ToSocketAddrs;
-    let addr_str = format!("{host}:{IIOD_DEFAULT_PORT}");
-    let mut addrs = match addr_str.to_socket_addrs() {
-        Ok(a) => a,
-        Err(_) => return false,
-    };
-    let Some(addr) = addrs.next() else {
-        return false;
-    };
-    std::net::TcpStream::connect_timeout(&addr, DISCOVERY_PROBE_TIMEOUT).is_ok()
+    let host_port = format!("{host}:{IIOD_DEFAULT_PORT}");
+    connect_stream(&host_port, DISCOVERY_PROBE_TIMEOUT).is_ok()
 }
 
 /// Open Pluto — owns its [`PlutoConfig`] until dropped.
@@ -251,6 +245,13 @@ impl SdrDevice for PlutoDevice {
         Some(Arc::new(PlutoSink::new(self.pluto_config.clone())))
     }
 
+    fn voice_sink(&self) -> Option<Arc<dyn VoiceSink>> {
+        Some(Arc::new(PlutoSink::new(PlutoConfig {
+            tx_attenuation_db: voice_tx_attenuation_db(&self.config),
+            ..self.pluto_config.clone()
+        })))
+    }
+
     fn update_rx_freq(&mut self, hz: u64) -> Result<(), SdrError> {
         // Out-of-stream LO retune (capture not running, or one-shot).
         // The live Radio-tab path retunes from inside the capture
@@ -271,6 +272,12 @@ impl SdrDevice for PlutoDevice {
         Err(SdrError::NotImplemented)
     }
 }
+
+/// TX attenuation of a config without one (dB).
+const DEFAULT_TX_ATTENUATION_DB: f64 = 10.0;
+
+/// Attenuation added for voice while its own power was never set (dB).
+const VOICE_TX_BACKOFF_DB: f64 = 6.0;
 
 /// `backend_extras` key of the highest TX power allowed, dB re full output.
 pub const TX_POWER_MAX_KEY: &str = "tx_power_max_db";
@@ -294,6 +301,15 @@ pub fn min_tx_attenuation_db(cfg: &SdrConfig) -> f64 {
 /// `atten_db` clamped to the AD9361 range and to the power limit of `cfg`.
 pub fn limit_tx_attenuation_db(cfg: &SdrConfig, atten_db: f64) -> f64 {
     atten_db.clamp(min_tx_attenuation_db(cfg), TX_ATTENUATION_MAX_DB)
+}
+
+/// TX attenuation (dB) of SSB phone, within the power limit of `cfg`.
+fn voice_tx_attenuation_db(cfg: &SdrConfig) -> f64 {
+    let extra = |key: &str| cfg.backend_extras.get(key).and_then(|v| v.as_f64());
+    let own = extra("voice_tx_attenuation_db").unwrap_or_else(|| {
+        extra("tx_attenuation_db").unwrap_or(DEFAULT_TX_ATTENUATION_DB) + VOICE_TX_BACKOFF_DB
+    });
+    limit_tx_attenuation_db(cfg, own)
 }
 
 /// Translate a generic [`SdrConfig`] into the Pluto-specific
@@ -340,13 +356,19 @@ pub fn build_pluto_config(
         cfg.backend_extras
             .get("tx_attenuation_db")
             .and_then(|v| v.as_f64())
-            .unwrap_or(10.0),
+            .unwrap_or(DEFAULT_TX_ATTENUATION_DB),
     );
     let prefer_low_rate = cfg
         .backend_extras
         .get("prefer_low_rate")
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
+
+    let tx_chain_delay_ms = cfg
+        .backend_extras
+        .get("tx_chain_delay_ms")
+        .and_then(|v| v.as_u64())
+        .map_or(DEFAULT_TX_CHAIN_DELAY_MS, |ms| ms.min(1000) as u32);
 
     Ok(PlutoConfig {
         uri: descriptor.id.clone(),
@@ -360,9 +382,33 @@ pub fn build_pluto_config(
         rx_max_deviation_hz: cfg.max_deviation_hz,
         rx_demod_mode: cfg.rx_demod_mode,
         rx_ssb_bandwidth_hz: cfg.ssb_bandwidth_hz,
-        rx_audio_shift_hz: cfg.rx_audio_shift_hz,
+        rx_audio_shift_hz: cfg.rx_audio_shift_hz(),
         tx_deviation_hz: cfg.tx_deviation_hz,
         ctcss_freq_hz: cfg.ctcss_freq_hz,
         ctcss_level: cfg.ctcss_level,
+        tx_chain_delay_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_has_its_own_power_under_the_same_limit() {
+        let voice = |extras: &[(&str, f64)]| {
+            voice_tx_attenuation_db(&SdrConfig {
+                backend_extras: extras
+                    .iter()
+                    .map(|&(k, v)| (k.to_string(), v.into()))
+                    .collect(),
+                ..SdrConfig::default()
+            })
+        };
+        let modem = ("tx_attenuation_db", 30.0);
+        assert_eq!(voice(&[modem]), 36.0);
+        assert_eq!(voice(&[modem, ("voice_tx_attenuation_db", 41.5)]), 41.5);
+        // The default limit is 20 dB under full output.
+        assert_eq!(voice(&[modem, ("voice_tx_attenuation_db", 5.0)]), 20.0);
+    }
 }

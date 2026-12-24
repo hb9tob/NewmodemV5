@@ -14,9 +14,9 @@
 //!   → FreqXlatingFir(decim, kaiser_lpf, lo_offset_hz, input_rate_hz)
 //!         ↪ NCO brings the suppressed carrier f_sc down to DC
 //!         ↪ LPF rejects adjacent channels, decimates to AUDIO_RATE
-//!   → ComplexFir(analytic_bandpass)  [keeps +[f_lo, ssb_bw], rejects image]
+//!   → ComplexFir(analytic_bandpass)  [keeps the sideband, rejects image]
 //!   → Re{·}                          [→ real audio, wanted sideband only]
-//!   → SubAudioHpf (300 Hz)           [kills carrier / DC residual]
+//!   → SubAudioHpf (200 Hz)           [kills carrier / DC residual]
 //!   → 48 kHz f32 mono audio (data at its native ~1100 Hz)
 //! ```
 //!
@@ -41,50 +41,30 @@ use crate::freq_xlating::FreqXlatingFir;
 use crate::nbfm_rx_chain::{AUDIO_MARGIN_HZ, DEFAULT_STOPBAND_DB, TRANSITION_RATIO};
 use crate::AUDIO_RATE;
 
-/// Lower edge of the analytic band-pass, in Hz. Kept low (the 300 Hz
-/// `SubAudioHpf` does the final carrier/DC cleanup); the analytic
+/// Lowest audio frequency the chain passes (Hz, -3 dB): corner of its
+/// high-pass, which cleans up the carrier and DC.
+pub const SSB_LOW_HZ: f32 = 200.0;
+
+/// Highest audio frequency a chain of this channel bandwidth passes flat
+/// (Hz): the bandwidth is the width of the received band, from
+/// [`SSB_LOW_HZ`] up, as on a transceiver.
+pub fn ssb_high_hz(ssb_bandwidth_hz: f32) -> f32 {
+    SSB_LOW_HZ + ssb_bandwidth_hz.min(SSB_BANDWIDTH_MAX_HZ)
+}
+
+/// Lower edge of the analytic band-pass, in Hz. Kept low (the
+/// `SubAudioHpf` at [`SSB_LOW_HZ`] does the final carrier/DC cleanup); the analytic
 /// filter's real job is rejecting the negative-frequency image, so this
 /// only has to clear the suppressed-carrier line at DC.
 pub const DEFAULT_AUDIO_LOW_EDGE_HZ: f32 = 100.0;
 
 /// Widest SSB channel bandwidth the chain builds (Hz): the presets are
-/// 2200 / 2400 / 2700 (transceiver-like), 3600 and 5500 (SDR receiver
+/// 2200 / 2400 / 2700 (transceiver-like), 3600, 5500 and 7000 (SDR receiver
 /// with an RX audio shift). A wider request is clamped to it.
-pub const SSB_BANDWIDTH_MAX_HZ: f32 = 6000.0;
+pub const SSB_BANDWIDTH_MAX_HZ: f32 = 7000.0;
 
 /// SSB channel bandwidth presets (Hz) offered to the operator.
-pub const SSB_BANDWIDTH_PRESETS_HZ: [f32; 5] = [2200.0, 2400.0, 2700.0, 3600.0, 5500.0];
-
-/// Digital-AGC target for the analytic envelope `|z|`. SSB is a linear
-/// mode: unlike NBFM (whose discriminator is amplitude-independent and
-/// lands the audio near full scale on its own), the SSB audio level just
-/// follows the received amplitude, so without normalisation a typical
-/// off-air signal comes out tens of dB low. This AGC normalises the mean
-/// envelope to a comfortable level on TOP of whatever the SDR's own gain
-/// /AGC delivers. 0.35 → audio ≈ −9 dBFS RMS with headroom for the APSK
-/// peak-to-average and RRC overshoot.
-pub const AGC_TARGET_ENV: f32 = 0.35;
-
-/// Maximum digital-AGC make-up gain (linear). +24 dB lifts a weak signal
-/// without amplifying inter-burst noise — or a burst onset before the
-/// loop settles — to hard clipping (a strong burst needs little make-up
-/// anyway). The SDR's hardware gain does the bulk of the work; this is
-/// the residual normaliser.
-pub const AGC_MAX_GAIN: f32 = 16.0;
-
-/// AGC attack time constant (s) — how fast the gain comes DOWN when the
-/// envelope rises. 50 ms settles well within the 256-symbol preamble at
-/// every profile (≥ 150 ms), so the data after the preamble sees a stable
-/// gain and the APSK amplitude rings are preserved.
-pub const AGC_ATTACK_S: f32 = 0.050;
-
-/// AGC release time constant (s) — how slowly the gain comes UP when the
-/// envelope falls. 300 ms holds the gain steady across a burst and across
-/// the short inter-frame silences (so a following burst's onset isn't
-/// over-amplified), yet lets a fresh weak signal come up to level within
-/// ~1 s. Still far slower than the symbol rate, so APSK amplitude rings
-/// are untouched (the decoder also re-normalises).
-pub const AGC_RELEASE_S: f32 = 0.3;
+pub const SSB_BANDWIDTH_PRESETS_HZ: [f32; 6] = [2200.0, 2400.0, 2700.0, 3600.0, 5500.0, 7000.0];
 
 /// Configuration for [`SsbRxChain`]. Mirrors
 /// [`NbfmRxChainConfig`](crate::nbfm_rx_chain::NbfmRxChainConfig) so the
@@ -94,8 +74,8 @@ pub struct SsbRxChainConfig {
     /// Input I/Q rate, Hz. Must be an integer multiple of [`AUDIO_RATE`]
     /// (same constraint as the NBFM chain).
     pub input_rate_hz: u32,
-    /// SSB channel bandwidth, Hz — the upper audio edge of the wanted
-    /// sideband (`f_hi` of the analytic band-pass), at most
+    /// SSB channel bandwidth, Hz — the width of the received audio band,
+    /// from [`SSB_LOW_HZ`] to [`ssb_high_hz`], at most
     /// [`SSB_BANDWIDTH_MAX_HZ`] (clamped). Presets
     /// [`SSB_BANDWIDTH_PRESETS_HZ`]; default 2700 (QO-100 allows 2.7 kHz
     /// anywhere).
@@ -116,14 +96,6 @@ pub struct SsbRxChainConfig {
     pub audio_low_edge_hz: f32,
     /// Channel + image-rejection stop-band depth, dB. [`DEFAULT_STOPBAND_DB`].
     pub stopband_db: f32,
-    /// Enable the digital AGC (level normaliser) on the output audio.
-    /// **Default `false`.** The modem decoder already normalises each
-    /// burst's level internally (the FFE), and an external AGC's onset
-    /// ramp fights that LS fit and breaks decoding — so the AGC is a
-    /// **monitor/listening** aid, not for the decode path, and stays off
-    /// until wired to the monitor tee. The meter is pre-AGC (true level)
-    /// regardless. See [`AGC_TARGET_ENV`].
-    pub agc: bool,
 }
 
 impl SsbRxChainConfig {
@@ -144,7 +116,6 @@ impl SsbRxChainConfig {
             sideband: Sideband::Usb,
             audio_low_edge_hz: DEFAULT_AUDIO_LOW_EDGE_HZ,
             stopband_db: DEFAULT_STOPBAND_DB,
-            agc: false,
         }
     }
 }
@@ -175,20 +146,10 @@ pub struct SsbRxChain {
     last_channel_power: f32,
     /// Peak analytic-envelope `|z|` of the last `process` — a **linear**
     /// level (the FM excursion meter is meaningless for SSB). Read-only
-    /// side-channel for the Radio-tab level meter. **Pre-AGC** (the true
-    /// received level), so the meter still reads signal strength.
+    /// side-channel for the Radio-tab level meter.
     last_level_peak: f32,
     /// RMS analytic-envelope of the last `process`.
     last_level_rms: f32,
-    /// Digital AGC enabled.
-    agc: bool,
-    /// Smoothed envelope estimate the AGC gain is derived from. Carried
-    /// across chunks (fast-attack / slow-release follower).
-    agc_env: f32,
-    /// One-pole attack coefficient (rising envelope).
-    agc_attack: f32,
-    /// One-pole release coefficient (falling envelope).
-    agc_release: f32,
 }
 
 impl SsbRxChain {
@@ -205,13 +166,11 @@ impl SsbRxChain {
             cfg.ssb_bandwidth_hz > 0.0,
             "ssb_bandwidth_hz must be positive"
         );
-        let mut cfg = cfg;
-        cfg.ssb_bandwidth_hz = cfg.ssb_bandwidth_hz.min(SSB_BANDWIDTH_MAX_HZ);
+        let high_hz = ssb_high_hz(cfg.ssb_bandwidth_hz);
         assert!(
-            cfg.audio_low_edge_hz >= 0.0 && cfg.audio_low_edge_hz < cfg.ssb_bandwidth_hz,
-            "audio_low_edge_hz {} must be in [0, ssb_bandwidth_hz {})",
-            cfg.audio_low_edge_hz,
-            cfg.ssb_bandwidth_hz
+            cfg.audio_low_edge_hz >= 0.0 && cfg.audio_low_edge_hz < high_hz,
+            "audio_low_edge_hz {} must be in [0, {high_hz})",
+            cfg.audio_low_edge_hz
         );
         assert!(cfg.stopband_db > 0.0, "stopband_db must be positive");
         let decim = (cfg.input_rate_hz / AUDIO_RATE) as usize;
@@ -219,7 +178,7 @@ impl SsbRxChain {
         // Stage-1 channel filter, sized like the NBFM chain (the sharp
         // sideband selection is done cheaply at audio rate downstream, so
         // this just has to pass the wanted band and anti-alias the decim).
-        let passband_end = cfg.ssb_bandwidth_hz + AUDIO_MARGIN_HZ;
+        let passband_end = high_hz + AUDIO_MARGIN_HZ;
         let stopband_start = passband_end * TRANSITION_RATIO;
         let taps = kaiser_sinc_taps(
             cfg.input_rate_hz as f32,
@@ -240,11 +199,11 @@ impl SsbRxChain {
         let analytic = ComplexFir::new(analytic_bandpass_taps(
             AUDIO_RATE as f32,
             cfg.audio_low_edge_hz,
-            cfg.ssb_bandwidth_hz,
+            high_hz,
             cfg.sideband,
             cfg.stopband_db,
         ));
-        let hpf = SubAudioHpf::calibrated(AUDIO_RATE as f32);
+        let hpf = SubAudioHpf::new(AUDIO_RATE as f32, SSB_LOW_HZ);
 
         Self {
             xlating,
@@ -256,12 +215,6 @@ impl SsbRxChain {
             last_channel_power: 0.0,
             last_level_peak: 0.0,
             last_level_rms: 0.0,
-            agc: cfg.agc,
-            // Start at the target so the initial gain is unity (neutral) and
-            // a first burst ramps gently, never a sudden boost.
-            agc_env: AGC_TARGET_ENV,
-            agc_attack: 1.0 - (-1.0 / (AGC_ATTACK_S * AUDIO_RATE as f32)).exp(),
-            agc_release: 1.0 - (-1.0 / (AGC_RELEASE_S * AUDIO_RATE as f32)).exp(),
         }
     }
 
@@ -327,36 +280,20 @@ impl SsbRxChain {
         // Stage 2: one-sided analytic band-pass (USB) at 48 kHz.
         let z = self.analytic.process(&baseband);
 
-        // Real part = wanted-sideband audio; linear level from |z|; digital
-        // AGC normalises the output level (meter stays on the pre-AGC |z|).
+        // Real part = wanted-sideband audio; linear level from |z|.
         if self.audio_scratch.len() < z.len() {
             self.audio_scratch.resize(z.len(), 0.0);
         }
         let audio = &mut self.audio_scratch[..z.len()];
         let mut peak = 0.0f32;
         let mut sumsq = 0.0f32;
-        let floor = AGC_TARGET_ENV / AGC_MAX_GAIN; // env below this → gain caps
         for (i, c) in z.iter().enumerate() {
             let m2 = c.re * c.re + c.im * c.im;
             if m2 > peak {
                 peak = m2;
             }
             sumsq += m2;
-            // Fast-attack / slow-release envelope follower on |z|.
-            let env = m2.sqrt();
-            let coef = if env > self.agc_env {
-                self.agc_attack
-            } else {
-                self.agc_release
-            };
-            self.agc_env += coef * (env - self.agc_env);
-            let gain = if self.agc {
-                (AGC_TARGET_ENV / self.agc_env.max(floor)).min(AGC_MAX_GAIN)
-            } else {
-                1.0
-            };
-            // Slow gain commutes with the (short-memory) HPF below.
-            audio[i] = gain * c.re;
+            audio[i] = c.re;
         }
         self.last_level_peak = peak.sqrt();
         self.last_level_rms = (sumsq / z.len() as f32).sqrt();
@@ -376,13 +313,13 @@ impl SsbRxChain {
         self.last_channel_power = 0.0;
         self.last_level_peak = 0.0;
         self.last_level_rms = 0.0;
-        self.agc_env = AGC_TARGET_ENV;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::complex_fir::{SSB_MIN_TRANSITION_HZ, SSB_TRANSITION_RATIO};
     use std::f32::consts::PI;
 
     /// Synthesize an SDR IQ stream carrying a single USB tone: a real
@@ -399,23 +336,14 @@ mod tests {
             .collect()
     }
 
-    /// Config with the digital AGC disabled — for tests that measure the
-    /// raw filter response (AGC would boost a near-silent rejected output).
-    fn cfg_no_agc(input_rate_hz: u32, bw: f32, lo_offset: f32) -> SsbRxChainConfig {
-        let mut c = SsbRxChainConfig::new(input_rate_hz, bw, lo_offset, 0.0);
-        c.agc = false;
-        c
-    }
-
     /// A USB tone at +1000 Hz lands at 1000 Hz in the audio; its LSB
-    /// mirror (carrier − 1000) is rejected. AGC off so this measures the
-    /// analytic filter, not the level normaliser.
+    /// mirror (carrier − 1000) is rejected.
     #[test]
     fn usb_tone_lands_in_audio_and_mirror_is_rejected() {
         let input_rate = 576_000.0_f32;
         let n = 576_000usize; // 1 s
                               // Pluto-style: lo_offset 0, carrier at DC of the captured band.
-        let mut chain = SsbRxChain::new(cfg_no_agc(576_000, 2700.0, 0.0));
+        let mut chain = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 0.0, 0.0));
         let usb = synth_usb_iq(1000.0, 0.0, input_rate, n);
         let audio = chain.process(&usb);
         let skip = 4_000usize;
@@ -425,7 +353,7 @@ mod tests {
         assert!(rms_usb > 0.05, "USB tone should pass, rms={rms_usb}");
 
         // LSB mirror: tone at carrier − 1000 = −1000 in baseband.
-        let mut chain2 = SsbRxChain::new(cfg_no_agc(576_000, 2700.0, 0.0));
+        let mut chain2 = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 0.0, 0.0));
         let lsb = synth_usb_iq(-1000.0, 0.0, input_rate, n);
         let audio2 = chain2.process(&lsb);
         let rms_lsb: f32 = (audio2.iter().skip(skip).map(|s| s * s).sum::<f32>()
@@ -435,58 +363,6 @@ mod tests {
         assert!(
             rej_db <= -60.0,
             "LSB mirror rejection = {rej_db:.1} dB (want <= -60)"
-        );
-    }
-
-    /// RMS (dBFS) of the settled tail of a 1 kHz USB tone of baseband
-    /// amplitude `amp` through the chain, with AGC on/off.
-    fn ssb_tone_tail_dbfs(amp: f32, agc: bool) -> f32 {
-        let input_rate = 576_000u32;
-        let n = 576_000usize * 2; // 2 s — lets the AGC settle
-        let mut cfg = SsbRxChainConfig::new(input_rate, 2700.0, 0.0, 0.0);
-        cfg.agc = agc;
-        let mut chain = SsbRxChain::new(cfg);
-        let iq: Vec<Complex32> = (0..n)
-            .map(|k| {
-                let phi = 2.0 * PI * 1000.0 * k as f32 / input_rate as f32;
-                Complex32::new(amp * phi.cos(), amp * phi.sin())
-            })
-            .collect();
-        let audio = chain.process(&iq);
-        let tail = &audio[audio.len() * 3 / 4..]; // last 0.5 s, settled
-        let rms = (tail.iter().map(|s| s * s).sum::<f32>() / tail.len() as f32).sqrt();
-        20.0 * (rms + 1e-12).log10()
-    }
-
-    /// The digital AGC pins a strong in-band signal near the target level
-    /// and lifts a weak one well above its un-normalised level — the whole
-    /// point of SSB AGC (a linear mode has no built-in level normalisation).
-    #[test]
-    fn agc_normalises_level() {
-        // Strong input (|z|=0.5, −6 dBFS) settles near target (≈ −12 dBFS).
-        let strong = ssb_tone_tail_dbfs(0.5, true);
-        assert!(
-            strong > -16.0 && strong < -8.0,
-            "strong AGC out = {strong:.1} dBFS (want -16..-8)"
-        );
-
-        // A signal within AGC range (|z|=0.03, −30 dBFS) is normalised up to
-        // about the same target as the strong one — that's normalisation.
-        let mid = ssb_tone_tail_dbfs(0.03, true);
-        assert!(
-            (mid - strong).abs() < 4.0,
-            "AGC residual spread = {:.1} dB (want < 4)",
-            mid - strong
-        );
-
-        // A very weak signal (|z|=0.004, −48 dBFS) is gain-capped but still
-        // lifted by close to the +24 dB max vs AGC-off.
-        let weak_on = ssb_tone_tail_dbfs(0.004, true);
-        let weak_off = ssb_tone_tail_dbfs(0.004, false);
-        let lift = weak_on - weak_off;
-        assert!(
-            lift > 18.0,
-            "AGC lift on weak signal = {lift:.1} dB (want > 18)"
         );
     }
 
@@ -544,12 +420,12 @@ mod tests {
         let usb = synth_usb_iq(1500.0, 20_000.0, input_rate, n);
         let tail = |audio: Vec<f32>| audio[audio.len() / 2..].to_vec();
 
-        let mut plain = SsbRxChain::new(cfg_no_agc(576_000, 2700.0, 0.0));
+        let mut plain = SsbRxChain::new(SsbRxChainConfig::new(576_000, 2700.0, 0.0, 0.0));
         plain.set_channel_freq(20_000.0);
         let f0 = peak_hz(&tail(plain.process(&usb)), 500.0, 5000.0);
         assert!((f0 - 1500.0).abs() <= 2.0, "no shift: tone at {f0} Hz");
 
-        let mut cfg = cfg_no_agc(576_000, 5500.0, 0.0);
+        let mut cfg = SsbRxChainConfig::new(576_000, 5500.0, 0.0, 0.0);
         cfg.audio_shift_hz = 1300.0;
         let mut shifted = SsbRxChain::new(cfg);
         shifted.set_channel_freq(20_000.0);
@@ -559,7 +435,7 @@ mod tests {
         // The same tone 300 Hz below the carrier (a -300 Hz CFO on a low
         // band edge) is in the audio only with the shift: 1000 Hz.
         let low = synth_usb_iq(-300.0, 20_000.0, input_rate, n);
-        let mut cfg = cfg_no_agc(576_000, 5500.0, 0.0);
+        let mut cfg = SsbRxChainConfig::new(576_000, 5500.0, 0.0, 0.0);
         cfg.audio_shift_hz = 1300.0;
         let mut shifted = SsbRxChain::new(cfg);
         shifted.set_channel_freq(20_000.0);
@@ -578,7 +454,7 @@ mod tests {
         let n = 576_000usize / 2;
         let usb = synth_usb_iq(5000.0, 0.0, input_rate, n);
         let rms = |bw: f32| {
-            let mut c = SsbRxChain::new(cfg_no_agc(576_000, bw, 0.0));
+            let mut c = SsbRxChain::new(SsbRxChainConfig::new(576_000, bw, 0.0, 0.0));
             let a = c.process(&usb);
             let t = &a[a.len() / 2..];
             (t.iter().map(|s| s * s).sum::<f32>() / t.len() as f32).sqrt()
@@ -594,6 +470,32 @@ mod tests {
             rms(2700.0)
         );
         assert!(rms(9000.0) > 0.5, "clamped to {SSB_BANDWIDTH_MAX_HZ}");
+    }
+
+    /// The bandwidth is a width: 2.7 kHz passes 200 to 2900 Hz.
+    #[test]
+    fn bandwidth_is_the_width_from_the_low_edge() {
+        let gain_db = |bw: f32, hz: f32| {
+            let usb = synth_usb_iq(hz, 0.0, 576_000.0, 576_000 / 2);
+            let a = SsbRxChain::new(SsbRxChainConfig::new(576_000, bw, 0.0, 0.0)).process(&usb);
+            let t = &a[a.len() / 2..];
+            10.0 * (2.0 * t.iter().map(|s| s * s).sum::<f32>() / t.len() as f32).log10()
+        };
+        for bw in SSB_BANDWIDTH_PRESETS_HZ {
+            let high = ssb_high_hz(bw);
+            assert_eq!(high - SSB_LOW_HZ, bw);
+            let (low, mid, top) = (
+                gain_db(bw, SSB_LOW_HZ),
+                gain_db(bw, 1500.0),
+                gain_db(bw, high),
+            );
+            println!("{bw} Hz: {low:.1} dB at 200 Hz, {mid:.1} at 1500, {top:.1} at {high}");
+            assert!((low + 3.0).abs() < 0.5, "{bw}: {low} dB at the low edge");
+            assert!(mid.abs() < 0.5 && top.abs() < 0.5, "{bw}: {mid}, {top} dB");
+            // The skirt is a share of the half width (analytic_bandpass_taps).
+            let skirt = (0.5 * bw * SSB_TRANSITION_RATIO).max(SSB_MIN_TRANSITION_HZ) + 100.0;
+            assert!(gain_db(bw, high + skirt) < -50.0, "{bw}: not cut above");
+        }
     }
 
     /// Splitting input across two calls is bit-identical to one call.

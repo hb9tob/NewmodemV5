@@ -52,12 +52,14 @@
 //! the streaming path (RX and TX each on their own connection) once
 //! the buffer commands land.
 
+mod address;
 pub mod codec;
 pub mod error;
 pub mod target;
 
 mod client;
 
+pub(crate) use address::connect as connect_stream;
 pub use client::{ChanDir, IiodClient, ServerVersion};
 pub use error::IiodError;
 pub use target::{parse_pluto_target, IIOD_DEFAULT_PORT};

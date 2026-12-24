@@ -9,7 +9,8 @@
 //!   - [`spawn_session`] — a thread that sits between the SDR capture
 //!     thread and the RX decode worker. It forwards the decoded audio on
 //!     unchanged (so the decode worker is untouched), tees a copy to an
-//!     optional [`AudioMonitor`] for live listening, forwards capture
+//!     optional [`AudioMonitor`] for live listening (in SSB through
+//!     [`SsbListening`], at its natural frequency), forwards capture
 //!     telemetry (spectra / S-meter / tune state) to the GUI as named
 //!     events, and translates GUI [`RadioUiCommand`]s into backend
 //!     [`RadioCommand`]s via the tuner.
@@ -28,7 +29,11 @@ use io_audio::AudioMonitor;
 use sdr_core::config::GainSetting;
 use sdr_core::telemetry::{DemodMode, RadioCommand, RadioTelemetry};
 use sdr_core::RadioTuning;
+use sdr_dsp::SsbListening;
 
+use crate::beacon::{
+    self, ActivityProbe, BeaconAction, BeaconConfig, BeaconInput, BeaconLock, BeaconState,
+};
 use crate::event_sink::{EventSink, EventSinkExt};
 
 /// Audio sample rate of the monitored stream.
@@ -60,8 +65,7 @@ pub struct RadioTuner {
     input_rate_hz: u32,
     /// Digital half-window in Hz: a move stays digital (no LO retune) while the
     /// channel is within ±this of the LO. Defaults to `(0.5 − EDGE_MARGIN) ·
-    /// span`; widened for wideband captures (QO-100) so panning across the whole
-    /// transponder never recenters the spectrum. See [`Self::set_digital_window_hz`].
+    /// span`; widened for QO-100, see [`Self::pin_lo`].
     digital_window_hz: f64,
 }
 
@@ -90,14 +94,12 @@ impl RadioTuner {
         }
     }
 
-    /// Override the digital half-window (Hz). Wideband captures (QO-100) pin the
-    /// LO across the whole transponder by widening this toward the captured
-    /// Nyquist; the value is clamped to `[default, 0.49 · span]` so it can only
-    /// widen, never narrow below the safe default, and never reach the band edge.
-    pub fn set_digital_window_hz(&mut self, hz: f64) {
-        let default = (0.5 - EDGE_MARGIN_FRAC) * self.input_rate_hz as f64;
-        let max = 0.49 * self.input_rate_hz as f64;
-        self.digital_window_hz = hz.clamp(default, max);
+    /// Keep the hardware LO where it is for every channel of the captured
+    /// band, DC included (QO-100: the beacon stays in the capture and the
+    /// whole transponder in view).
+    pub fn pin_lo(&mut self) {
+        self.digital_window_hz = 0.49 * self.input_rate_hz as f64;
+        self.dc_guard_hz = 0.0;
     }
 
     /// RF frequency to open a capture at so that its hardware LO lands on
@@ -120,7 +122,7 @@ impl RadioTuner {
     pub fn tune_to(&mut self, target_rf_hz: u64) -> RadioCommand {
         let d = target_rf_hz as f64 - self.lo_hz as f64;
         // Stay digital while the channel is within the digital half-window of the
-        // LO (default ±0.35·span; wider for QO-100 — see `set_digital_window_hz`).
+        // LO (default ±0.35·span; wider for QO-100, see `pin_lo`).
         let within_window = d.abs() <= self.digital_window_hz;
         let dc_ok = self.dc_tunable || d.abs() >= self.dc_guard_hz;
         if within_window && dc_ok {
@@ -138,16 +140,21 @@ impl RadioTuner {
         self.retune_lo_to(self.displayed_rf_hz)
     }
 
+    /// Put the LO on `lo_hz` and the receiver on `target_rf_hz`.
+    pub fn place(&mut self, lo_hz: u64, target_rf_hz: u64) -> RadioCommand {
+        self.lo_hz = lo_hz;
+        self.displayed_rf_hz = target_rf_hz;
+        RadioCommand::RetuneLo {
+            lo_hz,
+            new_digital_offset_hz: (target_rf_hz as f64 - lo_hz as f64) as f32,
+        }
+    }
+
     /// Place the LO so the wanted signal lands at the nominal digital
     /// offset for `target_rf_hz`, and update the model.
     fn retune_lo_to(&mut self, target_rf_hz: u64) -> RadioCommand {
         let new_lo = (target_rf_hz as f64 - self.nominal_digital_offset_hz).max(0.0) as u64;
-        self.lo_hz = new_lo;
-        self.displayed_rf_hz = target_rf_hz;
-        RadioCommand::RetuneLo {
-            lo_hz: new_lo,
-            new_digital_offset_hz: self.nominal_digital_offset_hz as f32,
-        }
+        self.place(new_lo, target_rf_hz)
     }
 
     /// Captured I/Q rate (RF spectrum span) the tuner was seeded with.
@@ -179,6 +186,213 @@ pub enum RadioUiCommand {
     SetVolume(f32),
     /// Start/stop/redirect audio monitoring. `None` stops it.
     SetMonitorDevice(Option<String>),
+    /// Noise reduction of the SSB listening, strength 0 to 1 (`None` = off).
+    SetNoiseReduction(Option<f32>),
+    /// Cut the listening, the decoder still hears (voice TX).
+    SetMuted(bool),
+    /// The tuned point is the beacon: set the LNB LO from it and search
+    /// again. Ignored while locked, or without a beacon lock.
+    CalibrateBeacon,
+    /// LNB LO (Hz) typed by the operator: the dial stays, the receiver
+    /// moves, and the beacon is searched again.
+    SetLnb(u64),
+    /// Operator RIT (Hz), added to the beacon correction on the channel.
+    SetOperatorRit(f64),
+}
+
+/// Receiver settings the listening audio depends on.
+#[derive(Clone, Copy, Debug)]
+pub struct ListenPlan {
+    pub mode: DemodMode,
+    pub audio_shift_hz: f32,
+    pub ssb_bandwidth_hz: f32,
+}
+
+/// The audio output of the operator and what comes before it.
+struct Listener {
+    plan: ListenPlan,
+    /// `None` in FM: the receiver's audio as it is.
+    ssb: Option<SsbListening>,
+    noise_reduction: Option<f32>,
+    muted: bool,
+    /// cpal `Stream` is `!Send`: built and owned by the session thread.
+    monitor: Option<AudioMonitor>,
+}
+
+impl Listener {
+    fn new(plan: ListenPlan) -> Self {
+        let mut l = Self {
+            plan,
+            ssb: None,
+            noise_reduction: None,
+            muted: false,
+            monitor: None,
+        };
+        l.rebuild();
+        l
+    }
+
+    fn rebuild(&mut self) {
+        self.ssb = match self.plan.mode {
+            DemodMode::Nbfm => None,
+            DemodMode::SsbUsb => Some(SsbListening::new(
+                self.plan.audio_shift_hz,
+                self.plan.ssb_bandwidth_hz,
+            )),
+        };
+        self.set_noise_reduction(self.noise_reduction);
+    }
+
+    fn set_noise_reduction(&mut self, strength: Option<f32>) {
+        self.noise_reduction = strength;
+        if let Some(ssb) = self.ssb.as_mut() {
+            ssb.set_noise_reduction(strength);
+        }
+    }
+
+    fn push(&mut self, chunk: &[f32]) {
+        if let Some(m) = self.monitor.as_ref() {
+            let mut audio = match self.ssb.as_mut() {
+                Some(ssb) => ssb.process(chunk),
+                None => chunk.to_vec(),
+            };
+            if self.muted {
+                audio.fill(0.0);
+            }
+            m.push(&audio);
+        }
+    }
+}
+
+/// Beacon lock of a QO-100 session.
+pub struct BeaconSetup {
+    pub config: BeaconConfig,
+    /// Fixed offset of the receiver LO over the beacon (Hz): 0 for tuners
+    /// that receive on DC.
+    pub lo_offset_hz: u64,
+    pub activity: ActivityProbe,
+}
+
+impl BeaconSetup {
+    /// Receiver LO that keeps the beacon at its place for an LNB LO (Hz).
+    pub fn rx_lo_hz(&self, lnb_lo_hz: u64) -> u64 {
+        self.config.beacon_sky_hz.saturating_sub(lnb_lo_hz) + self.lo_offset_hz
+    }
+}
+
+/// Payload of the `radio_lnb_corrected` event: the settings to keep.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub struct LnbCorrection {
+    pub lnb_lo_hz: u64,
+    /// Receiver frequency of the dial, which did not move on the sky.
+    pub rx_freq_hz: u64,
+    pub rx_lo_hz: u64,
+    /// The RX must be restarted on them (else already applied).
+    pub restart: bool,
+}
+
+/// The running beacon lock, as the session thread sees it.
+struct BeaconLink {
+    setup: BeaconSetup,
+    input: Sender<BeaconInput>,
+    actions: Receiver<BeaconAction>,
+    thread: JoinHandle<()>,
+    lnb_lo_hz: u64,
+    rit_hz: f64,
+    state: BeaconState,
+}
+
+impl BeaconLink {
+    fn spawn(setup: BeaconSetup) -> Self {
+        let (input, input_rx) = mpsc::channel();
+        let (actions_tx, actions) = mpsc::channel();
+        let config = setup.config;
+        let activity = Arc::clone(&setup.activity);
+        let thread = thread::spawn(move || {
+            beacon::run(BeaconLock::new(config), &input_rx, &actions_tx, &activity);
+        });
+        Self {
+            input,
+            actions,
+            thread,
+            lnb_lo_hz: config.lnb_lo_hz,
+            rit_hz: config.rit_hz,
+            state: BeaconState::Searching,
+            setup,
+        }
+    }
+
+    /// Carry out what the lock asked for since the last call.
+    fn service(
+        &mut self,
+        tuner: &mut RadioTuner,
+        control: &Sender<RadioCommand>,
+        sink: &dyn EventSink,
+    ) {
+        while let Ok(action) = self.actions.try_recv() {
+            match action {
+                BeaconAction::Tap(tap) => {
+                    let _ = control.send(RadioCommand::SetBeaconTap(tap));
+                }
+                BeaconAction::Rit(hz) => {
+                    self.rit_hz = hz;
+                    let _ = control.send(RadioCommand::SetRit(hz));
+                }
+                BeaconAction::Status(status) => {
+                    self.state = status.state;
+                    sink.emit("radio_beacon", status);
+                }
+                BeaconAction::Message(message) => sink.emit("radio_beacon_message", message),
+                BeaconAction::Lnb { lnb_lo_hz, restart } => {
+                    let sky = tuner.displayed_rf_hz() + self.lnb_lo_hz;
+                    self.move_lnb(lnb_lo_hz, sky, restart, tuner, control, sink);
+                }
+            }
+        }
+    }
+
+    /// Take a new LNB LO with the dial on `sky_hz`: the receiver LO follows.
+    fn move_lnb(
+        &mut self,
+        lnb_lo_hz: u64,
+        sky_hz: u64,
+        restart: bool,
+        tuner: &mut RadioTuner,
+        control: &Sender<RadioCommand>,
+        sink: &dyn EventSink,
+    ) {
+        self.lnb_lo_hz = lnb_lo_hz;
+        let correction = LnbCorrection {
+            lnb_lo_hz,
+            rx_freq_hz: sky_hz.saturating_sub(lnb_lo_hz),
+            rx_lo_hz: self.setup.rx_lo_hz(lnb_lo_hz),
+            restart,
+        };
+        sink.emit("radio_lnb_corrected", correction);
+        if !restart {
+            let _ = control.send(tuner.place(correction.rx_lo_hz, correction.rx_freq_hz));
+        }
+    }
+
+    /// The operator set the LNB LO.
+    fn realign(
+        &mut self,
+        lnb_lo_hz: u64,
+        sky_hz: u64,
+        tuner: &mut RadioTuner,
+        control: &Sender<RadioCommand>,
+        sink: &dyn EventSink,
+    ) {
+        self.move_lnb(lnb_lo_hz, sky_hz, false, tuner, control, sink);
+        // As the lock does on its side, without waiting for its answer.
+        self.rit_hz = 0.0;
+        let _ = self.input.send(BeaconInput::Realign(lnb_lo_hz));
+    }
+
+    fn stop(self) {
+        drop(self.input);
+        let _ = self.thread.join();
+    }
 }
 
 /// Handle to a running radio session. Drop or [`Self::stop`] to tear it
@@ -217,14 +431,16 @@ pub fn spawn_session(
     ui_cmds: Receiver<RadioUiCommand>,
     sink: Arc<dyn EventSink>,
     mut tuner: RadioTuner,
+    beacon: Option<BeaconSetup>,
+    listen: ListenPlan,
 ) -> (RadioSessionHandle, Receiver<Vec<f32>>) {
     let (audio_out, audio_rx) = mpsc::channel::<Vec<f32>>();
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
 
     let thread = thread::spawn(move || {
-        // cpal Stream is !Send → the monitor is built and owned here.
-        let mut monitor: Option<AudioMonitor> = None;
+        let mut listener = Listener::new(listen);
+        let mut beacon = beacon.map(BeaconLink::spawn);
 
         loop {
             if stop_thread.load(Ordering::Relaxed) {
@@ -234,9 +450,7 @@ pub fn spawn_session(
             // 1. Audio: forward to the decode worker, tee to the monitor.
             match audio_in.recv_timeout(TICK) {
                 Ok(chunk) => {
-                    if let Some(m) = monitor.as_ref() {
-                        m.push(&chunk);
-                    }
+                    listener.push(&chunk);
                     if audio_out.send(chunk).is_err() {
                         // Decode worker hung up — nothing left to do.
                         break;
@@ -246,15 +460,47 @@ pub fn spawn_session(
                 Err(RecvTimeoutError::Disconnected) => break,
             }
 
-            // 2. Telemetry → named GUI events.
+            // 2. Telemetry → named GUI events; beacon I/Q → its lock.
             while let Ok(t) = telemetry.try_recv() {
-                forward_telemetry(sink.as_ref(), t);
+                match (t, beacon.as_ref()) {
+                    (RadioTelemetry::BeaconIq(block), Some(b)) => {
+                        let _ = b.input.send(BeaconInput::Iq(block));
+                    }
+                    (t, _) => forward_telemetry(sink.as_ref(), t),
+                }
+            }
+            if let Some(b) = beacon.as_mut() {
+                b.service(&mut tuner, &control, sink.as_ref());
             }
 
             // 3. GUI commands → backend commands / monitor changes.
             while let Ok(cmd) = ui_cmds.try_recv() {
-                apply_ui_command(cmd, &mut tuner, &control, &mut monitor);
+                match (cmd, beacon.as_mut()) {
+                    (RadioUiCommand::CalibrateBeacon, Some(b)) => {
+                        if b.state != BeaconState::Locked {
+                            let sky = b.setup.config.beacon_sky_hz;
+                            let at = tuner.displayed_rf_hz() as f64 + b.rit_hz;
+                            let lnb = sky.saturating_sub(at.round() as u64);
+                            b.realign(lnb, sky, &mut tuner, &control, sink.as_ref());
+                        }
+                    }
+                    (RadioUiCommand::SetLnb(lnb), Some(b)) => {
+                        let sky = tuner.displayed_rf_hz() + b.lnb_lo_hz;
+                        b.realign(lnb, sky, &mut tuner, &control, sink.as_ref());
+                    }
+                    // Locked: the place of the LO is the beacon's, not the
+                    // channel's. Else the operator may be looking for it
+                    // anywhere, and the LO goes to the dial.
+                    (RadioUiCommand::Recenter, Some(b)) if b.state == BeaconState::Locked => {
+                        let lo = b.setup.rx_lo_hz(b.lnb_lo_hz);
+                        let _ = control.send(tuner.place(lo, tuner.displayed_rf_hz()));
+                    }
+                    (cmd, _) => apply_ui_command(cmd, &mut tuner, &control, &mut listener),
+                }
             }
+        }
+        if let Some(b) = beacon {
+            b.stop();
         }
     });
 
@@ -297,6 +543,7 @@ fn forward_telemetry(sink: &dyn EventSink, t: RadioTelemetry) {
                 "seq": seq,
             }),
         ),
+        RadioTelemetry::BeaconIq(_) => {}
     }
 }
 
@@ -304,9 +551,11 @@ fn apply_ui_command(
     cmd: RadioUiCommand,
     tuner: &mut RadioTuner,
     control: &Sender<RadioCommand>,
-    monitor: &mut Option<AudioMonitor>,
+    listener: &mut Listener,
 ) {
     match cmd {
+        // Only with a beacon lock, which takes them before.
+        RadioUiCommand::CalibrateBeacon | RadioUiCommand::SetLnb(_) => {}
         RadioUiCommand::SetFreq(hz) => {
             let _ = control.send(tuner.tune_to(hz));
         }
@@ -324,28 +573,37 @@ fn apply_ui_command(
         }
         RadioUiCommand::SetDemodMode(mode) => {
             let _ = control.send(RadioCommand::SetDemodMode(mode));
+            listener.plan.mode = mode;
+            listener.rebuild();
         }
         RadioUiCommand::SetSsbBandwidth(bw) => {
             let _ = control.send(RadioCommand::SetSsbBandwidth(bw));
+            listener.plan.ssb_bandwidth_hz = bw;
+            listener.rebuild();
         }
         RadioUiCommand::SetSquelch(t) => {
             let _ = control.send(RadioCommand::SetSquelch(t));
         }
+        RadioUiCommand::SetOperatorRit(hz) => {
+            let _ = control.send(RadioCommand::SetOperatorRit(hz));
+        }
         RadioUiCommand::SetVolume(g) => {
-            if let Some(m) = monitor.as_ref() {
+            if let Some(m) = listener.monitor.as_ref() {
                 m.set_volume(g);
             }
         }
+        RadioUiCommand::SetMuted(muted) => listener.muted = muted,
+        RadioUiCommand::SetNoiseReduction(strength) => listener.set_noise_reduction(strength),
         RadioUiCommand::SetMonitorDevice(dev) => match dev {
             None => {
-                *monitor = None;
+                listener.monitor = None;
             }
             Some(name) => {
-                let res = match monitor.as_mut() {
+                let res = match listener.monitor.as_mut() {
                     Some(m) => m.set_device(&name),
                     None => match AudioMonitor::start(&name, MONITOR_SAMPLE_RATE) {
                         Ok(m) => {
-                            *monitor = Some(m);
+                            listener.monitor = Some(m);
                             Ok(())
                         }
                         Err(e) => Err(e),
@@ -417,7 +675,7 @@ mod tests {
             let channel = 739_630_000;
             let open = RadioTuner::open_rf_for_lo(&tuning, lo);
             let mut t = RadioTuner::new(&tuning, open, 576_000);
-            t.set_digital_window_hz(280_000.0);
+            t.pin_lo();
             assert_eq!(t.lo_hz(), lo);
             match t.tune_to(channel) {
                 RadioCommand::SetDigitalOffset(d) => assert!((d - (-120_000.0)).abs() < 1.0),
@@ -486,5 +744,110 @@ mod tests {
         }
         assert_eq!(t.displayed_rf_hz(), displayed);
         assert_eq!(t.lo_hz(), displayed);
+    }
+
+    #[test]
+    fn pinned_lo_stays_for_the_whole_transponder() {
+        let mut t = RadioTuner::new(&tuner_tuning(), 739_750_000, 576_000);
+        assert_eq!(t.lo_hz(), 739_825_000);
+        t.pin_lo();
+        // Both TX segments, and the LO frequency itself.
+        for hz in [739_580_000, 739_987_000, 739_825_000] {
+            assert!(matches!(t.tune_to(hz), RadioCommand::SetDigitalOffset(_)));
+        }
+        assert_eq!(t.lo_hz(), 739_825_000);
+    }
+
+    /// Without a lock the receiver goes wherever the operator looks for the
+    /// beacon, past the captured band too. Calibrating there: the dial becomes
+    /// the beacon, the receiver LO follows, and a typed LNB LO leaves the dial
+    /// alone.
+    #[test]
+    fn lnb_set_by_the_operator_moves_the_receiver() {
+        use crate::beacon::Activity;
+        use crate::event_sink::RecordingSink;
+        const SKY: u64 = 10_489_750_000;
+        const LNB: u64 = 9_750_000_000;
+        let (_audio_tx, audio_rx) = mpsc::channel();
+        let (_telemetry_tx, telemetry_rx) = mpsc::channel();
+        let (control_tx, control_rx) = mpsc::channel();
+        let (ui_tx, ui_rx) = mpsc::channel();
+        let sink = Arc::new(RecordingSink::new());
+        let tuner = RadioTuner::new(&pluto_tuning(), SKY - LNB, 576_000);
+        let setup = BeaconSetup {
+            config: BeaconConfig {
+                beacon_sky_hz: SKY,
+                lnb_lo_hz: LNB,
+                rit_hz: 100.0,
+                input_rate_hz: 576_000,
+            },
+            lo_offset_hz: 0,
+            activity: Arc::new(Activity::default),
+        };
+        let (session, _audio) = spawn_session(
+            audio_rx,
+            telemetry_rx,
+            control_tx,
+            ui_rx,
+            sink.clone(),
+            tuner,
+            Some(setup),
+            ListenPlan {
+                mode: DemodMode::SsbUsb,
+                audio_shift_hz: 1_300.0,
+                ssb_bandwidth_hz: 5_500.0,
+            },
+        );
+        let retune = || loop {
+            let cmd = control_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            if let RadioCommand::RetuneLo {
+                lo_hz,
+                new_digital_offset_hz,
+            } = cmd
+            {
+                break (lo_hz, new_digital_offset_hz);
+            }
+        };
+        // The RIT of the last session is applied first.
+        let first = control_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(first, RadioCommand::SetRit(hz) if hz == 100.0));
+        std::thread::sleep(Duration::from_millis(100));
+        ui_tx
+            .send(RadioUiCommand::SetFreq(SKY - LNB + 7_000))
+            .unwrap();
+        ui_tx.send(RadioUiCommand::CalibrateBeacon).unwrap();
+        assert_eq!(retune(), (SKY - LNB + 7_100, 0.0));
+        ui_tx
+            .send(RadioUiCommand::SetFreq(SKY - LNB + 7_100 + 120_000))
+            .unwrap();
+        ui_tx.send(RadioUiCommand::SetLnb(LNB)).unwrap();
+        assert_eq!(retune(), (SKY - LNB, 120_000.0));
+        // LNB off by 650 kHz: recentring follows the dial, step by step
+        // inside the captured band, then the dial becomes the beacon.
+        for off in [200_000, 400_000, 600_000, 650_000] {
+            ui_tx
+                .send(RadioUiCommand::SetFreq(SKY - LNB + off))
+                .unwrap();
+            ui_tx.send(RadioUiCommand::Recenter).unwrap();
+            assert_eq!(retune(), (SKY - LNB + off, 0.0));
+        }
+        ui_tx.send(RadioUiCommand::CalibrateBeacon).unwrap();
+        assert_eq!(retune(), (SKY - LNB + 650_000, 0.0));
+        ui_tx
+            .send(RadioUiCommand::SetFreq(SKY - LNB + 650_000 + 120_000))
+            .unwrap();
+        ui_tx.send(RadioUiCommand::SetLnb(LNB)).unwrap();
+        assert_eq!(retune(), (SKY - LNB, 120_000.0));
+        session.stop();
+        let events = sink.events();
+        let last = events
+            .iter()
+            .rev()
+            .find(|(n, _)| n == "radio_lnb_corrected")
+            .unwrap();
+        assert_eq!(last.1["lnb_lo_hz"], LNB);
+        assert_eq!(last.1["rx_freq_hz"], SKY - LNB + 120_000);
+        assert_eq!(last.1["rx_lo_hz"], SKY - LNB);
+        assert_eq!(last.1["restart"], false);
     }
 }

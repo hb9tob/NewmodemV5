@@ -410,9 +410,9 @@ export function setRxState(state, profile) {
 }
 
 // ── Progress bitmap: one slot per source ESI (0..K-1). ESIs above K
-// (repair, continuation bursts) fill the remaining holes: RaptorQ needs K
-// symbols, not these exact ones. Blocks beyond K (surplus, also after the
-// file is decoded) get extra slots of their own colour.
+// (repair, continuation bursts) fill the remaining holes from the right:
+// RaptorQ needs K symbols, not these exact ones. Blocks beyond K (surplus)
+// get extra slots of their own colour.
 export let lastProgress = { bitmap: null, expected: 0, converged: 0 };
 
 // TX half-duplex repaints the bitmap; ESM bindings are read-only in tx.js.
@@ -554,7 +554,7 @@ export function noteScope(p) {
 }
 
 // Match the canvas pixel size to its CSS size; returns the device ratio.
-function fitCanvas(canvas) {
+export function fitCanvas(canvas) {
   const rect = canvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
   const w = Math.round(rect.width * dpr);
@@ -697,13 +697,16 @@ export function drawPhaseScope() {
     else ctx.lineTo(x(ts[i]), y(smooth[i]));
   }
   ctx.stroke();
-  // Legend with the residual CFO (Hz = rad/symbol * Rs / 2 pi).
+  // Legend: CFO and rate of the SF carrier, and the residual CFO left in
+  // the track (Hz = rad/symbol * Rs / 2 pi).
   const prof = modemProfiles.find((p) => p.name === sc.profile);
-  const cfo = prof ? ((slope * prof.symbol_rate) / (2 * Math.PI)).toFixed(2) : "?";
+  const residual = prof ? ((slope * prof.symbol_rate) / (2 * Math.PI)).toFixed(2) : "?";
+  const cfo = Number.isFinite(sc.cfo_hz) ? sc.cfo_hz.toFixed(2) : "?";
+  const drift = Number.isFinite(sc.drift_hz_per_s) ? sc.drift_hz_per_s.toFixed(2) : "?";
   ctx.fillStyle = "#888";
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.fillText(`${sc.profile} · ${t("rx.phase_legend", { cfo })}`, gutter + 6 * dpr, 4 * dpr);
+  ctx.fillText(`${sc.profile} · ${t("rx.phase_legend", { cfo, drift, residual })}`, gutter + 6 * dpr, 4 * dpr);
 }
 
 export function drawProgressBlocks() {
@@ -730,12 +733,11 @@ export function drawProgressBlocks() {
     ctx.fillRect(0, 0, w, h);
     return;
   }
-  // "Fountain fill" strategy: the RaptorQ code doesn't need to recover
-  // the missing ESIs exactly - K total blocks is enough. So we display
-  // the actual bitmap (ESI positions effectively received), then we
-  // "plug the holes" as soon as `converged` exceeds the number of bits
-  // set in [0..expected): ESIs > expected (coming from More or repair)
-  // are not lost, they repaint the first red hole.
+  // K slots across the bar. A block of ESI < K lights its own slot, so
+  // blocks missing at the start leave red there. Blocks of ESI >= K (repair,
+  // continuation bursts) count as much for RaptorQ: each turns one red slot
+  // green, starting from the right end, until K blocks are in. Blocks
+  // beyond K (surplus, also after the file is decoded) get extra blue slots.
   const extra = Math.max(0, (converged || 0) - expected);
   const bw = w / (expected + extra);
   const slotConverged = new Array(expected).fill(false);
@@ -749,15 +751,11 @@ export function drawProgressBlocks() {
       }
     }
   }
-  // Surplus = blocks received beyond what the local bitmap can show.
-  // Fills the holes from left to right.
   let surplus = Math.max(0, (converged || 0) - filled);
-  if (surplus > 0) {
-    for (let i = 0; i < expected && surplus > 0; i++) {
-      if (!slotConverged[i]) {
-        slotConverged[i] = true;
-        surplus--;
-      }
+  for (let i = expected - 1; i >= 0 && surplus > 0; i--) {
+    if (!slotConverged[i]) {
+      slotConverged[i] = true;
+      surplus--;
     }
   }
   for (let i = 0; i < expected + extra; i++) {

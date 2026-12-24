@@ -341,13 +341,13 @@ pub fn store_tx_level(
         return Err("niveau TX hors plage (-40 à 0 dBFS)".into());
     }
     let mut s = settings::load();
-    if s.callsign.trim().is_empty() || s.tx_rig.trim().is_empty() {
+    if s.callsign.trim().is_empty() || s.channel.tx_rig.trim().is_empty() {
         return Err("Indicatif et rig TX de la station à renseigner (Paramètres)".into());
     }
     s.store_station_level(StationLevel {
         callsign: s.callsign.trim().to_uppercase(),
-        tx_rig: s.tx_rig.trim().to_string(),
-        relay: s.relay.trim().to_string(),
+        tx_rig: s.channel.tx_rig.trim().to_string(),
+        relay: s.channel.relay.trim().to_string(),
         tx_level_dbfs,
         sweet_spot_dbfs,
         ts_unix: now_unix(),

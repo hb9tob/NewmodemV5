@@ -131,8 +131,10 @@ fn run_case_with(
 }
 
 /// Every profile through S1, S4, S7 (one of the four offsets per profile,
-/// all four covered) and S9 at 20 dB: every SF, CTRL and codeword decoded,
-/// no wrong payload, SNR estimate within 2 dB of the true Es/N0.
+/// all four covered) and S9 at 20 dB (25 dB for 256APSK: at 20 dB the
+/// TURBO / INSANE 256 profiles sit at the 256APSK 3/4 threshold, Es/N0
+/// 20.1-20.5 dB): every SF, CTRL and codeword decoded, no wrong payload,
+/// SNR estimate within 2 dB of the true Es/N0.
 #[test]
 fn every_profile_every_scenario() {
     let drifts = [105.0, -105.0, 200.0, -200.0];
@@ -140,7 +142,13 @@ fn every_profile_every_scenario() {
         .flat_map(|i| [S1, S4, s7(drifts[i % 4]), S9].map(|sc| (i, sc)))
         .collect();
     let scores = common::parallel(&cases, 8, |&(i, sc)| {
-        run_case(&FM_FAMILY.profiles[i], &sc, 20.0, 1, 500 + i as u64)
+        let p = &FM_FAMILY.profiles[i];
+        let snr_db = if p.constellation.bits_per_sym() >= 8 {
+            25.0
+        } else {
+            20.0
+        };
+        run_case(p, &sc, snr_db, 1, 500 + i as u64)
     });
     for (&(i, sc), s) in cases.iter().zip(scores) {
         let p = &FM_FAMILY.profiles[i];
@@ -447,12 +455,12 @@ fn grid_prior_accepts_a_weaker_peak() {
             profile_index: p.index,
             start: t,
         }];
-        let with = acq.acquire_with_prior(x, None, None, &near);
+        let with = acq.acquire_with_prior(x, None, None, false, &near);
         let far = [ExpectedStart {
             profile_index: p.index,
             start: t + 0.5 * (p.l_sf() * p.sps) as f64,
         }];
-        let away = acq.acquire_with_prior(x, None, None, &far);
+        let away = acq.acquire_with_prior(x, None, None, false, &far);
         println!(
             "{} {snr} dB: ratio {best:.2}, with prior {} (start err {:?}), far prior {}",
             p.name,

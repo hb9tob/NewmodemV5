@@ -55,6 +55,18 @@ pub struct TxCompleteEvent {
     pub stopped_early: bool,
 }
 
+/// Where the time went between the order to play a burst and its first
+/// sample, from a sink that can tell.
+#[derive(Serialize, Clone)]
+pub struct TxStagesEvent {
+    /// Order to play -> first sample of the burst out of the device, ms.
+    pub signal_ms: f64,
+    /// Names of the steps of the sink before that, in order.
+    pub stages: String,
+    /// Their durations, ms.
+    pub stages_ms: Vec<f64>,
+}
+
 #[derive(Serialize, Clone)]
 pub struct TxErrorEvent {
     pub message: String,
@@ -175,7 +187,7 @@ pub fn write_tx_wav(path: &str, samples: &[f32]) {
 /// Switch the PTT to TX polarity. Best-effort: if writing to the port
 /// fails (cable unplugged mid-session, ...) we log and keep going — the
 /// worker is not in the business of aborting a transmission for that.
-fn ptt_engage(ptt: &SharedPtt) -> bool {
+pub(crate) fn ptt_engage(ptt: &SharedPtt) -> bool {
     let mut g = match ptt.lock() {
         Ok(g) => g,
         Err(_) => return false,
@@ -190,7 +202,7 @@ fn ptt_engage(ptt: &SharedPtt) -> bool {
     }
 }
 
-fn ptt_release(ptt: &SharedPtt) {
+pub(crate) fn ptt_release(ptt: &SharedPtt) {
     let mut g = match ptt.lock() {
         Ok(g) => g,
         Err(_) => return,
@@ -207,9 +219,11 @@ fn ptt_release(ptt: &SharedPtt) {
 /// applied first; the processed buffer is also what is written to
 /// `wav_path` (non-empty), so the file is the on-air audio.
 ///
-/// PTT discipline: switch to TX, wait `PTT_GUARD_MS`, play, wait
-/// `PTT_GUARD_MS`, switch back to RX. A failed `play_buffer` flashes the
-/// PTT briefly before `tx_error`.
+/// PTT discipline: switch to TX, play no sooner than `PTT_GUARD_MS` later
+/// (the sink opens meanwhile), wait `PTT_GUARD_MS`, switch back to RX. A
+/// failed `play_buffer` flashes the PTT briefly before `tx_error`. A
+/// backend that stops before the end (Pluto link lost) gives `tx_error`
+/// instead of `tx_complete`.
 pub fn run_playback(
     device_name: &str,
     mut samples: Vec<f32>,
@@ -232,17 +246,15 @@ pub fn run_playback(
     }
     let total_samples = samples.len();
 
-    // PTT: switch to TX BEFORE opening the audio stream, then wait
-    // 200 ms for the transceiver to commute. The single-step
-    // SampleSink::play_buffer combines lookup+build+play, so a missing
-    // device now flashes the PTT briefly before tx_error — accepted
-    // trade-off for a simpler trait surface.
+    let ordered = Instant::now();
     let ptt_engaged = ptt_engage(&ptt);
-    if ptt_engaged {
-        thread::sleep(Duration::from_millis(PTT_GUARD_MS));
-    }
+    let not_before = if ptt_engaged {
+        Instant::now() + Duration::from_millis(PTT_GUARD_MS)
+    } else {
+        ordered
+    };
 
-    let handle = match tx_sink.play_buffer(device_name, AUDIO_RATE, samples) {
+    let handle = match tx_sink.play_buffer(device_name, AUDIO_RATE, samples, not_before) {
         Ok(h) => h,
         Err(e) => {
             if ptt_engaged {
@@ -258,11 +270,34 @@ pub fn run_playback(
         }
     };
 
+    if let Some(s) = handle.start() {
+        let ms = |d: Duration| (d.as_secs_f64() * 1e4).round() / 10.0;
+        let names: Vec<&str> = s.stages.iter().map(|(name, _)| *name).collect();
+        sink.emit(
+            "tx_stages",
+            TxStagesEvent {
+                signal_ms: ms(s.signal_at.saturating_duration_since(ordered)),
+                stages: names.join(" "),
+                stages_ms: s.stages.iter().map(|(_, d)| ms(*d)).collect(),
+            },
+        );
+    }
+
     let start = Instant::now();
     let mut last_tick = Instant::now() - Duration::from_millis(300);
     let mut stopped_early = false;
     loop {
         thread::sleep(Duration::from_millis(100));
+        if let Some(message) = handle.failure() {
+            // The backend stopped short: no tx_complete, the burst did not
+            // go out whole.
+            drop(handle);
+            if ptt_engaged {
+                ptt_release(&ptt);
+            }
+            sink.emit("tx_error", TxErrorEvent { message });
+            return;
+        }
         let p = handle.pos();
         let done = handle.is_done();
         if stop.load(Ordering::Relaxed) {
@@ -570,5 +605,60 @@ mod slot_tests {
         assert!(!tx_slot_free(&mut slot));
         slot.take().unwrap().stop();
         assert!(tx_slot_free(&mut None));
+    }
+}
+
+#[cfg(test)]
+mod playback_tests {
+    use super::*;
+    use io_audio::{IoError, PlaybackHandle};
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Mutex;
+
+    /// Plays a third of the burst, then fails as a lost Pluto link does.
+    struct FailingSink;
+
+    impl SampleSink for FailingSink {
+        fn play_buffer(
+            &self,
+            _device_name: &str,
+            _sample_rate: u32,
+            samples: Vec<f32>,
+            _not_before: Instant,
+        ) -> Result<PlaybackHandle, IoError> {
+            let pos = Arc::new(AtomicUsize::new(samples.len() / 3));
+            let failure = Arc::new(Mutex::new(Some("link lost".to_string())));
+            Ok(PlaybackHandle::new(pos, samples.len(), Box::new(())).with_failure(failure))
+        }
+    }
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<(String, serde_json::Value)>>);
+
+    impl EventSink for Events {
+        fn emit_json(&self, name: &str, payload: serde_json::Value) {
+            self.0.lock().unwrap().push((name.to_string(), payload));
+        }
+    }
+
+    #[test]
+    fn a_backend_that_stops_short_reports_an_error_not_an_end() {
+        let events = Arc::new(Events::default());
+        run_playback(
+            "pluto",
+            vec![0.0; 48_000],
+            10,
+            1.0,
+            String::new(),
+            false,
+            Arc::new(FailingSink),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(None)),
+            events.clone(),
+        );
+        let got = events.0.lock().unwrap();
+        let names: Vec<&str> = got.iter().map(|e| e.0.as_str()).collect();
+        assert_eq!(names, ["tx_error"]);
+        assert_eq!(got[0].1["message"], "link lost");
     }
 }

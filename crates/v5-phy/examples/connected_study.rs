@@ -26,12 +26,12 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use common::{read_wav, run_python, write_wav, FS};
-use v5_phy::connected::{burst_transmission_samples, BurstPlan};
+use v5_phy::connected::{burst_transmission_samples, transfer_profiles, BurstPlan};
 use v5_phy::modulate::TxOptions;
 use v5_phy::pn::Xorshift64Star;
 use v5_phy::rx::connected::BurstDecoder;
 use v5_phy::rx::short::ShortDecoder;
-use v5_phy::{Profile, ShortKind, FM_FAMILY};
+use v5_phy::{Profile, ShortKind};
 
 /// Superframe sizes compared, besides the profile's N.
 const SIZES: [usize; 7] = [1, 2, 3, 4, 5, 6, 8];
@@ -65,7 +65,7 @@ struct Args {
 }
 
 fn parse_args() -> Args {
-    let transfer = || FM_FAMILY.profiles.iter().filter(|p| p.k_bytes() == 216);
+    let transfer = transfer_profiles;
     let mut a = Args {
         part: "all".into(),
         python: "python".into(),
