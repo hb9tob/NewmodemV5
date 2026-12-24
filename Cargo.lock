@@ -6167,6 +6167,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "v5-tnc"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "io-audio",
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
+ "v5-arq",
+ "v5-host",
+ "v5-worker",
+ "v5-worker-base",
+]
+
+[[package]]
 name = "v5-worker"
 version = "0.1.0"
 dependencies = [

@@ -2914,3 +2914,10 @@ on its first launches. To see where:
 - `tests/link.rs`: two workers joined by memory in real time, digital silence
   or noise between transmissions. An answer starts within 0.1 s of the end of
   what it answers, sound card and PTT not counted (PC, optimised DSP).
+
+## 2026-12-24: v5-tnc (branch feat/winlink-tnc)
+
+- New program `apps/tnc`, binary `v5-tnc`: `run <station.toml>` joins the host
+  ports to the link worker, `devices` lists sound cards and serial ports. One
+  log line per frame, command and transmission; `--record` keeps the audio
+  received. Examples for two stations on virtual cables and for a radio.
