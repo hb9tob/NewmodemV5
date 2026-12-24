@@ -63,13 +63,17 @@ fn segment_peaks(level_dbfs: f32) -> [f64; PROBE_LEVELS_DB.len()] {
     PROBE_LEVELS_DB.map(|d| 10f64.powf((level_dbfs + d).min(0.0) as f64 / 20.0))
 }
 
-/// `lead_in_s` of lead-in, the S frame `head`, the gap, the probe, as
+/// `lead_in_s` of lead-in, the S frames `heads`, the gap, the probe, as
 /// 48 kHz real samples around the TX level of `opts`.
-pub fn probe_transmission_samples(lead_in_s: f64, head: &[u8], opts: &TxOptions) -> Vec<f32> {
+pub fn probe_transmission_samples(
+    lead_in_s: f64,
+    heads: &[impl AsRef<[u8]>],
+    opts: &TxOptions,
+) -> Vec<f32> {
     let unit = shaped(&[1.0; PROBE_LEVELS_DB.len()]);
     let peak = unit.iter().fold(0.0f32, |m, v| m.max(v.abs())) as f64;
     let probe = shaped(&segment_peaks(opts.level_dbfs).map(|a| a / peak));
-    after_head(lead_in_s, head, &WAVEFORM, &probe, opts)
+    after_head(lead_in_s, heads, &WAVEFORM, &probe, opts)
 }
 
 #[cfg(test)]
@@ -87,7 +91,7 @@ mod tests {
     #[test]
     fn segments_step_and_never_exceed_full_scale() {
         let peaks = |level: f32| -> Vec<f32> {
-            let x = probe_transmission_samples(0.0, &[1; 36], &TxOptions { level_dbfs: level });
+            let x = probe_transmission_samples(0.0, &[[1; 36]], &TxOptions { level_dbfs: level });
             let seg = PROBE_SEGMENT_SYMS * WAVEFORM.sps;
             let first = x.len() - 5 * seg;
             (0..5)
@@ -104,7 +108,7 @@ mod tests {
         // At -1 dBFS the last step is limited to 1 dB.
         let p = peaks(-1.0);
         assert!((p[4] - p[3] - 1.0).abs() < 0.4, "{p:?}");
-        let x = probe_transmission_samples(0.0, &[1; 36], &TxOptions { level_dbfs: 0.0 });
+        let x = probe_transmission_samples(0.0, &[[1; 36]], &TxOptions { level_dbfs: 0.0 });
         assert!(x.iter().all(|v| v.abs() <= 1.0 + 1e-6));
     }
 }

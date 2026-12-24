@@ -130,13 +130,19 @@ pub fn short_frame(kind: ShortKind, bytes: &[u8]) -> Vec<Complex64> {
 }
 
 /// Symbols of a transmission made of short frames only, all on one 1500 Bd
-/// grid: `lead_in_s` of lead-in, the S frame `head`, then, after the gap,
-/// the L frames `texts` back to back.
-pub fn short_transmission(lead_in_s: f64, head: &[u8], texts: &[Vec<u8>]) -> Vec<Complex64> {
+/// grid: `lead_in_s` of lead-in, the S frames `heads` back to back, then,
+/// after the gap, the L frames `texts` back to back.
+pub fn short_transmission(
+    lead_in_s: f64,
+    heads: &[impl AsRef<[u8]>],
+    texts: &[Vec<u8>],
+) -> Vec<Complex64> {
     let w = ShortKind::S.waveform();
     let syms = |s: f64| (s * w.symbol_rate()).round() as usize;
     let mut out = pn_qpsk(w, LEAD_IN_TAG, syms(lead_in_s), 1.0);
-    out.extend(short_frame(ShortKind::S, head));
+    for h in heads {
+        out.extend(short_frame(ShortKind::S, h.as_ref()));
+    }
     if !texts.is_empty() {
         out.extend(std::iter::repeat_n(Complex64::new(0.0, 0.0), syms(GAP_S)));
     }
@@ -149,13 +155,13 @@ pub fn short_transmission(lead_in_s: f64, head: &[u8], texts: &[Vec<u8>]) -> Vec
 /// [`short_transmission`] as 48 kHz real samples at the TX level of `opts`.
 pub fn short_transmission_samples(
     lead_in_s: f64,
-    head: &[u8],
+    heads: &[impl AsRef<[u8]>],
     texts: &[Vec<u8>],
     opts: &TxOptions,
 ) -> Vec<f32> {
     modulate_symbols(
         ShortKind::S.waveform(),
-        &short_transmission(lead_in_s, head, texts),
+        &short_transmission(lead_in_s, heads, texts),
         opts,
     )
 }
@@ -205,10 +211,12 @@ mod tests {
 
     #[test]
     fn transmission_layout() {
-        let t = short_transmission(0.1, &[1; 36], &[vec![2; 144], vec![3; 144]]);
+        let t = short_transmission(0.1, &[[1; 36]], &[vec![2; 144], vec![3; 144]]);
         assert_eq!(t.len(), 150 + 370 + 30 + 2 * 1288);
         assert!(t[520..550].iter().all(|v| v.norm() == 0.0));
         assert_eq!(t[150..520], short_frame(ShortKind::S, &[1; 36])[..]);
-        assert_eq!(short_transmission(0.0, &[1; 36], &[]).len(), 370);
+        let two = short_transmission(0.0, &[[1; 36], [2; 36]], &[]);
+        assert_eq!(two.len(), 740);
+        assert_eq!(two[370..], short_frame(ShortKind::S, &[2; 36])[..]);
     }
 }

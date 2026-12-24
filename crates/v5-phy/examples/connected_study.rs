@@ -153,7 +153,11 @@ fn run(
             .collect();
         let opts = TxOptions::default();
         tx.extend(burst_transmission_samples(
-            0.1, &head, &plan, &packets, &opts,
+            0.1,
+            &[&head],
+            &plan,
+            &packets,
+            &opts,
         ));
         sent.push((head, plan, packets));
     }
@@ -424,7 +428,7 @@ fn cpu(args: &Args, out: &mut String) {
             let plan = BurstPlan::new(p, 1, 0, 0, n);
             let packets: Vec<Vec<u8>> = (0..n).map(|i| vec![i as u8; p.k_bytes()]).collect();
             let tx =
-                burst_transmission_samples(0.1, &[1; 36], &plan, &packets, &TxOptions::default());
+                burst_transmission_samples(0.1, &[[1; 36]], &plan, &packets, &TxOptions::default());
             let ch = common::Channel {
                 snr_db: 28.0,
                 drift_ppm: 50.0,

@@ -31,7 +31,7 @@ fn packets(p: &Profile, n: usize) -> Vec<Vec<u8>> {
 /// `n` codewords of `p` through the channel, after 0.6 s of noise.
 fn receive(p: &'static Profile, n: usize, ch: &Channel) -> (BurstPlan, Vec<f32>) {
     let plan = BurstPlan::new(p, 0xA55A, 3, FIRST_ESI, n);
-    let tx = burst_transmission_samples(0.1, &HEAD, &plan, &packets(p, n), &TxOptions::default());
+    let tx = burst_transmission_samples(0.1, &[HEAD], &plan, &packets(p, n), &TxOptions::default());
     let prefix: Vec<f32> = Gauss::new(ch.seed + 9)
         .vec((0.6 * FS) as usize)
         .iter()

@@ -44,7 +44,7 @@ fn check(sc: &Scenario, snr_db: f64, seed: u64) {
         payload(ShortKind::L, seed + 1),
         payload(ShortKind::L, seed + 2),
     ];
-    let mut tx = short_transmission_samples(LEAD_IN_S, &head, &texts, &TxOptions::default());
+    let mut tx = short_transmission_samples(LEAD_IN_S, &[&head], &texts, &TxOptions::default());
     // The stream goes on after the transmission.
     tx.resize(tx.len() + (0.1 * FS) as usize, 0.0);
     let before = prefix(sc, seed);
@@ -114,7 +114,7 @@ fn no_frame_in_silence_noise_or_speech() {
 #[test]
 fn a_cut_frame_is_not_reported() {
     let head = payload(ShortKind::S, 5);
-    let mut tx = short_transmission_samples(0.5, &head, &[], &TxOptions::default());
+    let mut tx = short_transmission_samples(0.5, &[&head], &[], &TxOptions::default());
     let end = tx.len();
     tx.resize(end + 480, 0.0);
     let dec = ShortDecoder::new(ShortKind::S);
@@ -125,4 +125,41 @@ fn a_cut_frame_is_not_reported() {
     assert!(dec.decode(cut, 1000, 0.0..f64::INFINITY).is_empty());
     // Outside the starts asked for: not reported either.
     assert!(dec.decode(&tx, 1000, 0.0..whole[0].start).is_empty());
+}
+
+/// The part of the lead-in that a slow radio swallows is measured.
+#[test]
+fn lead_in_heard_after_a_cut() {
+    let dec = ShortDecoder::new(ShortKind::S);
+    let head = payload(ShortKind::S, 70);
+    for (sent, cut) in [
+        (0.6, 0.0),
+        (0.6, 0.43),
+        (0.6, 0.59),
+        (0.25, 0.1),
+        (0.06, 0.02),
+        (0.0, 0.0),
+    ] {
+        for (hops, drift_ppm, snr_db) in [(1, 0.0, 20.0), (2, -105.0, 8.0)] {
+            let mut tx = short_transmission_samples(sent, &[&head], &[], &TxOptions::default());
+            let w = ShortKind::S.waveform();
+            tx[..symbol0_sample(w) + (cut * FS) as usize].fill(0.0);
+            tx.resize(tx.len() + (0.1 * FS) as usize, 0.0);
+            let ch = Channel {
+                snr_db,
+                drift_ppm,
+                seed: 71,
+                hops,
+            };
+            let audio = ch.run(&vec![0.0; (0.3 * FS) as usize], &tx);
+            let f = dec.decode(&audio, 0, 0.0..f64::INFINITY);
+            let f = f.iter().find(|f| f.bytes.is_some()).expect("S frame");
+            let heard = dec.lead_in_heard(&audio, 0, f);
+            println!("sent {sent}, cut {cut}, {hops} hops: heard {heard:.2}");
+            assert!(
+                (heard - (sent - cut)).abs() <= 0.021,
+                "{sent} {cut}: {heard}"
+            );
+        }
+    }
 }

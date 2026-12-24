@@ -39,7 +39,7 @@ fn burst_mer_db(ch: &Channel, profile: &str, noise: &[f32]) -> f64 {
     let packets: Vec<Vec<u8>> = (0..plan.n_codewords())
         .map(|i| (0..p.k_bytes()).map(|j| (i * 31 + j * 7) as u8).collect())
         .collect();
-    let tx = burst_transmission_samples(0.2, &HEAD, &plan, &packets, &TxOptions::default());
+    let tx = burst_transmission_samples(0.2, &[HEAD], &plan, &packets, &TxOptions::default());
     let (clean, _) = ch.parts(&silence(), &tx);
     let audio: Vec<f32> = clean
         .iter()
@@ -57,7 +57,7 @@ fn silence() -> Vec<f32> {
 
 #[test]
 fn mer_follows_the_level_and_the_clock_does_not_matter() {
-    let tx = probe_transmission_samples(0.2, &HEAD, &TxOptions::default());
+    let tx = probe_transmission_samples(0.2, &[HEAD], &TxOptions::default());
     for (hops, drift_ppm) in [(1, 0.0), (2, -105.0), (2, 200.0)] {
         let ch = Channel {
             snr_db: 12.0,
@@ -83,7 +83,7 @@ fn mer_follows_the_level_and_the_clock_does_not_matter() {
 /// The figure of the 0 dB segment is the MER that a burst then has.
 #[test]
 fn predicts_the_mer_of_a_burst() {
-    let tx = probe_transmission_samples(0.2, &HEAD, &TxOptions::default());
+    let tx = probe_transmission_samples(0.2, &[HEAD], &TxOptions::default());
     for (hops, snr_db) in [(1, 14.0), (2, 14.0), (2, 20.0)] {
         let ch = Channel {
             snr_db,
@@ -107,7 +107,7 @@ fn predicts_the_mer_of_a_burst() {
 /// A transmitter that saturates makes the higher levels worse, not better.
 #[test]
 fn saturation_counts_as_noise() {
-    let mut tx = probe_transmission_samples(0.2, &HEAD, &TxOptions::default());
+    let mut tx = probe_transmission_samples(0.2, &[HEAD], &TxOptions::default());
     let limit = 0.12;
     for v in &mut tx {
         *v = v.clamp(-limit, limit);

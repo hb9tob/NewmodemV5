@@ -31,7 +31,7 @@ fn transfer(
     let plan = BurstPlan::new(p, 0x1234, 7, first_esi, count as usize);
     let head = [first_esi as u8; 36];
     let packets = object_packets(bytes, first_esi, count);
-    let mut tx = burst_transmission_samples(0.2, &head, &plan, &packets, &TxOptions::default());
+    let mut tx = burst_transmission_samples(0.2, &[head], &plan, &packets, &TxOptions::default());
     let at = |share: f64| (share * tx.len() as f64) as usize;
     let lost = at(dropout.start)..at(dropout.end);
     tx[lost].fill(0.0);

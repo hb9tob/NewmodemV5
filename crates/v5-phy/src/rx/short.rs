@@ -29,16 +29,21 @@ use v5_dsp::types::{Complex64, AUDIO_RATE};
 
 use crate::codeword::CwEncoder;
 use crate::modulate::{shape_symbols, symbol0_sample};
+use crate::pn::{pn_qpsk, LEAD_IN_TAG};
 use crate::rx::acquire::SFO_MAX_PPM;
 use crate::rx::symbols::{
     CwAttempt, CwRx, Equalised, FrameGrid, LlrStats, RingModel, StageTimes, SymbolRx,
     SymbolSamples, DA_PASSES_MAX,
 };
 use crate::rx::window::SampleIndex;
-use crate::short::ShortKind;
+use crate::short::{ShortKind, SHORT_SYNC_SYMS};
 
 /// Detection threshold: peak metric over the median metric of the window.
 pub const SHORT_DETECTION_K: f64 = 4.5;
+
+/// Lead-ins are whole numbers of 10 ms, 0.6 s at most (symbols).
+const LEAD_IN_STEP_SYMS: usize = 15;
+const LEAD_IN_MAX_SYMS: usize = 900;
 
 /// Step of the clock-offset search (ppm); the peak is interpolated.
 const SFO_STEP_PPM: f64 = 20.0;
@@ -132,6 +137,57 @@ impl ShortDecoder {
             f.start += t0 as f64;
         }
         out
+    }
+
+    /// Length (s) of the lead-in heard without a break ahead of `frame`, the
+    /// first S frame of a transmission; what `samples` do not reach back to
+    /// counts as not heard. The lead-in is known but for its length, a whole
+    /// number of [`LEAD_IN_STEP_SYMS`].
+    pub fn lead_in_heard(&self, samples: &[f32], t0: SampleIndex, frame: &ShortFrame) -> f64 {
+        let w = self.rx.profile;
+        let step = w.sps as f64 * (1.0 + frame.sfo_ppm * 1e-6);
+        let ahead = LEAD_IN_MAX_SYMS + LEAD_IN_STEP_SYMS;
+        let grid = FrameGrid {
+            start: frame.start - t0 as f64 - ahead as f64 * step,
+            sfo_ppm: frame.sfo_ppm,
+            cfo_hz: 0.0,
+        };
+        let s = self.rx.resample(samples, &grid, ahead + SHORT_SYNC_SYMS);
+        let y: Vec<Complex64> = (0..ahead + SHORT_SYNC_SYMS)
+            .map(|n| s.z[s.origin + 2 * n])
+            .collect();
+        // Share of the energy of `y` that follows `d`, 0 to 1.
+        let likeness = |y: &[Complex64], d: &[Complex64]| -> f64 {
+            let c: Complex64 = y.iter().zip(d).map(|(a, b)| a * b.conj()).sum();
+            let e: f64 = y.iter().map(|v| v.norm_sqr()).sum();
+            c.norm() / (e * d.len() as f64).sqrt().max(f64::MIN_POSITIVE)
+        };
+        let sync: Vec<Complex64> = self.known[..SHORT_SYNC_SYMS].iter().map(|k| k.1).collect();
+        let sync: Vec<f64> = y[ahead..]
+            .chunks_exact(LEAD_IN_STEP_SYMS)
+            .zip(sync.chunks_exact(LEAD_IN_STEP_SYMS))
+            .map(|(y, d)| likeness(y, d))
+            .collect();
+        let enough = sync.iter().sum::<f64>() / sync.len() as f64 / 2.0;
+
+        // Blocks of a lead-in of `len` symbols, from the frame backwards.
+        let pn = pn_qpsk(w, LEAD_IN_TAG, LEAD_IN_MAX_SYMS, 1.0);
+        let blocks = |len: usize| -> Vec<f64> {
+            pn[..len]
+                .chunks_exact(LEAD_IN_STEP_SYMS)
+                .zip(y[ahead - len..ahead].chunks_exact(LEAD_IN_STEP_SYMS))
+                .rev()
+                .map(|(d, y)| likeness(y, d))
+                .collect()
+        };
+        let heard = (1..=LEAD_IN_MAX_SYMS / LEAD_IN_STEP_SYMS)
+            .map(|n| {
+                let b = blocks(n * LEAD_IN_STEP_SYMS);
+                b.iter().take_while(|&&c| c >= enough).count()
+            })
+            .max()
+            .expect("lengths to try");
+        (heard * LEAD_IN_STEP_SYMS) as f64 / w.symbol_rate()
     }
 
     /// (window position of sync symbol 0, score) of the detection peaks,

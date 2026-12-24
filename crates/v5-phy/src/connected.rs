@@ -186,31 +186,31 @@ pub fn head_to_element_samples(profile: &Profile) -> f64 {
 }
 
 /// A whole transmission with a burst, as 48 kHz real samples: `lead_in_s`
-/// of lead-in, the S frame `head`, the gap, the burst. Head and burst each
+/// of lead-in, the S frames `heads`, the gap, the burst. Heads and burst each
 /// peak at the TX level of `opts`.
 pub fn burst_transmission_samples(
     lead_in_s: f64,
-    head: &[u8],
+    heads: &[impl AsRef<[u8]>],
     plan: &BurstPlan,
     packets: &[Vec<u8>],
     opts: &TxOptions,
 ) -> Vec<f32> {
     let burst = build_connected_burst(plan, packets);
     let burst = modulate_symbols(plan.profile, &burst.symbols, opts);
-    after_head(lead_in_s, head, plan.profile, &burst, opts)
+    after_head(lead_in_s, heads, plan.profile, &burst, opts)
 }
 
-/// `lead_in_s` of lead-in, the S frame `head`, the gap, then the samples
-/// `element` of waveform `profile`. The head peaks at the level of `opts`.
+/// `lead_in_s` of lead-in, the S frames `heads`, the gap, then the samples
+/// `element` of waveform `profile`. The heads peak at the level of `opts`.
 pub(crate) fn after_head(
     lead_in_s: f64,
-    head: &[u8],
+    heads: &[impl AsRef<[u8]>],
     profile: &Profile,
     element: &[f32],
     opts: &TxOptions,
 ) -> Vec<f32> {
     let w = ShortKind::S.waveform();
-    let head = short_transmission(lead_in_s, head, &[]);
+    let head = short_transmission(lead_in_s, heads, &[]);
     let lead = head.len() - ShortKind::S.len_syms();
     let mut out = modulate_symbols(w, &head, opts);
     let first = (symbol0_sample(w) + lead * w.sps) as f64 + head_to_element_samples(profile);
@@ -283,7 +283,7 @@ mod tests {
         let p = fm("INSANE++");
         let plan = BurstPlan::new(p, 1, 0, 0, N_MIN);
         let packets = vec![vec![7u8; p.k_bytes()]; N_MIN];
-        let x = burst_transmission_samples(0.1, &[3; 36], &plan, &packets, &TxOptions::default());
+        let x = burst_transmission_samples(0.1, &[[3; 36]], &plan, &packets, &TxOptions::default());
         // Middle of the gap, out of reach of both pulse tails.
         let end_head =
             (0.1 * 48_000.0) as usize + 370 * 32 + symbol0_sample(ShortKind::S.waveform());

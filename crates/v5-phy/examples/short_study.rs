@@ -201,7 +201,7 @@ fn run_case(args: &Args, speech: &Path, case: usize, snr: f64, seed: u64) -> Cou
         let texts: Vec<Vec<u8>> = (0..usize::from(i % 4 == 0))
             .map(|_| bytes(ShortKind::L))
             .collect();
-        symbols.extend(short_transmission(0.1, &head, &texts));
+        symbols.extend(short_transmission(0.1, &[&head], &texts));
         sent_s.insert(head);
         sent_l.extend(texts);
     }
