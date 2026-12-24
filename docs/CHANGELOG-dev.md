@@ -2851,3 +2851,23 @@ on its first launches. To see where:
   descriptor is the number that follow: the receiver needs it to know the end
   of the transmission; the total is in each TEXT frame.
 - RaptorQ is optimised in dev and test builds, like the DSP crates.
+
+## 2026-12-24: connected mode, state machine (branch feat/winlink-tnc)
+
+- V5_CONNECTED section 7 changed: the caller runs the link, the called
+  station transmits only to answer. With both allowed to start, a gateway
+  slower than the idle poll collided with it, and equal timers then made the
+  two collide again until the link was lost (5 of 600 simulated sessions
+  without any radio error). An answer waits up to 0.5 s for the data of the
+  host. Section 4.3: MER of a REPORT and frame count of TEXTS made precise.
+- `v5-arq::station`: call, turns, repeats, polls, adaptive lead-in, IDENT,
+  disconnection, abort. No clock and no IO: time and inputs in, actions out.
+- `tests/two_stations.rs`, two stations in virtual time. Without errors, 1500
+  random sessions and 2400 Winlink dialogues (gateway and P2P, quick and slow
+  hosts; fast radios, simplex, repeater): all delivered, never on the air
+  together. With heavy losses, 1000 sessions: every byte delivered is exact,
+  every session ends, 973 of them normally.
+- Session of `study/session_time.py`: 1.4 to 2.8 s longer than the model,
+  which leaves out the first LINK and the last acknowledgement.
+- Thresholds of `adapt` are still provisional, and the losses of this test are
+  drawn, not measured: it checks the logic, not the throughput.

@@ -7,8 +7,10 @@
 //! - [`adapt`]: profile and level a receiver asks for (section 8).
 //! - [`frame`]: content of the short frames (section 4).
 //! - [`incoming`], [`outgoing`]: the objects of each direction (section 6).
+//! - [`station`]: the state machine (section 7).
 
 pub mod adapt;
 pub mod frame;
 pub mod incoming;
 pub mod outgoing;
+pub mod station;

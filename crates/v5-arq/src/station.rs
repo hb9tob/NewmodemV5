@@ -1,0 +1,963 @@
+//! One station of a connected link (`docs/V5_CONNECTED_SPEC.md` section 7):
+//! call, turns, polls, disconnection.
+//!
+//! [`Station::handle`] takes the time and one [`Input`] and returns the
+//! [`Action`]s to carry out; [`Station::deadline`] tells when to call it
+//! again with [`Input::Tick`] if nothing happens before.
+//!
+//! Reception goes in two steps: every S frame is given as [`Input::Head`];
+//! the station answers with [`Action::Expect`] when elements follow, and
+//! gets them all at once as [`Input::Elements`], even if none decoded.
+
+use std::collections::VecDeque;
+
+use v5_phy::connected::{BurstPlan, N_MIN};
+use v5_phy::ctrl::BASE_ESI_MAX;
+use v5_phy::probe::PROBE_LEVELS_DB;
+use v5_phy::rx::probe::SegmentMer;
+use v5_phy::ShortKind;
+
+use crate::adapt::{Adapt, Carrier};
+use crate::frame::{
+    Call, Callsign, Descriptor, FrameError, LFrame, Link, MaxRate, Reason, Report, SBody, SFrame,
+    NEED_UNKNOWN,
+};
+use crate::incoming::Incoming;
+use crate::outgoing::{Elements, Outgoing, Terms, OBJECT_MAX};
+
+/// Milliseconds, from any origin, never going back.
+pub type Time = u64;
+
+/// Calls without an answer before giving up (provisional).
+const CONNECT_TRIES: u32 = 5;
+/// Polls without an answer before the link is lost (provisional).
+const POLL_TRIES: u32 = 8;
+/// DISC sent at most.
+const DISC_TRIES: u32 = 3;
+/// Turnaround of the peer before it was measured (provisional).
+const TURNAROUND_FIRST_MS: Time = 2500;
+/// Added to the longest turnaround measured.
+const TURNAROUND_MARGIN_MS: Time = 300;
+/// Turnarounds remembered.
+const TURNAROUNDS: usize = 8;
+/// Quiet time after which the caller polls: after the last data, then after
+/// each poll that brought none, the last one from then on (provisional).
+const IDLE_POLL_MS: [Time; 5] = [1000, 2000, 4000, 8000, 10_000];
+/// Time left to the host to answer what it was just given, so that its data
+/// go with the acknowledgement (provisional).
+const HOST_MS: Time = 500;
+/// Silence of the caller after which the called station gives the link up
+/// (provisional).
+const CALLED_SILENCE_MS: Time = 60_000;
+/// The same once it has said DISC.
+const CLOSING_SILENCE_MS: Time = 20_000;
+/// A callsign is sent at least this often (provisional).
+const IDENT_MS: Time = 5 * 60_000;
+/// Lead-in of CONNECT, ACCEPT and polls (10 ms steps).
+const LEAD_IN_LONG: u8 = 60;
+/// Shortest lead-in, and what is added to the part not heard (10 ms).
+const LEAD_IN_MIN: u8 = 6;
+const LEAD_IN_EXTRA: u8 = 5;
+/// Allowance over the announced length for a reception to be handed over.
+const RECEPTION_SLACK_MS: Time = 2000;
+/// Shortest MAX_KEYDOWN: a superframe of N_MIN codewords in HIGH4 fits.
+pub const KEYDOWN_MIN_S: u8 = 5;
+
+/// Settings of a station.
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    pub callsign: Callsign,
+    pub max_rate: MaxRate,
+    /// Longest transmission (s), [`KEYDOWN_MIN_S`] at least.
+    pub max_keydown_s: u8,
+    /// TX peak level at the start of a session (dBFS).
+    pub level_dbfs: f32,
+}
+
+/// What happens to a station.
+#[derive(Clone, Debug)]
+pub enum Input {
+    /// Call `to`. `tag`: a random number other than 0. Ignored in a session.
+    Connect { to: Callsign, tag: u16 },
+    /// Bytes for the peer, sent as one object if they fit.
+    Send(Vec<u8>),
+    /// End the session once everything was sent.
+    Disconnect,
+    /// End the session now.
+    Abort,
+    /// The channel became busy or free.
+    Busy(bool),
+    /// The last [`Action::Transmit`] is over.
+    Sent,
+    /// An S frame decoded.
+    Head {
+        bytes: Vec<u8>,
+        mer_db: f64,
+        /// Lead-in heard ahead of it (10 ms), if measured.
+        lead_in: Option<u8>,
+    },
+    /// What was expected is over.
+    Elements(Received),
+    /// Only the time.
+    Tick,
+}
+
+/// Elements received, as far as they decoded.
+#[derive(Clone, Debug)]
+pub enum Received {
+    Probe(Vec<SegmentMer>),
+    /// L frames, bytes and MER (dB).
+    Frames(Vec<(Vec<u8>, f64)>),
+    Burst {
+        /// (ESI, packet).
+        codewords: Vec<(u32, Vec<u8>)>,
+        /// MER of the last superframe demodulated (dB).
+        mer_db: Option<f64>,
+    },
+}
+
+/// What follows the S frame just given.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expect {
+    Probe,
+    /// Number of L frames.
+    Frames(usize),
+    Burst(BurstPlan),
+}
+
+/// One transmission.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Transmission {
+    pub lead_in_s: f64,
+    /// One S frame, or IDENT and one more, back to back.
+    pub heads: Vec<SFrame>,
+    pub elements: Elements,
+    /// Peak level (dBFS).
+    pub level_dbfs: f32,
+}
+
+impl Transmission {
+    pub fn duration_s(&self) -> f64 {
+        self.lead_in_s
+            + self.heads.len() as f64 * ShortKind::S.duration_s()
+            + self.elements.duration_s()
+    }
+}
+
+/// Why a session ended, or never began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    /// Said by one of the stations.
+    Disconnected(Reason),
+    /// The call was not answered.
+    NoAnswer,
+}
+
+/// What the caller of [`Station::handle`] has to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    /// Send this, then give [`Input::Sent`].
+    Transmit(Transmission),
+    /// Receive this, then give [`Input::Elements`].
+    Expect(Expect),
+    /// Bytes from the peer, exact and in order.
+    Deliver(Vec<u8>),
+    /// This many more bytes of [`Input::Send`] reached the peer.
+    Confirmed(usize),
+    Connected(Callsign),
+    Ended(End),
+    /// A station with another version of the link was heard.
+    OtherVersion(u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    /// Caller: no ACCEPT yet.
+    Calling,
+    /// Called: no LINK yet.
+    Called,
+    Up,
+    /// DISC sent, or to be sent now.
+    Closing(Reason),
+}
+
+#[derive(Clone, Debug)]
+enum Turn {
+    /// Nothing under way since that time.
+    Free(Time),
+    /// On the air.
+    Sending { answer: bool },
+    /// This station has to answer; its host has until that time to add data.
+    Holding(Time),
+    /// The peer has to answer, by that time.
+    Waiting { sent: Time, until: Time },
+    /// Elements are being received behind this head, until that time at most.
+    Receiving { head: SBody, until: Time },
+}
+
+#[derive(Clone, Debug)]
+struct Session {
+    tag: u16,
+    peer: Callsign,
+    caller: bool,
+    phase: Phase,
+    turn: Turn,
+    max_rate: MaxRate,
+    keydown_s: u8,
+    /// Transmissions repeated without an answer.
+    tries: u32,
+    /// Last LINK sent, and its number.
+    tx_seq: u8,
+    last_link: Option<Link>,
+    /// tx_seq of the last LINK received.
+    rx_seq: Option<u8>,
+    /// Lead-in of the last transmission, of the next one, and heard on the
+    /// peer's last one (10 ms).
+    lead_in_sent: u8,
+    lead_in: u8,
+    lead_in_heard: Option<u8>,
+    turnarounds: VecDeque<Time>,
+    last_ident: Time,
+    level_dbfs: f32,
+    // What the peer asked of this station.
+    carrier: Carrier,
+    mer_db: Option<f32>,
+    // What this station asks of the peer.
+    adapt: Adapt,
+    level_asked: f32,
+    outgoing: Option<Outgoing>,
+    /// What the peer still wants of `outgoing`.
+    need: u16,
+    next_object: u8,
+    incoming: Incoming,
+    /// The peer has more to send.
+    peer_goes_on: bool,
+    /// Caller: polls since the last data, either way.
+    idle_polls: usize,
+}
+
+/// State machine of one station.
+#[derive(Clone, Debug)]
+pub struct Station {
+    config: Config,
+    session: Option<Session>,
+    /// Objects waiting.
+    queue: VecDeque<Vec<u8>>,
+    disconnect: bool,
+    busy: bool,
+    /// Last change of `busy`.
+    busy_changed: Time,
+    /// The last session, whose DISC may be repeated, and whether an answer to
+    /// it is on the air.
+    closed: Option<u16>,
+    parting: bool,
+}
+
+fn ms(s: f64) -> Time {
+    (s * 1000.0).ceil() as Time
+}
+
+fn s_ms() -> Time {
+    ms(ShortKind::S.duration_s())
+}
+
+impl Session {
+    fn new(tag: u16, peer: Callsign, caller: bool, now: Time, config: &Config) -> Self {
+        Self {
+            tag,
+            peer,
+            caller,
+            phase: if caller {
+                Phase::Calling
+            } else {
+                Phase::Called
+            },
+            turn: Turn::Free(now),
+            max_rate: config.max_rate,
+            keydown_s: config.max_keydown_s,
+            tries: 0,
+            tx_seq: 0,
+            last_link: None,
+            rx_seq: None,
+            lead_in_sent: LEAD_IN_LONG,
+            lead_in: LEAD_IN_LONG,
+            lead_in_heard: None,
+            turnarounds: VecDeque::new(),
+            last_ident: now,
+            level_dbfs: config.level_dbfs,
+            carrier: Carrier::Slices,
+            mer_db: None,
+            adapt: Adapt::new(config.max_rate),
+            level_asked: 0.0,
+            outgoing: None,
+            need: NEED_UNKNOWN,
+            next_object: 0,
+            incoming: Incoming::default(),
+            peer_goes_on: false,
+            idle_polls: 0,
+        }
+    }
+
+    /// Limits of the other station, from its CONNECT or ACCEPT.
+    fn agree(&mut self, call: &Call) {
+        self.max_rate = self.max_rate.min(call.max_rate);
+        self.keydown_s = self.keydown_s.min(call.max_keydown_s).max(KEYDOWN_MIN_S);
+        self.adapt = Adapt::new(self.max_rate);
+    }
+
+    /// How long to wait for the S frame of an answer.
+    fn answer_ms(&self) -> Time {
+        let t = self.turnarounds.iter().max();
+        t.copied().unwrap_or(TURNAROUND_FIRST_MS)
+            + TURNAROUND_MARGIN_MS
+            + LEAD_IN_LONG as Time * 10
+            + s_ms()
+    }
+
+    /// A frame of the peer was heard at `now`.
+    fn heard(&mut self, now: Time, lead_in: Option<u8>) {
+        if let Turn::Waiting { sent, .. } = self.turn {
+            if self.tries == 0 {
+                let ahead = s_ms() + lead_in.unwrap_or(0) as Time * 10;
+                self.turnarounds
+                    .push_back((now - sent).saturating_sub(ahead));
+                if self.turnarounds.len() > TURNAROUNDS {
+                    self.turnarounds.pop_front();
+                }
+            }
+        }
+        self.lead_in_heard = lead_in;
+        self.tries = 0;
+    }
+
+    fn report(&mut self) -> Report {
+        let w = self.adapt.wanted();
+        let (object, need) = self.incoming.report();
+        self.level_asked = w.level_db;
+        Report {
+            object,
+            need,
+            profile: w.carrier.code(),
+            mer_db: w.mer_db,
+            level_db: w.level_db,
+            lead_in: self.lead_in_heard,
+        }
+    }
+
+    /// What the peer asks, from a report on this station's last
+    /// transmission.
+    fn follow(&mut self, r: &Report) {
+        if let Some(c) = Carrier::from_code(r.profile) {
+            self.carrier = c;
+        }
+        self.mer_db = r.mer_db;
+        self.level_dbfs = (self.level_dbfs + r.level_db).min(0.0);
+        if let Some(heard) = r.lead_in {
+            let lost = self.lead_in_sent.saturating_sub(heard);
+            self.lead_in = (lost + LEAD_IN_EXTRA).clamp(LEAD_IN_MIN, LEAD_IN_LONG);
+        }
+    }
+}
+
+impl Station {
+    pub fn new(config: Config) -> Self {
+        Self {
+            config,
+            session: None,
+            queue: VecDeque::new(),
+            disconnect: false,
+            busy: false,
+            busy_changed: 0,
+            closed: None,
+            parting: false,
+        }
+    }
+
+    /// In a session, or calling.
+    pub fn peer(&self) -> Option<Callsign> {
+        self.session.as_ref().map(|s| s.peer)
+    }
+
+    pub fn handle(&mut self, now: Time, input: Input) -> Vec<Action> {
+        let mut out = Vec::new();
+        match input {
+            Input::Connect { to, tag } => {
+                if self.session.is_none() && !self.parting {
+                    self.session = Some(Session::new(tag, to, true, now, &self.config));
+                    self.queue.clear();
+                    self.disconnect = false;
+                }
+            }
+            Input::Send(bytes) => {
+                if self.session.is_some() {
+                    let parts = bytes.chunks(OBJECT_MAX).map(<[u8]>::to_vec);
+                    self.queue.extend(parts);
+                }
+            }
+            Input::Disconnect => match self.session.as_ref().map(|s| s.phase) {
+                None => {}
+                Some(Phase::Calling | Phase::Called) => self.abort(now, &mut out),
+                Some(_) => self.disconnect = true,
+            },
+            Input::Abort => self.abort(now, &mut out),
+            Input::Busy(b) => {
+                if b != self.busy {
+                    (self.busy, self.busy_changed) = (b, now);
+                }
+            }
+            Input::Sent => self.sent(now),
+            Input::Head {
+                bytes,
+                mer_db,
+                lead_in,
+            } => match SFrame::decode(&bytes) {
+                Ok(f) => self.head(now, f, mer_db, lead_in, &mut out),
+                Err(FrameError::Version(v)) => out.push(Action::OtherVersion(v)),
+                Err(_) => {}
+            },
+            Input::Elements(r) => self.elements(now, Some(r), &mut out),
+            Input::Tick => {}
+        }
+        self.step(now, &mut out);
+        out
+    }
+
+    /// When to call [`handle`](Self::handle) again if nothing happens.
+    pub fn deadline(&self) -> Option<Time> {
+        let s = self.session.as_ref()?;
+        match s.turn {
+            Turn::Sending { .. } => None,
+            Turn::Receiving { until, .. } => Some(until),
+            Turn::Holding(_) if self.wants_to_send(s) => Some(0),
+            Turn::Holding(until) => Some(until),
+            // A frame may still be in the decoder when the channel gets free.
+            Turn::Waiting { until, .. } => Some(self.when_free(until, TURNAROUND_MARGIN_MS)),
+            // The called station only answers.
+            Turn::Free(since) if !s.caller => Some(
+                since
+                    + match s.phase {
+                        Phase::Closing(_) => CLOSING_SILENCE_MS,
+                        _ => CALLED_SILENCE_MS,
+                    },
+            ),
+            Turn::Free(since) => {
+                let wait = if self.wants_to_send(s) || s.peer_goes_on {
+                    0
+                } else {
+                    IDLE_POLL_MS[s.idle_polls.min(IDLE_POLL_MS.len() - 1)]
+                };
+                Some(self.when_free(since + wait, 0))
+            }
+        }
+    }
+
+    /// `t` at the earliest, after `quiet` of free channel. While the channel
+    /// is busy: once no transmission can be that long.
+    fn when_free(&self, t: Time, quiet: Time) -> Time {
+        let keydown = self.config.max_keydown_s as Time * 1000;
+        if self.busy {
+            t.max(self.busy_changed + keydown + RECEPTION_SLACK_MS)
+        } else {
+            t.max(self.busy_changed + quiet)
+        }
+    }
+
+    fn wants_to_send(&self, s: &Session) -> bool {
+        s.phase != Phase::Up || s.outgoing.is_some() || !self.queue.is_empty() || self.disconnect
+    }
+
+    /// Whatever is due at `now`.
+    fn step(&mut self, now: Time, out: &mut Vec<Action>) {
+        if self.deadline().is_none_or(|d| d > now) {
+            return;
+        }
+        let s = self.session.as_ref().expect("a deadline has a session");
+        match s.turn {
+            Turn::Sending { .. } => {}
+            Turn::Receiving { .. } => self.elements(now, None, out),
+            Turn::Waiting { .. } => self.no_answer(now, out),
+            Turn::Holding(_) => self.answer(now, true, out),
+            Turn::Free(_) if !s.caller => {
+                let reason = match s.phase {
+                    Phase::Closing(r) => r,
+                    _ => Reason::LinkFailure,
+                };
+                self.end(End::Disconnected(reason), out)
+            }
+            Turn::Free(_) => match s.phase {
+                Phase::Calling => self.send_connect(now, out),
+                Phase::Closing(r) => self.send_disc(now, r, out),
+                Phase::Up | Phase::Called => self.next_turn(now, out),
+            },
+        }
+    }
+
+    fn abort(&mut self, now: Time, out: &mut Vec<Action>) {
+        self.queue.clear();
+        self.disconnect = false;
+        let Some(s) = &mut self.session else { return };
+        match s.phase {
+            Phase::Calling | Phase::Called => {
+                // Nothing to undo at the peer that its own timer does not.
+                self.parting = matches!(s.turn, Turn::Sending { .. });
+                self.end(End::Disconnected(Reason::Abort), out);
+            }
+            Phase::Up | Phase::Closing(_) => {
+                s.outgoing = None;
+                s.phase = Phase::Closing(Reason::Abort);
+                s.tries = 0;
+                // The peer may be answering: the DISC comes after that.
+                if matches!(s.turn, Turn::Holding(_) | Turn::Free(_)) {
+                    s.turn = Turn::Free(now);
+                }
+            }
+        }
+    }
+
+    fn end(&mut self, end: End, out: &mut Vec<Action>) {
+        if let Some(s) = self.session.take() {
+            self.closed = Some(s.tag);
+            self.queue.clear();
+            self.disconnect = false;
+            // A call that never came up was never announced either.
+            if s.phase != Phase::Called {
+                out.push(Action::Ended(end));
+            }
+        }
+    }
+
+    // ---- Transmission ----
+
+    /// Transmission of `body` and `elements` with the settings of the
+    /// session.
+    fn transmit(
+        &mut self,
+        now: Time,
+        body: SBody,
+        elements: Elements,
+        lead_in: u8,
+        answer: bool,
+        out: &mut Vec<Action>,
+    ) {
+        let s = self.session.as_mut().expect("in a session");
+        let mut heads = Vec::with_capacity(2);
+        match body {
+            SBody::Link(_) if now >= s.last_ident + IDENT_MS => {
+                heads.push(SFrame {
+                    tag: s.tag,
+                    body: SBody::Ident {
+                        from: self.config.callsign,
+                    },
+                });
+                s.last_ident = now;
+            }
+            SBody::Link(_) => {}
+            _ => s.last_ident = now,
+        }
+        heads.push(SFrame { tag: s.tag, body });
+        s.lead_in_sent = lead_in;
+        s.turn = Turn::Sending { answer };
+        out.push(Action::Transmit(Transmission {
+            lead_in_s: lead_in as f64 / 100.0,
+            heads,
+            elements,
+            level_dbfs: s.level_dbfs,
+        }));
+    }
+
+    fn sent(&mut self, now: Time) {
+        if std::mem::take(&mut self.parting) {
+            return;
+        }
+        let Some(s) = &mut self.session else { return };
+        let Turn::Sending { answer } = s.turn else {
+            return;
+        };
+        // The caller alone looks after the link.
+        s.turn = if answer && s.caller {
+            Turn::Waiting {
+                sent: now,
+                until: now + s.answer_ms(),
+            }
+        } else {
+            Turn::Free(now)
+        };
+    }
+
+    fn call(&self) -> Call {
+        let s = self.session.as_ref().expect("in a session");
+        let (caller, called) = if s.caller {
+            (self.config.callsign, s.peer)
+        } else {
+            (s.peer, self.config.callsign)
+        };
+        Call {
+            caller,
+            called,
+            max_rate: self.config.max_rate,
+            max_keydown_s: self.config.max_keydown_s.max(KEYDOWN_MIN_S),
+            lead_in: LEAD_IN_LONG,
+            probe_segments: PROBE_LEVELS_DB.len() as u8,
+        }
+    }
+
+    fn send_connect(&mut self, now: Time, out: &mut Vec<Action>) {
+        let attempt = self.session.as_ref().expect("in a session").tries as u8;
+        let body = SBody::Connect {
+            call: self.call(),
+            attempt,
+        };
+        self.transmit(now, body, Elements::Probe, LEAD_IN_LONG, true, out);
+    }
+
+    fn send_accept(&mut self, now: Time, out: &mut Vec<Action>) {
+        let call = self.call();
+        let report = self.session.as_mut().expect("in a session").report();
+        let body = SBody::Accept { call, report };
+        self.transmit(now, body, Elements::Probe, LEAD_IN_LONG, true, out);
+    }
+
+    fn send_disc(&mut self, now: Time, reason: Reason, out: &mut Vec<Action>) {
+        let s = self.session.as_mut().expect("in a session");
+        s.phase = Phase::Closing(reason);
+        let lead_in = if s.tries > 0 { LEAD_IN_LONG } else { s.lead_in };
+        let from = self.config.callsign;
+        let body = SBody::Disc { from, reason };
+        self.transmit(now, body, Elements::None, lead_in, true, out);
+    }
+
+    /// The turn is this station's: data, a disconnection, or a plain LINK.
+    fn next_turn(&mut self, now: Time, out: &mut Vec<Action>) {
+        let s = self.session.as_ref().expect("in a session");
+        let done = s.outgoing.is_none() && self.queue.is_empty();
+        if done && self.disconnect && !s.peer_goes_on {
+            self.send_disc(now, Reason::Normal, out);
+        } else {
+            self.send_link(now, done, out);
+        }
+    }
+
+    fn send_link(&mut self, now: Time, poll: bool, out: &mut Vec<Action>) {
+        let s = self.session.as_mut().expect("in a session");
+        if s.outgoing.is_none() {
+            if let Some(bytes) = self.queue.pop_front() {
+                s.outgoing = Some(Outgoing::new(s.next_object, bytes));
+                s.next_object = s.next_object.wrapping_add(1);
+                s.need = NEED_UNKNOWN;
+            }
+        }
+        let heads = 1 + usize::from(now >= s.last_ident + IDENT_MS);
+        let terms = Terms {
+            tag: s.tag,
+            carrier: s.carrier,
+            mer_db: s.mer_db,
+            budget_s: s.keydown_s as f64
+                - s.lead_in as f64 / 100.0
+                - heads as f64 * ShortKind::S.duration_s(),
+        };
+        let (descriptor, elements) = match &mut s.outgoing {
+            Some(o) => o.next(s.need, &terms),
+            None => (Descriptor::None, Elements::None),
+        };
+        s.tx_seq = s.tx_seq.wrapping_add(1);
+        let link = Link {
+            tx_seq: s.tx_seq,
+            ack_seq: s.rx_seq.unwrap_or(0),
+            poll,
+            more: !self.queue.is_empty(),
+            follows: elements != Elements::None,
+            report: s.report(),
+            descriptor,
+        };
+        let answer = poll || link.descriptor != Descriptor::None;
+        s.last_link = Some(link.clone());
+        let lead_in = s.lead_in;
+        self.transmit(now, SBody::Link(link), elements, lead_in, answer, out);
+    }
+
+    /// The answer did not come.
+    fn no_answer(&mut self, now: Time, out: &mut Vec<Action>) {
+        let s = self.session.as_mut().expect("in a session");
+        s.tries += 1;
+        match s.phase {
+            Phase::Calling if s.tries < CONNECT_TRIES => self.send_connect(now, out),
+            Phase::Calling => self.end(End::NoAnswer, out),
+            Phase::Closing(r) if s.tries < DISC_TRIES => self.send_disc(now, r, out),
+            Phase::Closing(r) => self.end(End::Disconnected(r), out),
+            _ if s.tries <= POLL_TRIES => {
+                let mut link = s.last_link.clone().expect("an answer to a LINK");
+                link.poll = true;
+                link.follows = false;
+                let link = SBody::Link(link);
+                self.transmit(now, link, Elements::None, LEAD_IN_LONG, true, out);
+            }
+            _ => self.end(End::Disconnected(Reason::LinkFailure), out),
+        }
+    }
+
+    // ---- Reception ----
+
+    fn head(
+        &mut self,
+        now: Time,
+        frame: SFrame,
+        mer_db: f64,
+        lead_in: Option<u8>,
+        out: &mut Vec<Action>,
+    ) {
+        let me = self.config.callsign;
+        if let SBody::Connect { call, .. } = &frame.body {
+            if call.called != me {
+                return;
+            }
+            if let Some(s) = &self.session {
+                match s.phase {
+                    // The ACCEPT was not heard.
+                    Phase::Called if s.tag == frame.tag => {}
+                    _ if s.tag == frame.tag || s.peer != call.caller => return,
+                    // Both called each other: this one is answered.
+                    Phase::Calling => self.session = None,
+                    // The peer has lost the session.
+                    _ => self.end(End::Disconnected(Reason::LinkFailure), out),
+                }
+            }
+            if self.session.is_none() {
+                let s = Session::new(frame.tag, call.caller, false, now, &self.config);
+                self.session = Some(s);
+            }
+        }
+        let Some(s) = &mut self.session else {
+            self.after_the_end(&frame, out);
+            return;
+        };
+        if s.tag != frame.tag || matches!(s.turn, Turn::Sending { .. }) {
+            return;
+        }
+        if let SBody::Link(l) = &frame.body {
+            // Not something this station can receive: as if not heard.
+            if l.follows && expected(s.tag, &l.descriptor).is_none() {
+                return;
+            }
+        }
+        s.heard(now, lead_in);
+        s.adapt.short(mer_db);
+        let expect = match &frame.body {
+            SBody::Connect { call, .. } | SBody::Accept { call, .. } => {
+                (call.probe_segments > 0).then_some(Expect::Probe)
+            }
+            SBody::Link(l) if l.follows => expected(s.tag, &l.descriptor),
+            SBody::Ident { .. } => {
+                // The frame it goes with follows at once.
+                if let Turn::Waiting { sent, until } = s.turn {
+                    let until = until.max(now + 2 * s_ms());
+                    s.turn = Turn::Waiting { sent, until };
+                }
+                return;
+            }
+            _ => None,
+        };
+        let length = match &expect {
+            None => 0,
+            Some(Expect::Probe) => ms(Elements::Probe.duration_s()),
+            Some(Expect::Frames(n)) => ms((*n as f64 + 1.0) * ShortKind::L.duration_s()),
+            Some(Expect::Burst(plan)) => ms(plan.duration_s()),
+        };
+        s.turn = Turn::Receiving {
+            head: frame.body,
+            until: now + length + RECEPTION_SLACK_MS,
+        };
+        match expect {
+            Some(e) => out.push(Action::Expect(e)),
+            None => self.elements(now, None, out),
+        }
+    }
+
+    /// A frame while no session is open: the DISC of the last one again.
+    fn after_the_end(&mut self, frame: &SFrame, out: &mut Vec<Action>) {
+        if let (SBody::Disc { .. }, true, false) =
+            (&frame.body, self.closed == Some(frame.tag), self.parting)
+        {
+            self.farewell(frame.tag, self.config.level_dbfs, out);
+        }
+    }
+
+    fn farewell(&mut self, tag: u16, level_dbfs: f32, out: &mut Vec<Action>) {
+        let from = self.config.callsign;
+        self.parting = true;
+        out.push(Action::Transmit(Transmission {
+            lead_in_s: LEAD_IN_LONG as f64 / 100.0,
+            heads: vec![SFrame {
+                tag,
+                body: SBody::DiscAck { from },
+            }],
+            elements: Elements::None,
+            level_dbfs,
+        }));
+    }
+
+    /// The transmission of the peer is over; `None` if nothing followed its
+    /// head, or nothing was handed over in time.
+    fn elements(&mut self, now: Time, got: Option<Received>, out: &mut Vec<Action>) {
+        let Some(s) = &mut self.session else { return };
+        let Turn::Receiving { head, .. } = &s.turn else {
+            return;
+        };
+        let head = head.clone();
+        s.turn = Turn::Free(now);
+        match head {
+            SBody::Connect { call, .. } => {
+                s.agree(&call);
+                if let Some(Received::Probe(p)) = got {
+                    s.adapt.probe(&p);
+                }
+                self.send_accept(now, out);
+            }
+            SBody::Accept { call, report } => {
+                if s.phase != Phase::Calling || call.called != s.peer {
+                    return;
+                }
+                s.agree(&call);
+                if let Some(Received::Probe(p)) = got {
+                    s.adapt.probe(&p);
+                }
+                s.follow(&report);
+                s.phase = Phase::Up;
+                out.push(Action::Connected(s.peer));
+                // The called station waits for a LINK to be connected.
+                self.send_link(now, true, out);
+            }
+            SBody::Link(link) => self.link(now, link, got, out),
+            SBody::Disc { reason, .. } => {
+                let (tag, level) = (s.tag, s.level_dbfs);
+                self.end(End::Disconnected(reason), out);
+                self.farewell(tag, level, out);
+            }
+            SBody::DiscAck { .. } => {
+                if let Phase::Closing(r) = s.phase {
+                    self.end(End::Disconnected(r), out);
+                }
+            }
+            SBody::Ident { .. } => {}
+        }
+    }
+
+    fn link(&mut self, now: Time, link: Link, got: Option<Received>, out: &mut Vec<Action>) {
+        let s = self.session.as_mut().expect("in a session");
+        // The host of the called station speaks first.
+        let first = s.phase == Phase::Called;
+        match s.phase {
+            Phase::Calling => return,
+            Phase::Called => {
+                s.phase = Phase::Up;
+                s.adapt.level_changed(s.level_asked);
+                s.follow(&link.report);
+                out.push(Action::Connected(s.peer));
+            }
+            Phase::Up | Phase::Closing(_) => {
+                let new = s.rx_seq != Some(link.tx_seq);
+                // It answers the last transmission: the report is on it.
+                let answers = s.last_link.is_some() && link.ack_seq == s.tx_seq;
+                if new && answers {
+                    s.adapt.level_changed(s.level_asked);
+                    s.level_asked = 0.0;
+                    s.follow(&link.report);
+                    if let Some(o) = &s.outgoing {
+                        if link.report.object == o.id() {
+                            s.need = link.report.need;
+                        }
+                        if s.need == 0 {
+                            out.push(Action::Confirmed(o.len()));
+                            s.outgoing = None;
+                        }
+                    }
+                }
+            }
+        }
+        s.rx_seq = Some(link.tx_seq);
+        out.extend(s.incoming.announced(&link.descriptor).map(Action::Deliver));
+        match got {
+            Some(Received::Frames(frames)) => {
+                for (bytes, mer_db) in frames {
+                    s.adapt.short(mer_db);
+                    if let Ok(LFrame { tag, body }) = LFrame::decode(&bytes) {
+                        if tag == s.tag {
+                            s.incoming.frame(body);
+                        }
+                    }
+                }
+            }
+            Some(Received::Burst { codewords, mer_db }) => {
+                if let Some(Expect::Burst(plan)) = expected(s.tag, &link.descriptor) {
+                    let sent = plan.n_codewords();
+                    s.adapt.burst(plan.profile, mer_db, codewords.len(), sent);
+                    for (esi, bytes) in codewords {
+                        s.incoming.packet(plan.object_id, esi, bytes);
+                    }
+                }
+            }
+            Some(Received::Probe(_)) | None => {}
+        }
+        out.extend(s.incoming.settle().map(Action::Deliver));
+
+        // Whose turn it is.
+        let unfinished = link.descriptor != Descriptor::None && s.incoming.report().1 != 0;
+        s.peer_goes_on = link.more || unfinished;
+        let data = link.descriptor != Descriptor::None;
+        let idle = s.outgoing.is_none() && self.queue.is_empty();
+        let moved = data
+            || !idle
+            || s.last_link
+                .as_ref()
+                .is_some_and(|l| l.descriptor != Descriptor::None);
+        s.idle_polls = if moved { 0 } else { s.idle_polls + 1 };
+        // The caller has to acknowledge data; the rest is up to its timers.
+        if data || link.poll && !s.caller {
+            let complete = data && s.incoming.report().1 == 0 && !s.peer_goes_on;
+            if (complete || first) && idle && !self.disconnect && s.phase == Phase::Up {
+                s.turn = Turn::Holding(now + HOST_MS);
+            } else {
+                self.answer(now, data, out);
+            }
+        }
+    }
+
+    /// Answers the peer; `data`: there are some to acknowledge.
+    fn answer(&mut self, now: Time, data: bool, out: &mut Vec<Action>) {
+        let s = self.session.as_ref().expect("in a session");
+        let idle = s.outgoing.is_none() && self.queue.is_empty();
+        match s.phase {
+            Phase::Closing(r) => self.send_disc(now, r, out),
+            _ if idle && self.disconnect && !data => self.send_disc(now, Reason::Normal, out),
+            _ => {
+                let poll = s.caller && s.peer_goes_on;
+                self.send_link(now, poll, out)
+            }
+        }
+    }
+}
+
+/// The elements `d` describes, `None` if this station cannot receive them.
+fn expected(tag: u16, d: &Descriptor) -> Option<Expect> {
+    match *d {
+        Descriptor::None | Descriptor::Inline { .. } => None,
+        Descriptor::Texts { frames, .. } | Descriptor::Slices { frames, .. } => {
+            (frames > 0).then_some(Expect::Frames(frames as usize))
+        }
+        Descriptor::Burst {
+            object,
+            profile,
+            codewords,
+            first_esi,
+            ..
+        } => match Carrier::from_code(profile) {
+            Some(Carrier::Burst(p)) => {
+                let n = codewords as usize;
+                let valid = n >= N_MIN
+                    && n <= 256 * p.n_cw()
+                    && first_esi as u64 + n as u64 <= BASE_ESI_MAX as u64;
+                valid.then(|| Expect::Burst(BurstPlan::new(p, tag, object, first_esi, n)))
+            }
+            _ => None,
+        },
+    }
+}
