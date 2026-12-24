@@ -2951,3 +2951,14 @@ on its first launches. To see where:
   through what the receiver decodes. 947 of 1000 sessions with heavy losses end
   normally (963 with 45 s or 60 s of silence instead of 30); 962 of 1000
   crossed calls come up. The bound of the first test goes from 950 to 930.
+
+## 2026-12-24: who sends, who receives (branch feat/winlink-tnc)
+
+- `study/tnc_pair.py`: several messages per station (`a+b:c`), `--show` prints
+  the dialogue; each message must arrive once and leave the outbox, and every
+  transmission must be heard.
+- Pat to Pat on the cables, all correct: 3 kB both ways 19.6 s, caller only
+  receives 15.6 s, caller only sends 14.7 s, nothing to exchange 9.1 s, three
+  messages one way and two the other 23.0 s.
+- Called station free 52 s after the caller's TNC is killed in a burst (82 s
+  before).

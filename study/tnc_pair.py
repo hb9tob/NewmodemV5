@@ -7,7 +7,7 @@ attachments byte by byte and reads the times in the logs of the TNCs:
     python study/tnc_pair.py --pat PATH/pat.exe --work DIR --sizes 1000,30000:5000
 
 `a:b`: a message of `a` bytes from the caller and one of `b` bytes from the
-called station; 0 for none. Nothing outside --work is written, and the
+called station; 0 for none, `a+b+c` for several. --show gives the dialogue. Nothing outside --work is written, and the
 programs started are stopped at the end.
 """
 
@@ -72,9 +72,12 @@ class Station:
         subprocess.run(cmd, input=b"Test of the V5 TNC\n", check=True, capture_output=True)
         return data
 
+    def files(self, box):
+        return [f for f in (self.dir / "mailbox").glob(f"*/{box}/*") if f.is_file()]
+
     def received(self, data):
-        files = (self.dir / "mailbox").glob("*/in/*")
-        return any(data in f.read_bytes() for f in files if f.is_file())
+        """Exactly once."""
+        return sum(data in f.read_bytes() for f in self.files("in")) == 1
 
 
 def wait_port(port):
@@ -112,6 +115,23 @@ def report(logs):
     lasted = f"{last - first:6.1f} s" if last else "no end"
     answer = f"{1000 * max(host):.0f} ms at most" if host else "-"
     print(f"  {lasted}, {keyed} transmissions, {polls} polls, bursts {bursts}, host answers {answer}")
+
+
+def dialogue(logs):
+    """Who transmitted what, and the lines of the hosts behind it."""
+    lines = sorted((t, i, l) for i, log in enumerate(logs) for t, l in log)
+    first = next(t for t, _, l in lines if l.startswith("host: CONNECT"))
+    for t, i, l in lines:
+        if l.startswith(("TX", "to host: CONNECTED", "to host: DISCONNECTED", "host: DISCONNECT")):
+            what = re.sub(r"[-+.\d]+ dBFS, lead-in [\d.]+ s, |\(asks.*?\) ?", "", l)
+            print(f"    {t - first:6.1f}  {'          ' * i}{'AB'[i]} {what}")
+
+
+def heard(logs):
+    """Every transmission of each station was received by the other one."""
+    def count(log, start):
+        return sum(bool(re.match(start, l)) for _, l in log)
+    return all(count(logs[i], "TX") == count(logs[1 - i], r"RX [-\d.]+ dB, lead-in") for i in (0, 1))
 
 
 def wait_line(log, start, text, limit):
@@ -176,6 +196,7 @@ def main():
     p.add_argument("--tnc", type=Path, default=ROOT / "target/release-fast/v5-tnc.exe")
     p.add_argument("--sizes", default="1000:1000")
     p.add_argument("--faults", action="store_true", help="vanishing stations instead")
+    p.add_argument("--show", action="store_true", help="print the dialogue")
     p.add_argument("--record", action="store_true")
     args = p.parse_args()
     args.work = args.work.resolve()
@@ -195,18 +216,28 @@ def main():
             failed = faults(a, b, started)
             args.sizes = ""
         for n, pair in enumerate(filter(None, args.sizes.split(","))):
-            sizes = [int(x) for x in (pair + ":0").split(":")[:2]]
-            sent = [s.compose(f"t{n}", z) if z else None for s, z in zip(stations, sizes)]
+            sides = [[int(z) for z in x.split("+") if int(z)] for x in (pair + ":0").split(":")[:2]]
+            sent = [
+                [s.compose(f"t{n}-{k}", z) for k, z in enumerate(sizes)]
+                for s, sizes in zip(stations, sides)
+            ]
             marks = [len(s.log.read_text(encoding="utf-8")) for s in stations]
             cmd = a.pat("connect", f"varafm:///{CALLS[1]}")
             r = subprocess.run(cmd, capture_output=True, timeout=600)
             (a.dir / "pat.out").write_bytes(r.stdout + r.stderr)
             time.sleep(1.5)
-            exact = [d is None or stations[1 - i].received(d) for i, d in enumerate(sent)]
-            good = r.returncode == 0 and all(exact)
-            failed += not good
-            print(f"{pair}: {'exact' if all(exact) else 'NOT RECEIVED'}, Pat exit {r.returncode}")
-            report([times(s.log, m) for s, m in zip(stations, marks)])
+            exact = all(stations[1 - i].received(d) for i, m in enumerate(sent) for d in m)
+            left = sum(len(s.files("out")) for s in stations)
+            logs = [times(s.log, m) for s, m in zip(stations, marks)]
+            failed += not (r.returncode == 0 and exact and left == 0)
+            print(
+                f"{pair}: {'each received once, exact' if exact else 'NOT RECEIVED'}, "
+                f"{left} left to send, Pat exit {r.returncode}, "
+                f"{'every' if heard(logs) else 'NOT EVERY'} transmission heard"
+            )
+            report(logs)
+            if args.show:
+                dialogue(logs)
             sys.stdout.flush()
     finally:
         for proc in reversed(started):
