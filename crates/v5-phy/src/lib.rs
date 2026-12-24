@@ -18,6 +18,7 @@ pub mod ctrl;
 pub mod family;
 pub mod modulate;
 pub mod pn;
+pub mod probe;
 pub mod profile;
 pub mod report;
 pub mod rx;

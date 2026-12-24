@@ -2817,3 +2817,17 @@ on its first launches. To see where:
 - New crate `v5-arq` (pure logic of the connected mode). `frame`: content of
   the S and L frames of V5_CONNECTED sections 4.1 to 4.4, with CRC-16,
   callsign field, REPORT and DESCRIPTOR.
+
+## 2026-12-24: connected mode, probe (branch feat/winlink-tnc)
+
+- `v5-dsp::coherence`: SNR per frequency of a signal whose transmitted
+  version is known; what a linear channel does not explain is noise.
+- `v5-phy::probe` and `rx::probe`: probe of V5_CONNECTED section 8 (5
+  segments of 400 symbols, -9 to +3 dB, one PN sequence through all of
+  them) and the MER it gives per segment in the band of each symbol rate.
+- Tests `tests/probe.rs` on the repeater channel: the 0 dB segment predicts
+  the MER of a 8PSK burst within 0.5 dB at the three symbol rates, 1 and 2
+  hops; with a transmitter that clips, the best segment is the last one
+  before the clipping.
+- `connected::head_to_burst_samples` is now `head_to_element_samples`: the
+  probe follows the S frame like a burst.

@@ -177,9 +177,9 @@ pub fn build_connected_burst(plan: &BurstPlan, packets: &[Vec<u8>]) -> Connected
 }
 
 /// Samples from the centre of sync symbol 0 of an S frame to the centre of
-/// symbol 0 of the burst that follows it: the frame, [`GAP_S`], and half a
-/// symbol of each side.
-pub fn head_to_burst_samples(profile: &Profile) -> f64 {
+/// symbol 0 of the element of waveform `profile` (a burst or the probe) that
+/// follows it: the frame, [`GAP_S`], and half a symbol of each side.
+pub fn head_to_element_samples(profile: &Profile) -> f64 {
     let head = ShortKind::S;
     let sps = head.waveform().sps as f64;
     (head.len_syms() as f64 - 0.5) * sps + GAP_S * AUDIO_RATE as f64 + profile.sps as f64 / 2.0
@@ -195,19 +195,28 @@ pub fn burst_transmission_samples(
     packets: &[Vec<u8>],
     opts: &TxOptions,
 ) -> Vec<f32> {
+    let burst = build_connected_burst(plan, packets);
+    let burst = modulate_symbols(plan.profile, &burst.symbols, opts);
+    after_head(lead_in_s, head, plan.profile, &burst, opts)
+}
+
+/// `lead_in_s` of lead-in, the S frame `head`, the gap, then the samples
+/// `element` of waveform `profile`. The head peaks at the level of `opts`.
+pub(crate) fn after_head(
+    lead_in_s: f64,
+    head: &[u8],
+    profile: &Profile,
+    element: &[f32],
+    opts: &TxOptions,
+) -> Vec<f32> {
     let w = ShortKind::S.waveform();
     let head = short_transmission(lead_in_s, head, &[]);
     let lead = head.len() - ShortKind::S.len_syms();
     let mut out = modulate_symbols(w, &head, opts);
-    let burst = modulate_symbols(
-        plan.profile,
-        &build_connected_burst(plan, packets).symbols,
-        opts,
-    );
-    let first = (symbol0_sample(w) + lead * w.sps) as f64 + head_to_burst_samples(plan.profile);
-    let at = first.round() as usize - symbol0_sample(plan.profile);
-    out.resize(out.len().max(at + burst.len()), 0.0);
-    for (o, b) in out[at..].iter_mut().zip(&burst) {
+    let first = (symbol0_sample(w) + lead * w.sps) as f64 + head_to_element_samples(profile);
+    let at = first.round() as usize - symbol0_sample(profile);
+    out.resize(out.len().max(at + element.len()), 0.0);
+    for (o, b) in out[at..].iter_mut().zip(element) {
         *o += b;
     }
     out

@@ -11,7 +11,7 @@
 //! A connected receiver never searches for superframes: without the S frame
 //! it does not know what it receives, and the sender asks again.
 
-use crate::connected::{head_to_burst_samples, BurstPlan, PlannedSf};
+use crate::connected::{head_to_element_samples, BurstPlan, PlannedSf};
 use crate::profile::CTRL_SYMS;
 use crate::rx::short::ShortFrame;
 use crate::rx::window::{
@@ -64,7 +64,7 @@ impl BurstDecoder {
 
     /// Place of superframe 0 after the S frame `head`.
     pub fn first(&self, head: &ShortFrame) -> Place {
-        let d = head_to_burst_samples(self.plan.profile);
+        let d = head_to_element_samples(self.plan.profile);
         Place {
             start: head.start + d * (1.0 + head.sfo_ppm * 1e-6),
             sfo_ppm: head.sfo_ppm,
