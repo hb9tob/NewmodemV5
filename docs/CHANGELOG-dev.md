@@ -2883,3 +2883,14 @@ on its first launches. To see where:
   through the repeater-like channel, objects both ways: 2 hops at 22 dB in
   INSANE++ with and without a dropout, 1 hop at 5 dB in INSANE4. The channel
   is linear: no FM threshold, no pre-emphasis. Raspberry Pi not measured.
+
+## 2026-12-24: host ports of the TNC (branch feat/winlink-tnc)
+
+- New crate `v5-host`: control and data TCP ports with the published VARA
+  command set, and the cutting of the host's stream into objects. Pure
+  settings of that other modem are accepted without effect; `CONNECT ... VIA`
+  and CQ frames are refused. `SN` (sent in chat mode only) and `REGISTERED`
+  (a licence of that modem) are never sent.
+- V5_CONNECTED section 9: Winlink messages are followed block by block, and
+  `BUFFER` leaves out what is still being gathered. Pat stops writing once 7 of
+  its 127-byte blocks are in the buffer, and would send 890 bytes at a time.

@@ -249,10 +249,17 @@ VARA FM command set, so that Winlink Express, Pat and RMS Packet can drive
 the modem. On the air the link is compatible with no other modem.
 - The stream is passed through unchanged, with no compression.
 - Object boundaries: bytes from the host form an object when the host has
-  been silent 150 ms [P, step 6]. When an `FS` answer accepts messages whose
-  `FC` proposals announced their compressed sizes, the modem waits for that
-  many bytes, at most 2 s [P].
-- `BUFFER` counts the bytes not yet confirmed by the peer.
+  been silent 150 ms [P, step 6]. Messages of the Winlink exchange are
+  followed by their blocks (SOH, STX, EOT) instead: when the peer accepts
+  proposals (`FS`), the object ends with the EOT of the last message
+  accepted, or after a silence of 2 s [P]. Programs cut the same message in
+  blocks of different sizes, so the sizes announced by `FC` do not tell it.
+- `BUFFER` counts the bytes of complete objects not yet confirmed by the
+  peer. Bytes still being gathered are left out, and `BUFFER` is sent again
+  each time some arrive: a program that waits for the buffer to empty before
+  it goes on would otherwise never give a whole message. It is repeated every
+  30 s during a session.
+- `BUSY` tells V5 transmissions heard, not voice.
 
 ## 10. Targets (acceptance)
 - S frame: decoded wherever ROBUST decodes, on bench cases S1, S4, S11, S12.

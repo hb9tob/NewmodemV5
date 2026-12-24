@@ -1,0 +1,11 @@
+[package]
+name = "v5-host"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+description = "NewModem V5 host ports: TCP control and data ports with the published VARA command set. Knows nothing of the modem."
+
+[lints]
+workspace = true
