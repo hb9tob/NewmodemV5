@@ -120,7 +120,7 @@ REPORT:
 | 0    | object id received last |
 | 1-2  | need: 0 = complete; burst or slices: RaptorQ packets still wanted; texts: bit map of the missing frames; 0xFFFF = object unknown |
 | 3    | profile wanted: profile_index, or 0xF1 for slices |
-| 4    | MER of the last signal, 0.25 dB steps, 0xFF = none |
+| 4    | MER expected in the band of the profile wanted, from the last signals measured, 0.25 dB steps, 0xFF = none |
 | 5    | level change wanted, signed, 0.5 dB steps |
 | 6    | lead-in heard, 10 ms steps, 0xFF = not measured |
 
@@ -130,7 +130,7 @@ DESCRIPTOR: byte 13 is the kind.
 |------|-------------|
 | 0 none    | 0 |
 | 1 INLINE  | object id, length, up to 18 bytes of data |
-| 2 TEXTS   | object id, number of TEXT frames |
+| 2 TEXTS   | object id, number of TEXT frames that follow (the total is in each of them) |
 | 3 BURST   | object id, profile_index, codewords (2), first ESI (3), object size (3), object CRC-32 (4) |
 | 4 SLICES  | object id, SLICE frames, 0 (2), first slice (3), object size (3), object CRC-32 (4) |
 
@@ -193,27 +193,37 @@ Used when the receiver wants 0xF1. Slices of a packet already received in
 full are ignored. Packets from bursts and from slices add up.
 
 ## 7. Link procedure
-- The stations alternate. A transmission that needs an answer gives the
-  channel to the other station. It needs one when it is a CONNECT, an ACCEPT
-  or a DISC, when it has POLL, or when its DESCRIPTOR is not `none`.
-- The answer is a LINK with the REPORT, and the answering station's own data
-  in the same transmission.
-- Only the station waiting for an answer runs a timer: the turnaround of the
-  peer plus the lead-in and an S frame. The turnaround is the longest of the
-  last 8 measured, 2.5 s [P] before the first one, plus 0.3 s.
-- No answer: the station sends a LINK with POLL, the same tx_seq, the same
-  DESCRIPTOR and without FOLLOWS. It never repeats a burst blindly. After
-  8 [P] polls without an answer the session ends with `link failure`.
+- The caller runs the link. The called station transmits only to answer: it
+  never starts, never polls and never repeats by itself.
+- The called station answers a CONNECT, a DISC, and a LINK that has POLL or
+  whose DESCRIPTOR is not `none`. The answer is a LINK with the REPORT and,
+  in the same transmission, its own data if it has any.
+- The caller acknowledges data in the same way. It sends its own data as soon
+  as the channel is its own. It polls at once when the called station has
+  more to send (MORE, or an object still incomplete).
+- Held answer: a station that has just completed an object, or the called
+  station on the first LINK of the session, waits up to 0.5 s [P] for data of
+  its host, so that they go with the answer.
+- Idle: with nothing to send on either side, the caller polls after 1 s, then
+  2, 4, 8 and every 10 s [P]. Data in either direction start this over. The
+  caller waits for a free channel first.
+- Only the caller waits for answers with a timer: the turnaround of the peer
+  plus the lead-in and an S frame. The turnaround is the longest of the last 8
+  measured, 2.5 s [P] before the first one, plus 0.3 s.
+- No answer: the caller repeats its LINK with POLL, the same tx_seq, the same
+  DESCRIPTOR and without FOLLOWS. It never repeats a burst blindly. After 8
+  [P] repeats without an answer the session ends with `link failure`.
+- The called station ends the session with `link failure` after 60 s [P]
+  without a frame of the caller, or after 20 s [P] if it has asked for the
+  end.
 - A LINK whose tx_seq was already received is answered again, and its data
   are not delivered twice.
-- Idle: nothing to send and nothing to answer. The caller may key at any
-  time, the called station only after 1 s [P] of free channel, so that both
-  do not start together. After 20 s [P] idle the caller polls.
 - A station never keys while it hears a frame addressed to its session.
 - Connect: the caller waits for a free channel, sends CONNECT up to 5 [P]
-  times, and the called station answers each one. The session is up for the
-  called station when it receives the first LINK.
-- Disconnect: after the stream is empty. DISC is sent up to 3 times.
+  times, and the called station answers each one. The first LINK of the caller
+  has POLL. The session is up for the called station when it receives it.
+- Disconnect: after the stream is empty. The caller sends DISC up to 3 times;
+  the called station sends it as an answer to a poll.
 
 ## 8. Link measurement
 - Probe, after CONNECT and ACCEPT: 5 segments of 400 symbols of the PN QPSK
@@ -229,8 +239,9 @@ full are ignored. Packets from bursts and from slices add up.
 - A burst that decodes less than half of its codewords lowers the profile
   wanted, whatever the MER.
 - Lead-in: 600 ms in CONNECT and ACCEPT, then the part the peer did not hear
-  plus 50 ms [P], at least 60 ms. It returns to 600 ms for a POLL. This
-  covers the radio, the squelch and a repeater alike.
+  plus 50 ms [P], at least 60 ms. It returns to 600 ms for a transmission
+  repeated without an answer and for a DISC_ACK. This covers the radio, the
+  squelch and a repeater alike.
 
 ## 9. Host interface
 TCP, control port 8300 and data port 8301 by default, with the published
