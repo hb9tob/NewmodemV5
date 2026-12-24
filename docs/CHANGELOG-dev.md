@@ -2921,3 +2921,16 @@ on its first launches. To see where:
   ports to the link worker, `devices` lists sound cards and serial ports. One
   log line per frame, command and transmission; `--record` keeps the audio
   received. Examples for two stations on virtual cables and for a radio.
+
+## 2026-12-24: two TNCs and two Pat on virtual cables (branch feat/winlink-tnc)
+
+- `study/tnc_pair.py`: runs two `v5-tnc` and two released Pat 1.1.0 on two
+  virtual cables, exchanges messages, compares the attachments and gives the
+  times; `--faults` makes the caller's Pat, then its TNC, vanish in a burst.
+- Results, all attachments exact, every transmission heard, no repeat: 1 kB
+  each way 16.8 s, 5 kB each way 22.9 s, 30 kB each way 63.2 s, 100 kB one way
+  94 s. A frame is decoded about 0.1 s after its end.
+- Called station free 82 s after the caller's TNC is killed in a burst: the
+  rest of the announced burst, then 60 s of silence.
+- `docs/TNC.md`: user guide. `docs/ARCHITECTURE.md`: `v5-host` and `v5-tnc`
+  exist.
