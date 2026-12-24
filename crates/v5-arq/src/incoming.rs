@@ -5,13 +5,18 @@ use std::collections::HashMap;
 
 use v5_link::object::{ObjectInfo, ObjectReceiver, ObjectState};
 
-use crate::frame::{Descriptor, LBody, NEED_UNKNOWN};
+use crate::frame::{Descriptor, LBody, NEED_HELD, NEED_UNKNOWN};
 use crate::outgoing::OBJECT_MAX;
 
 #[derive(Clone, Debug)]
 enum Body {
     /// Text frames by index, empty until the first one tells how many.
     Texts(Vec<Option<Vec<u8>>>),
+    /// Of an object not announced yet: packets by ESI, and halves.
+    Held {
+        packets: HashMap<u32, Vec<u8>>,
+        halves: HashMap<u32, Vec<u8>>,
+    },
     Coded {
         rx: ObjectReceiver,
         /// Halves whose other half is missing, by slice index.
@@ -46,8 +51,65 @@ impl Incoming {
     fn coded(&mut self, info: ObjectInfo) {
         let same = matches!(&self.open, Some(Body::Coded { rx, .. }) if rx.info() == info);
         if !same {
-            self.open = Some(Body::Coded {
-                rx: ObjectReceiver::new(info),
+            let mut rx = ObjectReceiver::new(info);
+            let mut halves = HashMap::new();
+            if let Some(Body::Held {
+                packets,
+                halves: held,
+            }) = self.open.take()
+            {
+                for (esi, bytes) in packets {
+                    rx.insert(esi, bytes);
+                }
+                halves = held;
+            }
+            self.open = Some(Body::Coded { rx, halves });
+        }
+    }
+
+    /// Something of object `id`, which is not the one expected.
+    fn other(&mut self, id: u8) {
+        // The one before it: the peer missed the report.
+        let known = id == self.expected.wrapping_sub(1) && self.report.is_some();
+        self.report = Some((id, if known { 0 } else { NEED_UNKNOWN }));
+    }
+
+    /// Codewords of a superframe of object `id` whose burst was not
+    /// announced. Returns the object if they complete it.
+    pub fn superframe(&mut self, id: u8, codewords: Vec<(u32, Vec<u8>)>) -> Option<Vec<u8>> {
+        if id != self.expected {
+            self.other(id);
+            return None;
+        }
+        self.hold();
+        for (esi, bytes) in codewords {
+            self.packet(id, esi, bytes);
+        }
+        self.settle()
+    }
+
+    /// The same for an L frame.
+    pub fn stray(&mut self, body: LBody) -> Option<Vec<u8>> {
+        let (LBody::Text { object: id, .. } | LBody::Slice { object: id, .. }) = body;
+        if id != self.expected {
+            self.other(id);
+            return None;
+        }
+        match body {
+            LBody::Slice { .. } => self.hold(),
+            LBody::Text { .. } => {
+                self.open.get_or_insert(Body::Texts(Vec::new()));
+            }
+        }
+        self.frame(body);
+        self.settle()
+    }
+
+    /// Makes room for packets of an object not announced.
+    fn hold(&mut self) {
+        if !matches!(self.open, Some(Body::Held { .. } | Body::Coded { .. })) {
+            self.open = Some(Body::Held {
+                packets: HashMap::new(),
                 halves: HashMap::new(),
             });
         }
@@ -58,9 +120,7 @@ impl Incoming {
     pub fn announced(&mut self, d: &Descriptor) -> Option<Vec<u8>> {
         let id = d.object()?;
         if id != self.expected {
-            // The one before it: the peer missed the report.
-            let known = id == self.expected.wrapping_sub(1) && self.report.is_some();
-            self.report = Some((id, if known { 0 } else { NEED_UNKNOWN }));
+            self.other(id);
             return None;
         }
         match d {
@@ -107,7 +167,7 @@ impl Incoming {
                     slice,
                     data,
                 },
-                Some(Body::Coded { rx, halves }),
+                Some(Body::Coded { halves, .. } | Body::Held { halves, .. }),
             ) if object == self.expected => match halves.remove(&(slice ^ 1)) {
                 Some(other) => {
                     let (a, b) = if slice % 2 == 0 {
@@ -115,7 +175,7 @@ impl Incoming {
                     } else {
                         (other, data)
                     };
-                    rx.insert(slice / 2, [a, b].concat());
+                    self.packet(object, slice / 2, [a, b].concat());
                 }
                 None => {
                     halves.insert(slice, data);
@@ -127,8 +187,15 @@ impl Incoming {
 
     /// A codeword of a burst of object `object`.
     pub fn packet(&mut self, object: u8, esi: u32, bytes: Vec<u8>) {
-        if let (true, Some(Body::Coded { rx, .. })) = (object == self.expected, &mut self.open) {
-            rx.insert(esi, bytes);
+        if object != self.expected {
+            return;
+        }
+        match &mut self.open {
+            Some(Body::Coded { rx, .. }) => rx.insert(esi, bytes),
+            Some(Body::Held { packets, .. }) => {
+                packets.insert(esi, bytes);
+            }
+            _ => {}
         }
     }
 
@@ -137,6 +204,10 @@ impl Incoming {
     pub fn settle(&mut self) -> Option<Vec<u8>> {
         let (need, bytes) = match &mut self.open {
             None => return None,
+            Some(Body::Held { packets, .. }) => {
+                let n = packets.len().min((NEED_HELD - 2) as usize) as u16;
+                (NEED_HELD | n, None)
+            }
             Some(Body::Texts(frames)) => {
                 let missing = (0..)
                     .zip(frames.iter())
@@ -278,6 +349,44 @@ mod tests {
                     assert!(e.duration_s() > 0.0);
                 }
             }
+        }
+    }
+
+    /// The head of a burst was lost: the number of packets held is enough for
+    /// the sender to send the rest, or the size alone.
+    #[test]
+    fn a_burst_without_its_head_is_not_lost() {
+        let bytes = object(20_000);
+        let t = terms(burst("HIGH+"));
+        for lost in [0, 40] {
+            let mut tx = Outgoing::new(0, bytes.clone());
+            let mut rx = Incoming::default();
+            let (_, Elements::Burst { plan, packets }) = tx.next(NEED_UNKNOWN, &t) else {
+                panic!("a burst")
+            };
+            let codewords: Vec<_> = (plan.first_esi..).zip(packets).skip(lost).collect();
+            let n = codewords.len();
+            for sf in codewords.chunks(15) {
+                assert_eq!(rx.superframe(0, sf.to_vec()), None);
+            }
+            assert_eq!(rx.report(), (0, NEED_HELD | n as u16));
+            let (d, e) = tx.next(rx.report().1, &t);
+            let mut got = rx.announced(&d);
+            if lost == 0 {
+                assert_eq!(e, Elements::None);
+            } else {
+                let Elements::Burst { plan, .. } = &e else {
+                    panic!("a burst")
+                };
+                // K = 93, and the least repair.
+                assert_eq!(plan.n_codewords(), 93 - n + 2);
+                arrive(&mut rx, e, |_| true);
+                got = rx.settle();
+            }
+            assert_eq!(got.as_ref(), Some(&bytes));
+            // Once more: known.
+            assert_eq!(rx.superframe(0, Vec::new()), None);
+            assert_eq!(rx.report(), (0, 0));
         }
     }
 

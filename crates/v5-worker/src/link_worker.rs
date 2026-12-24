@@ -205,6 +205,7 @@ impl<A: Air> Worker<'_, A> {
                 self.give(Input::Sent);
             }
             while !self.sending {
+                self.receiver.look_for(self.station.search());
                 let Some(h) = self.receiver.step(self.ring) else {
                     break;
                 };
@@ -280,6 +281,26 @@ impl<A: Air> Worker<'_, A> {
                     ),
                 });
                 self.give(Input::Elements(r));
+            }
+            Heard::Incoming(busy) => self.set_busy(Some(busy)),
+            Heard::Superframe(sf) => {
+                self.log(format!(
+                    "RX superframe {} without its S frame, {} of {} codewords, {}",
+                    sf.index,
+                    sf.codewords.len(),
+                    sf.sent,
+                    sf.mer_db
+                        .map_or("no signal".into(), |m| format!("{m:.1} dB"))
+                ));
+                if sf.last {
+                    self.set_busy(None);
+                }
+                self.give(Input::Superframe(sf));
+            }
+            Heard::Frame(bytes, mer_db, busy) => {
+                self.log(format!("RX L frame without its S frame, {mer_db:.1} dB"));
+                self.set_busy(Some(busy));
+                self.give(Input::Frame { bytes, mer_db });
             }
         }
     }

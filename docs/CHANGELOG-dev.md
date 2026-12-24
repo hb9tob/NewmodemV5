@@ -2934,3 +2934,20 @@ on its first launches. To see where:
   rest of the announced burst, then 60 s of silence.
 - `docs/TNC.md`: user guide. `docs/ARCHITECTURE.md`: `v5-host` and `v5-tnc`
   exist.
+
+## 2026-12-24: elements received without their S frame (branch feat/winlink-tnc)
+
+- `v5-phy`: `SuperframeSearch` finds connected superframes of any size by
+  their first 4 codewords, without the S frame; the 13 transfer profiles pass
+  at -105 and 200 ppm. 2 to 6 ms every 0.2 s on the PC; Pi not measured.
+- `v5-arq`, `v5-worker`: a burst or slices whose S frame is lost are kept, not
+  keyed over, and answered with the number of packets held (`need` 0x8000 + n);
+  only the rest is sent again. Before, up to 30 s were sent again and a caller
+  could lose the link by polling over the burst.
+- The called station gives up after 30 s instead of 60. The caller ends a
+  session without data after about 100 s. Repeated CONNECTs are spread by up to
+  2 s: two stations calling each other stayed in step for ever.
+- Simulation of two stations made faithful: the channel is seen busy only
+  through what the receiver decodes. 947 of 1000 sessions with heavy losses end
+  normally (963 with 45 s or 60 s of silence instead of 30); 962 of 1000
+  crossed calls come up. The bound of the first test goes from 950 to 930.

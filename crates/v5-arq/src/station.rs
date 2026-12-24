@@ -8,6 +8,10 @@
 //! Reception goes in two steps: every S frame is given as [`Input::Head`];
 //! the station answers with [`Action::Expect`] when elements follow, and
 //! gets them all at once as [`Input::Elements`], even if none decoded.
+//!
+//! Elements whose S frame was lost are given one by one as
+//! [`Input::Superframe`] or [`Input::Frame`]; [`Station::search`] tells which
+//! ones to look for.
 
 use std::collections::VecDeque;
 use std::fmt;
@@ -15,14 +19,15 @@ use std::fmt;
 use v5_phy::connected::{burst_transmission_samples, BurstPlan, N_MIN};
 use v5_phy::ctrl::BASE_ESI_MAX;
 use v5_phy::probe::{probe_transmission_samples, PROBE_LEVELS_DB};
+use v5_phy::rx::connected::SuperframeSearch;
 use v5_phy::rx::probe::SegmentMer;
 use v5_phy::short::{short_transmission_samples, GAP_S};
-use v5_phy::{ShortKind, TxOptions};
+use v5_phy::{Profile, ShortKind, TxOptions};
 
 use crate::adapt::{Adapt, Carrier};
 use crate::frame::{
     Call, Callsign, Descriptor, FrameError, LFrame, Link, MaxRate, Reason, Report, SBody, SFrame,
-    NEED_UNKNOWN,
+    NEED_HELD, NEED_UNKNOWN,
 };
 use crate::incoming::Incoming;
 use crate::outgoing::{Elements, Outgoing, Terms, OBJECT_MAX};
@@ -32,6 +37,8 @@ pub type Time = u64;
 
 /// Calls without an answer before giving up (provisional).
 const CONNECT_TRIES: u32 = 5;
+/// Calls are up to this much further apart, drawn from the tag.
+const CONNECT_SPREAD_MS: Time = 2000;
 /// Polls without an answer before the link is lost (provisional).
 const POLL_TRIES: u32 = 8;
 /// DISC sent at most.
@@ -45,12 +52,15 @@ const TURNAROUNDS: usize = 8;
 /// Quiet time after which the caller polls: after the last data, then after
 /// each poll that brought none, the last one from then on (provisional).
 const IDLE_POLL_MS: [Time; 5] = [1000, 2000, 4000, 8000, 10_000];
+/// The caller ends the session instead of the poll after this many that
+/// brought no data: the seventh wait of 10 s is over (provisional).
+const IDLE_POLLS_MAX: usize = 10;
 /// Time left to the host to answer what it was just given, so that its data
 /// go with the acknowledgement (provisional).
 const HOST_MS: Time = 500;
 /// Silence of the caller after which the called station gives the link up
 /// (provisional).
-const CALLED_SILENCE_MS: Time = 60_000;
+const CALLED_SILENCE_MS: Time = 30_000;
 /// The same once it has said DISC.
 const CLOSING_SILENCE_MS: Time = 20_000;
 /// A callsign is sent at least this often (provisional).
@@ -60,6 +70,8 @@ const LEAD_IN_LONG: u8 = 60;
 /// Shortest lead-in, and what is added to the part not heard (10 ms).
 const LEAD_IN_MIN: u8 = 6;
 const LEAD_IN_EXTRA: u8 = 5;
+/// Time to find an element once enough of it was received.
+const FIND_MS: Time = 300;
 /// Allowance over the announced length for a reception to be handed over.
 const RECEPTION_SLACK_MS: Time = 2000;
 /// Shortest MAX_KEYDOWN: a superframe of N_MIN codewords in HIGH4 fits.
@@ -107,6 +119,10 @@ pub enum Input {
     },
     /// What was expected is over.
     Elements(Received),
+    /// A superframe heard although no burst was announced.
+    Superframe(Superframe),
+    /// The same for an L frame.
+    Frame { bytes: Vec<u8>, mer_db: f64 },
     /// Only the time.
     Tick,
 }
@@ -123,6 +139,40 @@ pub enum Received {
         /// MER of the last superframe demodulated (dB).
         mer_db: Option<f64>,
     },
+}
+
+/// A superframe whose S frame was lost: what its CTRL says and what decoded.
+#[derive(Clone, Debug)]
+pub struct Superframe {
+    pub tag: u16,
+    pub profile: &'static Profile,
+    pub object: u8,
+    /// Its place in the burst, from 0, and whether it is the last one.
+    pub index: u8,
+    pub last: bool,
+    /// Codewords sent in it.
+    pub sent: usize,
+    /// (ESI, packet) of those decoded.
+    pub codewords: Vec<(u32, Vec<u8>)>,
+    pub mer_db: Option<f64>,
+}
+
+/// Elements to look for while none are expected.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Search {
+    /// Superframes of the session with this tag.
+    Superframes(u16, &'static Profile),
+    /// L frames.
+    Frames,
+}
+
+/// Elements being received without their head.
+#[derive(Clone, Copy, Debug, Default)]
+struct Headless {
+    /// Of a burst.
+    profile: Option<&'static Profile>,
+    decoded: usize,
+    mer_db: Option<f64>,
 }
 
 /// What follows the S frame just given.
@@ -305,6 +355,8 @@ struct Session {
     peer_goes_on: bool,
     /// Caller: polls since the last data, either way.
     idle_polls: usize,
+    /// Elements heard since the last S frame of the peer, not answered.
+    headless: Option<Headless>,
 }
 
 /// State machine of one station.
@@ -375,6 +427,7 @@ impl Session {
             incoming: Incoming::default(),
             peer_goes_on: false,
             idle_polls: 0,
+            headless: None,
         }
     }
 
@@ -388,10 +441,62 @@ impl Session {
     /// How long to wait for the S frame of an answer.
     fn answer_ms(&self) -> Time {
         let t = self.turnarounds.iter().max();
+        let lead_in = LEAD_IN_LONG as Time * 10;
+        // If the S frame is lost, the elements behind it must be found before
+        // this station keys over them.
+        let element = self.searched().map_or(0, |c| {
+            let reach = match c {
+                Carrier::Burst(p) => SuperframeSearch::reach_s(p),
+                Carrier::Slices => ShortKind::L.duration_s(),
+            };
+            LEAD_IN_MIN as Time * 10 + ms(GAP_S + reach) + FIND_MS
+        });
+        // Two stations that call each other must not stay in step.
+        let apart = match self.phase {
+            Phase::Calling => {
+                let draw = self.tag.rotate_left(5 * self.tries).wrapping_mul(0x9E37);
+                draw as Time % CONNECT_SPREAD_MS
+            }
+            _ => 0,
+        };
         t.copied().unwrap_or(TURNAROUND_FIRST_MS)
             + TURNAROUND_MARGIN_MS
-            + LEAD_IN_LONG as Time * 10
             + s_ms()
+            + lead_in.max(element)
+            + apart
+    }
+
+    /// What the peer was last asked to send in.
+    fn searched(&self) -> Option<Carrier> {
+        Carrier::from_code(self.last_link.as_ref()?.report.profile)
+    }
+
+    /// The burst without a head is known to have had `sent` codewords.
+    fn headless_over(&mut self, sent: usize) {
+        if let Some(Headless {
+            profile: Some(p),
+            decoded,
+            mer_db,
+        }) = self.headless
+        {
+            self.adapt.burst(p, mer_db, decoded, sent);
+        }
+    }
+
+    /// Something of the peer was heard, its S frame lost. `false`: not in a
+    /// state to receive it.
+    fn heard_headless(&mut self, now: Time) -> bool {
+        let up = matches!(self.phase, Phase::Up | Phase::Closing(_));
+        if !up || matches!(self.turn, Turn::Sending { .. } | Turn::Receiving { .. }) {
+            return false;
+        }
+        self.tries = 0;
+        self.idle_polls = 0;
+        if let Turn::Free(since) = &mut self.turn {
+            *since = now;
+        }
+        self.headless.get_or_insert_default();
+        true
     }
 
     /// A frame of the peer was heard at `now`.
@@ -411,8 +516,13 @@ impl Session {
     }
 
     fn report(&mut self) -> Report {
-        let w = self.adapt.wanted();
+        let mut w = self.adapt.wanted();
         let (object, need) = self.incoming.report();
+        // The peer follows a report on a burst without its head only if it
+        // says so (see `Station::link`).
+        if self.headless.is_some() && (need == NEED_UNKNOWN || need & NEED_HELD == 0) {
+            w.level_db = 0.0;
+        }
         self.level_asked = w.level_db;
         Report {
             object,
@@ -459,6 +569,16 @@ impl Station {
         self.session.as_ref().map(|s| s.peer)
     }
 
+    /// What to look for while nothing is expected.
+    pub fn search(&self) -> Option<Search> {
+        let s = self.session.as_ref()?;
+        let up = matches!(s.phase, Phase::Up | Phase::Closing(_));
+        s.searched().filter(|_| up).map(|c| match c {
+            Carrier::Burst(p) => Search::Superframes(s.tag, p),
+            Carrier::Slices => Search::Frames,
+        })
+    }
+
     pub fn handle(&mut self, now: Time, input: Input) -> Vec<Action> {
         let mut out = Vec::new();
         match input {
@@ -498,6 +618,8 @@ impl Station {
                 Err(_) => {}
             },
             Input::Elements(r) => self.elements(now, Some(r), &mut out),
+            Input::Superframe(sf) => self.superframe(now, sf, &mut out),
+            Input::Frame { bytes, mer_db } => self.stray(now, &bytes, mer_db, &mut out),
             Input::Tick => {}
         }
         self.step(now, &mut out);
@@ -709,7 +831,8 @@ impl Station {
     fn next_turn(&mut self, now: Time, out: &mut Vec<Action>) {
         let s = self.session.as_ref().expect("in a session");
         let done = s.outgoing.is_none() && self.queue.is_empty();
-        if done && self.disconnect && !s.peer_goes_on {
+        let end = self.disconnect || s.idle_polls >= IDLE_POLLS_MAX;
+        if done && end && !s.peer_goes_on {
             self.send_disc(now, Reason::Normal, out);
         } else {
             self.send_link(now, done, out);
@@ -750,6 +873,7 @@ impl Station {
         };
         let answer = poll || link.descriptor != Descriptor::None;
         s.last_link = Some(link.clone());
+        s.headless = None;
         let lead_in = s.lead_in;
         self.transmit(now, SBody::Link(link), elements, lead_in, answer, out);
     }
@@ -763,6 +887,8 @@ impl Station {
             Phase::Calling => self.end(End::NoAnswer, out),
             Phase::Closing(r) if s.tries < DISC_TRIES => self.send_disc(now, r, out),
             Phase::Closing(r) => self.end(End::Disconnected(r), out),
+            // It did answer, and the end of that was lost.
+            _ if s.headless.is_some() => self.answer_headless(now, out),
             _ if s.tries <= POLL_TRIES => {
                 let mut link = s.last_link.clone().expect("an answer to a LINK");
                 link.poll = true;
@@ -843,6 +969,69 @@ impl Station {
         match expect {
             Some(e) => out.push(Action::Expect(e)),
             None => self.elements(now, None, out),
+        }
+    }
+
+    /// A superframe without its S frame. The last one of a burst gives the
+    /// turn to this station.
+    fn superframe(&mut self, now: Time, sf: Superframe, out: &mut Vec<Action>) {
+        let Some(s) = &mut self.session else { return };
+        if s.tag != sf.tag || !s.heard_headless(now) {
+            return;
+        }
+        let h = s.headless.get_or_insert_default();
+        h.profile = Some(sf.profile);
+        h.decoded += sf.codewords.len();
+        h.mer_db = sf.mer_db.or(h.mer_db);
+        let object = s.incoming.superframe(sf.object, sf.codewords);
+        out.extend(object.map(Action::Deliver));
+        if sf.last {
+            s.headless_over(sf.index as usize * sf.profile.n_cw() + sf.sent);
+            let complete = s.incoming.report().1 == 0;
+            s.peer_goes_on = !complete;
+            let idle = s.outgoing.is_none() && self.queue.is_empty();
+            if complete && idle && !self.disconnect && s.phase == Phase::Up {
+                s.turn = Turn::Holding(now + HOST_MS);
+            } else {
+                self.answer_headless(now, out);
+            }
+        }
+    }
+
+    /// An L frame without its S frame. Nothing tells which one is the last:
+    /// the caller answers by its timer, the called station when polled.
+    fn stray(&mut self, now: Time, bytes: &[u8], mer_db: f64, out: &mut Vec<Action>) {
+        let Some(s) = &mut self.session else { return };
+        match LFrame::decode(bytes) {
+            Ok(f) if f.tag == s.tag && s.heard_headless(now) => {
+                s.adapt.short(mer_db);
+                out.extend(s.incoming.stray(f.body).map(Action::Deliver));
+                s.peer_goes_on = s.incoming.report().1 != 0;
+            }
+            _ => {}
+        }
+    }
+
+    /// Answers elements whose S frame was lost, and with it the report on the
+    /// object being sent: that one is only announced again.
+    fn answer_headless(&mut self, now: Time, out: &mut Vec<Action>) {
+        let s = self.session.as_mut().expect("in a session");
+        match (s.phase, &s.outgoing, &s.last_link) {
+            (Phase::Up, Some(_), Some(last)) => {
+                let mut link = last.clone();
+                s.tx_seq = s.tx_seq.wrapping_add(1);
+                link.tx_seq = s.tx_seq;
+                link.ack_seq = s.rx_seq.unwrap_or(0);
+                link.poll = s.caller;
+                link.follows = false;
+                link.more = !self.queue.is_empty();
+                link.report = s.report();
+                s.last_link = Some(link.clone());
+                s.headless = None;
+                let lead_in = s.lead_in;
+                self.transmit(now, SBody::Link(link), Elements::None, lead_in, true, out);
+            }
+            _ => self.answer(now, true, out),
         }
     }
 
@@ -941,7 +1130,18 @@ impl Station {
                 if new && answers {
                     s.adapt.level_changed(s.level_asked);
                     s.level_asked = 0.0;
+                }
+                // Or on its superframes, whose head was lost.
+                let (object, need) = (link.report.object, link.report.need);
+                let held = need != NEED_UNKNOWN
+                    && need & NEED_HELD != 0
+                    && s.outgoing
+                        .as_ref()
+                        .is_some_and(|o| o.is_coded() && o.id() == object);
+                if new && (answers || held) {
                     s.follow(&link.report);
+                }
+                if new {
                     if let Some(o) = &s.outgoing {
                         if link.report.object == o.id() {
                             s.need = link.report.need;
@@ -955,6 +1155,13 @@ impl Station {
             }
         }
         s.rx_seq = Some(link.tx_seq);
+        match &link.descriptor {
+            Descriptor::Burst { codewords, .. } if !link.follows => {
+                s.headless_over(*codewords as usize)
+            }
+            _ => {}
+        }
+        s.headless = None;
         out.extend(s.incoming.announced(&link.descriptor).map(Action::Deliver));
         match got {
             Some(Received::Frames(frames)) => {

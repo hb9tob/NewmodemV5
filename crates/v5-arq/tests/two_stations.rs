@@ -8,9 +8,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use v5_arq::frame::{Callsign, Descriptor, MaxRate, Reason, SBody, SFrame};
 use v5_arq::outgoing::Elements;
-use v5_arq::station::{Action, Config, End, Expect, Input, Received, Station, Time, Transmission};
+use v5_arq::station::{
+    announced, Action, Config, End, Expect, Input, Received, Search, Station, Superframe, Time,
+    Transmission,
+};
 use v5_dsp::profile_types::ConstellationType as C;
+use v5_phy::connected::BurstPlan;
 use v5_phy::pn::Xorshift64Star;
+use v5_phy::rx::connected::SuperframeSearch;
 use v5_phy::rx::probe::{BandMer, SegmentMer};
 use v5_phy::{Profile, ShortKind};
 
@@ -42,8 +47,6 @@ struct Path {
     /// PTT to audio at the other end (ms), the start of it not heard (ms).
     delay: Time,
     cut: Time,
-    /// Carrier after the end of a transmission (repeater), ms.
-    tail: Time,
     /// End of reception to PTT (ms), both stations.
     reaction: [Time; 2],
     /// MER of a 2000 Bd profile at the starting level (dB).
@@ -60,7 +63,6 @@ struct Path {
 const SIMPLEX: Path = Path {
     delay: 60,
     cut: 190,
-    tail: 0,
     reaction: [350, 420],
     mer_db: [22.0, 19.0],
     lost_s: 0.0,
@@ -81,7 +83,6 @@ const FAST: Path = Path {
 const REPEATER: Path = Path {
     delay: 150,
     cut: 430,
-    tail: 900,
     reaction: [450, 600],
     ..SIMPLEX
 };
@@ -107,10 +108,21 @@ fn needed(p: &Profile) -> f64 {
 
 enum Event {
     Input(Input),
+    /// The first codewords of a superframe behind a lost head, on the air
+    /// since that time: the channel is seen busy if the receiver looks for it.
+    Found(Superframe, Time),
+    /// An S frame.
+    Head(Input),
     /// The PTT goes down.
     Key(Transmission),
     /// The host does something.
     Host(Input),
+    /// An L frame behind a lost head, on the air since that time.
+    Frame(Input, Time),
+    /// That superframe is over.
+    Whole(Superframe, Time),
+    /// Nothing is received any more, unless something new is.
+    Free,
 }
 
 struct Air {
@@ -135,6 +147,13 @@ struct Sim {
     sent: [Vec<Vec<u8>>; 2],
     got: [Vec<Vec<u8>>; 2],
     confirmed: [usize; 2],
+    busy_until: [Time; 2],
+    /// Has decided to transmit: the receiver is off.
+    keying: [bool; 2],
+    /// The S frame of the next burst is lost.
+    lose_head_of_burst: bool,
+    /// Hosts disconnect once everything arrived.
+    polite: bool,
     connected: [Option<Time>; 2],
     ended: [Option<(Time, End)>; 2],
     now: Time,
@@ -178,6 +197,10 @@ impl Sim {
             sent: [Vec::new(), Vec::new()],
             got: [Vec::new(), Vec::new()],
             confirmed: [0, 0],
+            busy_until: [0, 0],
+            keying: [false, false],
+            lose_head_of_burst: false,
+            polite: false,
             connected: [None, None],
             ended: [None, None],
             now: 0,
@@ -202,7 +225,13 @@ impl Sim {
     /// `who` was on the air within the length of an S frame before `t`.
     fn on_air(&self, who: usize, t: Time) -> bool {
         let last = self.air.iter().rev().find(|x| x.from == who);
-        last.is_some_and(|x| x.end + 250 > t)
+        self.keying[who] || last.is_some_and(|x| x.end + 250 > t)
+    }
+
+    /// `who` was on the air at some time from `start` to now.
+    fn on_air_since(&self, who: usize, start: Time) -> bool {
+        let last = self.air.iter().rev().find(|x| x.from == who);
+        self.keying[who] || last.is_some_and(|x| x.end > start)
     }
 
     /// Runs until nothing is left to do.
@@ -228,13 +257,74 @@ impl Sim {
                     }
                     match e {
                         // Half duplex: deaf while transmitting.
-                        Event::Input(Input::Head { .. } | Input::Elements(_))
-                            if self.on_air(who, t) =>
-                        {
-                            continue
+                        Event::Head(_) if self.on_air(who, t) => continue,
+                        Event::Head(i) => {
+                            // Busy to the end of what the head announces.
+                            let Input::Head { bytes, .. } = &i else {
+                                unreachable!()
+                            };
+                            let f = SFrame::decode(bytes).unwrap();
+                            if let Some(e) = announced(&f) {
+                                let free = t + (e.duration_s() * 1e3) as Time;
+                                self.busy_until[who] = free;
+                                self.at(free, who, Event::Free);
+                                for a in self.stations[who].handle(t, Input::Busy(true)) {
+                                    self.act(who, a);
+                                }
+                            }
+                            (who, i)
                         }
+                        Event::Input(Input::Elements(_)) if self.on_air(who, t) => continue,
                         Event::Input(i) => (who, i),
+                        Event::Found(sf, start) => {
+                            if self.on_air_since(who, start)
+                                || self.stations[who].search()
+                                    != Some(Search::Superframes(sf.tag, sf.profile))
+                            {
+                                continue;
+                            }
+                            let len = sf.profile.symbols_to_s(128 + sf.sent * sf.profile.l_cw());
+                            let end = start + (len * 1e3) as Time;
+                            // Until the next one should have been found.
+                            let next = (SuperframeSearch::reach_s(sf.profile) * 1e3) as Time + 300;
+                            let free = if sf.last { end + 41 } else { end + next };
+                            self.at(end + 40, who, Event::Whole(sf, start));
+                            self.busy_until[who] = free;
+                            self.at(free, who, Event::Free);
+                            (who, Input::Busy(true))
+                        }
+                        Event::Whole(sf, start) => {
+                            if self.on_air_since(who, start) {
+                                continue;
+                            }
+                            (who, Input::Superframe(sf))
+                        }
+                        Event::Frame(i, start) => {
+                            if self.on_air_since(who, start)
+                                || self.stations[who].search() != Some(Search::Frames)
+                            {
+                                continue;
+                            }
+                            let free = t + 1200;
+                            self.busy_until[who] = free;
+                            self.at(free, who, Event::Free);
+                            for a in self.stations[who].handle(t, Input::Busy(true)) {
+                                self.act(who, a);
+                            }
+                            (who, i)
+                        }
+                        Event::Free => {
+                            if self.busy_until[who] > t {
+                                continue;
+                            }
+                            (who, Input::Busy(false))
+                        }
                         Event::Host(i) => {
+                            // Winlink hosts have nothing left to say then.
+                            if matches!(i, Input::Disconnect) && self.polite && !self.all_got() {
+                                self.at(t + 500, who, Event::Host(i));
+                                continue;
+                            }
                             if let Input::Send(b) = &i {
                                 if self.stations[who].peer().is_none() {
                                     continue;
@@ -263,6 +353,7 @@ impl Sim {
         match a {
             Action::Transmit(t) => {
                 let at = now + self.path.reaction[who];
+                self.keying[who] = true;
                 self.at(at, who, Event::Key(t));
             }
             Action::Expect(e) => self.expect(who, e),
@@ -302,6 +393,7 @@ impl Sim {
 
     fn key(&mut self, who: usize, t: Transmission) {
         let (now, other) = (self.now, 1 - who);
+        self.keying[who] = false;
         let len = (t.duration_s() * 1000.0) as Time;
         assert!(len <= 30_000, "{len} ms on the air");
         let end = now + len;
@@ -314,17 +406,19 @@ impl Sim {
         });
         self.at(end, who, Event::Input(Input::Sent));
         let p = self.path;
-        let (a, b) = (now + p.delay, end + p.delay + p.tail);
-        self.at(a, other, Event::Input(Input::Busy(true)));
-        self.at(b, other, Event::Input(Input::Busy(false)));
+        let a = now + p.delay;
+        let mut heard = false;
+        let burst = matches!(t.elements, Elements::Burst { .. });
+        let lost = burst && std::mem::take(&mut self.lose_head_of_burst);
         // S frames, in order.
         let s = ShortKind::S.duration_s() * 1000.0;
         let lead = (t.lead_in_s * 1000.0) as Time;
         for (i, h) in t.heads.iter().enumerate() {
             let done = a + lead + (s * (i + 1) as f64) as Time + 40;
-            if p.cut > lead + 20 || self.rng.chance(p.lost_s) {
+            if lost || p.cut > lead + 20 || self.rng.chance(p.lost_s) {
                 continue;
             }
+            heard = i + 1 == t.heads.len();
             let input = Input::Head {
                 bytes: h.encode(),
                 mer_db: self.mer_of(who, 24, t.level_dbfs) + 1.0,
@@ -332,9 +426,71 @@ impl Sim {
             };
             // Lost if the other one transmits meanwhile: seen when it is
             // over, the event is then dropped.
-            self.at(done, other, Event::Input(input));
+            self.at(done, other, Event::Head(input));
+        }
+        if let (false, Elements::Burst { plan, packets }) = (heard, &t.elements) {
+            let start = end - (plan.duration_s() * 1e3) as Time + p.delay;
+            self.headless(who, start, plan, packets, t.level_dbfs);
+        }
+        if let (false, Elements::Frames(f)) = (heard, &t.elements) {
+            let l = ShortKind::L.duration_s() * 1000.0;
+            let mer_db = self.mer_of(who, 24, t.level_dbfs);
+            for (i, frame) in f.iter().enumerate() {
+                if self.rng.chance(p.lost_l) {
+                    continue;
+                }
+                let start = end + p.delay - (l * (f.len() - i) as f64) as Time;
+                let bytes = frame.encode();
+                let e = Event::Frame(Input::Frame { bytes, mer_db }, start);
+                self.at(start + l as Time + 60, other, e);
+            }
         }
         self.pending[other] = Some(t);
+    }
+
+    /// The superframes of a burst whose S frame was lost.
+    fn headless(
+        &mut self,
+        from: usize,
+        start: Time,
+        plan: &BurstPlan,
+        packets: &[Vec<u8>],
+        level_dbfs: f32,
+    ) {
+        let p = plan.profile;
+        let mer = self.mer_of(from, p.sps, level_dbfs);
+        let ok = 1.0 / (1.0 + (-4.0 * (mer - needed(p))).exp());
+        // Cut off somewhere, as an announced burst may be.
+        let kept = if self.rng.chance(self.path.cut_burst) {
+            self.rng.below(plan.sizes.len())
+        } else {
+            plan.sizes.len()
+        };
+        let reach = (SuperframeSearch::reach_s(p) * 1e3) as Time + 200;
+        let mut packets = (plan.first_esi..).zip(packets.iter().cloned());
+        for (i, sf) in plan.superframes().iter().enumerate().take(kept) {
+            let sent = plan.sizes[i];
+            let codewords: Vec<_> = packets.by_ref().take(sent).collect();
+            // The CTRL is far stronger than the codewords.
+            if mer < needed(p) - 6.0 || self.rng.chance(self.path.lost_s) {
+                continue;
+            }
+            let start = start + (p.symbols_to_s(sf.start) * 1e3) as Time;
+            let sf = Superframe {
+                tag: plan.tag,
+                profile: p,
+                object: plan.object_id,
+                index: i as u8,
+                last: i + 1 == plan.sizes.len(),
+                sent,
+                codewords: codewords
+                    .into_iter()
+                    .filter(|_| self.rng.chance(ok) && !self.rng.chance(self.path.lost_cw))
+                    .collect(),
+                mer_db: Some(mer),
+            };
+            self.at(start + reach, 1 - from, Event::Found(sf, start));
+        }
     }
 
     fn mer_of(&mut self, from: usize, sps: usize, level_dbfs: f32) -> f64 {
@@ -408,6 +564,12 @@ impl Sim {
             }
         }
         out
+    }
+
+    fn all_got(&self) -> bool {
+        let up = self.stations.iter().all(|s| s.peer().is_some());
+        let size = |v: &Vec<Vec<u8>>| v.iter().map(Vec::len).sum::<usize>();
+        !up || (0..2).all(|i| size(&self.sent[i]) == size(&self.got[1 - i]))
     }
 
     /// The stream that arrived is the start of the one sent.
@@ -485,19 +647,23 @@ fn object(rng: &mut Rng) -> Vec<u8> {
 /// A session: both sides send at random times, one of them ends it.
 fn session(path: Path, seed: u64) -> Sim {
     let mut sim = Sim::new(path, seed);
+    sim.polite = true;
     let mut rng = Rng::new(seed ^ 0xABCD);
     let tag = 1 + rng.below(65_535) as u16;
     sim.host(rng.below(3000) as Time, 0, call(0, tag));
     let objects = 1 + rng.below(8);
     for _ in 0..objects {
-        let t = rng.range(0.0, 90_000.0) as Time;
+        let t = rng.range(0.0, 70_000.0) as Time;
         let who = rng.below(2);
         let bytes = object(&mut rng);
         // Both ends have a session by then, if there is one at all.
         sim.host(12_000 + t, who, Input::Send(bytes));
     }
-    // As Winlink hosts do: once both have nothing left to say.
-    sim.host(400_000, rng.below(2), Input::Disconnect);
+    // As Winlink hosts do: once both have nothing left to say. Else the
+    // caller ends the session after a while.
+    if rng.chance(0.5) {
+        sim.host(95_000, rng.below(2), Input::Disconnect);
+    }
     sim.run();
     sim
 }
@@ -555,7 +721,7 @@ fn with_losses_exact_and_always_ended() {
     });
     let n = normally.into_inner();
     println!("{n} of 1000 sessions ended normally");
-    assert!(n >= 950, "{n}");
+    assert!(n >= 930, "{n}");
 }
 
 /// Either station goes off the air at any time: the other one gives up, and
@@ -609,18 +775,29 @@ fn abort_by_either_station() {
     });
 }
 
-/// Both call each other: one of the calls is answered.
+/// Both call each other, at any distance: one of the calls is answered.
 #[test]
 fn crossed_calls() {
-    let mut sim = Sim::new(SIMPLEX, 4);
-    sim.host(0, 0, call(0, 9));
-    sim.host(700, 1, call(1, 10));
-    sim.host(30_000, 0, Input::Send(vec![1; 500]));
-    sim.host(30_000, 1, Input::Send(vec![2; 500]));
-    sim.host(40_000, 0, Input::Disconnect);
-    sim.run();
-    sim.check_complete();
-    assert!(normal(&sim), "{sim}");
+    let up = AtomicUsize::new(0);
+    every_seed(1000, |seed| {
+        let mut r = Rng::new(seed);
+        let mut sim = Sim::new([FAST, SIMPLEX, REPEATER][seed as usize % 3], seed);
+        sim.host(0, 0, call(0, 1 + r.below(65_535) as u16));
+        let later = r.below(3000) as Time;
+        sim.host(later, 1, call(1, 1 + r.below(65_535) as u16));
+        sim.host(35_000, 0, Input::Send(vec![1; 500]));
+        sim.host(35_000, 1, Input::Send(vec![2; 500]));
+        sim.host(48_000, 0, Input::Disconnect);
+        sim.run();
+        sim.check_exact();
+        if normal(&sim) {
+            sim.check_complete();
+            up.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    let n = up.into_inner();
+    println!("{n} of 1000 crossed calls came up");
+    assert!(n >= 950, "{n}");
 }
 
 /// A callsign goes out at least every 5 minutes and a transmission.
@@ -628,6 +805,9 @@ fn crossed_calls() {
 fn stations_identify_themselves() {
     let mut sim = Sim::new(SIMPLEX, 6);
     sim.host(0, 0, call(0, 9));
+    for i in 1..30 {
+        sim.host(i * 50_000, i as usize % 2, Input::Send(vec![1; 9]));
+    }
     sim.host(1_500_000, 0, Input::Disconnect);
     sim.run();
     assert!(normal(&sim), "{sim}");
@@ -768,4 +948,44 @@ fn listening() {
     assert!(answers(vec![c[0], c[1]]));
     assert!(!answers(vec![]));
     assert!(!answers(vec![c[0]]));
+}
+
+/// Hosts that say nothing more: the caller ends the session.
+#[test]
+fn an_idle_session_ends() {
+    let mut sim = Sim::new(FAST, 6);
+    sim.host(0, 0, call(0, 9));
+    sim.host(50_000, 1, Input::Send(vec![1; 9]));
+    sim.run();
+    sim.check_complete();
+    assert!(normal(&sim), "{sim}");
+    let t = sim.ended[0].unwrap().0 - 50_000;
+    println!("ended {t} ms after the last data");
+    assert!((85_000..110_000).contains(&t), "{sim}");
+}
+
+/// The S frame of a long burst is lost: the other station lets the burst go
+/// on and nothing of it is sent again.
+#[test]
+fn a_burst_whose_head_is_lost() {
+    for from in 0..2 {
+        for seed in 0..20 {
+            let mut sim = Sim::new(FAST, seed);
+            sim.lose_head_of_burst = true;
+            sim.host(0, 0, call(0, 9));
+            sim.host(12_000, from, Input::Send(vec![1; 30_000]));
+            // An object of the other one under way at the same time.
+            if seed % 2 == 0 {
+                sim.host(12_100, 1 - from, Input::Send(vec![2; 9000]));
+            }
+            sim.host(80_000, 0, Input::Disconnect);
+            sim.run();
+            sim.check_complete();
+            assert!(normal(&sim), "{sim}");
+            assert!(sim.together().is_empty(), "{sim}");
+            assert!(!sim.lose_head_of_burst);
+            let bursts = sim.air.iter().filter(|a| a.what.contains(" x ")).count();
+            assert_eq!(bursts, 1 + usize::from(seed % 2 == 0), "{sim}");
+        }
+    }
 }

@@ -1,5 +1,6 @@
 //! Two link workers joined by memory in real time, without a sound card.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -17,10 +18,18 @@ const BLOCK: usize = 480;
 
 /// One direction: what is sent comes out of the peer's ring in real time.
 #[derive(Clone, Default)]
-struct Cable(Arc<Mutex<VecDeque<f32>>>);
+struct Cable(Arc<Mutex<VecDeque<f32>>>, Arc<Mutex<Option<f64>>>);
 
 impl Air for Cable {
     fn send(&mut self, samples: Vec<f32>) {
+        let mut samples = samples;
+        // The start of the first long transmission is not heard.
+        let mut cut = self.1.lock().unwrap();
+        if samples.len() > 5 * 48_000 {
+            if let Some(s) = cut.take() {
+                samples[..(s * 48e3) as usize].fill(0.0);
+            }
+        }
         self.0.lock().unwrap().extend(samples);
     }
     fn is_over(&mut self) -> Result<bool, String> {
@@ -31,13 +40,18 @@ impl Air for Cable {
 struct Side {
     requests: Sender<LinkRequest>,
     events: Receiver<LinkEvent>,
+    /// Log lines seen so far.
+    logs: RefCell<Vec<String>>,
     _worker: WorkerHandle,
 }
 
 /// `noise`: amplitude of the noise received; 0 gives digital silence between
 /// transmissions, as a virtual cable does.
-fn pair(noise: f32) -> [Side; 2] {
+fn pair(noise: f32, cuts: [Option<f64>; 2]) -> [Side; 2] {
     let cables = [Cable::default(), Cable::default()];
+    for (c, cut) in cables.iter().zip(cuts) {
+        *c.1.lock().unwrap() = cut;
+    }
     let rings = [0, 1].map(|_| Arc::new(AudioRing::new(LINK_RING)));
     let sides = [0, 1].map(|i| {
         let config = Config {
@@ -65,6 +79,7 @@ fn pair(noise: f32) -> [Side; 2] {
         Side {
             requests,
             events,
+            logs: RefCell::default(),
             _worker: worker,
         }
     });
@@ -108,6 +123,9 @@ impl Side {
         loop {
             let e = self.events.recv_timeout(Duration::from_secs(40)).unwrap();
             let end = last(&e);
+            if let LinkEvent::Log(l) = &e {
+                self.logs.borrow_mut().push(l.clone());
+            }
             if !matches!(
                 e,
                 LinkEvent::Log(_) | LinkEvent::Ptt(_) | LinkEvent::Busy(_)
@@ -123,7 +141,7 @@ impl Side {
 
 fn session(noise: f32) {
     let c: [Callsign; 2] = ["HB9TOB".parse().unwrap(), "HB9TOB-2".parse().unwrap()];
-    let [a, b] = pair(noise);
+    let [a, b] = pair(noise, [None, None]);
     b.ask(LinkRequest::Listen(vec![c[1]]));
     a.ask(LinkRequest::Connect {
         from: c[0],
@@ -163,7 +181,7 @@ fn session_with_noise() {
 #[test]
 fn no_answer() {
     let c: [Callsign; 2] = ["HB9TOB".parse().unwrap(), "HB9TOB-2".parse().unwrap()];
-    let [a, b] = pair(0.0);
+    let [a, b] = pair(0.0, [None, None]);
     a.ask(LinkRequest::Connect {
         from: c[0],
         to: c[1],
@@ -198,4 +216,47 @@ fn a_dead_capture_is_reported() {
     );
     let got = events.recv_timeout(Duration::from_secs(6)).unwrap();
     assert!(matches!(got, LinkEvent::Failed(_)));
+}
+
+/// The start of a burst is lost: the S frame alone, then the first superframe
+/// too. The station that missed it does not key over it, and only what is
+/// missing is sent again.
+#[test]
+fn a_burst_without_its_s_frame() {
+    let c: [Callsign; 2] = ["HB9TOB".parse().unwrap(), "HB9TOB-2".parse().unwrap()];
+    let [a, b] = pair(0.02, [Some(0.31), Some(0.36)]);
+    b.ask(LinkRequest::Listen(vec![c[1]]));
+    a.ask(LinkRequest::Connect {
+        from: c[0],
+        to: c[1],
+    });
+    let up = LinkEvent::Connected {
+        caller: c[0],
+        called: c[1],
+    };
+    a.until(|e| *e == up);
+    b.until(|e| *e == up);
+    let object: Vec<u8> = (0..12_000u32).map(|i| ((i * i) >> 3) as u8).collect();
+    let mut bursts = Vec::new();
+    for (from, to) in [(&a, &b), (&b, &a)] {
+        from.ask(LinkRequest::Send(object.clone()));
+        to.until(|e| *e == LinkEvent::Deliver(object.clone()));
+        from.until(|e| *e == LinkEvent::Confirmed(object.len()));
+        let logs = from.logs.borrow();
+        let sizes: Vec<usize> = logs
+            .iter()
+            .filter_map(|l| {
+                l.split_once(" x INSANE")?
+                    .0
+                    .rsplit(' ')
+                    .next()?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        bursts.push(sizes);
+    }
+    // K = 56, and 3 of repair; superframes of 24.
+    assert_eq!(bursts[0], [59]);
+    assert_eq!(bursts[1], [59, 56 - 35 + 2]);
 }

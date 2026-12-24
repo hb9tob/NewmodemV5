@@ -25,6 +25,10 @@ pub const TEXT_FRAMES_MAX: usize = 16;
 pub const SLICE_BYTES: usize = 108;
 /// `Report::need`: the object is unknown to the receiver.
 pub const NEED_UNKNOWN: u16 = 0xFFFF;
+/// Bit of `need`, bursts and slices only: the rest is the number of packets
+/// held of an object whose size is not known, because the S frame ahead of
+/// them was lost.
+pub const NEED_HELD: u16 = 0x8000;
 /// `Report::profile`: slices wanted.
 pub const PROFILE_SLICES: u8 = 0xF1;
 

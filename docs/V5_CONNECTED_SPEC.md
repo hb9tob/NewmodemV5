@@ -118,7 +118,7 @@ REPORT:
 | byte | field |
 |------|-------|
 | 0    | object id received last |
-| 1-2  | need: 0 = complete; burst or slices: RaptorQ packets still wanted; texts: bit map of the missing frames; 0xFFFF = object unknown |
+| 1-2  | need: 0 = complete; burst or slices: RaptorQ packets still wanted; texts: bit map of the missing frames; 0xFFFF = object unknown; burst or slices, 0x8000 + n = n packets held of an object of unknown size (section 7, lost S frame) |
 | 3    | profile wanted: profile_index, or 0xF1 for slices |
 | 4    | MER expected in the band of the profile wanted, from the last signals measured, 0.25 dB steps, 0xFF = none |
 | 5    | level change wanted, signed, 0.5 dB steps |
@@ -213,14 +213,35 @@ full are ignored. Packets from bursts and from slices add up.
 - No answer: the caller repeats its LINK with POLL, the same tx_seq, the same
   DESCRIPTOR and without FOLLOWS. It never repeats a burst blindly. After 8
   [P] repeats without an answer the session ends with `link failure`.
-- The called station ends the session with `link failure` after 60 s [P]
-  without a frame of the caller, or after 20 s [P] if it has asked for the
-  end.
+- The called station ends the session with `link failure` after 30 s [P]
+  without hearing the caller, or after 20 s [P] if it has asked for the end.
+  The time counts from the end of what was heard, of what an S frame
+  announced, or of its own answer.
+- Idle limit: the caller ends the session, reason normal, instead of the
+  poll due after 10 [P] polls without data either way, about 100 s after the
+  last data.
+- Lost S frame: a station that expects nothing looks for the elements it
+  would have been told of, in the form it asked for last. Superframes are
+  found one by one with the template of their first N_MIN codewords, and
+  taken if their CTRL has the session tag; L frames say what they are. The
+  packets are kept, and the station does not key while more may follow.
+  - The superframe with LAST_SF gives it the turn: it answers at once, as if
+    the burst had been announced. If it knows the size of the object it
+    reports what it still needs, else the number of packets it holds.
+  - If the end was not heard, or after L frames, the caller answers in the
+    same way when its timer ends; the called station waits for the poll,
+    whose DESCRIPTOR gives the size.
+  - In this answer an object of its own, already sent, is only described
+    again, without FOLLOWS: the report on it was in the S frame lost.
+  - The sender of the burst takes a number of packets held from what the
+    object needs. If nothing is missing, it sends the DESCRIPTOR alone.
+  - The timer of the caller leaves time to find a first element.
 - A LINK whose tx_seq was already received is answered again, and its data
   are not delivered twice.
 - A station never keys while it hears a frame addressed to its session.
 - Connect: the caller waits for a free channel, sends CONNECT up to 5 [P]
-  times, and the called station answers each one. The first LINK of the caller
+  times, each wait longer by 0 to 2 s [P] drawn from the tag and the attempt
+  so that two stations calling each other do not stay in step, and the called station answers each one. The first LINK of the caller
   has POLL. The session is up for the called station when it receives it.
 - Disconnect: after the stream is empty. The caller sends DISC up to 3 times;
   the called station sends it as an answer to a poll.

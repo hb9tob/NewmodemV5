@@ -9,7 +9,8 @@ use v5_phy::ShortKind;
 
 use crate::adapt::Carrier;
 use crate::frame::{
-    Descriptor, LBody, LFrame, INLINE_MAX, NEED_UNKNOWN, SLICE_BYTES, TEXT_FRAMES_MAX, TEXT_MAX,
+    Descriptor, LBody, LFrame, INLINE_MAX, NEED_HELD, NEED_UNKNOWN, SLICE_BYTES, TEXT_FRAMES_MAX,
+    TEXT_MAX,
 };
 
 /// Largest object (bytes, provisional).
@@ -156,11 +157,33 @@ impl Outgoing {
             Form::Coded => {
                 let need = match need {
                     NEED_UNKNOWN => self.info.k(),
+                    n if n & NEED_HELD != 0 => {
+                        self.info.k().saturating_sub((n & !NEED_HELD) as usize)
+                    }
                     n => (n as usize).min(self.info.k()),
                 };
+                if need == 0 {
+                    // The receiver only lacks the size and the CRC.
+                    return (self.description(), Elements::None);
+                }
                 self.next_packets(need, terms)
             }
         }
+    }
+
+    /// In packets, and none of them follows.
+    fn description(&self) -> Descriptor {
+        Descriptor::Slices {
+            object: self.id,
+            frames: 0,
+            first_slice: 0,
+            info: self.info,
+        }
+    }
+
+    /// Sent as packets.
+    pub fn is_coded(&self) -> bool {
+        self.form == Some(Form::Coded)
     }
 
     fn next_texts(&self, missing: u16, terms: &Terms) -> (Descriptor, Elements) {

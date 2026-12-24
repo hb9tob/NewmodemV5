@@ -4,15 +4,19 @@
 //! [`LinkReceiver::step`] is called again and again on a ring that fills up;
 //! it gives one thing heard at a time, so that the state machine can say what
 //! to expect before the receiver goes on.
+//!
+//! While nothing is expected it also looks for the elements whose S frame was
+//! lost, as [`LinkReceiver::look_for`] says.
 
 use std::collections::VecDeque;
 use std::ops::Range;
 
-use v5_arq::station::{Expect, Received};
-use v5_phy::rx::connected::{BurstDecoder, Place};
+use v5_arq::station::{Expect, Received, Search as Wanted, Superframe};
+use v5_phy::ctrl::FLAG_LAST_SF;
+use v5_phy::rx::connected::{BurstDecoder, FoundSf, Place, SuperframeSearch};
 use v5_phy::rx::probe::ProbeDecoder;
 use v5_phy::rx::short::{ShortDecoder, ShortFrame};
-use v5_phy::rx::window::CwKind;
+use v5_phy::rx::window::{CwKind, SfResult};
 use v5_phy::short::GAP_S;
 use v5_phy::ShortKind;
 
@@ -26,6 +30,10 @@ const HOP: u64 = 1920;
 const CONTEXT: u64 = 33_600;
 /// Audio ahead of an S frame that holds the longest lead-in (samples).
 const LEAD_IN: u64 = 33_600;
+/// How often superframes are looked for (samples): 0.2 s.
+const SF_HOP: u64 = 9600;
+/// Time to find an element once enough of it was received (samples): 0.3 s.
+const FIND: f64 = 14_400.0;
 /// Audio taken around a superframe (samples): 0.1 s.
 const AROUND: u64 = 4800;
 
@@ -37,6 +45,22 @@ pub enum Heard {
     Head(ShortFrame, Option<u8>),
     /// The elements expected are over.
     Elements(Received),
+    /// A superframe without its S frame is being received; the channel is
+    /// busy until that stream position.
+    Incoming(u64),
+    /// It is complete.
+    Superframe(Superframe),
+    /// An L frame without its S frame: bytes, MER (dB), and until when the
+    /// channel is busy if another one follows.
+    Frame(Vec<u8>, f64, u64),
+}
+
+/// Superframes looked for.
+struct Superframes {
+    search: SuperframeSearch,
+    /// Stream position to have before the next look.
+    next: u64,
+    found: Option<FoundSf>,
 }
 
 /// Search of the short frames of one kind along the stream.
@@ -102,6 +126,12 @@ pub struct LinkReceiver {
     /// Start of the last S frame given.
     last: Option<f64>,
     under: Option<Under>,
+    wanted: Option<Wanted>,
+    superframes: Option<Superframes>,
+    /// L frames found and not given yet.
+    strays: VecDeque<ShortFrame>,
+    /// Elements without an S frame start after this position.
+    from: f64,
 }
 
 impl Default for LinkReceiver {
@@ -119,6 +149,38 @@ impl LinkReceiver {
             found: VecDeque::new(),
             last: None,
             under: None,
+            wanted: None,
+            superframes: None,
+            strays: VecDeque::new(),
+            from: 0.0,
+        }
+    }
+
+    /// Elements to look for from now on while none are expected.
+    pub fn look_for(&mut self, wanted: Option<Wanted>) {
+        if wanted == self.wanted {
+            return;
+        }
+        self.wanted = wanted;
+        self.strays.clear();
+        self.superframes = match wanted {
+            Some(Wanted::Superframes(tag, profile)) => Some(Superframes {
+                search: SuperframeSearch::new(profile, tag),
+                next: 0,
+                found: None,
+            }),
+            _ => None,
+        };
+        self.nothing_before(self.s.done as f64);
+    }
+
+    /// Elements without an S frame are looked for from `at` on.
+    fn nothing_before(&mut self, at: f64) {
+        self.from = self.from.max(at);
+        self.l.done = self.l.done.max(self.from as u64);
+        self.strays.clear();
+        if let Some(s) = &mut self.superframes {
+            s.found = None;
         }
     }
 
@@ -129,6 +191,7 @@ impl LinkReceiver {
         self.found.clear();
         self.last = None;
         self.under = None;
+        self.nothing_before(at as f64);
     }
 
     /// `what` follows `head`, the last frame given.
@@ -161,7 +224,10 @@ impl LinkReceiver {
     pub fn step(&mut self, ring: &AudioRing) -> Option<Heard> {
         if let Some(under) = self.under.take() {
             return match self.elements(under, ring) {
-                Ok(received) => Some(Heard::Elements(received)),
+                Ok(received) => {
+                    self.nothing_before(self.s.done as f64);
+                    Some(Heard::Elements(received))
+                }
                 Err(under) => {
                     self.under = Some(under);
                     None
@@ -172,7 +238,9 @@ impl LinkReceiver {
             let new = self.s.step(ring).into_iter();
             self.found.extend(new.filter(|f| f.bytes.is_some()));
         }
-        let head = self.found.pop_front()?;
+        let Some(head) = self.found.pop_front() else {
+            return self.headless(ring);
+        };
         let length = ShortKind::S.duration_s() * FS;
         let follows = self
             .last
@@ -186,6 +254,67 @@ impl LinkReceiver {
             (heard * 100.0).round() as u8
         });
         Some(Heard::Head(head, lead_in))
+    }
+
+    /// The next element without an S frame.
+    fn headless(&mut self, ring: &AudioRing) -> Option<Heard> {
+        match self.wanted? {
+            Wanted::Frames => {
+                if self.strays.is_empty() {
+                    let new = self.l.step(ring).into_iter();
+                    self.strays.extend(new.filter(|f| f.bytes.is_some()));
+                }
+                let f = self.strays.pop_front()?;
+                let busy = f.start + 2.0 * ShortKind::L.duration_s() * FS + FIND;
+                Some(Heard::Frame(f.bytes?, f.mer_db, busy as u64))
+            }
+            Wanted::Superframes(tag, profile) => {
+                let written = ring.written();
+                let Superframes {
+                    search,
+                    next,
+                    found,
+                } = self.superframes.as_mut()?;
+                let reach = SuperframeSearch::reach_s(profile) * FS;
+                if let Some(sf) = found {
+                    let ready = search.ready_at(sf);
+                    if written < ready {
+                        return None;
+                    }
+                    let from = (sf.at.start as u64).saturating_sub(AROUND);
+                    let (t0, samples) = take(ring, from..written.min(ready + AROUND));
+                    let got = search.decode(sf, &samples, t0).filter(|s| !s.partial);
+                    let [object, index] = sf.ctrl.sf_counter.to_be_bytes();
+                    let superframe = Superframe {
+                        tag,
+                        profile,
+                        object,
+                        index,
+                        last: sf.ctrl.has_flag(FLAG_LAST_SF),
+                        sent: sf.n_codewords(),
+                        mer_db: got.as_ref().map(|s| -s.evm_db),
+                        codewords: got.map_or_else(Vec::new, |s| data(s).collect()),
+                    };
+                    // The next one starts there, give or take 10 ms.
+                    self.from = search.end(sf) - 0.01 * FS;
+                    *next = (self.from + reach) as u64 + AROUND;
+                    *found = None;
+                    return Some(Heard::Superframe(superframe));
+                }
+                if written < *next {
+                    return None;
+                }
+                *next = written + SF_HOP;
+                let window = (SuperframeSearch::window_s(profile) * FS) as u64;
+                let (t0, samples) = take(ring, written.saturating_sub(window)..written);
+                let sf = search.find(&samples, t0, self.from)?;
+                let end = search.end(&sf);
+                *found = Some(sf);
+                let last = sf.ctrl.has_flag(FLAG_LAST_SF);
+                let busy = if last { end } else { end + reach + FIND };
+                Some(Heard::Incoming(busy as u64 + AROUND))
+            }
+        }
     }
 
     /// Goes on with `under`; gives it back while it is not over.
@@ -232,10 +361,7 @@ impl LinkReceiver {
                     self.s.done = ready;
                     let Some(sf) = sf else { continue };
                     *mer_db = Some(-sf.evm_db);
-                    codewords.extend(sf.cws.into_iter().filter_map(|c| match c.kind {
-                        CwKind::Data { esi: Some(esi), .. } => Some((esi, c.bytes)),
-                        _ => None,
-                    }));
+                    codewords.extend(data(sf));
                 }
                 Ok(Received::Burst {
                     codewords: std::mem::take(codewords),
@@ -244,6 +370,14 @@ impl LinkReceiver {
             }
         }
     }
+}
+
+/// (ESI, bytes) of the codewords of `sf`.
+fn data(sf: SfResult) -> impl Iterator<Item = (u32, Vec<u8>)> {
+    sf.cws.into_iter().filter_map(|c| match c.kind {
+        CwKind::Data { esi: Some(esi), .. } => Some((esi, c.bytes)),
+        _ => None,
+    })
 }
 
 /// The samples of `range` still in the ring, and the position of the first.
