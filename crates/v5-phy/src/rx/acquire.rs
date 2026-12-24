@@ -118,6 +118,7 @@ use v5_dsp::farrow::{interp, interp_complex};
 use v5_dsp::rrc::rrc_taps;
 use v5_dsp::types::{Complex32, Complex64, AUDIO_RATE};
 
+use crate::connected::N_MIN;
 use crate::ctrl::{CtrlFormat, CtrlPayload, FLAG_EOT, FLAG_META};
 use crate::family::{family, CarrierPolicy};
 use crate::modulate::{shape_symbols, symbol0_sample};
@@ -402,9 +403,16 @@ pub struct Acquirer {
     /// frequency f is expected at f + shift. 0 when the policy searches no
     /// CFO.
     audio_shift_hz: f64,
-    /// Format of the superframes looked for: a CTRL of the other one
-    /// rejects the detection.
-    format: CtrlFormat,
+    /// Superframes looked for: another CTRL rejects the detection.
+    wanted: Wanted,
+}
+
+/// The superframes an [`Acquirer`] looks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wanted {
+    Format(CtrlFormat),
+    /// Connected, of any number of codewords.
+    Connected,
 }
 
 /// Per-window data computed once, on first use: the window spectrum
@@ -563,7 +571,7 @@ impl Acquirer {
     pub fn new(profiles: impl IntoIterator<Item = &'static Profile>) -> Self {
         Self::with_templates(
             profiles.into_iter().map(|p| (p, template_symbols(p))),
-            CtrlFormat::Broadcast,
+            Wanted::Format(CtrlFormat::Broadcast),
         )
     }
 
@@ -574,13 +582,20 @@ impl Acquirer {
         let map = connected_map(profile, profile.n_cw().min(n_cw as usize));
         Self::with_templates(
             [(profile, known_only(profile, &map))],
-            CtrlFormat::Connected { n_cw },
+            Wanted::Format(CtrlFormat::Connected { n_cw }),
         )
+    }
+
+    /// Acquirer of the connected superframes of any size, by their first
+    /// [`N_MIN`] codewords.
+    pub fn connected_starts(profile: &'static Profile) -> Self {
+        let map = connected_map(profile, N_MIN);
+        Self::with_templates([(profile, known_only(profile, &map))], Wanted::Connected)
     }
 
     fn with_templates(
         templates: impl IntoIterator<Item = (&'static Profile, Vec<Complex64>)>,
-        format: CtrlFormat,
+        wanted: Wanted,
     ) -> Self {
         let (profiles, templates): (Vec<ProfileAcq>, Vec<Vec<f32>>) = templates
             .into_iter()
@@ -657,7 +672,7 @@ impl Acquirer {
             rate_bands,
             rate_of,
             audio_shift_hz: 0.0,
-            format,
+            wanted,
         }
     }
 
@@ -1438,7 +1453,11 @@ impl Acquirer {
 
     /// The CTRL is one of the superframes looked for.
     pub(super) fn accepts(&self, profile: &Profile, c: &CtrlPayload) -> bool {
-        c.profile_index == profile.index && c.format == self.format
+        c.profile_index == profile.index
+            && match self.wanted {
+                Wanted::Format(f) => c.format == f,
+                Wanted::Connected => matches!(c.format, CtrlFormat::Connected { .. }),
+            }
     }
 
     /// Half the length of an SF (samples).

@@ -8,7 +8,7 @@ use common::{parallel, Channel, Gauss, FS};
 use v5_phy::connected::{burst_transmission_samples, transfer_profiles, BurstPlan, N_MIN};
 use v5_phy::modulate::TxOptions;
 use v5_phy::profile::Profile;
-use v5_phy::rx::connected::BurstDecoder;
+use v5_phy::rx::connected::{BurstDecoder, SuperframeSearch};
 use v5_phy::rx::short::{ShortDecoder, ShortFrame};
 use v5_phy::rx::window::{CwKind, Prior, SfResult, WindowDecoder};
 use v5_phy::{ShortKind, FM_FAMILY};
@@ -163,4 +163,68 @@ fn broadcast_and_connected_superframes_do_not_mix() {
         sfo_ppm: 0.0,
     };
     assert!(dec.decode(0, &cap.audio, 0, at, None).sfs.is_empty());
+}
+
+/// Without the S frame, in windows as a receiver takes them: every
+/// superframe, the short last one included, is found by its first codewords
+/// and decodes; those of another session are not taken.
+#[test]
+fn superframes_found_without_the_s_frame() {
+    let set = transfer_set();
+    let cases: Vec<(usize, f64)> = (0..set.len())
+        .flat_map(|i| [(i, -105.0), (i, 200.0)])
+        .collect();
+    let bad: Vec<String> = parallel(&cases, 8, |&(i, drift_ppm)| {
+        let p = set[i];
+        let n = 2 * p.n_cw() + N_MIN;
+        let ch = Channel {
+            snr_db: 28.0,
+            drift_ppm,
+            seed: 170 + i as u64,
+            hops: 1,
+        };
+        let (plan, mut audio) = receive(p, n, &ch);
+        // The S frame and the start of the burst are not heard.
+        let lost = head(&audio).start as usize + (0.5 * FS) as usize;
+        audio[..lost].fill(0.0);
+        audio.extend(vec![0.0; FS as usize]);
+        let run = |tag: u16| {
+            let mut s = SuperframeSearch::new(p, tag);
+            let window = (SuperframeSearch::window_s(p) * FS) as usize;
+            let reach = (SuperframeSearch::reach_s(p) * FS) as usize;
+            let (mut from, mut end, mut late) = (0.0, reach, 0.0f64);
+            let (mut got, mut last) = (Vec::new(), false);
+            while end <= audio.len() {
+                let a = end.saturating_sub(window);
+                let Some(f) = s.find(&audio[a..end], a as u64, from) else {
+                    end += (0.2 * FS) as usize;
+                    continue;
+                };
+                late = late.max(end as f64 - f.at.start);
+                let ready = s.ready_at(&f) as usize;
+                let a = (f.at.start as usize).saturating_sub(4800);
+                got.extend(s.decode(&f, &audio[a..ready + 2400], a as u64));
+                last = f.ctrl.has_flag(v5_phy::ctrl::FLAG_LAST_SF);
+                from = s.end(&f) - 480.0;
+                end = end.max(from as usize + reach);
+            }
+            (decoded(&got), last, late / FS)
+        };
+        let want = sent(p, n)[plan.sizes[0]..].to_vec();
+        let (got, last, late) = run(plan.tag);
+        let own = got == want && last && late < SuperframeSearch::reach_s(p) + 0.25;
+        let other = run(plan.tag ^ 1).0.is_empty();
+        (!own || !other).then(|| {
+            format!(
+                "{} at {drift_ppm} ppm: {}/{} last {last} late {late:.2} other {other}",
+                p.name,
+                got.len(),
+                want.len()
+            )
+        })
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(bad.is_empty(), "{bad:?}");
 }
