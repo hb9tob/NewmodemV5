@@ -2213,6 +2213,105 @@ on its first launches. To see where:
   profile no longer offered falls back to the first offered one. Hint
   `settings.rx_profiles_hint` updated in fr + en.
 
+## 2026-12-17: connected mode, draft specification (branch feat/winlink-tnc)
+
+- `docs/V5_CONNECTED_SPEC.md`: acknowledged half-duplex link over FM for a
+  Winlink host. Short QPSK 1/2 frames (36 and 144 bytes), superframe bursts
+  without META and with a last superframe of variable length, LDPC 3/4
+  profiles only, profile and level chosen by the receiver. Draft under
+  review, no code yet.
+- `study/session_time.py`: airtime model of a transfer and of a whole
+  session, against VARA FM Narrow. It checks its profile geometry against
+  the net rates of the frame specification.
+- The model changed the burst rule: 1 to 3 codewords left over join the last
+  full superframe. Filling them up to a superframe of 4 cost 1.8 s on a 1 kB
+  message in HIGH4.
+- CLAUDE.md rules 3 and 11 and ARCHITECTURE.md place the planned crates
+  `v5-arq`, `v5-host` and `apps/tnc`.
+
+## 2026-12-17: connected mode, short frames (branch feat/winlink-tnc)
+
+- `v5-dsp::ldpc`: encoder and decoder take the 802.16e expansion factor
+  (`with_expansion`); N = 2304 is unchanged, N = 576 is new. Measured loss
+  of N = 576 against N = 2304, QPSK 1/2, AWGN: 0.5 dB at 1 % frame errors.
+- `v5-phy::rx::symbols`: front end, equaliser, phase tracking and codeword
+  decode of one located frame, moved out of `rx::window` so that the short
+  frames use the same code. `ffe_taps`, `StageTimes`, `LlrStats` and the
+  equaliser constants moved with it. Decoded output bit identical on the 15
+  FM and 6 QO-100 profiles checked.
+- `v5-phy::short` and `rx::short`: S and L frames of V5_CONNECTED section 4,
+  transmitter and sliding receiver (`ShortDecoder`). The physical layer
+  carries raw bytes; the CRC and the frame types come with the ARQ.
+- Tests `tests/short.rs`: repeater channel, +-200 ppm, noise, speech,
+  silence, cut frame.
+- Example `short_study`, report `results/short/2026-12-17/report.md`, NBFM
+  simulator, 0 to 10 dB. S1 and S11: 99 to 100 %, like ROBUST. S4: equal
+  from 2 dB; at 0 dB 88 % (S) and 70 % (L) where ROBUST gives 100 %. Echo
+  (S10, S12): both lose frames in the fades below 10 dB, the short frames up
+  to 18 points under or over ROBUST (20 to 80 frames per point); 100 % at
+  10 dB.
+- 15 min of noise and 15 min of speech: no codeword decoded. Speech gives
+  about one false candidate per second, each costing a decode attempt.
+- On the PC: about 0.5 ms per 50 ms hop and per frame kind; 3 ms (S) and
+  12 ms (L) to decode a frame. Not measured on a Raspberry Pi.
+
+## 2026-12-17: FM profiles HIGH4, TURBO4, INSANE4 (branch feat/winlink-tnc)
+
+- FM profile indices 15 to 17: QPSK 3/4 at 2000, 2400 and 2666.67 Bd, pilots
+  32/2, beta 0.20, centre of their family. Geometry L_CW 1224, N 6 / 7 / 8,
+  216 bytes per codeword. Frame specification section 2 and appendix A,
+  README tables.
+- Like every FM profile they are searched by default in broadcast reception.
+  TX and acquisition fingerprints of the 15 earlier profiles unchanged with
+  the three new ones in the bank.
+
+## 2026-12-17: connected mode, superframe burst (branch feat/winlink-tnc)
+
+- `v5-phy::ctrl`: `CtrlPayload.format` tells the broadcast superframes
+  (fmt_version 5) from the connected ones (fmt_version 6, number of
+  codewords in the reserved byte). Each receiver rejects the superframes of
+  the other.
+- `v5-phy::connected`: `BurstPlan`, the geometry of a burst (superframes of N
+  codewords, the last one with what is left, fewer than N_MIN joining the
+  last full one), and the transmitter `[LEAD-IN][S][GAP][burst]`.
+- `v5-phy::rx::connected`: `BurstDecoder`. The S frame gives the plan and the
+  place of the first superframe, each superframe predicts the next one. The
+  CTRL of every superframe is known from the plan, so its 96 payload symbols
+  train the equaliser from the first pass. Same decoder and acquisition code
+  as broadcast, with the template cut to the superframe.
+- Tests `tests/connected.rs`: the 13 transfer profiles with a last superframe
+  of 4 codewords at -105 and +200 ppm, HIGH4 superframes of 4 to 9 codewords
+  through 2 hops, decoding as soon as a superframe is complete, broadcast and
+  connected superframes ignored by the other receiver.
+
+## 2026-12-17: connected mode, objects (branch feat/winlink-tnc)
+
+- `v5-link::object`: RaptorQ packets of a connected object (T = 216, no
+  envelope, no AppHeader) and `ObjectReceiver`, which collects them from any
+  burst in any profile, says how many are missing and checks size and CRC-32
+  before it hands the object over. A wrong CRC drops every packet.
+- Test `tests/object.rs`: a 5000-byte object loses part of its HIGH+ burst to
+  a dropout and is completed by a HIGH4 burst of the missing packets plus two,
+  through 2 hops at -105 ppm.
+
+## 2026-12-17: LDPC encoder tables built ten times faster
+
+- `v5-dsp::ldpc::encoder`: the Gaussian elimination works on 64-bit words.
+  Same tables, same codewords (TX fingerprints unchanged). The decoder of a
+  connected superframe size takes 9 to 30 ms to build instead of 130 to 150
+  (PC); it is built while the burst is being received.
+
+## 2026-12-17: connected mode, burst study (branch feat/winlink-tnc)
+
+- `examples/connected_study.rs`: thresholds of the transfer profiles, loss
+  against the superframe size, processing time, through the bench channel.
+- First run in `results/connected/2026-12-17`. Its channel (`hb9mm` preset,
+  -22 dB at 3000 Hz per hop) is far narrower than the measured repeater
+  (-6 dB end to end): thresholds not usable, N_MIN = 4 stays provisional.
+  To be run again once the simulator is redone from a new measurement session.
+- Processing time (PC, one thread): a full superframe decodes in 22 to 32 ms,
+  under 1 % of real time. Raspberry Pi not measured.
+
 ## 2026-12-17: lock on the QO-100 BPSK beacon (branch feat/beacon-lock)
 
 - `sdr-dsp::beacon`: measurement of the middle QO-100 beacon (400 Bd
@@ -2706,3 +2805,289 @@ on its first launches. To see where:
 - Settings tab: channel family right after the callsign; the relay follows
   the family (QO-100: QO100, locked; FM never offers it).
 - Nothing changes on the air: interoperable with 5.8.1.
+
+## 2026-12-24: main (5.8.2) merged into feat/winlink-tnc
+
+- FM HIGH4, TURBO4 and INSANE4 move from profile_index 15..17 to 21..23:
+  HIGH128 ... INSANE256 were released with 15..20. The connected burst uses
+  the same table. Both specifications updated.
+
+## 2026-12-24: connected mode, link frames (branch feat/winlink-tnc)
+
+- New crate `v5-arq` (pure logic of the connected mode). `frame`: content of
+  the S and L frames of V5_CONNECTED sections 4.1 to 4.4, with CRC-16,
+  callsign field, REPORT and DESCRIPTOR.
+
+## 2026-12-24: connected mode, probe (branch feat/winlink-tnc)
+
+- `v5-dsp::coherence`: SNR per frequency of a signal whose transmitted
+  version is known; what a linear channel does not explain is noise.
+- `v5-phy::probe` and `rx::probe`: probe of V5_CONNECTED section 8 (5
+  segments of 400 symbols, -9 to +3 dB, one PN sequence through all of
+  them) and the MER it gives per segment in the band of each symbol rate.
+- Tests `tests/probe.rs` on the repeater channel: the 0 dB segment predicts
+  the MER of a 8PSK burst within 0.5 dB at the three symbol rates, 1 and 2
+  hops; with a transmitter that clips, the best segment is the last one
+  before the clipping.
+- `connected::head_to_burst_samples` is now `head_to_element_samples`: the
+  probe follows the S frame like a burst.
+
+## 2026-12-24: connected mode, profile and level (branch feat/winlink-tnc)
+
+- `v5-arq::adapt`: the receiver's choice of profile and level (V5_CONNECTED
+  section 8). The probe is split into the noise of the path and the
+  distortion of the transmitter; each burst corrects the first, and the best
+  level and profile follow. Without a probe, only the 2000 Bd profiles.
+- The MER thresholds (one per constellation) and the margins are provisional:
+  they come from the 2026-12-17 study on a channel found too narrow.
+
+## 2026-12-24: connected mode, objects sent and received (branch feat/winlink-tnc)
+
+- `v5-arq::outgoing`: form of an object (inline, texts, coded), the shortest
+  on the air; repair 5 or 10 %, at least 2 packets; cut at the airtime left;
+  bursts and slices share one ESI count, so none is sent twice.
+- `v5-arq::incoming`: objects handed over once, in order, only when exact;
+  what to report of the object announced last. The number of TEXT frames of a
+  descriptor is the number that follow: the receiver needs it to know the end
+  of the transmission; the total is in each TEXT frame.
+- RaptorQ is optimised in dev and test builds, like the DSP crates.
+
+## 2026-12-24: connected mode, state machine (branch feat/winlink-tnc)
+
+- V5_CONNECTED section 7 changed: the caller runs the link, the called
+  station transmits only to answer. With both allowed to start, a gateway
+  slower than the idle poll collided with it, and equal timers then made the
+  two collide again until the link was lost (5 of 600 simulated sessions
+  without any radio error). An answer waits up to 0.5 s for the data of the
+  host. Section 4.3: MER of a REPORT and frame count of TEXTS made precise.
+- `v5-arq::station`: call, turns, repeats, polls, adaptive lead-in, IDENT,
+  disconnection, abort. No clock and no IO: time and inputs in, actions out.
+- `tests/two_stations.rs`, two stations in virtual time. Without errors, 1500
+  random sessions and 2400 Winlink dialogues (gateway and P2P, quick and slow
+  hosts; fast radios, simplex, repeater): all delivered, never on the air
+  together. With heavy losses, 1000 sessions: every byte delivered is exact,
+  every session ends, 973 of them normally.
+- Session of `study/session_time.py`: 1.4 to 2.8 s longer than the model,
+  which leaves out the first LINK and the last acknowledgement.
+- Thresholds of `adapt` are still provisional, and the losses of this test are
+  drawn, not measured: it checks the logic, not the throughput.
+
+## 2026-12-24: connected mode, session over the physical layer (branch feat/winlink-tnc)
+
+- `v5-phy`: a transmission may start with several S frames (IDENT and LINK);
+  `ShortDecoder::lead_in_heard` measures the lead-in ahead of an S frame
+  (0.02 s, repeater channel, 8 dB), on which its adaptation depends.
+- `v5-arq::adapt`: a burst that fails lowers the MER expected by 3 dB at most.
+  A dropout read as -2 dB sent the next object in slices, 30 s instead of 6.
+- `tests/session_phy.rs`: whole sessions, modulated and decoded from samples
+  through the repeater-like channel, objects both ways: 2 hops at 22 dB in
+  INSANE++ with and without a dropout, 1 hop at 5 dB in INSANE4. The channel
+  is linear: no FM threshold, no pre-emphasis. Raspberry Pi not measured.
+
+## 2026-12-24: host ports of the TNC (branch feat/winlink-tnc)
+
+- New crate `v5-host`: control and data TCP ports with the published VARA
+  command set, and the cutting of the host's stream into objects. Pure
+  settings of that other modem are accepted without effect; `CONNECT ... VIA`
+  and CQ frames are refused. `SN` (sent in chat mode only) and `REGISTERED`
+  (a licence of that modem) are never sent.
+- V5_CONNECTED section 9: Winlink messages are followed block by block, and
+  `BUFFER` leaves out what is still being gathered. Pat stops writing once 7 of
+  its 127-byte blocks are in the buffer, and would send 890 bytes at a time.
+
+## 2026-12-24: PTT guard and held audio output (branch feat/winlink-tnc)
+
+- The PTT guard time is part of `PttConfig`; GUI and CLI keep 200 ms.
+- `io_audio::HeldOutput`: sound-card output that stays open and plays silence
+  between buffers, for the turnaround of the connected mode. It shares the
+  opening of the device and the sample formats with `CpalSink`.
+
+## 2026-12-24: link worker (branch feat/winlink-tnc)
+
+- `v5_worker::link_rx`: continuous reception of the connected mode from the
+  ring, S frames every 40 ms, then the elements expected, bursts superframe by
+  superframe. `v5_worker::link_worker`: the station on the air, over an `Air`
+  (`SoundCard`: held output and PTT line).
+- `v5-arq`: a station gets its callsigns with `Listen` and `Connect` instead of
+  its configuration, tells of a call being answered or missed, and renders its
+  transmissions.
+- `tests/link.rs`: two workers joined by memory in real time, digital silence
+  or noise between transmissions. An answer starts within 0.1 s of the end of
+  what it answers, sound card and PTT not counted (PC, optimised DSP).
+
+## 2026-12-24: v5-tnc (branch feat/winlink-tnc)
+
+- New program `apps/tnc`, binary `v5-tnc`: `run <station.toml>` joins the host
+  ports to the link worker, `devices` lists sound cards and serial ports. One
+  log line per frame, command and transmission; `--record` keeps the audio
+  received. Examples for two stations on virtual cables and for a radio.
+
+## 2026-12-24: two TNCs and two Pat on virtual cables (branch feat/winlink-tnc)
+
+- `study/tnc_pair.py`: runs two `v5-tnc` and two released Pat 1.1.0 on two
+  virtual cables, exchanges messages, compares the attachments and gives the
+  times; `--faults` makes the caller's Pat, then its TNC, vanish in a burst.
+- Results, all attachments exact, every transmission heard, no repeat: 1 kB
+  each way 16.8 s, 5 kB each way 22.9 s, 30 kB each way 63.2 s, 100 kB one way
+  94 s. A frame is decoded about 0.1 s after its end.
+- Called station free 82 s after the caller's TNC is killed in a burst: the
+  rest of the announced burst, then 60 s of silence.
+- `docs/TNC.md`: user guide. `docs/ARCHITECTURE.md`: `v5-host` and `v5-tnc`
+  exist.
+
+## 2026-12-24: elements received without their S frame (branch feat/winlink-tnc)
+
+- `v5-phy`: `SuperframeSearch` finds connected superframes of any size by
+  their first 4 codewords, without the S frame; the 13 transfer profiles pass
+  at -105 and 200 ppm. 2 to 6 ms every 0.2 s on the PC; Pi not measured.
+- `v5-arq`, `v5-worker`: a burst or slices whose S frame is lost are kept, not
+  keyed over, and answered with the number of packets held (`need` 0x8000 + n);
+  only the rest is sent again. Before, up to 30 s were sent again and a caller
+  could lose the link by polling over the burst.
+- The called station gives up after 30 s instead of 60. The caller ends a
+  session without data after about 100 s. Repeated CONNECTs are spread by up to
+  2 s: two stations calling each other stayed in step for ever.
+- Simulation of two stations made faithful: the channel is seen busy only
+  through what the receiver decodes. 947 of 1000 sessions with heavy losses end
+  normally (963 with 45 s or 60 s of silence instead of 30); 962 of 1000
+  crossed calls come up. The bound of the first test goes from 950 to 930.
+
+## 2026-12-24: who sends, who receives (branch feat/winlink-tnc)
+
+- `study/tnc_pair.py`: several messages per station (`a+b:c`), `--show` prints
+  the dialogue; each message must arrive once and leave the outbox, and every
+  transmission must be heard.
+- Pat to Pat on the cables, all correct: 3 kB both ways 19.6 s, caller only
+  receives 15.6 s, caller only sends 14.7 s, nothing to exchange 9.1 s, three
+  messages one way and two the other 23.0 s.
+- Called station free 52 s after the caller's TNC is killed in a burst (82 s
+  before).
+
+## 2026-12-24: probe repeated lower down when a station is too loud (branch feat/winlink-tnc)
+
+- `v5-arq`: a probe distorted down to its lowest segment is done again 12 dB
+  lower (CONNECT with a round number and the REPORT on the ACCEPT), down to
+  -25 dBFS. Still too loud there: DISC with the new reason 3, and
+  `End::TooLoud` for the station at fault. About 3.6 s per round, none when
+  the level is right.
+- A session starts at the level the last one settled on. In-session levels
+  stay within -25 and 0 dBFS too.
+- Tests: loud stations in the two-station simulation, with and without
+  losses; a radio clipping 30 dB down over the real physical layer goes from
+  -8 to -25 dBFS and runs INSANE++.
+
+## 2026-12-24: state of the TNC for a user interface (branch feat/winlink-tnc)
+
+- `v5-arq`: `Station::status()`, what the operator sees of the state machine.
+  `v5-worker`: `LinkEvent::{Status, Scope, InputPeak}`: state changes,
+  constellation of each superframe, input peak every 200 ms.
+- `v5-tnc` is a library (`Tnc`, `Handle`, `Update`) and the program on it.
+- The level found by a session is kept beside the settings (`*.level`). The
+  log says when the level is -12 dBFS or less, and when the input clips.
+- A call that never came up no longer gives the host a DISCONNECTED.
+- Pat to Pat on the cables: 3 kB both ways 19.6 s, caller only receives
+  15.6 s, as before.
+
+## 2026-12-24: window of the TNC (branch feat/winlink-tnc)
+
+- `apps/tnc-gui` (`v5-tnc-gui`, Tauri): state machine, modes, MER, levels,
+  constellation, log; settings of the sound cards and the PTT port with a
+  1 s PTT test; warnings for overmodulation, a level of -12 dBFS or less and a
+  clipping input. One window per radio. French and English.
+- Two windows with two Pat on the cables: 20 kB and 3 kB exchanged, exact; the
+  TNC stops cleanly when the window is closed. Not tried yet: PTT test, radios.
+
+## 2026-12-26: transfer shown in the TNC window (branch feat/winlink-tnc)
+
+- `v5-arq`: `Station::progress()`, RaptorQ packets confirmed, sent and to
+  send, received and to receive. The receiver knows the size of the object
+  announced and that others follow, not their size. No change on the air.
+- `v5-worker`: `LinkEvent::Progress`, codeword by codeword while a burst is
+  sent (from the airtime) and by superframe while one is received. The
+  constellation of short frames is given too.
+- `v5-tnc-gui`: one bar each way with the codewords done and left; the
+  constellation shows short frames, and is erased 3 s after the last
+  reception.
+
+## 2026-12-26: choice of the profile and of the level (branch feat/winlink-tnc)
+
+- `v5-arq`: a profile that failed is not wanted again after one good burst,
+  but once the MER has risen by 2 dB or after 4 good bursts, then 8, 16, 32.
+  Before, one burst in two was lost when the MER looked good.
+- The slices are left again after a failure of HIGH4; a session stayed in
+  them to its end before.
+- A burst is also a failure when the next profile down would have carried
+  more: INSANE++ with 40 % of losses was never left before.
+- No higher level is asked for when the fastest profile has 4 dB of margin:
+  the level kept climbed 3 dB per session on a clean path.
+- A station too weak up to the top of its probe is probed again 6 dB higher
+  in the same call, the caller as well as the called one; it gained 3 dB per
+  session before. The call comes up all the same if that round gets no
+  answer.
+- Simulation: 937 of 1000 sessions with heavy losses end normally (947
+  before), clean sessions last as long. The simulated probe is now limited to
+  0 dBFS, as the real one. `V5_CONNECTED_SPEC.md` section 8 updated.
+
+## 2026-12-26: ports of the TNC freed when it stops (branch feat/winlink-tnc)
+
+- `v5-host`: the two TCP ports stayed open to the end of the program. In the
+  window, the TNC could not start again after `Save`, `Stop` or a PTT test
+  (os error 10048). Seen while setting up the first two radios.
+
+## 2026-12-26: lead-in measured on immediate answers (branch feat/winlink-tnc)
+
+- First session between two radios (FT-991A calling, FTX-1): 31 to 35 dB both
+  ways, but the answers of the caller with a lead-in of 60 ms were lost, the
+  FTX-1 not receiving again yet. The repeats, after a pause, were heard whole,
+  so the lead-in stayed at 60 ms and the session went round for ever.
+- `v5-arq`: the lead-in stays at 600 ms until it was measured on an immediate
+  answer, each way on its own, and grows when it proved too short.
+- A transfer that does not advance ends the session after 10 reports.
+- Simulation: radios slow to receive again or to transmit, at one end or both.
+  948 of 1000 sessions with heavy losses end normally (937 before); a clean
+  session is 0.3 s longer.
+
+## 2026-12-26: level kept after a burst with margin enough (branch feat/winlink-tnc)
+
+- 50 kB each way between the FT-991A and the FTX-1, exact, no repeat, about
+  9.5 kbit/s. After a burst at 30.2 dB, better than the probe let expect, the
+  receiver asked for 9 dB less, and the next one was at 24.9 dB.
+- `v5-arq`: such a burst no longer changes the level. A probe still does.
+
+## 2026-12-26: no lower level on an estimate (branch feat/winlink-tnc)
+
+- 50 kB each way through the repeater HB9MM, exact, 111 s in all. After 179
+  codewords out of 180 at 22.9 dB the receiver asked for 9 dB less: the next
+  burst was at 16.1 dB and lost 27 codewords out of 62. The margin of 4 dB
+  asked for by the previous rule was not there.
+- `v5-arq`: nothing received well lowers the level any more. A failed burst
+  lowers it by 3 dB at most, taken back if the next one is no better. Only a
+  probe asks for more. Replaces the rule of the previous entry.
+
+## 2026-12-26: repeaters to open, longer lead-in (branch feat/winlink-tnc)
+
+- 10 kB each way through the repeater La Praz, exact, 58 s of which more than
+  10 s of repeats: 0.38 to 0.59 s of the lead-in lost, and four transmissions
+  out of about twelve of the caller not heard. That repeater closes after 2 s
+  unless a transmission lasted 6 s.
+- `opening_s` (TNC settings and window, 0 by default): the caller makes its
+  first transmission that long, and again after 5 s without the peer.
+- `v5-arq`: the lead-in goes up to 1.5 s when 0.6 s proved too short.
+  `v5-phy`: the receiver measures it up to there.
+
+## 2026-12-26: lead-in shortened after 3 measurements (branch feat/winlink-tnc)
+
+- La Praz again, the repeater opened first: exact, no codeword lost, but 66 s.
+  The first answer of the FTX-1 lost nothing of its lead-in, which went down
+  to 60 ms at once; the next ones lost 0.37 to 0.60 s and had to be repeated.
+- `v5-arq`: 600 ms at least until 3 immediate answers were measured, then the
+  longest loss plus 150 ms instead of 50.
+
+## 2026-12-26: a lead-in proved needed is kept (branch feat/winlink-tnc)
+
+- 100 kB each way through La Praz, exact: 90 s to the FTX-1 (INSANE++, no
+  codeword lost), 111 s back (INSANE+, 20 codewords sent again). Up to 0.79 s
+  of a lead-in lost, both ways.
+- `v5-arq`: a loss measured on a repeated transmission counts too. One good
+  answer took the lead-in from 0.8 s back to 0.6 s and the next transmission
+  was lost. In the simulation of such a path some sessions did not end.

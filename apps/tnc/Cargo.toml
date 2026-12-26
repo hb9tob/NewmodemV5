@@ -1,0 +1,22 @@
+[package]
+name = "v5-tnc"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+description = "NewModem V5 TNC: connected mode over a sound card for Winlink programs, through the published VARA TCP command set."
+
+[dependencies]
+v5-arq = { path = "../../crates/v5-arq" }
+v5-host = { path = "../../crates/v5-host" }
+v5-worker = { path = "../../crates/v5-worker" }
+v5-worker-base = { path = "../../crates/v5-worker-base" }
+io-audio = { path = "../../crates/io-audio" }
+clap = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
+ctrlc = "3"
+
+[lints]
+workspace = true

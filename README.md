@@ -71,6 +71,9 @@ of received blocks rebuilds the file, with no repeat request.
 | TURBO256 | 256-APSK | 3/4 | 2400 | 1740 | 12,628 |
 | INSANE128 | 128-APSK | 3/4 | 2666.67 | 1900 | 12,039 |
 | INSANE256 | 256-APSK | 3/4 | 2666.67 | 1900 | 14,049 |
+| HIGH4   | QPSK     | 3/4 | 2000 | 1500 | 2,775 |
+| TURBO4  | QPSK     | 3/4 | 2400 | 1740 | 3,338 |
+| INSANE4 | QPSK     | 3/4 | 2666.67 | 1900 | 3,716 |
 
 **Fixed rates.** Every profile has its own rate: the HIGH family at 2000 Bd,
 TURBO at 2400 Bd (band 300 – 3180 Hz) and INSANE at 2666.67 Bd
@@ -404,6 +407,9 @@ réception.
 | TURBO256 | 256-APSK | 3/4 | 2400 | 1740 | 12 628 |
 | INSANE128 | 128-APSK | 3/4 | 2666,67 | 1900 | 12 039 |
 | INSANE256 | 256-APSK | 3/4 | 2666,67 | 1900 | 14 049 |
+| HIGH4   | QPSK     | 3/4 | 2000 | 1500 | 2 775 |
+| TURBO4  | QPSK     | 3/4 | 2400 | 1740 | 3 338 |
+| INSANE4 | QPSK     | 3/4 | 2666,67 | 1900 | 3 716 |
 
 **Vitesses fixes.** Chaque profil a sa vitesse : la famille HIGH à 2000 Bd,
 TURBO à 2400 Bd (bande 300 – 3180 Hz) et INSANE à 2666,67 Bd (300 – 3500 Hz).

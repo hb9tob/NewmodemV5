@@ -1,0 +1,25 @@
+[package]
+name = "v5-tnc-gui"
+version = "0.1.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+description = "Window of the NewModem V5 TNC: settings, state of the link, constellation."
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+v5-tnc = { path = "../../tnc" }
+v5-arq = { path = "../../../crates/v5-arq" }
+v5-worker = { path = "../../../crates/v5-worker" }
+v5-worker-base = { path = "../../../crates/v5-worker-base" }
+io-audio = { path = "../../../crates/io-audio" }
+tauri = { version = "2", features = [] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+dirs = "5"
+
+[lints]
+workspace = true

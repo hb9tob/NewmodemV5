@@ -20,12 +20,17 @@ pub struct LdpcEncoder {
 }
 
 impl LdpcEncoder {
+    /// Encoder of the N = 2304 code.
     pub fn new(rate: LdpcRate) -> Self {
-        let bm = wimax::base_matrix(rate);
-        let h = wimax::expand(&bm);
-        let k = rate.k();
-        let n = rate.n();
-        let m = n - k;
+        Self::with_expansion(rate, wimax::Z)
+    }
+
+    /// Encoder of the code of length 24 `z`.
+    pub fn with_expansion(rate: LdpcRate, z: usize) -> Self {
+        let h = wimax::expand(&wimax::base_matrix(rate, z));
+        let n = h.n_cols;
+        let m = h.n_rows;
+        let k = n - m;
 
         let (parity_from_syndrome, rank) = precompute_encoding(&h, k, m);
         debug_assert_eq!(rank, m, "H_p must have full rank");
@@ -40,7 +45,7 @@ impl LdpcEncoder {
         }
     }
 
-    /// Encode info bits (length = k) into a codeword (length = n = 2304).
+    /// Encode info bits (length = k) into a codeword (length = n).
     pub fn encode(&self, info: &[u8]) -> Vec<u8> {
         assert_eq!(info.len(), self.k, "info length must be {}", self.k);
 
@@ -122,20 +127,21 @@ fn precompute_encoding(h: &SparseH, k: usize, m: usize) -> (Vec<Vec<usize>>, usi
     // H_p is m×m, so augmented is m×2m.
     // After RREF, left part becomes I (for pivot rows) and right part gives H_p^{-1}.
 
-    // Use bitvec for each row: m bits for H_p + m bits for identity
-    let total_cols = 2 * m;
-    let mut matrix: Vec<Vec<u8>> = Vec::with_capacity(m);
+    // Rows packed in 64-bit words: m bits for H_p + m bits for identity
+    let words = (2 * m).div_ceil(64);
+    let bit = |row: &[u64], c: usize| row[c / 64] >> (c % 64) & 1 == 1;
+    let mut matrix: Vec<Vec<u64>> = Vec::with_capacity(m);
 
     for i in 0..m {
-        let mut row = vec![0u8; total_cols];
+        let mut row = vec![0u64; words];
         // Fill H_p part
         for &j in &h.row_indices[i] {
             if j >= k {
-                row[j - k] = 1;
+                row[(j - k) / 64] |= 1 << ((j - k) % 64);
             }
         }
         // Fill identity part
-        row[m + i] = 1;
+        row[(m + i) / 64] |= 1 << ((m + i) % 64);
         matrix.push(row);
     }
 
@@ -147,7 +153,7 @@ fn precompute_encoding(h: &SparseH, k: usize, m: usize) -> (Vec<Vec<usize>>, usi
         // Find a row with a 1 in this column
         let mut found = None;
         for r in current_row..m {
-            if matrix[r][col] == 1 {
+            if bit(&matrix[r], col) {
                 found = Some(r);
                 break;
             }
@@ -163,12 +169,11 @@ fn precompute_encoding(h: &SparseH, k: usize, m: usize) -> (Vec<Vec<usize>>, usi
         pivot_row_for_col[col] = Some(current_row);
 
         // Eliminate this column from all other rows
-        for i in 0..m {
-            if i != current_row && matrix[i][col] == 1 {
-                // rows[i] ^= rows[current_row]
-                let pivot_row_data: Vec<u8> = matrix[current_row].clone();
-                for c in 0..total_cols {
-                    matrix[i][c] ^= pivot_row_data[c];
+        let pivot = matrix[current_row].clone();
+        for (i, row) in matrix.iter_mut().enumerate() {
+            if i != current_row && bit(row, col) {
+                for (a, b) in row.iter_mut().zip(&pivot) {
+                    *a ^= b;
                 }
             }
         }
@@ -180,14 +185,14 @@ fn precompute_encoding(h: &SparseH, k: usize, m: usize) -> (Vec<Vec<usize>>, usi
 
     // Extract the inverse mapping from the right half of the augmented matrix.
     // For pivot column col with pivot at row r:
-    //   parity[col] = XOR of syndrome[j] for all j where matrix[r][m+j] == 1
+    //   parity[col] = XOR of syndrome[j] for all j where bit(&matrix[r], m+j)
     let mut parity_from_syndrome = vec![Vec::new(); m];
 
     for col in 0..m {
         if let Some(r) = pivot_row_for_col[col] {
             let mut rows_to_xor = Vec::new();
             for j in 0..m {
-                if matrix[r][m + j] == 1 {
+                if bit(&matrix[r], m + j) {
                     rows_to_xor.push(j);
                 }
             }
@@ -204,7 +209,10 @@ mod tests {
     use super::*;
 
     fn check_codeword(rate: LdpcRate, info: &[u8]) {
-        let enc = LdpcEncoder::new(rate);
+        check_codeword_of(&LdpcEncoder::new(rate), info);
+    }
+
+    fn check_codeword_of(enc: &LdpcEncoder, info: &[u8]) {
         let cw = enc.encode(info);
         assert_eq!(cw.len(), enc.n());
 
@@ -217,7 +225,7 @@ mod tests {
             for &j in &enc.h.row_indices[i] {
                 s ^= cw[j];
             }
-            assert_eq!(s, 0, "Parity check {i} failed for rate {:?}", rate);
+            assert_eq!(s, 0, "Parity check {i} failed for rate {:?}", enc.rate());
         }
     }
 
@@ -287,13 +295,30 @@ mod tests {
             LdpcRate::R3_4,
             LdpcRate::R5_6,
         ] {
-            let h = wimax::expand(&wimax::base_matrix(rate));
+            let h = wimax::expand(&wimax::base_matrix(rate, wimax::Z));
             let (k, m) = (rate.k(), rate.n() - rate.k());
+            assert_eq!((h.n_cols - h.n_rows, h.n_rows), (k, m));
             assert_eq!(
                 precompute_encoding(&h, k, m).1,
                 m,
                 "{rate:?} rank should be full (m)"
             );
         }
+    }
+
+    #[test]
+    fn encode_r1_2_n576() {
+        let h = wimax::expand(&wimax::base_matrix(LdpcRate::R1_2, 24));
+        assert_eq!(precompute_encoding(&h, 288, 288).1, 288, "full rank");
+        let enc = LdpcEncoder::with_expansion(LdpcRate::R1_2, 24);
+        assert_eq!((enc.k(), enc.n()), (288, 576));
+        let mut state: u32 = 0xF00D;
+        let info: Vec<u8> = (0..288)
+            .map(|_| {
+                state = state.wrapping_mul(1103515245).wrapping_add(12345);
+                ((state >> 16) & 1) as u8
+            })
+            .collect();
+        check_codeword_of(&enc, &info);
     }
 }

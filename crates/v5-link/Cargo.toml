@@ -14,6 +14,9 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 v5-dsp = { path = "../v5-dsp" }
+sdr-dsp = { path = "../sdr-dsp" }
+rustfft = { workspace = true }
+hound = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,0 +1,15 @@
+# A station with a radio. `v5-tnc devices` gives the names.
+port = 8300
+input = "Microphone (USB Audio CODEC)"
+output = "Speakers (USB Audio CODEC)"
+# Peak level at the start of a session; the peer then adjusts it.
+level_dbfs = -8.0
+max_keydown_s = 30
+# true for a radio whose audio input has no pre-emphasis.
+preemphasis = false
+log = "v5-tnc.log"
+
+[ptt]
+port = "COM5"
+line = "rts"
+guard_ms = 50

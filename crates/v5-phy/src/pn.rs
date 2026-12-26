@@ -43,6 +43,8 @@ use crate::profile::{Profile, CTRL_SYNC_SYMS};
 pub const FRAME_TAG: u16 = 0;
 /// Tag of the lead-in sequence.
 pub const LEAD_IN_TAG: u16 = 0x1EAD;
+/// Tag of the sequence that opens a repeater, ahead of the lead-in.
+pub const OPENING_TAG: u16 = 0x09E4;
 /// Tag of the codeword group-padding bit sequence.
 pub const PAD_TAG: u16 = 0xFA11;
 

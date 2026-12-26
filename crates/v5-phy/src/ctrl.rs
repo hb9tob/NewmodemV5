@@ -6,10 +6,13 @@
 //!   fmt_version 1 B (= 5) | profile_index 1 B | flags 1 B |
 //!   session_id 2 B | base_esi 3 B | sf_counter 2 B | reserved 1 B | crc8 1 B
 //! ```
+//! Superframes of the connected mode (`docs/V5_CONNECTED_SPEC.md` section 5)
+//! have fmt_version 6 and carry their number of codewords in `reserved`.
 //! Bit order: the 96 payload bits are taken MSB first, byte 0 first, and cut
 //! into eight 12-bit Golay information words; each 24-bit codeword
 //! (`info << 12 | parity`) is emitted MSB first; bit pairs map to the
-//! `v5-dsp` Gray QPSK at the outer-ring radius. `reserved` is sent as 0.
+//! `v5-dsp` Gray QPSK at the outer-ring radius. `reserved` is sent as 0 in
+//! broadcast.
 //! CRC-8: polynomial 0x07, init 0xFF, no reflection, over bytes 0..11.
 
 use v5_dsp::constellation::qpsk_gray;
@@ -19,8 +22,10 @@ use v5_dsp::types::Complex64;
 use crate::pn::ctrl_sync;
 use crate::profile::{Profile, CTRL_PAYLOAD_SYMS};
 
-/// Frame format version carried in every CTRL block.
+/// Frame format version of the broadcast superframes.
 pub const FMT_VERSION: u8 = 5;
+/// Frame format version of the superframes of the connected mode.
+pub const FMT_VERSION_CONNECTED: u8 = 6;
 /// CTRL payload length in bytes.
 pub const CTRL_BYTES: usize = 12;
 /// CTRL payload length in coded bits.
@@ -35,8 +40,16 @@ pub const FLAG_LAST_SF: u8 = 1 << 1;
 /// End-of-transmission block (no codewords follow).
 pub const FLAG_EOT: u8 = 1 << 2;
 
-/// Decoded CTRL payload fields (`fmt_version`, `reserved` and `crc8` are
-/// implicit).
+/// The two kinds of superframe, told apart by `fmt_version`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CtrlFormat {
+    /// The profile's N codewords, plus META when flagged.
+    Broadcast,
+    /// `n_cw` codewords, never META.
+    Connected { n_cw: u8 },
+}
+
+/// Decoded CTRL payload fields (`crc8` is implicit).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CtrlPayload {
     pub profile_index: u8,
@@ -45,6 +58,7 @@ pub struct CtrlPayload {
     /// RaptorQ ESI of the first DATA codeword of the superframe (24 bits).
     pub base_esi: u32,
     pub sf_counter: u16,
+    pub format: CtrlFormat,
 }
 
 /// Why a CTRL payload was rejected.
@@ -81,13 +95,15 @@ impl CtrlPayload {
     pub fn to_bytes(&self) -> [u8; CTRL_BYTES] {
         assert!(self.base_esi <= BASE_ESI_MAX, "base_esi exceeds 24 bits");
         let mut b = [0u8; CTRL_BYTES];
-        b[0] = FMT_VERSION;
+        (b[0], b[10]) = match self.format {
+            CtrlFormat::Broadcast => (FMT_VERSION, 0),
+            CtrlFormat::Connected { n_cw } => (FMT_VERSION_CONNECTED, n_cw),
+        };
         b[1] = self.profile_index;
         b[2] = self.flags;
         b[3..5].copy_from_slice(&self.session_id.to_be_bytes());
         b[5..8].copy_from_slice(&self.base_esi.to_be_bytes()[1..]);
         b[8..10].copy_from_slice(&self.sf_counter.to_be_bytes());
-        b[10] = 0;
         b[11] = crc8(&b[..11]);
         b
     }
@@ -97,15 +113,18 @@ impl CtrlPayload {
         if crc8(&b[..11]) != b[11] {
             return Err(CtrlError::Crc);
         }
-        if b[0] != FMT_VERSION {
-            return Err(CtrlError::FmtVersion(b[0]));
-        }
+        let format = match b[0] {
+            FMT_VERSION => CtrlFormat::Broadcast,
+            FMT_VERSION_CONNECTED => CtrlFormat::Connected { n_cw: b[10] },
+            v => return Err(CtrlError::FmtVersion(v)),
+        };
         Ok(Self {
             profile_index: b[1],
             flags: b[2],
             session_id: u16::from_be_bytes([b[3], b[4]]),
             base_esi: u32::from_be_bytes([0, b[5], b[6], b[7]]),
             sf_counter: u16::from_be_bytes([b[8], b[9]]),
+            format,
         })
     }
 
@@ -188,7 +207,19 @@ mod tests {
             session_id: 0xBEEF,
             base_esi: 0x12_3456,
             sf_counter: 0x0102,
+            format: CtrlFormat::Broadcast,
         }
+    }
+
+    #[test]
+    fn connected_format_carries_the_codeword_count() {
+        let c = CtrlPayload {
+            format: CtrlFormat::Connected { n_cw: 19 },
+            ..sample()
+        };
+        let b = c.to_bytes();
+        assert_eq!((b[0], b[10]), (6, 19));
+        assert_eq!(CtrlPayload::from_bytes(&b), Ok(c));
     }
 
     #[test]

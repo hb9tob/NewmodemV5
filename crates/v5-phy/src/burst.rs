@@ -16,7 +16,7 @@
 use v5_dsp::types::Complex64;
 
 use crate::codeword::{CwEncoder, META_BYTES};
-use crate::ctrl::{CtrlPayload, BASE_ESI_MAX, FLAG_EOT, FLAG_LAST_SF, FLAG_META};
+use crate::ctrl::{CtrlFormat, CtrlPayload, BASE_ESI_MAX, FLAG_EOT, FLAG_LAST_SF, FLAG_META};
 use crate::pn::lead_in;
 use crate::profile::{Profile, CTRL_SYMS, META_EVERY_S};
 use crate::superframe::{build_superframe, SymbolMap};
@@ -140,6 +140,7 @@ pub fn build_burst(profile: &Profile, content: &BurstContent) -> Burst {
             session_id: content.session_id,
             base_esi: content.base_esi + (i * n) as u32,
             sf_counter: i as u16,
+            format: CtrlFormat::Broadcast,
         };
         let cws: Vec<Vec<Complex64>> = packets.iter().map(|p| data_enc.encode(p)).collect();
         let sf = build_superframe(profile, &ctrl, &cws, has_meta.then_some(&meta_syms[..]));
@@ -157,6 +158,7 @@ pub fn build_burst(profile: &Profile, content: &BurstContent) -> Burst {
         session_id: content.session_id,
         base_esi: next_esi as u32,
         sf_counter: n_sf as u16,
+        format: CtrlFormat::Broadcast,
     };
     let eot = eot_ctrl.block_symbols(profile);
     let eot_starts = [symbols.len(), symbols.len() + CTRL_SYMS];

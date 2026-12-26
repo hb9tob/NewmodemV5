@@ -241,7 +241,7 @@ impl Acquirer {
         // The CTRL is at the start of the SF, the CFO at its centre.
         let at_start = cfo_hz - drift_hz_per_s * self.half_sf(pa, eps) / AUDIO_RATE as f64;
         let ctrl = self.ctrl_check(pa, window, start, eps, at_start);
-        if ctrl.is_some_and(|c| c.profile_index != pa.profile.index) {
+        if ctrl.is_some_and(|c| !self.accepts(pa.profile, &c)) {
             return None;
         }
         let first = start - pa.sym0 * (1.0 + eps);

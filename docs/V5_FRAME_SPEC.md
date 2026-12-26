@@ -52,10 +52,13 @@ has its own profile table (section 2.1); every profile has a fixed symbol rate.
 | 18  | TURBO256 | 256APSK | 3/4  | 2400    | 20  | 0.20 | 16/2       | 1740      |
 | 19  | INSANE128| 128APSK | 3/4  | 2666.67 | 18  | 0.20 | 16/2       | 1900      |
 | 20  | INSANE256| 256APSK | 3/4  | 2666.67 | 18  | 0.20 | 16/2       | 1900      |
+| 21  | HIGH4    | QPSK    | 3/4  | 2000    | 24  | 0.20 | 32/2       | 1500      |
+| 22  | TURBO4   | QPSK    | 3/4  | 2400    | 20  | 0.20 | 32/2       | 1740      |
+| 23  | INSANE4  | QPSK    | 3/4  | 2666.67 | 18  | 0.20 | 32/2       | 1900      |
 profile_index = idx (CTRL, 1 byte). LDPC: WiMAX N=2304 (Z=96). Rs = 48000 / sps.
 Occupied band (centre +- 0.6 Rs): ULTRA 900-1500 Hz, ROBUST 700-1900 Hz,
-NORMAL 500-2300 Hz, HIGH family (HIGH8, HIGH128, HIGH256 included) 300-2700 Hz, TURBO
-(TURBO8, TURBO128, TURBO256 included) 300-3180 Hz, INSANE (INSANE8,
+NORMAL 500-2300 Hz, HIGH family (HIGH4, HIGH8, HIGH128, HIGH256 included) 300-2700 Hz, TURBO
+(TURBO4, TURBO8, TURBO128, TURBO256 included) 300-3180 Hz, INSANE (INSANE4, INSANE8,
 INSANE128, INSANE256 included) 300-3500 Hz.
 
 ### 2.1 Channel families
@@ -421,4 +424,7 @@ than 16 s after the last META SF (lead-in and EOT excluded).
 | TURBO256 | 2400.00 | 324 | 1296 | 29 | 9524 | 3.968 | 4.508 | 12.31 | 12628.0 | 12079.5 | - | - |
 | INSANE128 | 2666.67 | 378 | 1296 | 27 | 10334 | 3.875 | 4.361 | 13.78 | 12039.5 | 11672.3 | - | - |
 | INSANE256 | 2666.67 | 324 | 1296 | 32 | 10496 | 3.936 | 4.422 | 12.20 | 14048.8 | 13493.4 | - | - |
+| HIGH4 | 2000.00 | 1224 | 1224 | 6 | 7472 | 3.736 | 4.348 | 7.49 | 2775.2 | 2666.0 | - | - |
+| TURBO4 | 2400.00 | 1224 | 1224 | 7 | 8696 | 3.623 | 4.133 | 7.27 | 3338.4 | 3224.7 | - | - |
+| INSANE4 | 2666.67 | 1224 | 1224 | 8 | 9920 | 3.720 | 4.179 | 7.10 | 3716.1 | 3604.9 | - | - |
 <!-- END generated -->

@@ -24,7 +24,8 @@ use std::time::Duration;
 use common::{s7, transmit, true_esn0_db, Scenario, FS, S1, S4, S9};
 use v5_phy::ctrl::FLAG_META;
 use v5_phy::profile::Profile;
-use v5_phy::rx::window::{CwKind, Prior, StageTimes, WindowDecoder};
+use v5_phy::rx::symbols::StageTimes;
+use v5_phy::rx::window::{CwKind, Prior, WindowDecoder};
 use v5_phy::FM_FAMILY;
 
 const SNRS: [f64; 5] = [10.0, 15.0, 20.0, 25.0, 30.0];

@@ -56,20 +56,29 @@ pub struct LdpcDecodeOutput {
 }
 
 impl LdpcDecoder {
+    /// Decoder of the N = 2304 code.
     pub fn new(rate: LdpcRate, max_iter: usize) -> Self {
-        let bm = wimax::base_matrix(rate);
+        Self::with_expansion(rate, wimax::Z, max_iter)
+    }
+
+    /// Decoder of the code of length 24 `z`, `z` a multiple of 8 (the widest
+    /// SIMD lane count).
+    pub fn with_expansion(rate: LdpcRate, z: usize, max_iter: usize) -> Self {
+        assert_eq!(z % 8, 0, "expansion factor {z}");
+        let bm = wimax::base_matrix(rate, z);
+        let h = wimax::expand(&bm);
         LdpcDecoder {
-            h: wimax::expand(&bm),
+            k: h.n_cols - h.n_rows,
+            n: h.n_cols,
+            h,
             grouped: wimax::group(&bm),
-            k: rate.k(),
-            n: rate.n(),
             max_iter,
             fail_warmup: FAIL_WARMUP,
             fail_stagnation: FAIL_STAGNATION,
         }
     }
 
-    /// Decode channel LLRs (length `n` = 2304, positive = bit 0 more likely).
+    /// Decode channel LLRs (length `n`, positive = bit 0 more likely).
     pub fn decode_full(&self, llr_channel: &[f32]) -> LdpcDecodeOutput {
         assert_eq!(llr_channel.len(), self.n);
         let z = self.grouped.z;
@@ -423,6 +432,30 @@ mod tests {
             pack_bits_to_bytes(&[1, 0, 0, 0, 0, 0, 0, 1, 1]),
             vec![0x81, 0x80]
         );
+    }
+
+    #[test]
+    fn n576_round_trip_and_bit_exact() {
+        let enc = LdpcEncoder::with_expansion(LdpcRate::R1_2, 24);
+        let dec = LdpcDecoder::with_expansion(LdpcRate::R1_2, 24, 50);
+        assert_eq!((dec.k(), dec.n()), (288, 576));
+        let info: Vec<u8> = (0..288).map(|i| ((i * i / 7) & 1) as u8).collect();
+        let noise = rand_llr(0x5EED, 576, 3.0);
+        let llr: Vec<f32> = enc
+            .encode(&info)
+            .iter()
+            .zip(&noise)
+            .map(|(&b, n)| if b == 0 { 2.5 + n } else { -2.5 + n })
+            .collect();
+        assert!(llr
+            .iter()
+            .zip(enc.encode(&info))
+            .any(|(l, b)| (*l < 0.0) != (b == 1)));
+        assert_eq!(dec.decode(&llr), (info, true));
+        for scale in [6.0, 1.5, 0.3] {
+            let ch = rand_llr(0x1234_5678, 576, scale);
+            assert_bit_exact(&dec, &ch, &format!("N=576 scale={scale}"));
+        }
     }
 
     fn rand_llr(seed: u32, n: usize, scale: f32) -> Vec<f32> {

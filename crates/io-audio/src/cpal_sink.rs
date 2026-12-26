@@ -9,9 +9,9 @@
 
 use crate::traits::{sleep_until, IoError, PlaybackHandle, SampleSink};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{BufferSize, SampleFormat, SampleRate, SupportedBufferSize};
+use cpal::{BufferSize, SampleFormat, SampleRate, SizedSample, SupportedBufferSize};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 /// Target ALSA/WASAPI output period, in ms. Mirrors the capture side's
@@ -30,6 +30,10 @@ const TX_BUFFER_MS: u32 = 100;
 /// behind it. Closing the stream drops what they still hold.
 const DRAIN_MS: u32 = TX_BUFFER_MS * 3 / 2;
 
+/// Fills a block with the next mono samples. Runs in the audio thread: no
+/// waiting there.
+type Fill = Box<dyn FnMut(&mut [f32]) + Send>;
+
 #[derive(Default, Clone, Copy)]
 pub struct CpalSink;
 
@@ -41,118 +45,18 @@ impl SampleSink for CpalSink {
         samples: Vec<f32>,
         not_before: Instant,
     ) -> Result<PlaybackHandle, IoError> {
-        let host = cpal::default_host();
-        let device = host
-            .output_devices()
-            .map_err(|e| IoError::Backend(format!("output_devices: {e}")))?
-            .find(|d| d.name().map(|n| n == device_name).unwrap_or(false))
-            .ok_or_else(|| IoError::DeviceNotFound(device_name.to_string()))?;
-
-        let configs = device
-            .supported_output_configs()
-            .map_err(|e| IoError::Backend(format!("supported_output_configs: {e}")))?
-            .collect::<Vec<_>>();
-        let supports_rate: Vec<_> = configs
-            .into_iter()
-            .filter(|c| {
-                c.min_sample_rate().0 <= sample_rate && sample_rate <= c.max_sample_rate().0
-            })
-            .collect();
-        if supports_rate.is_empty() {
-            return Err(IoError::UnsupportedSampleRate {
-                device: device_name.to_string(),
-                rate: sample_rate,
-            });
-        }
-        fn rank(f: SampleFormat) -> u8 {
-            match f {
-                SampleFormat::F32 => 0,
-                SampleFormat::I16 => 1,
-                SampleFormat::U16 => 2,
-                _ => 4,
-            }
-        }
-        let range = supports_rate
-            .into_iter()
-            .min_by_key(|c| rank(c.sample_format()))
-            .unwrap();
-        let supported_buf = *range.buffer_size();
-        let format = range.sample_format();
-        let cfg = range.with_sample_rate(SampleRate(sample_rate));
-        let channels = cfg.channels() as usize;
-        let stream_cfg: cpal::StreamConfig = cfg.into();
-
-        // Pick an output period in line with `TX_BUFFER_MS`, clamped to the
-        // device-reported range. `Unknown` falls through to `Default` (the
-        // historical behaviour). See the `TX_BUFFER_MS` doc-comment for why
-        // the default is too small on a Pi 4.
-        let target_frames = sample_rate * TX_BUFFER_MS / 1000;
-        let chosen_buf = match supported_buf {
-            SupportedBufferSize::Range { min, max } => {
-                BufferSize::Fixed(target_frames.clamp(min, max))
-            }
-            SupportedBufferSize::Unknown => BufferSize::Default,
-        };
-
         let total_samples = samples.len();
+        let samples: Arc<[f32]> = samples.into();
         let pos = Arc::new(AtomicUsize::new(0));
-        let err_cb = |e| eprintln!("[tx] stream err: {e}");
-
-        let samples_arc: Arc<[f32]> = samples.into();
-
-        // Build the output stream for `buf_size`. Cloned cheaply (Arc
-        // refcount + atomic) so the `Fixed → Default` fallback can retry
-        // from a clean slate.
-        let make_stream = |buf_size: BufferSize| {
-            let mut local_cfg = stream_cfg.clone();
-            local_cfg.buffer_size = buf_size;
-            let pos_cb = pos.clone();
-            match format {
-                SampleFormat::F32 => {
-                    let s = samples_arc.clone();
-                    device.build_output_stream::<f32, _, _>(
-                        &local_cfg,
-                        move |data, _| write_out_f32(data, channels, &s, &pos_cb),
-                        err_cb,
-                        None,
-                    )
-                }
-                SampleFormat::I16 => {
-                    let s = samples_arc.clone();
-                    device.build_output_stream::<i16, _, _>(
-                        &local_cfg,
-                        move |data, _| write_out_i16(data, channels, &s, &pos_cb),
-                        err_cb,
-                        None,
-                    )
-                }
-                SampleFormat::U16 => {
-                    let s = samples_arc.clone();
-                    device.build_output_stream::<u16, _, _>(
-                        &local_cfg,
-                        move |data, _| write_out_u16(data, channels, &s, &pos_cb),
-                        err_cb,
-                        None,
-                    )
-                }
-                other => {
-                    return Err(IoError::UnsupportedFormat(format!("{other:?}")));
-                }
-            }
-            .map_err(|e| IoError::Backend(format!("build_output_stream: {e}")))
+        let fill = || -> Fill {
+            let (samples, pos) = (samples.clone(), pos.clone());
+            Box::new(move |out| {
+                let p = pos.fetch_add(out.len(), Ordering::Relaxed);
+                fill_from(out, &samples, p);
+            })
         };
-
-        // First attempt: the configured `Fixed(N)`. On refusal, revert to
-        // `Default` (the historical small-buffer behaviour) rather than
-        // failing the whole TX.
-        let stream = match make_stream(chosen_buf) {
-            Ok(s) => s,
-            Err(e) if matches!(chosen_buf, BufferSize::Fixed(_)) => {
-                eprintln!("[tx] {chosen_buf:?} refused ({e}), falling back to BufferSize::Default");
-                make_stream(BufferSize::Default)?
-            }
-            Err(e) => return Err(e),
-        };
+        let on_error = || |e| eprintln!("[tx] stream err: {e}");
+        let stream = open_stream(device_name, sample_rate, TX_BUFFER_MS, fill, on_error)?;
 
         sleep_until(not_before);
         stream
@@ -164,61 +68,179 @@ impl SampleSink for CpalSink {
     }
 }
 
-fn write_out_f32(out: &mut [f32], channels: usize, samples: &[f32], pos: &AtomicUsize) {
-    let frames = out.len() / channels;
-    let p = pos.load(Ordering::Relaxed);
-    let avail = samples.len().saturating_sub(p);
-    let n = frames.min(avail);
-    for i in 0..n {
-        let v = samples[p + i];
-        for c in 0..channels {
-            out[i * channels + c] = v;
-        }
-    }
-    for i in n..frames {
-        for c in 0..channels {
-            out[i * channels + c] = 0.0;
-        }
-    }
-    pos.fetch_add(frames, Ordering::Relaxed);
+/// Output that stays open and plays silence between buffers, so that a
+/// buffer starts within the device latency instead of the time to open it.
+pub struct HeldOutput {
+    playing: Arc<Mutex<Playing>>,
+    failure: Arc<Mutex<Option<String>>>,
+    /// See [`PlaybackHandle::with_drain`].
+    drain: usize,
+    _stream: cpal::Stream,
 }
 
-fn write_out_i16(out: &mut [i16], channels: usize, samples: &[f32], pos: &AtomicUsize) {
-    let frames = out.len() / channels;
-    let p = pos.load(Ordering::Relaxed);
-    let avail = samples.len().saturating_sub(p);
-    let n = frames.min(avail);
-    for i in 0..n {
-        let v = (samples[p + i] * 32767.0).clamp(-32768.0, 32767.0) as i16;
-        for c in 0..channels {
-            out[i * channels + c] = v;
-        }
-    }
-    for i in n..frames {
-        for c in 0..channels {
-            out[i * channels + c] = 0;
-        }
-    }
-    pos.fetch_add(frames, Ordering::Relaxed);
+#[derive(Default)]
+struct Playing {
+    samples: Vec<f32>,
+    pos: usize,
 }
 
-fn write_out_u16(out: &mut [u16], channels: usize, samples: &[f32], pos: &AtomicUsize) {
-    let frames = out.len() / channels;
-    let p = pos.load(Ordering::Relaxed);
-    let avail = samples.len().saturating_sub(p);
-    let n = frames.min(avail);
-    for i in 0..n {
-        let v = ((samples[p + i] * 32767.0).clamp(-32768.0, 32767.0) as i32 + 32768) as u16;
-        for c in 0..channels {
-            out[i * channels + c] = v;
-        }
+impl HeldOutput {
+    /// `buffer_ms`: device buffer, the latency of [`play`](Self::play).
+    pub fn open(device_name: &str, sample_rate: u32, buffer_ms: u32) -> Result<Self, IoError> {
+        let playing = Arc::new(Mutex::new(Playing::default()));
+        let failure = Arc::new(Mutex::new(None));
+        let fill = || -> Fill {
+            let playing = playing.clone();
+            Box::new(move |out| match playing.try_lock() {
+                Ok(mut p) => {
+                    fill_from(out, &p.samples, p.pos);
+                    p.pos += out.len();
+                }
+                // Being replaced: it starts with the next block.
+                Err(_) => out.fill(0.0),
+            })
+        };
+        let on_error = || {
+            let failure = failure.clone();
+            move |e: cpal::StreamError| {
+                if let Ok(mut f) = failure.lock() {
+                    *f = Some(e.to_string());
+                }
+            }
+        };
+        let stream = open_stream(device_name, sample_rate, buffer_ms, fill, on_error)?;
+        stream
+            .play()
+            .map_err(|e| IoError::Backend(format!("stream.play: {e}")))?;
+        Ok(Self {
+            playing,
+            failure,
+            drain: (sample_rate * buffer_ms * 3 / 2 / 1000) as usize,
+            _stream: stream,
+        })
     }
-    for i in n..frames {
-        for c in 0..channels {
-            out[i * channels + c] = 32768;
-        }
+
+    /// Plays `samples` from now on, in place of what was playing.
+    pub fn play(&self, samples: Vec<f32>) {
+        let mut p = self.playing.lock().expect("output lock");
+        *p = Playing { samples, pos: 0 };
     }
-    pos.fetch_add(frames, Ordering::Relaxed);
+
+    /// The last sample has been played, or the reason why it never will.
+    pub fn is_done(&self) -> Result<bool, String> {
+        if let Some(e) = self.failure.lock().expect("failure lock").clone() {
+            return Err(e);
+        }
+        let p = self.playing.lock().expect("output lock");
+        Ok(p.pos >= p.samples.len() + self.drain)
+    }
+}
+
+/// Stream on `device_name`, not started. `fill` and `on_error` are asked for
+/// a second time if the device refuses the buffer wanted.
+fn open_stream<E: FnMut(cpal::StreamError) + Send + 'static>(
+    device_name: &str,
+    sample_rate: u32,
+    buffer_ms: u32,
+    fill: impl Fn() -> Fill,
+    on_error: impl Fn() -> E,
+) -> Result<cpal::Stream, IoError> {
+    let device = cpal::default_host()
+        .output_devices()
+        .map_err(|e| IoError::Backend(format!("output_devices: {e}")))?
+        .find(|d| d.name().map(|n| n == device_name).unwrap_or(false))
+        .ok_or_else(|| IoError::DeviceNotFound(device_name.to_string()))?;
+    let rank = |f: SampleFormat| match f {
+        SampleFormat::F32 => 0,
+        SampleFormat::I16 => 1,
+        SampleFormat::U16 => 2,
+        _ => 4,
+    };
+    let range = device
+        .supported_output_configs()
+        .map_err(|e| IoError::Backend(format!("supported_output_configs: {e}")))?
+        .filter(|c| c.min_sample_rate().0 <= sample_rate && sample_rate <= c.max_sample_rate().0)
+        .min_by_key(|c| rank(c.sample_format()))
+        .ok_or_else(|| IoError::UnsupportedSampleRate {
+            device: device_name.to_string(),
+            rate: sample_rate,
+        })?;
+    // `Unknown` falls through to `Default`. See `TX_BUFFER_MS` for why the
+    // default is too small on a Pi 4.
+    let wanted = match *range.buffer_size() {
+        SupportedBufferSize::Range { min, max } => {
+            BufferSize::Fixed((sample_rate * buffer_ms / 1000).clamp(min, max))
+        }
+        SupportedBufferSize::Unknown => BufferSize::Default,
+    };
+    let format = range.sample_format();
+    let config: cpal::StreamConfig = range.with_sample_rate(SampleRate(sample_rate)).into();
+
+    let build = |buffer_size: BufferSize| {
+        let config = cpal::StreamConfig {
+            buffer_size,
+            ..config.clone()
+        };
+        let (d, f, e) = (&device, fill(), on_error());
+        match format {
+            SampleFormat::F32 => build_as::<f32, _>(d, &config, f, e, |v| v),
+            SampleFormat::I16 => build_as::<i16, _>(d, &config, f, e, to_i16),
+            SampleFormat::U16 => {
+                build_as::<u16, _>(d, &config, f, e, |v| (to_i16(v) as i32 + 32768) as u16)
+            }
+            other => Err(IoError::UnsupportedFormat(format!("{other:?}"))),
+        }
+    };
+    match build(wanted) {
+        Err(e) if matches!(wanted, BufferSize::Fixed(_)) => {
+            eprintln!("[tx] {wanted:?} refused ({e}), falling back to BufferSize::Default");
+            build(BufferSize::Default)
+        }
+        r => r,
+    }
+}
+
+fn build_as<T: SizedSample + Send + 'static, E: FnMut(cpal::StreamError) + Send + 'static>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    mut fill: Fill,
+    on_error: E,
+    convert: fn(f32) -> T,
+) -> Result<cpal::Stream, IoError> {
+    let channels = config.channels as usize;
+    let mut mono = Vec::new();
+    let write = move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
+        write_out(out, channels, &mut mono, &mut fill, convert)
+    };
+    device
+        .build_output_stream(config, write, on_error, None)
+        .map_err(|e| IoError::Backend(format!("build_output_stream: {e}")))
+}
+
+fn write_out<T: Copy>(
+    out: &mut [T],
+    channels: usize,
+    mono: &mut Vec<f32>,
+    fill: &mut Fill,
+    convert: fn(f32) -> T,
+) {
+    mono.resize(out.len() / channels, 0.0);
+    fill(mono);
+    for (frame, &v) in out.chunks_exact_mut(channels).zip(mono.iter()) {
+        frame.fill(convert(v));
+    }
+}
+
+fn to_i16(v: f32) -> i16 {
+    (v * 32767.0).clamp(-32768.0, 32767.0) as i16
+}
+
+/// The samples from `pos` on, then silence.
+fn fill_from(out: &mut [f32], samples: &[f32], pos: usize) {
+    let left = samples.get(pos..).unwrap_or_default();
+    let n = left.len().min(out.len());
+    out[..n].copy_from_slice(&left[..n]);
+    out[n..].fill(0.0);
 }
 
 #[cfg(test)]
@@ -232,16 +254,20 @@ mod tests {
         let samples = vec![0.5f32; 1000];
         let pos = Arc::new(AtomicUsize::new(0));
         let h = PlaybackHandle::new(pos.clone(), samples.len(), Box::new(())).with_drain(300);
-        let mut out = [1.0f32; 2 * 400];
+        let mut fill: Fill = Box::new(move |out| {
+            fill_from(out, &samples, pos.fetch_add(out.len(), Ordering::Relaxed));
+        });
+        let mut mono = Vec::new();
+        let mut out = [1i16; 2 * 400];
         for _ in 0..3 {
             assert!(!h.is_done());
-            write_out_f32(&mut out, 2, &samples, &pos);
+            write_out(&mut out, 2, &mut mono, &mut fill, to_i16);
         }
-        assert_eq!(out[2 * 199 + 1], 0.5);
-        assert_eq!(out[2 * 200], 0.0);
+        assert_eq!(out[2 * 199 + 1], 16383);
+        assert_eq!(out[2 * 200], 0);
         assert_eq!(h.pos(), 1000);
         assert!(!h.is_done());
-        write_out_f32(&mut out, 2, &samples, &pos);
+        write_out(&mut out, 2, &mut mono, &mut fill, to_i16);
         assert!(h.is_done());
     }
 }

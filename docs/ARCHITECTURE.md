@@ -37,8 +37,12 @@ defined in `docs/V5_FRAME_SPEC.md` and implemented only in `v5-phy`.
 | `v5-link` | Link layer: payload -> `PayloadEnvelope` -> `AppHeader` + RaptorQ packets -> `v5-phy` burst (`encode_to_samples`). | `v5-phy`, `v5-framing` |
 | `v5-framing` | Frame-agnostic payload framing: payload envelope, `AppHeader`, RaptorQ codec, CRCs. | — |
 | `v5-worker-base` | Worker infrastructure without frame knowledge: event sink, PTT, worker handle, TX playback runtime, WAV tee, channel sounder orchestration. | `v5-dsp`, `v5-framing`, `io-audio`, `sdr-dsp` |
-| `v5-worker` | Streaming orchestration: TX/RX workers, analysis-window scheduling, session store (decoded codewords by ESI). (Skeleton.) | `v5-link`, `v5-phy`, `v5-framing`, `v5-worker-base`, `io-audio` |
+| `v5-arq` | Connected mode (`docs/V5_CONNECTED_SPEC.md`): content of the short frames, link state machine (turns, repeats, disconnection), profile and level asked, objects and repair. Pure: no audio, no clock, no IO. | `v5-link`, `v5-phy`, `v5-framing`, `v5-dsp` |
+| `v5-worker` | Streaming orchestration: TX/RX workers, analysis-window scheduling, session store (decoded codewords by ESI); station of the connected mode on the air (`link_worker`). | `v5-arq`, `v5-link`, `v5-phy`, `v5-framing`, `v5-worker-base`, `io-audio` |
 | `v5-cli` (`apps/cli`) | Command-line front end, binary `newmodem-v5`. (Skeleton.) | `v5-worker` |
+| `v5-host` | TCP control and data ports with the published VARA command set, cutting of the host's stream into objects. IO leaf. | — |
+| `v5-tnc` (`apps/tnc`) | TNC for Winlink programs: library, and binary `v5-tnc` without a window (`docs/TNC.md`). | `v5-worker`, `v5-host`, `v5-arq`, `v5-worker-base`, `io-audio` |
+| `v5-tnc-gui` (`apps/tnc-gui`) | Window of the TNC: settings, state of the link, constellation. | `v5-tnc`, `v5-worker`, `v5-arq`, `v5-worker-base`, `io-audio` |
 | `io-audio` | Sound-card IO leaf: cpal / ALSA capture and playback, device listing, mixer, monitor. | — |
 | `sdr-core` | Backend-agnostic SDR traits and config (`SdrBackend`, capabilities, telemetry). | `io-audio` |
 | `sdr-dsp` | NBFM/SSB radio-chain DSP for SDR backends: FM/PM mod/demod, emphasis, FIR, decimators, spectrum. | — |

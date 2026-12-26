@@ -65,6 +65,8 @@ fn hash_detection(h: &mut Fnv, d: &Detection) {
 /// last-digit changes only (start < 1e-7 sample, ratio < 2e-6 relative)
 /// because the TURBO128 template is the longest and enlarges the FFT.
 const GOLDEN: u64 = 0xac4f_4c1b_9a47_2063;
+/// The same hash continued over profiles 21..24 (QPSK 3/4).
+const GOLDEN_QPSK34: u64 = 0xc8c5_cb78_8830_2962;
 
 #[test]
 fn fm_acquisition_unchanged() {
@@ -90,7 +92,9 @@ fn fm_acquisition_unchanged() {
             println!("  {d:?}");
             hash_detection(&mut h, d);
         }
+        if p.index == 20 {
+            assert_eq!(h.0, GOLDEN, "FM acquisition changed");
+        }
     }
-    println!("fingerprint {:#018x}", h.0);
-    assert_eq!(h.0, GOLDEN, "FM acquisition changed");
+    assert_eq!(h.0, GOLDEN_QPSK34, "FM acquisition changed ({:#018x})", h.0);
 }

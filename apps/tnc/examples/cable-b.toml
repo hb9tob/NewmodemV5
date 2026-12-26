@@ -1,0 +1,4 @@
+# Second of two stations on one computer, joined by two virtual audio cables.
+port = 8310
+input = "Line 3 (Virtual Audio Cable)"
+output = "Line 4 (Virtual Audio Cable)"

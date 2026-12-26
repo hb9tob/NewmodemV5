@@ -6030,6 +6030,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "v5-arq"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "rustfft",
+ "sdr-dsp",
+ "thiserror 2.0.21",
+ "v5-dsp",
+ "v5-framing",
+ "v5-link",
+ "v5-phy",
+]
+
+[[package]]
 name = "v5-bench"
 version = "0.1.0"
 dependencies = [
@@ -6124,9 +6138,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "v5-host"
+version = "0.1.0"
+
+[[package]]
 name = "v5-link"
 version = "0.1.0"
 dependencies = [
+ "hound",
+ "rustfft",
+ "sdr-dsp",
  "thiserror 2.0.21",
  "v5-dsp",
  "v5-framing",
@@ -6146,6 +6167,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "v5-tnc"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "io-audio",
+ "serde",
+ "toml 1.2.3+spec-1.1.0",
+ "v5-arq",
+ "v5-host",
+ "v5-worker",
+ "v5-worker-base",
+]
+
+[[package]]
+name = "v5-tnc-gui"
+version = "0.1.0"
+dependencies = [
+ "dirs 5.0.1",
+ "io-audio",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "v5-arq",
+ "v5-tnc",
+ "v5-worker",
+ "v5-worker-base",
+]
+
+[[package]]
 name = "v5-worker"
 version = "0.1.0"
 dependencies = [
@@ -6161,6 +6213,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "v5-arq",
  "v5-dsp",
  "v5-framing",
  "v5-link",

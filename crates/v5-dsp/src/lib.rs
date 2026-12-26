@@ -20,6 +20,7 @@
 //!   [`probe_analyze`] (their analysers).
 
 pub mod acquisition;
+pub mod coherence;
 pub mod constellation;
 pub mod demodulator;
 pub mod farrow;

@@ -12,11 +12,16 @@
 //! The TX side ([`tx_worker`]) renders a payload into one burst through
 //! `v5-link` and plays it with PTT. The [`journal`] records what the modem
 //! does (publishable subset of the events, audio queue, encode costs).
+//!
+//! Connected mode: [`link_rx`] receives the frames of a link, and
+//! [`link_worker`] runs the state machine of `v5-arq` on the air.
 
 pub mod capture;
 pub mod events;
 pub mod follow;
 pub mod journal;
+pub mod link_rx;
+pub mod link_worker;
 pub mod ring;
 pub mod rx_worker;
 pub mod session_disk;
@@ -26,6 +31,7 @@ pub mod tx_worker;
 
 pub use capture::spawn_capture_pump;
 pub use events::{EndReason, RxEvent};
+pub use link_worker::{spawn_link_worker, Air, LinkEvent, LinkRequest, SoundCard};
 pub use ring::AudioRing;
 pub use rx_worker::{spawn_rx_worker, RxConfig, RxEngine};
 pub use tx_worker::{render, spawn_tx_worker, tx_plan, RenderedBurst, TxOutput, TxRequest};
