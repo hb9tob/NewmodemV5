@@ -36,16 +36,23 @@ fn threshold_db(c: ConstellationType) -> f64 {
 const MARGIN_DB: f64 = 1.0;
 /// Margin over the threshold from which 5 % of repair is enough (dB).
 const GOOD_MARGIN_DB: f64 = 2.0;
-/// Largest rise of the level in one report (dB).
+/// Margin of the fastest profile from which no higher level is asked for (dB,
+/// provisional): it survives a fade of 3 dB.
+const ENOUGH_MARGIN_DB: f64 = 4.0;
+/// Largest rise of the level within a probe (dB).
 const LEVEL_RISE_MAX_DB: f64 = 3.0;
 /// Gain of MER worth a change of level (dB).
 const LEVEL_GAIN_MIN_DB: f64 = 1.0;
-/// Asked beyond the lowest segment of a probe that is too loud everywhere
-/// (dB): the next probe goes on where this one ended.
+/// Asked beyond the lowest segment of a probe that is too loud everywhere, or
+/// the highest one of a probe that is too weak everywhere (dB): the next
+/// probe goes on where this one ended.
 const PROBE_STEP_DB: f64 = 3.0;
 /// MER (dB) from which a probe is good enough: the fastest profile runs with
 /// a good margin.
 const PROBE_GOOD_DB: f64 = 19.0;
+/// Gain of MER over the last step of a probe, 3 dB, that shows a path limited
+/// by noise there (dB, provisional). Distortion, or full scale, gives less.
+const PROBE_RISING_DB: f64 = 2.0;
 /// Least share of a measured noise-to-signal ratio put down to the path.
 const PATH_SHARE_MIN: f64 = 0.1;
 
@@ -54,6 +61,18 @@ const SAMPLE_RATE: f64 = AUDIO_RATE as f64;
 /// Most a burst that failed may lower the MER expected (dB): the MER of a
 /// signal that went away for a moment says nothing of the path.
 const FAILED_DROP_MAX_DB: f64 = 3.0;
+
+/// Fewest codewords lost for a burst to be judged on its throughput.
+const LOST_MIN: usize = 3;
+/// Rise of the MER that makes a profile that failed worth another try (dB,
+/// provisional).
+const RETRY_GAIN_DB: f64 = 2.0;
+/// Or this much received without a failure (provisional), doubled at each new
+/// failure, [`RETRY_DOUBLED_MAX`] times at most.
+const RETRY_AFTER: u32 = 4 * BURST_WEIGHT;
+const RETRY_DOUBLED_MAX: u32 = 3;
+/// What a burst counts for, in short frames.
+const BURST_WEIGHT: u32 = 8;
 
 /// How an object travels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,6 +133,12 @@ fn sps_of(rate: MaxRate) -> usize {
     }
 }
 
+/// `p` is slower than `q`, and not more demanding.
+fn below(p: &Profile, q: &Profile) -> bool {
+    p.net_bit_rate() < q.net_bit_rate()
+        && threshold_db(p.constellation) <= threshold_db(q.constellation)
+}
+
 fn ratio(db: f64) -> f64 {
     10f64.powf(db / 10.0)
 }
@@ -134,6 +159,16 @@ impl Band {
     }
 }
 
+/// A profile that did not do, and what came since.
+#[derive(Clone, Copy, Debug)]
+struct Failed {
+    profile: &'static Profile,
+    /// MER expected in its band just after the failure.
+    mer_db: f64,
+    /// Received since without a failure, in short frames.
+    received: u32,
+}
+
 /// What one receiver knows of the signal of its peer.
 #[derive(Clone, Debug)]
 pub struct Adapt {
@@ -144,10 +179,14 @@ pub struct Adapt {
     bands: Vec<Band>,
     /// Index in `levels` of the peer's present level.
     present: usize,
-    /// Profile that lost most of its last burst.
-    failed: Option<&'static Profile>,
+    /// Only slower profiles, no more demanding, are asked for.
+    failed: Option<Failed>,
+    /// Failures since the path was last seen to get better.
+    failures: u32,
     /// The last probe is distorted down to its lowest segment.
     too_loud: bool,
+    /// The last probe is too weak up to its highest segment.
+    too_weak: bool,
 }
 
 /// What to ask of the peer.
@@ -173,7 +212,9 @@ impl Adapt {
             bands: Vec::new(),
             present: 0,
             failed: None,
+            failures: 0,
             too_loud: false,
+            too_weak: false,
         }
     }
 
@@ -212,6 +253,11 @@ impl Adapt {
         self.too_loud = self.levels[0] == PROBE_LEVELS_DB[0] as f64
             && lowest < PROBE_GOOD_DB
             && lowest > best - LEVEL_GAIN_MIN_DB;
+        let top = self.levels.len() - 1;
+        self.too_weak = !self.too_loud
+            && top > 0
+            && !self.enough(top)
+            && self.mean_mer_db(top) - self.mean_mer_db(top - 1) >= PROBE_RISING_DB;
     }
 
     /// A short frame was received at `mer_db`. It only counts as long as no
@@ -231,6 +277,7 @@ impl Adapt {
             let b = &self.bands[self.slowest()];
             let same_power = mer_db - 10.0 * (SAMPLE_RATE / b.sps as f64 / rs).log10();
             self.measured(self.slowest(), same_power);
+            self.passed(1);
         }
     }
 
@@ -243,21 +290,70 @@ impl Adapt {
         decoded: usize,
         sent: usize,
     ) {
-        let failed = 2 * decoded < sent;
+        let lost = sent.saturating_sub(decoded);
+        let most_lost = 2 * decoded < sent;
         if let (Some(m), Some(b)) = (mer_db, self.band(profile)) {
             let least = self.mer_db(b, self.present) - FAILED_DROP_MAX_DB;
-            self.measured(b, if failed { m.max(least) } else { m });
+            self.measured(b, if most_lost { m.max(least) } else { m });
         }
-        if failed {
-            self.failed = Some(profile);
-        } else if decoded == sent {
+        // Or the next profile down would have carried more in the same time.
+        let slower = self
+            .ladder
+            .iter()
+            .filter(|p| below(p, profile) && self.has_margin(p, self.present, MARGIN_DB))
+            .map(|p| p.net_bit_rate())
+            .fold(0.0, f64::max);
+        let carried = profile.net_bit_rate() * decoded as f64 / sent.max(1) as f64;
+        if most_lost || lost >= LOST_MIN && carried < slower {
+            self.failures += 1;
+            self.fail(profile);
+        } else {
+            self.passed(BURST_WEIGHT);
+        }
+    }
+
+    fn fail(&mut self, profile: &'static Profile) {
+        let band = self.band(profile);
+        self.failed = Some(Failed {
+            profile,
+            mer_db: band.map_or(f64::INFINITY, |b| self.mer_db(b, self.present)),
+            received: 0,
+        });
+    }
+
+    /// Something was received well: after a failure, are faster profiles
+    /// worth another try?
+    fn passed(&mut self, weight: u32) {
+        let Some(f) = &mut self.failed else { return };
+        f.received += weight;
+        let f = *f;
+        let doubled = (self.failures - 1).min(RETRY_DOUBLED_MAX);
+        let band = self.band(f.profile);
+        if band.is_some_and(|b| self.mer_db(b, self.present) >= f.mer_db + RETRY_GAIN_DB) {
             self.failed = None;
+            self.failures = 0;
+        } else if f.received >= RETRY_AFTER << doubled {
+            self.one_faster();
+        }
+    }
+
+    /// Lifts the limit left by a failure just enough for another profile to
+    /// be asked for.
+    fn one_faster(&mut self) {
+        let before = self.wanted().carrier;
+        while let Some(f) = self.failed.filter(|_| self.wanted().carrier == before) {
+            let i = self.ladder.iter().position(|p| *p == f.profile);
+            match i.and_then(|i| i.checked_sub(1)) {
+                Some(faster) => self.fail(self.ladder[faster]),
+                None => self.failed = None,
+            }
         }
     }
 
     /// The peer changed its level by `change_db`, as asked.
     pub fn level_changed(&mut self, change_db: f32) {
         self.too_loud = false;
+        self.too_weak = false;
         let now = self.levels[self.present] + change_db as f64;
         self.present = (0..self.levels.len())
             .min_by(|&a, &b| {
@@ -269,8 +365,13 @@ impl Adapt {
     }
 
     pub fn wanted(&self) -> Wanted {
-        let i = if self.too_loud { 0 } else { self.best_level() };
-        let below = if self.too_loud { PROBE_STEP_DB } else { 0.0 };
+        let (i, beyond) = if self.too_loud {
+            (0, -PROBE_STEP_DB)
+        } else if self.too_weak {
+            (self.levels.len() - 1, PROBE_STEP_DB)
+        } else {
+            (self.best_level(), 0.0)
+        };
         let carrier = self.carrier_at(i);
         let mer = match carrier {
             Carrier::Burst(p) => self.band(p).map(|b| self.mer_db(b, i)),
@@ -278,7 +379,7 @@ impl Adapt {
         };
         Wanted {
             carrier,
-            level_db: (self.levels[i] - self.levels[self.present] - below) as f32,
+            level_db: (self.levels[i] - self.levels[self.present] + beyond) as f32,
             mer_db: mer.map(|m| m as f32),
         }
     }
@@ -306,13 +407,29 @@ impl Adapt {
         usable.iter().sum::<f64>() / usable.len() as f64
     }
 
+    /// The MER at `level` is over the threshold of `p` by `margin_db`.
+    fn has_margin(&self, p: &Profile, level: usize, margin_db: f64) -> bool {
+        self.band(p)
+            .is_some_and(|b| self.mer_db(b, level) >= threshold_db(p.constellation) + margin_db)
+    }
+
+    /// The fastest profile has all the margin it needs at `level`.
+    fn enough(&self, level: usize) -> bool {
+        self.has_margin(self.ladder[0], level, ENOUGH_MARGIN_DB)
+    }
+
     /// Present level, unless another one within reach is clearly better; the
-    /// lowest of those that are as good.
+    /// lowest of those that are as good. Never higher than needed.
     fn best_level(&self) -> usize {
         if self.bands.is_empty() {
             return self.present;
         }
-        let limit = self.levels[self.present] + LEVEL_RISE_MAX_DB + 1e-6;
+        let rise = if self.enough(self.present) {
+            0.0
+        } else {
+            LEVEL_RISE_MAX_DB
+        };
+        let limit = self.levels[self.present] + rise + 1e-6;
         let reach: Vec<usize> = (0..self.levels.len())
             .filter(|&i| self.levels[i] <= limit)
             .collect();
@@ -330,21 +447,11 @@ impl Adapt {
     }
 
     fn carrier_at(&self, level: usize) -> Carrier {
-        let allowed = |p: &Profile| {
-            self.failed.is_none_or(|f| {
-                p.net_bit_rate() < f.net_bit_rate()
-                    && threshold_db(p.constellation) <= threshold_db(f.constellation)
-            })
-        };
         self.ladder
             .iter()
             .copied()
-            .filter(|p| allowed(p))
-            .find(|p| {
-                self.band(p).is_some_and(|b| {
-                    self.mer_db(b, level) >= threshold_db(p.constellation) + MARGIN_DB
-                })
-            })
+            .filter(|p| self.failed.is_none_or(|f| below(p, f.profile)))
+            .find(|p| self.has_margin(p, level, MARGIN_DB))
             .map_or(Carrier::Slices, Carrier::Burst)
     }
 
@@ -422,19 +529,21 @@ mod tests {
 
     #[test]
     fn the_profile_follows_the_mer() {
-        for (mer, max, want) in [
-            (30.0, MaxRate::Bd2667, "INSANE++"),
-            (30.0, MaxRate::Bd2400, "TURBO++"),
-            (30.0, MaxRate::Bd2000, "HIGH++"),
-            (14.0, MaxRate::Bd2667, "INSANE+"),
-            (13.5, MaxRate::Bd2667, "TURBO+"),
-            (5.4, MaxRate::Bd2667, "HIGH4"),
-            (0.0, MaxRate::Bd2667, "slices"),
+        // Clean transmitter: no higher level if there is margin enough, a new
+        // probe if there would not be at the highest one.
+        for (mer, max, want, level_db) in [
+            (30.0, MaxRate::Bd2667, "INSANE++", 0.0),
+            (30.0, MaxRate::Bd2400, "TURBO++", 0.0),
+            (30.0, MaxRate::Bd2000, "HIGH++", 0.0),
+            (20.0, MaxRate::Bd2667, "INSANE++", 3.0),
+            (14.0, MaxRate::Bd2667, "INSANE+", 6.0),
+            (13.5, MaxRate::Bd2667, "TURBO+", 6.0),
+            (5.4, MaxRate::Bd2667, "HIGH4", 6.0),
+            (0.0, MaxRate::Bd2667, "slices", 6.0),
         ] {
-            // Clean transmitter: 3 dB more are asked for and gained.
             let w = after(mer, 30.0, max).wanted();
             assert_eq!(name(w.carrier), want, "{mer} dB");
-            assert_eq!(w.level_db, 3.0);
+            assert_eq!(w.level_db, level_db, "{mer} dB");
         }
     }
 
@@ -465,7 +574,7 @@ mod tests {
         // Good enough there, limited by the receiver, or by noise.
         assert_eq!(flat(30.0).wanted().level_db, 0.0);
         for mer in [0.0, 5.0, 14.0] {
-            assert_eq!(after(mer, 30.0, MaxRate::Bd2667).wanted().level_db, 3.0);
+            assert_eq!(after(mer, 30.0, MaxRate::Bd2667).wanted().level_db, 6.0);
         }
     }
 
@@ -506,9 +615,74 @@ mod tests {
             a.burst(p, Some(30.0), 4, 10);
         }
         assert_eq!(a.wanted().carrier, Carrier::Slices);
-        // A clean burst opens the ladder again.
-        a.burst(FM_FAMILY.profile_by_name("HIGH4").unwrap(), None, 6, 6);
+        // Not for ever: the slowest profile is tried again, although the MER
+        // is no better.
+        let mut frames = 0;
+        while a.wanted().carrier == Carrier::Slices {
+            a.short(32.0);
+            frames += 1;
+        }
+        assert_eq!(name(a.wanted().carrier), "HIGH4");
+        assert_eq!(frames, RETRY_AFTER << RETRY_DOUBLED_MAX);
+    }
+
+    /// The MER looks good and the fastest profile does not pass.
+    #[test]
+    fn a_profile_that_failed_is_not_tried_at_once() {
+        let mut a = after(30.0, 30.0, MaxRate::Bd2667);
+        let mut lost_at = Vec::new();
+        for i in 0..40 {
+            let Carrier::Burst(p) = a.wanted().carrier else {
+                panic!("slices");
+            };
+            let bad = p.name == "INSANE++";
+            if bad {
+                lost_at.push(i);
+            }
+            a.burst(p, Some(28.0), if bad { 10 } else { 150 }, 150);
+        }
+        assert_eq!(lost_at, [0, 5, 14, 31]);
+    }
+
+    #[test]
+    fn a_better_path_ends_the_failure() {
+        let mut a = after(20.0, 30.0, MaxRate::Bd2667);
+        a.level_changed(3.0);
+        let p = |n| FM_FAMILY.profile_by_name(n).unwrap();
+        a.burst(p("INSANE++"), Some(21.0), 10, 150);
+        assert_eq!(name(a.wanted().carrier), "TURBO++");
+        a.burst(p("TURBO++"), Some(21.5), 150, 150);
+        assert_eq!(name(a.wanted().carrier), "TURBO++");
+        a.burst(p("TURBO++"), Some(26.0), 150, 150);
         assert_eq!(name(a.wanted().carrier), "INSANE++");
+        // Out of the slices too.
+        a.failed = None;
+        a.burst(p("HIGH4"), None, 0, 40);
+        assert_eq!(a.wanted().carrier, Carrier::Slices);
+        a.short(45.0);
+        assert_eq!(name(a.wanted().carrier), "INSANE++");
+    }
+
+    #[test]
+    fn a_burst_is_judged_on_its_throughput() {
+        let then = |name: &str, decoded, sent| {
+            let mut a = after(30.0, 30.0, MaxRate::Bd2667);
+            a.burst(
+                FM_FAMILY.profile_by_name(name).unwrap(),
+                Some(28.0),
+                decoded,
+                sent,
+            );
+            a.wanted().carrier.name()
+        };
+        // TURBO++ carries 90 % of INSANE++.
+        assert_eq!(then("INSANE++", 90, 150), "TURBO++");
+        assert_eq!(then("INSANE++", 130, 150), "TURBO++");
+        assert_eq!(then("INSANE++", 140, 150), "INSANE++");
+        // Two codewords of a short burst prove nothing.
+        assert_eq!(then("INSANE++", 4, 6), "INSANE++");
+        // HIGH4 with losses still beats the slices.
+        assert_eq!(then("HIGH4", 25, 47), "INSANE++");
     }
 
     #[test]

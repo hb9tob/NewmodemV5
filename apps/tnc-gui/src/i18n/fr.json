@@ -25,7 +25,7 @@
   "head.up": "Connecté à {peer}",
   "head.closing": "Fin de la liaison avec {peer}",
   "detail.tries": "Sans réponse, relance {n} sur {max}",
-  "detail.round": "Niveau trop haut, nouvelle sonde plus bas ({n})",
+  "detail.round": "Niveau à corriger, nouvelle sonde ({n})",
   "ended.normal": "Dernière liaison : terminée normalement",
   "ended.abort": "Dernière liaison : interrompue",
   "ended.link_failure": "Dernière liaison : perdue",

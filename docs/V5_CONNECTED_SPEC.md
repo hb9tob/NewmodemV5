@@ -254,7 +254,10 @@ full are ignored. Packets from bursts and from slices add up.
   -3, 0, +3 dB, limited to 0 dBFS peak.
 - The receiver measures, per segment, the MER in the band of each symbol
   rate. The best segment gives the level change, the MERs there give the
-  first profile. The level change wanted is limited to +3 dB per report.
+  first profile. A change of level is asked for if it gains 1 dB of MER or
+  more, a rise only while the fastest profile the two stations can use has
+  less than 4 dB [P] over its threshold. Within a probe a rise is at most
+  +3 dB.
 - The level of a station stays within -25 and 0 dBFS. A session starts at the
   level the last one settled on; the station setting is only for the first
   one. From -12 dBFS down the operator is told to lower the audio into the
@@ -264,16 +267,35 @@ full are ignored. Packets from bursts and from slices add up.
   receiver then asks for -12 dB, below what the probe covers, and the probe
   is done again: the caller sends a new CONNECT with the next round number,
   and the REPORT on the ACCEPT. This goes on until neither station asks for
-  less than -9 dB, 4 rounds [P] at most. The called station follows the
-  REPORT of a round once.
+  less than -9 dB or more than +3 dB, 4 rounds [P] at most. The called
+  station follows the REPORT of a round once.
+- Too weak up to the highest segment: the fastest profile has less than 4 dB
+  [P] over its threshold there, and the last 3 dB step still gains 2 dB [P]
+  or more (distortion, or a station at 0 dBFS, gives less). The receiver asks
+  for +6 dB, above what the probe covers, and the probe is done again in the
+  same way. If such a round, asked for by weakness alone, gets no answer
+  after 2 [P] CONNECTs, the caller goes on with its first LINK: the stations
+  have heard each other already.
 - A station asked for this although its last probe reached -25 dBFS sends
   DISC, reason 3, instead: the call ends and both operators are told whose
   audio is too loud.
 - In session the MER of each burst updates both. The profile wanted is the
   fastest one whose threshold plus margin is met; thresholds and margins are
   a table set at step 3, the rule is judged at step 5.
-- A burst that decodes less than half of its codewords lowers the profile
-  wanted, whatever the MER.
+- A burst fails, whatever the MER, if it decodes less than half of its
+  codewords, or if it loses 3 [P] or more and the next profile down, at the
+  MER expected, would have carried more in the same time (net rate times the
+  share decoded). "Down" is a lower net rate and a threshold no higher. When
+  the S frame was lost, superframes never heard count only if less than half
+  of the burst was decoded: its start may have been cut.
+- After a failure only profiles down from the one that failed are wanted,
+  until one of these:
+  - the MER expected in its band is 2 dB [P] over what it was just after the
+    failure: the limit is lifted;
+  - 4 bursts [P] did not fail since, an L or S frame counting for 1/8 of a
+    burst while slices are wanted: the limit goes up just enough for one more
+    profile to be wanted. The count doubles at each new failure, up to 32
+    bursts, and starts over when the limit was lifted by the MER.
 - Lead-in: 600 ms in CONNECT and ACCEPT, then the part the peer did not hear
   plus 50 ms [P], at least 60 ms. It returns to 600 ms for a transmission
   repeated without an answer and for a DISC_ACK. This covers the radio, the

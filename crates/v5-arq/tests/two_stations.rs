@@ -529,7 +529,7 @@ impl Sim {
                         bands: [24, 20, 18]
                             .map(|sps| BandMer {
                                 sps,
-                                mer_db: self.mer_of(from, sps, t.level_dbfs + level_db),
+                                mer_db: self.mer_of(from, sps, (t.level_dbfs + level_db).min(0.0)),
                             })
                             .to_vec(),
                     })
@@ -809,6 +809,29 @@ fn a_loud_station_is_turned_down() {
             s.run();
             assert_eq!(calls(&s), before + 1, "{s}");
         }
+    });
+}
+
+/// A radio whose audio is set too low, the caller's or the other one's: the
+/// level goes up before any data, by more than one probe covers, and no
+/// higher than needed.
+#[test]
+fn a_weak_station_is_turned_up() {
+    every_seed(200, |seed| {
+        let who = seed as usize % 2;
+        let mut path = Path {
+            mer_db: [40.0, 40.0],
+            loud: [-30.0, -30.0],
+            ..SIMPLEX
+        };
+        path.mer_db[who] = 14.0;
+        let s = session(path, seed);
+        s.check_complete();
+        assert_eq!(s.stations[1 - who].level_dbfs(), -8.0, "{s}");
+        let level = s.stations[who].level_dbfs();
+        assert!((-2.0..=0.0).contains(&level), "{level}: {s}");
+        let calls = s.air.iter().filter(|a| a.what.contains(", CONNECT"));
+        assert!((2..=3).contains(&calls.count()), "{s}");
     });
 }
 

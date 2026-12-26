@@ -3008,3 +3008,22 @@ on its first launches. To see where:
 - `v5-tnc-gui`: one bar each way with the codewords done and left; the
   constellation shows short frames, and is erased 3 s after the last
   reception.
+
+## 2026-12-26: choice of the profile and of the level (branch feat/winlink-tnc)
+
+- `v5-arq`: a profile that failed is not wanted again after one good burst,
+  but once the MER has risen by 2 dB or after 4 good bursts, then 8, 16, 32.
+  Before, one burst in two was lost when the MER looked good.
+- The slices are left again after a failure of HIGH4; a session stayed in
+  them to its end before.
+- A burst is also a failure when the next profile down would have carried
+  more: INSANE++ with 40 % of losses was never left before.
+- No higher level is asked for when the fastest profile has 4 dB of margin:
+  the level kept climbed 3 dB per session on a clean path.
+- A station too weak up to the top of its probe is probed again 6 dB higher
+  in the same call, the caller as well as the called one; it gained 3 dB per
+  session before. The call comes up all the same if that round gets no
+  answer.
+- Simulation: 937 of 1000 sessions with heavy losses end normally (947
+  before), clean sessions last as long. The simulated probe is now limited to
+  0 dBFS, as the real one. `V5_CONNECTED_SPEC.md` section 8 updated.

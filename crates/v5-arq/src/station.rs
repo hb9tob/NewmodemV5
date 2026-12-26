@@ -39,6 +39,9 @@ pub type Time = u64;
 const CONNECT_TRIES: u32 = 5;
 /// Calls are up to this much further apart, drawn from the tag.
 const CONNECT_SPREAD_MS: Time = 2000;
+/// The same for a probe repeated only because a station was too weak: the link
+/// comes up without it (provisional).
+const WEAK_TRIES: u32 = 2;
 /// Polls without an answer before the link is lost (provisional).
 const POLL_TRIES: u32 = 8;
 /// DISC sent at most.
@@ -80,7 +83,7 @@ pub const LEVEL_RANGE_DBFS: (f32, f32) = (-25.0, 0.0);
 /// Level from which down the operator should lower the audio into the radio
 /// (dBFS).
 pub const LEVEL_WARNING_DBFS: f32 = -12.0;
-/// Probes repeated in one call because a station was too loud.
+/// Probes repeated in one call because a station was too loud or too weak.
 const PROBE_ROUNDS_MAX: u8 = 4;
 /// Shortest MAX_KEYDOWN: a superframe of N_MIN codewords in HIGH4 fits.
 pub const KEYDOWN_MIN_S: u8 = 5;
@@ -181,6 +184,8 @@ struct Headless {
     /// Of a burst.
     profile: Option<&'static Profile>,
     decoded: usize,
+    /// Codewords of the superframes heard.
+    heard: usize,
     mer_db: Option<f64>,
 }
 
@@ -331,7 +336,7 @@ pub struct Status {
     pub closing: bool,
     /// Transmissions repeated without an answer, and the most there can be.
     pub tries: (u32, u32),
-    /// Probes repeated because a station was too loud.
+    /// Probes repeated because a station was too loud or too weak.
     pub round: u8,
     /// TX peak level (dBFS).
     pub level_dbfs: f32,
@@ -413,8 +418,11 @@ struct Session {
     turn: Turn,
     max_rate: MaxRate,
     keydown_s: u8,
-    /// Probes repeated because one of the stations was too loud.
+    /// Probes repeated because one of the stations was too loud or too weak.
     round: u8,
+    /// Caller: the stations heard each other, and the probe is repeated only
+    /// for more level.
+    weak: bool,
     /// Transmissions repeated without an answer.
     tries: u32,
     /// Last LINK sent, and its number.
@@ -504,6 +512,7 @@ impl Session {
             max_rate: config.max_rate,
             keydown_s: config.max_keydown_s,
             round: 0,
+            weak: false,
             tries: 0,
             tx_seq: 0,
             last_link: None,
@@ -607,14 +616,18 @@ impl Session {
         Carrier::from_code(self.last_link.as_ref()?.report.profile)
     }
 
-    /// The burst without a head is known to have had `sent` codewords.
+    /// The burst without a head is known to have had `sent` codewords. Those
+    /// never heard say something of the profile only if they are most of it:
+    /// the start may have been cut.
     fn headless_over(&mut self, sent: usize) {
         if let Some(Headless {
             profile: Some(p),
             decoded,
+            heard,
             mer_db,
         }) = self.headless
         {
+            let sent = if 2 * decoded < sent { sent } else { heard };
             self.adapt.burst(p, mer_db, decoded, sent);
         }
     }
@@ -686,16 +699,21 @@ impl Session {
     }
 }
 
-/// The report asks for a level below the probe it is about: only a new probe
-/// tells what that level is worth.
-fn probe_again(r: &Report) -> bool {
-    r.level_db < PROBE_LEVELS_DB[0]
+/// A level below the probe it was drawn from.
+fn below_probe(level_db: f32) -> bool {
+    level_db < PROBE_LEVELS_DB[0]
+}
+
+/// Or outside of it, either way: only a new probe tells what that level is
+/// worth.
+fn outside_probe(level_db: f32) -> bool {
+    below_probe(level_db) || level_db > PROBE_LEVELS_DB[PROBE_LEVELS_DB.len() - 1]
 }
 
 impl Session {
     /// The probe went down to the lowest level and is still too loud there.
     fn too_loud(&self, r: &Report) -> bool {
-        probe_again(r) && self.level_dbfs + PROBE_LEVELS_DB[0] <= LEVEL_RANGE_DBFS.0
+        below_probe(r.level_db) && self.level_dbfs + PROBE_LEVELS_DB[0] <= LEVEL_RANGE_DBFS.0
     }
 }
 
@@ -1149,11 +1167,27 @@ impl Station {
         self.transmit(now, SBody::Link(link), elements, lead_in, answer, out);
     }
 
+    /// Caller: the call was answered. The called station waits for a LINK to
+    /// be connected.
+    fn come_up(&mut self, now: Time, out: &mut Vec<Action>) {
+        let s = self.session.as_mut().expect("in a session");
+        s.phase = Phase::Up;
+        out.push(Action::Connected {
+            caller: s.me,
+            called: s.peer,
+        });
+        self.send_link(now, true, out);
+    }
+
     /// The answer did not come.
     fn no_answer(&mut self, now: Time, out: &mut Vec<Action>) {
         let s = self.session.as_mut().expect("in a session");
         s.tries += 1;
         match s.phase {
+            Phase::Calling if s.weak && s.tries >= WEAK_TRIES => {
+                s.tries = 0;
+                self.come_up(now, out)
+            }
             Phase::Calling if s.tries < CONNECT_TRIES => self.send_connect(now, out),
             Phase::Calling => self.end(End::NoAnswer, out),
             Phase::Closing(r) if s.tries < DISC_TRIES => self.send_disc(now, r, out),
@@ -1255,6 +1289,7 @@ impl Station {
         let h = s.headless.get_or_insert_default();
         h.profile = Some(sf.profile);
         h.decoded += sf.codewords.len();
+        h.heard += sf.sent;
         h.mer_db = sf.mer_db.or(h.mer_db);
         let object = s.incoming.superframe(sf.object, sf.codewords);
         out.extend(object.map(Action::Deliver));
@@ -1377,18 +1412,14 @@ impl Station {
                     return self.send_disc(now, Reason::Overmodulated, out);
                 }
                 s.follow(&report);
-                let again = probe_again(&report) || s.adapt.wanted().level_db < PROBE_LEVELS_DB[0];
+                let asked = [report.level_db, s.adapt.wanted().level_db];
+                let again = asked.into_iter().any(outside_probe);
+                s.weak = again && !asked.into_iter().any(below_probe);
                 if again && s.round < PROBE_ROUNDS_MAX {
                     s.round += 1;
                     return self.send_connect(now, out);
                 }
-                s.phase = Phase::Up;
-                out.push(Action::Connected {
-                    caller: s.me,
-                    called: s.peer,
-                });
-                // The called station waits for a LINK to be connected.
-                self.send_link(now, true, out);
+                self.come_up(now, out);
             }
             SBody::Link(link) => self.link(now, link, got, out),
             SBody::Disc { reason, .. } => {

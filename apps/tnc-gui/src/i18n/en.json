@@ -25,7 +25,7 @@
   "head.up": "Connected to {peer}",
   "head.closing": "Closing the link with {peer}",
   "detail.tries": "No answer, repeat {n} of {max}",
-  "detail.round": "Level too high, probing again lower down ({n})",
+  "detail.round": "Level to be corrected, probing again ({n})",
   "ended.normal": "Last link: ended normally",
   "ended.abort": "Last link: dropped",
   "ended.link_failure": "Last link: lost",

@@ -51,7 +51,7 @@ section>p{max-width:88ch}
 <h1>Mode connecté : de l'appel au transfert, et le choix de la vitesse</h1>
 <p class="lead">Oui, le changement de vitesse est prévu, dans les deux sens. Après chaque rafale, la station qui reçoit demande le mode
 et le niveau de la suivante. Une rafale ratée fait descendre d'un cran ou plus ; une bonne mesure fait remonter, parfois de plusieurs crans.
-Quatre points restent à améliorer, voir <a href="#limites">les limites</a>. État du code au 26 décembre 2026, branche feat/winlink-tnc.</p>
+Chaque station règle aussi <a href="#niveau">son niveau</a> à la demande de l'autre. État du code au 26 décembre 2026, branche feat/winlink-tnc.</p>
 
 <section><h2>1. Une session complète</h2>
 <p class="sub">Session réelle du 26 décembre entre deux Pat sur câbles virtuels : 120 ko de A vers B, puis 103 ko de B vers A, en 197 s. L'échelle du temps n'est pas respectée.</p>
@@ -76,7 +76,7 @@ Quatre points restent à améliorer, voir <a href="#limites">les limites</a>. É
 <section><h2>3. Le choix du premier mode rapide</h2>
 <ol>
 <li><b>Mesurer.</b> Chaque station mesure la sonde de l'autre : le MER à chaque palier, dans la bande de chacun des trois débits (2000, 2400 et 2667 Bd).</li>
-<li><b>Régler le niveau.</b> Un palier plus haut ou plus bas n'est demandé que s'il apporte au moins 1 dB de MER. La hausse est limitée à 3 dB par bilan. Si tout est distordu, la sonde est refaite plus bas, jusqu'à -25 dBFS.</li>
+<li><b>Régler le niveau.</b> Un palier plus haut ou plus bas n'est demandé que s'il apporte au moins 1 dB de MER, et une hausse seulement si le mode le plus rapide n'a pas 4 dB de marge. Voir la partie 6.</li>
 <li><b>Choisir le mode.</b> C'est le plus rapide dont le MER dépasse le seuil d'au moins 1 dB.</li>
 <li><b>Le demander.</b> Le mode et le niveau voulus partent dans la trame S. Chaque sens a son propre mode.</li>
 </ol>
@@ -103,35 +103,38 @@ Quatre points restent à améliorer, voir <a href="#limites">les limites</a>. É
 <div class="scroll"><table>
 <tr><th>Ce qui arrive</th><th>Ce que fait le modem</th></tr>
 <tr><td>Quelques CW perdus, moins que la réparation</td><td>Rien à renvoyer, l'objet est complet.</td></tr>
-<tr><td>Plus de pertes, mais au moins la moitié des CW décodés</td><td>Une rafale courte complète ce qui manque. Le mode ne baisse que si le MER mesuré a baissé.</td></tr>
+<tr><td>Plus de pertes, mais au moins la moitié des CW décodés</td><td>Une rafale courte complète ce qui manque. Le mode baisse si le MER mesuré a baissé, ou si le mode du dessous aurait transporté plus dans le même temps (à partir de 3 CW perdus).</td></tr>
 <tr><td>Moins de la moitié décodés</td><td>Le mode est déclaré en échec, quel que soit le MER. Le suivant doit être plus lent, avec un seuil égal ou plus bas. Si le MER mesuré a chuté, la descente peut sauter plusieurs crans ; une seule rafale ratée ne compte que pour 3 dB au plus.</td></tr>
-<tr><td>Même HIGH4 échoue</td><td>Passage aux tranches en trames L, environ 1000 bit/s.</td></tr>
+<tr><td>Même HIGH4 échoue</td><td>Passage aux tranches en trames L, environ 1000 bit/s. HIGH4 est réessayé plus tard, comme tout mode en échec.</td></tr>
 <tr><td>Trame S de la rafale perdue</td><td>Le récepteur retrouve quand même les supertrames, garde leurs paquets et indique combien il en a.</td></tr>
 <tr><td>Pas de réponse du tout</td><td>L'appelant relance avec une trame S seule, sans renvoyer la rafale. Après 8 relances, la liaison est déclarée perdue.</td></tr>
 </table></div>
 <p>Descente calculée avec le code actuel. Départ à 20 dB, puis des rafales où 20 CW sur 150 passent, à 10 dB mesurés :</p>
 <p class="trace"><span class="tag bad">INSANE++</span> <span aria-hidden="true">→</span> <span class="tag bad">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag bad">INSANE+</span> <span aria-hidden="true">→</span> <span class="tag bad">INSANE8</span> <span aria-hidden="true">→</span> <span class="tag ">HIGH8</span></p>
 <h3>Trop prudent</h3>
-<p>Chaque rafale reçue met à jour le MER. Dès que la marge suffit pour un mode plus rapide, il est demandé pour la rafale suivante, sans passer par les crans intermédiaires. Avec 15, puis 19, puis 25 dB mesurés :</p>
+<p>Chaque rafale reçue met à jour le MER. Dès que la marge suffit pour un mode plus rapide, il est demandé pour la rafale suivante, sans passer par les crans intermédiaires (sauf après un échec, voir plus bas). Avec 15, puis 19, puis 25 dB mesurés :</p>
 <p class="trace"><span class="tag ok">INSANE8</span> <span aria-hidden="true">→</span> <span class="tag ok">HIGH+</span> <span aria-hidden="true">→</span> <span class="tag ok">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag ok">INSANE++</span></p>
-<p>Il n'y a pas de rafale d'essai : la montée vient de la mesure, jamais d'une tentative au hasard.</p>
+<h3>Après un échec</h3>
+<p>Le mode en échec n'est pas repris tout de suite, même si le MER paraît bon. Il redevient possible dans deux cas :</p>
+<ul>
+<li>le MER a monté de 2 dB depuis l'échec : la limite est levée d'un coup ;</li>
+<li>4 rafales de suite sont passées : un seul cran plus rapide est essayé. S'il échoue encore, il faut attendre 8 rafales, puis 16, puis 32.</li>
+</ul>
+<p>Exemple calculé avec le code, quand INSANE++ ne passe jamais malgré 28 dB de MER : sur 40 rafales, 4 sont perdues (la 1<sup>re</sup>, la 6<sup>e</sup>, la 15<sup>e</sup> et la 32<sup>e</sup>). Avant la correction du 26 décembre, c'était une sur deux.</p>
 </section>
 
-<section id="limites"><h2>6. Les limites actuelles</h2>
-<p class="sub">Constatées en faisant tourner le code de choix du mode sur ces cas. Rien n'est encore corrigé.</p>
-<h3>Aller-retour entre deux modes</h3>
-<p>Un échec est oublié dès qu'une rafale passe entièrement. Si le MER reste bon mais que le mode rapide ne passe pas (seuil trop optimiste, évanouissements), une rafale sur deux est perdue :</p>
-<p class="trace"><span class="tag bad">INSANE++</span> <span aria-hidden="true">→</span> <span class="tag ok">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag bad">INSANE++</span> <span aria-hidden="true">→</span> <span class="tag ok">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag ">…</span></p>
-<p><b>Proposition :</b> retenir l'échec, et ne réessayer ce mode que si le MER a monté d'environ 2 dB, ou après plusieurs rafales réussies.</p>
-<h3>Bloqué en tranches</h3>
-<p>Après un échec de HIGH4, la liaison reste en trames L jusqu'à la fin de la session, même si le signal redevient excellent (essayé avec 35 dB) : seule une rafale réussie efface l'échec, et il n'y en a plus.</p>
-<p><b>Proposition :</b> effacer l'échec quand les trames courtes montrent une marge nette.</p>
-<h3>Pertes moyennes répétées</h3>
-<p>Avec 60 % des CW décodés à chaque fois et un MER qui reste bon, le mode ne descend jamais. Le transfert avance, mais 40 % du temps d'antenne est perdu, ce qui peut être pire que le mode du dessous.</p>
-<p><b>Proposition :</b> comparer le débit réellement obtenu avec celui du mode inférieur, et descendre si celui-ci ferait mieux.</p>
-<h3>Niveau qui monte sans besoin</h3>
-<p>Sur câble, à 49 dB de MER, chaque station a quand même demandé +3 dB, car un palier plus haut améliorait encore la mesure. Le niveau trouvé est gardé, donc il monte à chaque session, jusqu'à 0 dBFS.</p>
-<p><b>Proposition :</b> ne plus demander de hausse quand le mode le plus rapide a déjà sa marge.</p>
+<section id="niveau"><h2>6. Le réglage du niveau, des deux côtés</h2>
+<p>Chaque station émet sa sonde, à l'appel ou dans la réponse. C'est celle qui reçoit qui mesure et qui demande la correction : l'appelé est donc réglé comme l'appelant.</p>
+<div class="scroll"><table>
+<tr><th>Ce que montre la sonde</th><th>Ce qui se passe</th></tr>
+<tr><td>Le mode le plus rapide a déjà 4 dB de marge</td><td>Aucune hausse demandée.</td></tr>
+<tr><td>Un peu trop fort ou trop faible</td><td>Correction immédiate, de -9 à +3 dB.</td></tr>
+<tr><td>Distordue à tous les paliers</td><td>-12 dB et nouvelle sonde, jusqu'à -25 dBFS. Si c'est encore trop fort, l'appel s'arrête et chaque opérateur sait quelle radio est en cause.</td></tr>
+<tr><td>Trop faible à tous les paliers</td><td>+6 dB et nouvelle sonde, jusqu'à 0 dBFS. Si cette sonde reste sans réponse, la liaison s'établit quand même avec les mesures déjà faites.</td></tr>
+<tr><td>Station pas décodée du tout</td><td>Aucun réglage possible. L'appelant essaie 5 fois, puis annonce « pas de réponse ».</td></tr>
+</table></div>
+<p>Il y a 4 nouvelles sondes au plus par appel. Le niveau trouvé est gardé pour la session suivante.</p>
+<p class="note">Les valeurs de ces règles (marges, nombre de rafales, pas de niveau) sont provisoires et n'ont été essayées qu'en simulation et sur câbles. Les enregistrements radio diront si elles conviennent.</p>
 </section>
 <footer>Sources : docs/V5_CONNECTED_SPEC.md (sections 3 à 8), crates/v5-arq/src/adapt.rs, station.rs et outgoing.rs, journaux de la session du 26 décembre 2026.</footer>
 </main></body></html>
