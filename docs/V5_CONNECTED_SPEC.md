@@ -36,13 +36,16 @@ everything not redefined here. The broadcast mode of FRAME is unchanged.
 - Below HIGH4, objects go as slices in L frames (section 6.3).
 
 ## 3. Transmission
-[LEAD-IN][S frame][GAP][elements]
+[OPENING][LEAD-IN][S frame][GAP][elements]
 - Every transmission starts with one S frame, which says what follows.
 - Elements: nothing, a probe, L frames, or one superframe burst.
 - GAP = 20 ms of silence between two elements of different kinds.
   Consecutive L frames follow each other without gap.
 - LEAD-IN: QPSK symbols of the PN sequence (0xF0, 0x1EAD) at 1500 Bd,
   centre 1400 Hz. Its length belongs to the sender and adapts (section 8).
+- OPENING: only to open a repeater (section 8), nothing otherwise. QPSK
+  symbols of the PN sequence (0xF0, 0x09E4), same rate and centre as the
+  lead-in, not part of the length given for it.
 - No EOT: the S frame gives the length and the last superframe has LAST_SF.
 - A transmission never exceeds the smaller MAX_KEYDOWN of the two stations
   (station setting, default 30 s).
@@ -209,7 +212,8 @@ full are ignored. Packets from bursts and from slices add up.
   2, 4, 8 and every 10 s [P]. Data in either direction start this over. The
   caller waits for a free channel first.
 - Only the caller waits for answers with a timer: the turnaround of the peer
-  plus the lead-in and an S frame. The turnaround is the longest of the last 8
+  plus the lead-in (600 ms, more if a longer one was heard, 200 ms more for
+  each try without an answer, 1.5 s at most) and an S frame. The turnaround is the longest of the last 8
   measured, 2.5 s [P] before the first one, plus 0.3 s.
 - No answer: the caller repeats its LINK with POLL, the same tx_seq, the same
   DESCRIPTOR and without FOLLOWS. It never repeats a burst blindly. After 8
@@ -314,11 +318,21 @@ full are ignored. Packets from bursts and from slices add up.
   - A shorter lead-in was not enough if the transmission got no answer, if
     only its elements were heard, or, for the called station, if the caller
     repeats a tx_seq already answered. The next ones have 200 ms [P] more
-    than that one at least, 600 ms at most, to the end of the session.
-  - It is 600 ms for a transmission repeated without an answer and for a
-    DISC_ACK.
+    than that one at least, 1.5 s [P] at most, to the end of the session. The
+    next immediate answer measured takes what exceeds both 600 ms and its
+    own need back.
+  - It is 600 ms at least for CONNECT, ACCEPT and a transmission repeated
+    without an answer, 600 ms for a DISC_ACK. An ACCEPT is known not to have
+    been heard when the CONNECT of the same round comes again.
   - Each station has its own: the two directions may differ. This covers the
     radios, the squelch and a repeater alike.
+- Opening a repeater: some close at once after a transmission too short to
+  open them for good. The operator sets the length they need (0 without such
+  a repeater). The caller then puts an OPENING ahead of its lead-in, so that
+  the transmission lasts that long plus 1 s [P], when it has not heard the
+  peer yet, or when 5 s [P] have passed since it heard the peer and since its
+  own last transmission of that length. The called station answers while the
+  repeater is open and never does it.
 
 ## 9. Host interface
 TCP, control port 8300 and data port 8301 by default, with the published

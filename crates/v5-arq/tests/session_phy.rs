@@ -83,6 +83,7 @@ fn run(link: Link, objects: [Vec<Vec<u8>>; 2]) -> Outcome {
         Station::new(Config {
             max_rate: MaxRate::Bd2667,
             max_keydown_s: 30,
+            opening_s: 0,
             level_dbfs: -8.0,
         })
     });

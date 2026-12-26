@@ -31,7 +31,7 @@ const HOP: u64 = 1920;
 /// statistics of the detection.
 const CONTEXT: u64 = 33_600;
 /// Audio ahead of an S frame that holds the longest lead-in (samples).
-const LEAD_IN: u64 = 33_600;
+const LEAD_IN: u64 = 76_800;
 /// How often superframes are looked for (samples): 0.2 s.
 const SF_HOP: u64 = 9600;
 /// Time to find an element once enough of it was received (samples): 0.3 s.

@@ -140,6 +140,7 @@ impl Tnc {
             max_rate: s.rate()?,
             max_keydown_s: s.max_keydown_s,
             level_dbfs: self.level.start(),
+            opening_s: s.opening_s,
         };
         let (requests, r) = mpsc::channel();
         let (output, buffer_ms) = (s.output.clone(), s.output_buffer_ms);

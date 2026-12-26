@@ -57,6 +57,7 @@ fn pair(noise: f32, cuts: [Option<f64>; 2]) -> [Side; 2] {
         let config = Config {
             max_rate: MaxRate::Bd2667,
             max_keydown_s: 30,
+            opening_s: 0,
             level_dbfs: -8.0,
         };
         let (requests, r) = channel();
@@ -256,6 +257,7 @@ fn a_dead_capture_is_reported() {
     let config = Config {
         max_rate: MaxRate::Bd2667,
         max_keydown_s: 30,
+        opening_s: 0,
         level_dbfs: -8.0,
     };
     let ring = Arc::new(AudioRing::new(LINK_RING));

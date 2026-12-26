@@ -16,7 +16,7 @@ use v5_dsp::types::Complex64;
 use crate::codeword::CwEncoder;
 use crate::family::FamilyId;
 use crate::modulate::{modulate_symbols, TxOptions};
-use crate::pn::{pn_qpsk, FRAME_TAG, LEAD_IN_TAG};
+use crate::pn::{pn_qpsk, FRAME_TAG, LEAD_IN_TAG, OPENING_TAG};
 use crate::profile::Profile;
 
 /// Sync symbols at the head of a short frame.
@@ -150,6 +150,14 @@ pub fn short_transmission(
         out.extend(short_frame(ShortKind::L, t));
     }
     out
+}
+
+/// `duration_s` of signal that carries nothing, sent ahead of a lead-in to
+/// open a repeater, as 48 kHz real samples.
+pub fn opening_samples(duration_s: f64, opts: &TxOptions) -> Vec<f32> {
+    let w = ShortKind::S.waveform();
+    let n = (duration_s * w.symbol_rate()).round() as usize;
+    modulate_symbols(w, &pn_qpsk(w, OPENING_TAG, n, 1.0), opts)
 }
 
 /// [`short_transmission`] as 48 kHz real samples at the TX level of `opts`.

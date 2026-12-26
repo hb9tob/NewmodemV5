@@ -211,6 +211,7 @@ async function openSettings() {
   $("level-start").value = s.level_dbfs;
   $("preemphasis").checked = s.preemphasis;
   $("keydown").value = s.max_keydown_s;
+  $("opening").value = s.opening_s;
   $("port").value = s.port;
   if (!$("settings").open) $("settings").showModal();
   await lists(s.input, s.output, s.ptt?.port ?? "").catch(formError);
@@ -225,6 +226,7 @@ function edited() {
     level_dbfs: $("level-start").valueAsNumber,
     preemphasis: $("preemphasis").checked,
     max_keydown_s: $("keydown").valueAsNumber,
+    opening_s: $("opening").valueAsNumber,
     port: $("port").valueAsNumber,
     ptt: port
       ? {

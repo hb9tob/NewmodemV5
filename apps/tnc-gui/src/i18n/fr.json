@@ -57,6 +57,7 @@
   "set.level": "Niveau de départ (dBFS)",
   "set.preemphasis": "Préaccentuation (entrée radio sans la sienne)",
   "set.keydown": "Émission la plus longue (s)",
+  "set.opening": "Ouvrir le relais à l'appel (s, 0 = non)",
   "set.port": "Port TCP pour Winlink",
   "set.none": "aucun",
   "set.choose": "à choisir",

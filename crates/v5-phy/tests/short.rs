@@ -133,6 +133,8 @@ fn lead_in_heard_after_a_cut() {
     let dec = ShortDecoder::new(ShortKind::S);
     let head = payload(ShortKind::S, 70);
     for (sent, cut) in [
+        (1.5, 0.0),
+        (1.5, 0.9),
         (0.6, 0.0),
         (0.6, 0.43),
         (0.6, 0.59),

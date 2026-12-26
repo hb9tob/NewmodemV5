@@ -29,6 +29,10 @@ pub struct Settings {
     /// Longest transmission (s).
     #[serde(default = "keydown")]
     pub max_keydown_s: u8,
+    /// Shortest transmission (s) that opens the repeater for good; 0 without
+    /// a repeater or if any does.
+    #[serde(default)]
+    pub opening_s: u8,
     /// Highest symbol rate received (Bd): 2000, 2400 or 2667.
     #[serde(default = "rate")]
     pub max_rate: u16,
@@ -110,6 +114,9 @@ impl Settings {
         if self.max_keydown_s < KEYDOWN_MIN_S {
             return Err(format!("max_keydown_s: {KEYDOWN_MIN_S} at least"));
         }
+        if self.opening_s >= self.max_keydown_s {
+            return Err("opening_s: less than max_keydown_s".into());
+        }
         let (lowest, highest) = LEVEL_RANGE_DBFS;
         if !(lowest..=highest).contains(&self.level_dbfs) {
             return Err(format!("level_dbfs: {lowest} to {highest}"));
@@ -177,6 +184,7 @@ mod tests {
         for wrong in [
             "max_rate = 9600",
             "max_keydown_s = 2",
+            "opening_s = 30",
             "level_dbfs = 3.0",
             "level_dbfs = -30.0",
             "outptu_buffer_ms = 40",

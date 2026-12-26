@@ -53,6 +53,9 @@ struct Path {
     recovery: [Time; 2],
     /// PTT to a signal on the air, besides `cut` (ms), each station.
     keying: [Time; 2],
+    /// Through a repeater that a shorter transmission (ms) opens for a moment
+    /// only.
+    opens_after: Time,
     /// MER of a 2000 Bd profile at the starting level (dB).
     mer_db: [f64; 2],
     /// How much louder than that the audio of each radio is (dB).
@@ -72,6 +75,7 @@ const SIMPLEX: Path = Path {
     reaction: [350, 420],
     recovery: [0, 0],
     keying: [0, 0],
+    opens_after: 0,
     mer_db: [22.0, 19.0],
     loud: [0.0, 0.0],
     lost_s: 0.0,
@@ -157,6 +161,8 @@ struct Sim {
     got: [Vec<Vec<u8>>; 2],
     confirmed: [usize; 2],
     busy_until: [Time; 2],
+    /// The repeater closes then; it was opened for good.
+    repeater: (Time, bool),
     /// Has decided to transmit: the receiver is off.
     keying: [bool; 2],
     /// The S frame of the next burst is lost.
@@ -191,6 +197,7 @@ impl Sim {
             let mut s = Station::new(Config {
                 max_rate: MaxRate::Bd2667,
                 max_keydown_s: 30,
+                opening_s: 0,
                 level_dbfs: -8.0,
             });
             assert!(s.handle(0, Input::Listen(vec![calls()[i]])).is_empty());
@@ -209,6 +216,7 @@ impl Sim {
             got: [Vec::new(), Vec::new()],
             confirmed: [0, 0],
             busy_until: [0, 0],
+            repeater: (0, false),
             keying: [false, false],
             lose_head_of_burst: false,
             polite: false,
@@ -432,6 +440,8 @@ impl Sim {
         let last = self.air.iter().rev().find(|x| x.from == other);
         let deaf_until = last.map_or(0, |x| x.end + p.recovery[other]);
         let cut = (p.cut + p.keying[who]).max(deaf_until.saturating_sub(a));
+        let cut = cut + self.through_repeater(now, end);
+        let opening = (t.opening_s * 1000.0) as Time;
         let mut heard = false;
         let burst = matches!(t.elements, Elements::Burst { .. });
         let lost = burst && std::mem::take(&mut self.lose_head_of_burst);
@@ -439,15 +449,16 @@ impl Sim {
         let s = ShortKind::S.duration_s() * 1000.0;
         let lead = (t.lead_in_s * 1000.0) as Time;
         for (i, h) in t.heads.iter().enumerate() {
-            let done = a + lead + (s * (i + 1) as f64) as Time + 40;
-            if lost || cut > lead + 20 || self.rng.chance(p.lost_s) {
+            let done = a + opening + lead + (s * (i + 1) as f64) as Time + 40;
+            if lost || cut > opening + lead + 20 || self.rng.chance(p.lost_s) {
                 continue;
             }
             heard = i + 1 == t.heads.len();
             let input = Input::Head {
                 bytes: h.encode(),
                 mer_db: self.mer_of(who, 24, t.level_dbfs) + 1.0,
-                lead_in: (i == 0).then_some(((lead.saturating_sub(cut)) / 10) as u8),
+                lead_in: (i == 0)
+                    .then_some(((opening + lead).saturating_sub(cut).min(lead) / 10) as u8),
             };
             // Lost if the other one transmits meanwhile: seen when it is
             // over, the event is then dropped.
@@ -474,6 +485,22 @@ impl Sim {
             }
         }
         self.pending[other] = Some(t);
+    }
+
+    /// What the repeater swallows of a transmission (ms).
+    fn through_repeater(&mut self, start: Time, end: Time) -> Time {
+        let after = self.path.opens_after;
+        if after == 0 {
+            return 0;
+        }
+        let closed = start > self.repeater.0;
+        let open = !closed && self.repeater.1 || end - start >= after;
+        self.repeater = (end + if open { 8000 } else { 200 }, open);
+        if closed {
+            700
+        } else {
+            0
+        }
     }
 
     /// The superframes of a burst whose S frame was lost.
@@ -1224,4 +1251,56 @@ fn a_transfer_that_does_not_advance_ends() {
         "{s}"
     );
     assert!(s.ended[0].unwrap().0 < 60_000, "{s}");
+}
+
+/// A repeater that only a transmission of 6 s opens for good, as La Praz
+/// (2026-12-26): the caller opens it, and hardly anything is repeated. Without
+/// the setting the longer lead-in gets the session through.
+#[test]
+fn a_repeater_to_open() {
+    let mut time = [0; 2];
+    for (i, opening_s) in [0, 6].into_iter().enumerate() {
+        let mut openings = 0;
+        for seed in 0..100 {
+            let path = Path {
+                delay: 100,
+                cut: 40,
+                reaction: [30, 200],
+                opens_after: 6000,
+                ..FAST
+            };
+            let mut s = Sim::new(path, seed);
+            for (who, st) in s.stations.iter_mut().enumerate() {
+                *st = Station::new(Config {
+                    max_rate: MaxRate::Bd2667,
+                    max_keydown_s: 30,
+                    level_dbfs: -8.0,
+                    opening_s,
+                });
+                st.handle(0, Input::Listen(vec![calls()[who]]));
+            }
+            s.script = [(1, 60), (0, 150), (1, 9), (0, 5000), (1, 900), (0, 3)]
+                .map(|(who, n)| (who, n, 0))
+                .into();
+            s.host(0, 0, call(0, seed as u16 + 1));
+            s.run();
+            s.check_complete();
+            assert!(normal(&s), "{s}");
+            time[i] += s.ended[0].unwrap().0;
+            if opening_s > 0 {
+                let count = |what| s.air.iter().filter(|a| a.what.contains(what)).count();
+                // Each one answered at once.
+                assert_eq!(count("CONNECT"), count("ACCEPT"), "{s}");
+                assert!(count("CONNECT") <= 2, "{s}");
+                assert!(s.air[0].end - s.air[0].start >= 6900, "{s}");
+                let polls = s.air.iter().filter(|a| a.what.contains("POLL"));
+                assert!(polls.count() <= 4, "{s}");
+                openings += s.air.iter().filter(|a| a.end - a.start == 7000).count();
+            }
+        }
+        println!(
+            "opening {opening_s} s: {} ms on average, {openings}",
+            time[i] / 100
+        );
+    }
 }

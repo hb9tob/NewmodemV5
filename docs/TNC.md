@@ -22,6 +22,7 @@ times in UTC.
 | `input`, `output` | | sound cards, exact names |
 | `level_dbfs` | -8 | peak level of the first session, -25 to 0; the peer adjusts it |
 | `max_keydown_s` | 30 | longest transmission |
+| `opening_s` | 0 | for a repeater that stays open only after a transmission of this length: the caller makes its first one that long |
 | `max_rate` | 2667 | highest symbol rate received: 2000, 2400, 2667 |
 | `preemphasis` | false | true for a radio whose audio input has none |
 | `output_buffer_ms` | 40 | output buffer, part of the turnaround |

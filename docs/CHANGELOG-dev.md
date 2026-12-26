@@ -3063,3 +3063,14 @@ on its first launches. To see where:
 - `v5-arq`: nothing received well lowers the level any more. A failed burst
   lowers it by 3 dB at most, taken back if the next one is no better. Only a
   probe asks for more. Replaces the rule of the previous entry.
+
+## 2026-12-26: repeaters to open, longer lead-in (branch feat/winlink-tnc)
+
+- 10 kB each way through the repeater La Praz, exact, 58 s of which more than
+  10 s of repeats: 0.38 to 0.59 s of the lead-in lost, and four transmissions
+  out of about twelve of the caller not heard. That repeater closes after 2 s
+  unless a transmission lasted 6 s.
+- `opening_s` (TNC settings and window, 0 by default): the caller makes its
+  first transmission that long, and again after 5 s without the peer.
+- `v5-arq`: the lead-in goes up to 1.5 s when 0.6 s proved too short.
+  `v5-phy`: the receiver measures it up to there.

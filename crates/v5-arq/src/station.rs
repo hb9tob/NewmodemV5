@@ -21,7 +21,7 @@ use v5_phy::ctrl::BASE_ESI_MAX;
 use v5_phy::probe::{probe_transmission_samples, PROBE_LEVELS_DB};
 use v5_phy::rx::connected::SuperframeSearch;
 use v5_phy::rx::probe::SegmentMer;
-use v5_phy::short::{short_transmission_samples, GAP_S};
+use v5_phy::short::{opening_samples, short_transmission_samples, GAP_S};
 use v5_phy::{Profile, ShortKind, TxOptions};
 
 use crate::adapt::{Adapt, Carrier};
@@ -70,6 +70,12 @@ const CLOSING_SILENCE_MS: Time = 20_000;
 const IDENT_MS: Time = 5 * 60_000;
 /// Lead-in of CONNECT, ACCEPT and polls (10 ms steps).
 const LEAD_IN_LONG: u8 = 60;
+/// Longest one, once shorter ones were not enough (10 ms, provisional).
+const LEAD_IN_MAX: u8 = 150;
+/// A repeater that has to be opened again: nothing heard for this long.
+const OPEN_MS: Time = 5000;
+/// Added to [`Config::opening_s`] for what the repeater does not hear (s).
+const OPENING_EXTRA_S: f64 = 1.0;
 /// Shortest lead-in, and what is added to the part not heard (10 ms).
 const LEAD_IN_MIN: u8 = 6;
 const LEAD_IN_EXTRA: u8 = 5;
@@ -107,6 +113,9 @@ pub struct Config {
     /// TX peak level at the start of the first session (dBFS), within
     /// [`LEVEL_RANGE_DBFS`]. The next ones start where the last one ended.
     pub level_dbfs: f32,
+    /// Shortest transmission (s) that opens the repeater for good, 0 without
+    /// one. The caller makes its first transmission that long.
+    pub opening_s: u8,
 }
 
 /// What happens to a station.
@@ -222,6 +231,8 @@ impl Expect {
 /// One transmission.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transmission {
+    /// Signal ahead of the lead-in, to open a repeater.
+    pub opening_s: f64,
     pub lead_in_s: f64,
     /// One S frame, or IDENT and one more, back to back.
     pub heads: Vec<SFrame>,
@@ -232,13 +243,26 @@ pub struct Transmission {
 
 impl Transmission {
     pub fn duration_s(&self) -> f64 {
-        self.lead_in_s
+        self.opening_s
+            + self.lead_in_s
             + self.heads.len() as f64 * ShortKind::S.duration_s()
             + self.elements.duration_s()
     }
 
     /// The transmission as audio (48 kHz).
     pub fn samples(&self) -> Vec<f32> {
+        let mut out = Vec::new();
+        if self.opening_s > 0.0 {
+            let opts = TxOptions {
+                level_dbfs: self.level_dbfs,
+            };
+            out = opening_samples(self.opening_s, &opts);
+        }
+        out.extend(self.content());
+        out
+    }
+
+    fn content(&self) -> Vec<f32> {
         let heads: Vec<Vec<u8>> = self.heads.iter().map(SFrame::encode).collect();
         let lead = self.lead_in_s;
         let opts = TxOptions {
@@ -266,6 +290,9 @@ impl fmt::Display for Transmission {
             "{:+.1} dBFS, lead-in {:.2} s",
             self.level_dbfs, self.lead_in_s
         )?;
+        if self.opening_s > 0.0 {
+            write!(f, " after {:.1} s to open the repeater", self.opening_s)?;
+        }
         for h in &self.heads {
             write!(f, ", {h}")?;
         }
@@ -453,6 +480,12 @@ struct Session {
     heard_at: Option<Time>,
     /// The last transmission was an immediate answer.
     immediate: bool,
+    /// An ACCEPT was sent.
+    accepted: bool,
+    /// The last transmission was long enough to open the repeater.
+    opens: bool,
+    /// End of the last one that was.
+    opened_at: Option<Time>,
     turnarounds: VecDeque<Time>,
     last_ident: Time,
     level_dbfs: f32,
@@ -544,6 +577,9 @@ impl Session {
             lead_in_least: LEAD_IN_MIN,
             heard_at: None,
             immediate: false,
+            accepted: false,
+            opens: false,
+            opened_at: None,
             turnarounds: VecDeque::new(),
             last_ident: now,
             level_dbfs: config.level_dbfs,
@@ -611,7 +647,14 @@ impl Session {
     /// How long to wait for the S frame of an answer.
     fn answer_ms(&self) -> Time {
         let t = self.turnarounds.iter().max();
-        let lead_in = LEAD_IN_LONG as Time * 10;
+        // That of the peer grows by a step each time it was not heard.
+        let steps = self.tries.min(u8::MAX as u32) as u8;
+        let lead_in = self
+            .lead_in_heard
+            .map_or(LEAD_IN_LONG, |l| l.max(LEAD_IN_LONG))
+            .saturating_add(steps.saturating_mul(LEAD_IN_STEP))
+            .min(LEAD_IN_MAX) as Time
+            * 10;
         // If the S frame is lost, the elements behind it must be found before
         // this station keys over them.
         let element = self.searched().map_or(0, |c| {
@@ -723,6 +766,9 @@ impl Session {
         if let Some(heard) = r.lead_in.filter(|_| self.immediate) {
             let lost = self.lead_in_sent.saturating_sub(heard);
             self.lead_in_lost = self.lead_in_lost.max(Some(lost));
+            // Heard after all: beyond the long one, losses tell nothing.
+            let enough = lost.saturating_add(LEAD_IN_EXTRA).max(LEAD_IN_LONG);
+            self.lead_in_least = self.lead_in_least.min(enough);
             self.set_lead_in();
         }
     }
@@ -732,15 +778,30 @@ impl Session {
         self.lead_in = self
             .lead_in_lost
             .map_or(LEAD_IN_LONG, |l| l.saturating_add(LEAD_IN_EXTRA))
-            .clamp(self.lead_in_least, LEAD_IN_LONG);
+            .clamp(self.lead_in_least, LEAD_IN_MAX);
     }
 
     /// The last transmission, or its beginning, was not heard: maybe for its
     /// lead-in.
     fn not_heard(&mut self) {
         let longer = self.lead_in_sent.saturating_add(LEAD_IN_STEP);
-        self.lead_in_least = self.lead_in_least.max(longer.min(LEAD_IN_LONG));
+        self.lead_in_least = self.lead_in_least.max(longer.min(LEAD_IN_MAX));
         self.set_lead_in();
+    }
+
+    /// For what has to be heard at once.
+    fn long_lead_in(&self) -> u8 {
+        self.lead_in.max(LEAD_IN_LONG)
+    }
+
+    /// The repeater, if there is one, has to be opened again.
+    fn repeater_closed(&self, now: Time) -> bool {
+        self.caller
+            && (self.heard_at.is_none()
+                || self
+                    .heard_at
+                    .max(self.opened_at)
+                    .is_some_and(|t| now > t + OPEN_MS))
     }
 }
 
@@ -1084,12 +1145,21 @@ impl Station {
         s.lead_in_sent = lead_in;
         s.immediate = s.heard_at.is_some_and(|t| now <= t + IMMEDIATE_MS);
         s.turn = Turn::Sending { answer };
-        out.push(Action::Transmit(Transmission {
+        let mut t = Transmission {
+            opening_s: 0.0,
             lead_in_s: lead_in as f64 / 100.0,
             heads,
             elements,
             level_dbfs: s.level_dbfs,
-        }));
+        };
+        if self.config.opening_s > 0 {
+            let least = self.config.opening_s as f64 + OPENING_EXTRA_S;
+            if s.repeater_closed(now) {
+                t.opening_s = (least - t.duration_s()).max(0.0);
+            }
+            s.opens = t.duration_s() >= least - 1e-3;
+        }
+        out.push(Action::Transmit(t));
     }
 
     fn sent(&mut self, now: Time) {
@@ -1100,6 +1170,9 @@ impl Station {
         let Turn::Sending { answer } = s.turn else {
             return;
         };
+        if s.opens {
+            s.opened_at = Some(now);
+        }
         // The caller alone looks after the link.
         s.turn = if answer && s.caller {
             Turn::Waiting {
@@ -1123,7 +1196,7 @@ impl Station {
             called,
             max_rate: self.config.max_rate,
             max_keydown_s: self.config.max_keydown_s.max(KEYDOWN_MIN_S),
-            lead_in: LEAD_IN_LONG,
+            lead_in: s.long_lead_in(),
             probe_segments: PROBE_LEVELS_DB.len() as u8,
         }
     }
@@ -1137,20 +1210,24 @@ impl Station {
             round: s.round,
             report: s.report(),
         };
-        self.transmit(now, body, Elements::Probe, LEAD_IN_LONG, true, out);
+        self.transmit(now, body, Elements::Probe, call.lead_in, true, out);
     }
 
     fn send_accept(&mut self, now: Time, out: &mut Vec<Action>) {
         let call = self.call();
         let report = self.session.as_mut().expect("in a session").report();
         let body = SBody::Accept { call, report };
-        self.transmit(now, body, Elements::Probe, LEAD_IN_LONG, true, out);
+        self.transmit(now, body, Elements::Probe, call.lead_in, true, out);
     }
 
     fn send_disc(&mut self, now: Time, reason: Reason, out: &mut Vec<Action>) {
         let s = self.session.as_mut().expect("in a session");
         s.phase = Phase::Closing(reason);
-        let lead_in = if s.tries > 0 { LEAD_IN_LONG } else { s.lead_in };
+        let lead_in = if s.tries > 0 {
+            s.long_lead_in()
+        } else {
+            s.lead_in
+        };
         let body = SBody::Disc { from: s.me, reason };
         self.transmit(now, body, Elements::None, lead_in, true, out);
     }
@@ -1249,7 +1326,8 @@ impl Station {
                 link.poll = true;
                 link.follows = false;
                 let link = SBody::Link(link);
-                self.transmit(now, link, Elements::None, LEAD_IN_LONG, true, out);
+                let lead_in = s.long_lead_in();
+                self.transmit(now, link, Elements::None, lead_in, true, out);
             }
             _ => self.end(End::Disconnected(Reason::LinkFailure), out),
         }
@@ -1407,6 +1485,7 @@ impl Station {
     fn farewell(&mut self, tag: u16, from: Callsign, level_dbfs: f32, out: &mut Vec<Action>) {
         self.parting = true;
         out.push(Action::Transmit(Transmission {
+            opening_s: 0.0,
             lead_in_s: LEAD_IN_LONG as f64 / 100.0,
             heads: vec![SFrame {
                 tag,
@@ -1430,13 +1509,18 @@ impl Station {
         match head {
             SBody::Connect {
                 call,
+                attempt,
                 round,
                 report,
-                ..
             } => {
                 if let Phase::Closing(r) = s.phase {
                     return self.send_disc(now, r, out);
                 }
+                // The ACCEPT before was not heard.
+                if s.accepted && round == s.round && attempt > 0 {
+                    s.not_heard();
+                }
+                s.accepted = true;
                 // The report is on the last ACCEPT: it counts once.
                 if round > s.round {
                     s.round = round;

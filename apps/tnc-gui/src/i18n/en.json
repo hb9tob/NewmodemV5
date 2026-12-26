@@ -57,6 +57,7 @@
   "set.level": "Starting level (dBFS)",
   "set.preemphasis": "Pre-emphasis (radio input without its own)",
   "set.keydown": "Longest transmission (s)",
+  "set.opening": "Open the repeater when calling (s, 0 = no)",
   "set.port": "TCP port for Winlink",
   "set.none": "none",
   "set.choose": "to be chosen",

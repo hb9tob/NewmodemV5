@@ -43,7 +43,7 @@ pub const SHORT_DETECTION_K: f64 = 4.5;
 
 /// Lead-ins are whole numbers of 10 ms, 0.6 s at most (symbols).
 const LEAD_IN_STEP_SYMS: usize = 15;
-const LEAD_IN_MAX_SYMS: usize = 900;
+const LEAD_IN_MAX_SYMS: usize = 2250;
 
 /// Step of the clock-offset search (ppm); the peak is interpolated.
 const SFO_STEP_PPM: f64 = 20.0;
