@@ -3082,3 +3082,12 @@ on its first launches. To see where:
   to 60 ms at once; the next ones lost 0.37 to 0.60 s and had to be repeated.
 - `v5-arq`: 600 ms at least until 3 immediate answers were measured, then the
   longest loss plus 150 ms instead of 50.
+
+## 2026-12-26: a lead-in proved needed is kept (branch feat/winlink-tnc)
+
+- 100 kB each way through La Praz, exact: 90 s to the FTX-1 (INSANE++, no
+  codeword lost), 111 s back (INSANE+, 20 codewords sent again). Up to 0.79 s
+  of a lead-in lost, both ways.
+- `v5-arq`: a loss measured on a repeated transmission counts too. One good
+  answer took the lead-in from 0.8 s back to 0.6 s and the next transmission
+  was lost. In the simulation of such a path some sessions did not end.

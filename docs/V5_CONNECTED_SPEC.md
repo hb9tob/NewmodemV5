@@ -309,20 +309,19 @@ full are ignored. Packets from bursts and from slices add up.
     burst while slices are wanted: the limit goes up just enough for one more
     profile to be wanted. The count doubles at each new failure, up to 32
     bursts, and starts over when the limit was lifted by the MER.
-- Lead-in: 600 ms at least until the peer has reported on 3 [P] immediate
-  answers, an immediate answer being one that began within 100 ms of the end of what it answers. Only there does the
-  part not heard include the time the radio of the peer takes to receive
-  again after its own transmission; after a pause it is ready, and what it
-  reports then does not count. From there on, the longest part not heard of
-  an immediate answer so far, plus 150 ms [P]: what is lost may change from
-  one transmission to the next, a repeater above all.
+- Lead-in: the longest part the peer did not hear of a transmission so far,
+  plus 150 ms [P], and 600 ms at least until it has reported on 3 [P]
+  immediate answers. What is lost may change from one transmission to the
+  next, a repeater above all: a good one never shortens the lead-in again.
+  - An immediate answer began within 100 ms of the end of what it answers.
+    Only there does a short loss show that a short lead-in is enough, the
+    radio of the peer having to receive again after its own transmission.
   - A shorter lead-in was not enough if the transmission got no answer, if
     only its elements were heard, or, for the called station, if the caller
     repeats a tx_seq already answered. The next ones have 200 ms [P] more
     than that one at least, 600 ms at most after one not heard, 1.5 s [P] at
-    most after two in a row, to the end of the session. The
-    next immediate answer measured takes what exceeds both 600 ms and its
-    own need back.
+    most after two in a row. The next immediate answer measured takes back
+    what exceeds both 600 ms and the longest part not heard plus 150 ms.
   - It is 600 ms at least for CONNECT, ACCEPT and a transmission repeated
     without an answer, 600 ms for a DISC_ACK. An ACCEPT is known not to have
     been heard when the CONNECT of the same round comes again.

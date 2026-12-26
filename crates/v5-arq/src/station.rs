@@ -86,8 +86,8 @@ const LEAD_IN_MEASURED: u32 = 3;
 /// (10 ms, provisional).
 const LEAD_IN_STEP: u8 = 20;
 /// A transmission is an immediate answer up to this long after the end of what
-/// it answers. Only there does the part not heard tell how long the radio of
-/// the peer takes to receive again.
+/// it answers. Only there does a short part not heard show that a short
+/// lead-in is enough: after a pause the radio of the peer receives already.
 const IMMEDIATE_MS: Time = 100;
 /// Transmissions of an object in a row that bring the peer nothing before the
 /// link is given up (provisional).
@@ -475,7 +475,7 @@ struct Session {
     lead_in_sent: u8,
     lead_in: u8,
     lead_in_heard: Option<u8>,
-    /// Longest part not heard of an immediate answer, once one was measured.
+    /// Longest part not heard of a transmission, once one was measured.
     lead_in_lost: Option<u8>,
     /// Transmissions not heard since the last one that was.
     unheard: u32,
@@ -774,10 +774,11 @@ impl Session {
         let (lowest, highest) = LEVEL_RANGE_DBFS;
         self.level_dbfs = (self.level_dbfs + r.level_db).clamp(lowest, highest);
         self.unheard = 0;
-        if let Some(heard) = r.lead_in.filter(|_| self.immediate) {
+        if let Some(heard) = r.lead_in {
             let lost = self.lead_in_sent.saturating_sub(heard);
-            self.lead_in_lost = self.lead_in_lost.max(Some(lost));
-            self.lead_in_measured += 1;
+            let lost = self.lead_in_lost.map_or(lost, |l| l.max(lost));
+            self.lead_in_lost = Some(lost);
+            self.lead_in_measured += u32::from(self.immediate);
             // Heard after all: beyond the long one, losses tell nothing.
             let enough = lost.saturating_add(LEAD_IN_EXTRA).max(LEAD_IN_LONG);
             self.lead_in_least = self.lead_in_least.min(enough);

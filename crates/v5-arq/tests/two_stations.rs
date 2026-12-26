@@ -1354,3 +1354,32 @@ fn a_path_that_loses_unevenly() {
     // One is the first LINK of the caller.
     assert!(polls <= 200 * 5 / 2, "{polls}");
 }
+
+/// Up to 0.75 s lost ahead of half of the transmissions, as in the longest
+/// sessions through La Praz (2026-12-26): once 0.6 s of lead-in proved too
+/// short, it stays longer.
+#[test]
+fn a_path_that_needs_a_longer_lead_in() {
+    let (mut time, mut again) = (0, 0);
+    for seed in 0..200 {
+        let path = Path {
+            delay: 100,
+            cut: 40,
+            reaction: [30, 200],
+            uneven: 750.0,
+            ..FAST
+        };
+        let mut s = Sim::new(path, seed);
+        s.script = [(1, 60), (0, 150), (1, 9), (0, 60_000), (1, 60_000), (0, 3)]
+            .map(|(who, n)| (who, n, 0))
+            .into();
+        s.host(0, 0, call(0, seed as u16 + 1));
+        s.run();
+        s.check_complete();
+        assert!(normal(&s), "{s}");
+        time += s.ended[0].unwrap().0;
+        again += s.air.iter().filter(|a| a.what.contains("POLL")).count();
+    }
+    println!("longer: {} ms on average, {again} polls in 200", time / 200);
+    assert!(again <= 200 * 5, "{again}");
+}
