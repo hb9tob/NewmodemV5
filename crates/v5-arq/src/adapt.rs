@@ -183,6 +183,9 @@ pub struct Adapt {
     failed: Option<Failed>,
     /// Failures since the path was last seen to get better.
     failures: u32,
+    /// The last burst did not fail. What it says of other levels is only an
+    /// estimate, not worth a change if there is margin enough.
+    burst_ok: bool,
     /// The last probe is distorted down to its lowest segment.
     too_loud: bool,
     /// The last probe is too weak up to its highest segment.
@@ -213,6 +216,7 @@ impl Adapt {
             present: 0,
             failed: None,
             failures: 0,
+            burst_ok: false,
             too_loud: false,
             too_weak: false,
         }
@@ -229,6 +233,7 @@ impl Adapt {
         };
         self.levels = segments.iter().map(|s| s.level_db as f64).collect();
         self.present = present;
+        self.burst_ok = false;
         self.bands = (0..first.bands.len())
             .map(|b| {
                 let nsr: Vec<f64> = segments.iter().map(|s| ratio(-s.bands[b].mer_db)).collect();
@@ -304,7 +309,8 @@ impl Adapt {
             .map(|p| p.net_bit_rate())
             .fold(0.0, f64::max);
         let carried = profile.net_bit_rate() * decoded as f64 / sent.max(1) as f64;
-        if most_lost || lost >= LOST_MIN && carried < slower {
+        self.burst_ok = !(most_lost || lost >= LOST_MIN && carried < slower);
+        if !self.burst_ok {
             self.failures += 1;
             self.fail(profile);
         } else {
@@ -419,9 +425,10 @@ impl Adapt {
     }
 
     /// Present level, unless another one within reach is clearly better; the
-    /// lowest of those that are as good. Never higher than needed.
+    /// lowest of those that are as good. Never higher than needed, and no
+    /// change after a burst with margin enough.
     fn best_level(&self) -> usize {
-        if self.bands.is_empty() {
+        if self.bands.is_empty() || self.burst_ok && self.enough(self.present) {
             return self.present;
         }
         let rise = if self.enough(self.present) {
@@ -587,6 +594,32 @@ mod tests {
         let then = a.wanted();
         assert_eq!((then.level_db, then.carrier), (0.0, w.carrier));
         assert_eq!(then.mer_db, w.mer_db);
+    }
+
+    /// Better than the probe let expect, as between the first two radios
+    /// (2026-12-26): what lower levels would give is only an estimate.
+    #[test]
+    fn a_burst_with_margin_enough_keeps_the_level() {
+        let mut a = after(25.0, 3.0, MaxRate::Bd2667);
+        assert_eq!(a.wanted().level_db, 0.0);
+        let fastest = a.ladder[0];
+        a.burst(fastest, Some(30.2), 180, 180);
+        assert_eq!(a.wanted().level_db, 0.0);
+        assert_eq!(a.wanted().carrier, Carrier::Burst(fastest));
+        // A probe measures the lower levels: they count again.
+        a.probe(&probe(40.0, -3.0));
+        assert!(a.wanted().level_db < 0.0);
+    }
+
+    /// Too loud, and not margin enough: turned down after a burst too.
+    #[test]
+    fn a_burst_without_margin_may_lower_the_level() {
+        let mut a = after(22.0, 0.0, MaxRate::Bd2667);
+        assert_eq!(a.wanted().level_db, 0.0);
+        // The path got better, the distortion is what is left.
+        a.burst(a.ladder[0], Some(20.0), 180, 180);
+        assert!(!a.enough(a.present));
+        assert!(a.wanted().level_db < 0.0, "{:?}", a.wanted());
     }
 
     #[test]

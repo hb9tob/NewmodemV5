@@ -281,7 +281,10 @@ full are ignored. Packets from bursts and from slices add up.
 - A station asked for this although its last probe reached -25 dBFS sends
   DISC, reason 3, instead: the call ends and both operators are told whose
   audio is too loud.
-- In session the MER of each burst updates both. The profile wanted is the
+- In session the MER of each burst updates both. After a burst that did not
+  fail, no change of level is asked for while the fastest profile has 4 dB
+  [P] or more over its threshold: only a probe measures the other levels, a
+  burst gives an estimate of them. The profile wanted is the
   fastest one whose threshold plus margin is met; thresholds and margins are
   a table set at step 3, the rule is judged at step 5.
 - A burst fails, whatever the MER, if it decodes less than half of its

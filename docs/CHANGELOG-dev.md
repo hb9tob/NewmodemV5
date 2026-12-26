@@ -3046,3 +3046,10 @@ on its first launches. To see where:
 - Simulation: radios slow to receive again or to transmit, at one end or both.
   948 of 1000 sessions with heavy losses end normally (937 before); a clean
   session is 0.3 s longer.
+
+## 2026-12-26: level kept after a burst with margin enough (branch feat/winlink-tnc)
+
+- 50 kB each way between the FT-991A and the FTX-1, exact, no repeat, about
+  9.5 kbit/s. After a burst at 30.2 dB, better than the probe let expect, the
+  receiver asked for 9 dB less, and the next one was at 24.9 dB.
+- `v5-arq`: such a burst no longer changes the level. A probe still does.
