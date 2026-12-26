@@ -7,7 +7,7 @@ Tous les fichiers se téléchargent sur la page des versions :
 **<https://github.com/hb9tob/NewmodemV5/releases/latest>**
 
 Descendez jusqu'à la rubrique **Assets** : c'est la liste des fichiers.
-Le numéro (par exemple `5.8.2`) change à chaque nouvelle version ; prenez
+Le numéro (par exemple `5.9.0`) change à chaque nouvelle version ; prenez
 toujours la plus récente.
 
 > **Important** : les deux stations doivent avoir NewModem **V5**. L'ancien
@@ -104,7 +104,7 @@ dans le README.
    numéro doit correspondre à votre fichier) :
 
    ```bash
-   sudo apt install ./newmodem-v5_5.8.2_amd64.deb
+   sudo apt install ./newmodem-v5_5.9.0_amd64.deb
    ```
 
 3. Le programme apparaît dans le menu des applications (*newmodem-v5*).
@@ -116,7 +116,7 @@ clic droit → *Propriétés* → *Permissions* → cochez **Autoriser l'exécut
 Ou bien le fichier `.flatpak` (toutes distributions où Flatpak est installé) :
 
 ```bash
-flatpak install --user ./NewModemV5_5.8.2_x86_64.flatpak
+flatpak install --user ./NewModemV5_5.9.0_x86_64.flatpak
 flatpak run io.github.hb9tob.NewModemV5
 ```
 
@@ -133,11 +133,35 @@ ceux du `.deb`.
 2. Dans un terminal, dans le dossier **Téléchargements** :
 
    ```bash
-   sudo apt install ./newmodem-v5_5.8.2_arm64.deb
+   sudo apt install ./newmodem-v5_5.9.0_arm64.deb
    ```
 
 Il faut la version **64 bits** de Raspberry Pi OS (la version 32 bits ne
 convient pas).
+
+---
+
+## Le TNC pour Winlink : un second programme
+
+Pour échanger du courrier Winlink en FM, il y a un programme à part,
+**NewModem V5 TNC**. Il s'installe séparément du modem d'images : vous pouvez
+avoir l'un, l'autre ou les deux.
+
+1. Téléchargez `newmodem-v5-tnc_…_x64-setup.exe` (Windows) et installez-le
+   comme ci-dessus. Il se trouve ensuite dans le menu Démarrer
+   (*newmodem-v5-tnc*).
+2. Dans **Réglages** : choisissez les deux cartes son de la radio et le port
+   COM du PTT, puis essayez **Test PTT**.
+3. Dans **Pat** ou **Winlink Express**, choisissez VARA FM, avec le port TCP
+   **8300**. L'autre station doit avoir le même TNC : il ne parle pas aux
+   modems VARA.
+4. **Si l'entrée son de Windows a « Voice Clarity » ou d'autres
+   améliorations audio, désactivez-les** : elles abîment le signal.
+5. Certains relais retombent après une émission courte : réglez alors
+   **Ouvrir le relais à l'appel**, par exemple à 6 s. Sinon laissez 0.
+
+Ne faites pas tourner les deux programmes en même temps sur la même carte son.
+Les détails sont dans [docs/TNC.md](docs/TNC.md) (en anglais).
 
 ---
 

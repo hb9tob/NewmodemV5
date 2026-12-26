@@ -6061,7 +6061,7 @@ dependencies = [
 
 [[package]]
 name = "v5-cli"
-version = "5.8.2"
+version = "5.9.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -6098,7 +6098,7 @@ dependencies = [
 
 [[package]]
 name = "v5-gui"
-version = "5.8.2"
+version = "5.9.0"
 dependencies = [
  "ab_glyph",
  "dirs 5.0.1",
@@ -6168,7 +6168,7 @@ dependencies = [
 
 [[package]]
 name = "v5-tnc"
-version = "0.1.0"
+version = "5.9.0"
 dependencies = [
  "clap",
  "ctrlc",
@@ -6183,7 +6183,7 @@ dependencies = [
 
 [[package]]
 name = "v5-tnc-gui"
-version = "0.1.0"
+version = "5.9.0"
 dependencies = [
  "dirs 5.0.1",
  "io-audio",

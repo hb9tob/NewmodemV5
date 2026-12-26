@@ -3091,3 +3091,10 @@ on its first launches. To see where:
 - `v5-arq`: a loss measured on a repeated transmission counts too. One good
   answer took the lead-in from 0.8 s back to 0.6 s and the next transmission
   was lost. In the simulation of such a path some sessions did not end.
+
+## Release 5.9.0 (2026-12-26)
+- feat/winlink-tnc merged into main: connected mode in FM and the TNC for
+  Winlink programs, first release. `v5-tnc` and its window take the version
+  of the modem and have an installer of their own, `newmodem-v5-tnc`.
+- Last radio test before it: 50 kB each way through La Praz, INSANE++ both
+  ways, no transmission repeated, no codeword lost, 115 s.

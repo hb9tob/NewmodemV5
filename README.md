@@ -6,6 +6,9 @@ Files and pictures over amateur radio: FM repeaters and the QO-100 satellite.
 **Download / téléchargement: [latest release / dernière version](https://github.com/hb9tob/NewmodemV5/releases/latest)**
 — Windows (installer, portable zip), Linux (`.deb`, AppImage, Flatpak).
 
+**Winlink over FM / Winlink en FM:** separate program *NewModem V5 TNC*, for Pat
+and Winlink Express — [docs/TNC.md](docs/TNC.md).
+
 **Installation: [INSTALL.md](INSTALL.md)** — step-by-step guide, in French /
 guide pas à pas pour débutants.
 
