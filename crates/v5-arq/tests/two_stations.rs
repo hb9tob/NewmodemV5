@@ -56,6 +56,8 @@ struct Path {
     /// Through a repeater that a shorter transmission (ms) opens for a moment
     /// only.
     opens_after: Time,
+    /// Up to this much more is lost ahead of half of the transmissions (ms).
+    uneven: f64,
     /// MER of a 2000 Bd profile at the starting level (dB).
     mer_db: [f64; 2],
     /// How much louder than that the audio of each radio is (dB).
@@ -76,6 +78,7 @@ const SIMPLEX: Path = Path {
     recovery: [0, 0],
     keying: [0, 0],
     opens_after: 0,
+    uneven: 0.0,
     mer_db: [22.0, 19.0],
     loud: [0.0, 0.0],
     lost_s: 0.0,
@@ -440,7 +443,10 @@ impl Sim {
         let last = self.air.iter().rev().find(|x| x.from == other);
         let deaf_until = last.map_or(0, |x| x.end + p.recovery[other]);
         let cut = (p.cut + p.keying[who]).max(deaf_until.saturating_sub(a));
-        let cut = cut + self.through_repeater(now, end);
+        let mut cut = cut + self.through_repeater(now, end);
+        if p.uneven > 0.0 && self.rng.chance(0.5) {
+            cut += self.rng.range(0.6 * p.uneven, p.uneven) as Time;
+        }
         let opening = (t.opening_s * 1000.0) as Time;
         let mut heard = false;
         let burst = matches!(t.elements, Elements::Burst { .. });
@@ -1080,7 +1086,8 @@ fn length_of_a_session() {
         sim.check_complete();
         let t = sim.ended[0].unwrap().0 as f64 / 1e3;
         println!("{size} bytes: {t:.1} s, model {model:.1} s");
-        assert!((t - model).abs() < 4.0, "{sim}");
+        // The model has no long lead-ins at the start.
+        assert!((t - model).abs() < 5.5, "{sim}");
     }
 }
 
@@ -1196,8 +1203,17 @@ fn a_radio_slow_to_receive_again() {
         let s = session(path, seed);
         s.check_complete();
         assert!(normal(&s), "{s}");
-        let polls = s.air.iter().filter(|a| a.what.contains("0.60 s lead-in"));
-        assert!(polls.count() <= 12, "{s}");
+        // Sent again: the same station, the same tx_seq.
+        let number = |a: &Air| {
+            let seq = a.what.split("LINK ").nth(1)?.split(' ').next()?;
+            Some((a.from, seq.to_string()))
+        };
+        let links: Vec<_> = s.air.iter().filter_map(number).collect();
+        let again = links
+            .iter()
+            .enumerate()
+            .filter(|(i, l)| links[..*i].iter().rev().take(4).any(|m| m == *l));
+        assert!(again.count() <= 3, "{s}");
     });
 }
 
@@ -1229,8 +1245,8 @@ fn a_radio_slow_to_transmit() {
             last.what.split(' ').next().unwrap().parse().unwrap()
         };
         let needed = (40 + path.keying[who]) as f64 / 1e3;
-        assert!((needed..needed + 0.1).contains(&lead_in(who)), "{s}");
-        assert!(lead_in(1 - who) < 0.15, "{s}");
+        assert!((needed + 0.1..needed + 0.2).contains(&lead_in(who)), "{s}");
+        assert!(lead_in(1 - who) < 0.25, "{s}");
     });
 }
 
@@ -1303,4 +1319,38 @@ fn a_repeater_to_open() {
             time[i] / 100
         );
     }
+}
+
+/// Nothing lost ahead of one transmission, half a second ahead of the next, as
+/// through La Praz (2026-12-26): one good measurement does not shorten the
+/// lead-in.
+#[test]
+fn a_path_that_loses_unevenly() {
+    let (mut time, mut polls) = (0, 0);
+    for seed in 0..200 {
+        let path = Path {
+            delay: 100,
+            cut: 40,
+            reaction: [30, 200],
+            uneven: 550.0,
+            ..FAST
+        };
+        let mut s = Sim::new(path, seed);
+        s.script = [(1, 60), (0, 150), (1, 9), (0, 5000), (1, 900), (0, 3)]
+            .map(|(who, n)| (who, n, 0))
+            .into();
+        s.host(0, 0, call(0, seed as u16 + 1));
+        s.run();
+        s.check_complete();
+        assert!(normal(&s), "{s}");
+        time += s.ended[0].unwrap().0;
+        polls += s.air.iter().filter(|a| a.what.contains("POLL")).count();
+    }
+    println!(
+        "uneven: {} ms on average, {} polls in 200",
+        time / 200,
+        polls
+    );
+    // One is the first LINK of the caller.
+    assert!(polls <= 200 * 5 / 2, "{polls}");
 }

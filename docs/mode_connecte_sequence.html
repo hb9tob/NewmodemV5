@@ -62,7 +62,7 @@ Chaque station règle aussi <a href="#niveau">son niveau</a> à la demande de l'
 
 <section><h2>2. Ce que contient une émission</h2>
 <div class="strip"><span>Amorce<br>0,06 à 0,6 s</span><span style="background:var(--sk);color:var(--card)">Trame S<br>0,25 s</span><span>Silence<br>20 ms</span><span style="background:var(--bk);color:var(--card);flex:1">Rien, une sonde, des trames L, ou une rafale</span></div>
-<p>La trame S annonce toujours ce qui suit. L'amorce laisse le temps à la radio, au squelch et au relais de s'ouvrir. Elle dure 0,6 s jusqu'à ce que l'autre station l'ait mesurée sur une réponse immédiate, puis se réduit à la partie non entendue, plus 50 ms. Chaque sens a sa propre valeur, qui s'allonge si elle se révèle trop courte, jusqu'à 1,5 s. Pour un relais qui retombe après une émission courte, un réglage fait durer la première émission de l'appelant le temps qu'il faut (6 s par exemple).</p>
+<p>La trame S annonce toujours ce qui suit. L'amorce laisse le temps à la radio, au squelch et au relais de s'ouvrir. Elle dure au moins 0,6 s jusqu'à ce que l'autre station l'ait mesurée sur 3 réponses immédiates, puis se réduit à la plus longue partie non entendue, plus 150 ms. Chaque sens a sa propre valeur, qui s'allonge si elle se révèle trop courte, jusqu'à 1,5 s. Pour un relais qui retombe après une émission courte, un réglage fait durer la première émission de l'appelant le temps qu'il faut (6 s par exemple).</p>
 <div class="scroll"><table>
 <tr><th>Élément</th><th>Modulation</th><th class="n">Durée</th><th class="n">Contenu</th><th>Usage</th></tr>
 <tr><td><b>Trame S</b></td><td>QPSK, LDPC 1/2, 1500 Bd</td><td class="n">0,25 s</td><td class="n">36 octets</td><td>appel, réponse, bilan, annonce, fin ; jusqu'à 18 octets de données</td></tr>

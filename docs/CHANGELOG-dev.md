@@ -3074,3 +3074,11 @@ on its first launches. To see where:
   first transmission that long, and again after 5 s without the peer.
 - `v5-arq`: the lead-in goes up to 1.5 s when 0.6 s proved too short.
   `v5-phy`: the receiver measures it up to there.
+
+## 2026-12-26: lead-in shortened after 3 measurements (branch feat/winlink-tnc)
+
+- La Praz again, the repeater opened first: exact, no codeword lost, but 66 s.
+  The first answer of the FTX-1 lost nothing of its lead-in, which went down
+  to 60 ms at once; the next ones lost 0.37 to 0.60 s and had to be repeated.
+- `v5-arq`: 600 ms at least until 3 immediate answers were measured, then the
+  longest loss plus 150 ms instead of 50.

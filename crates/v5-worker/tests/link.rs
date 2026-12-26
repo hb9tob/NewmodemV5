@@ -282,7 +282,7 @@ fn a_dead_capture_is_reported() {
 #[test]
 fn a_burst_without_its_s_frame() {
     let c: [Callsign; 2] = ["HB9TOB".parse().unwrap(), "HB9TOB-2".parse().unwrap()];
-    let [a, b] = pair(0.02, [Some(0.31), Some(0.36)]);
+    let [a, b] = pair(0.02, [Some(0.85), Some(0.90)]);
     b.ask(LinkRequest::Listen(vec![c[1]]));
     a.ask(LinkRequest::Connect {
         from: c[0],

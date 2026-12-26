@@ -78,7 +78,10 @@ const OPEN_MS: Time = 5000;
 const OPENING_EXTRA_S: f64 = 1.0;
 /// Shortest lead-in, and what is added to the part not heard (10 ms).
 const LEAD_IN_MIN: u8 = 6;
-const LEAD_IN_EXTRA: u8 = 5;
+const LEAD_IN_EXTRA: u8 = 15;
+/// Immediate answers to measure before a lead-in under the long one: what is
+/// lost may change from one transmission to the next (provisional).
+const LEAD_IN_MEASURED: u32 = 3;
 /// Added to a lead-in that was too short for its transmission to be heard
 /// (10 ms, provisional).
 const LEAD_IN_STEP: u8 = 20;
@@ -474,6 +477,10 @@ struct Session {
     lead_in_heard: Option<u8>,
     /// Longest part not heard of an immediate answer, once one was measured.
     lead_in_lost: Option<u8>,
+    /// Transmissions not heard since the last one that was.
+    unheard: u32,
+    /// Immediate answers measured.
+    lead_in_measured: u32,
     /// Shorter ones were not enough.
     lead_in_least: u8,
     /// End of what was last heard of the peer.
@@ -574,6 +581,8 @@ impl Session {
             lead_in: LEAD_IN_LONG,
             lead_in_heard: None,
             lead_in_lost: None,
+            unheard: 0,
+            lead_in_measured: 0,
             lead_in_least: LEAD_IN_MIN,
             heard_at: None,
             immediate: false,
@@ -647,8 +656,9 @@ impl Session {
     /// How long to wait for the S frame of an answer.
     fn answer_ms(&self) -> Time {
         let t = self.turnarounds.iter().max();
-        // That of the peer grows by a step each time it was not heard.
-        let steps = self.tries.min(u8::MAX as u32) as u8;
+        // That of the peer grows by a step each time it was not heard, but
+        // the first.
+        let steps = self.tries.saturating_sub(1).min(u8::MAX as u32) as u8;
         let lead_in = self
             .lead_in_heard
             .map_or(LEAD_IN_LONG, |l| l.max(LEAD_IN_LONG))
@@ -763,9 +773,11 @@ impl Session {
         self.mer_db = r.mer_db;
         let (lowest, highest) = LEVEL_RANGE_DBFS;
         self.level_dbfs = (self.level_dbfs + r.level_db).clamp(lowest, highest);
+        self.unheard = 0;
         if let Some(heard) = r.lead_in.filter(|_| self.immediate) {
             let lost = self.lead_in_sent.saturating_sub(heard);
             self.lead_in_lost = self.lead_in_lost.max(Some(lost));
+            self.lead_in_measured += 1;
             // Heard after all: beyond the long one, losses tell nothing.
             let enough = lost.saturating_add(LEAD_IN_EXTRA).max(LEAD_IN_LONG);
             self.lead_in_least = self.lead_in_least.min(enough);
@@ -773,19 +785,31 @@ impl Session {
         }
     }
 
-    /// The long one until an immediate answer was measured.
+    /// The long one at least until enough immediate answers were measured.
     fn set_lead_in(&mut self) {
+        let least = if self.lead_in_measured < LEAD_IN_MEASURED {
+            LEAD_IN_LONG
+        } else {
+            self.lead_in_least
+        };
         self.lead_in = self
             .lead_in_lost
             .map_or(LEAD_IN_LONG, |l| l.saturating_add(LEAD_IN_EXTRA))
-            .clamp(self.lead_in_least, LEAD_IN_MAX);
+            .clamp(least.max(self.lead_in_least), LEAD_IN_MAX);
     }
 
     /// The last transmission, or its beginning, was not heard: maybe for its
     /// lead-in.
     fn not_heard(&mut self) {
+        self.unheard += 1;
+        // One alone may have been lost for any other reason.
+        let most = if self.unheard < 2 {
+            LEAD_IN_LONG.max(self.lead_in_least)
+        } else {
+            LEAD_IN_MAX
+        };
         let longer = self.lead_in_sent.saturating_add(LEAD_IN_STEP);
-        self.lead_in_least = self.lead_in_least.max(longer.min(LEAD_IN_MAX));
+        self.lead_in_least = self.lead_in_least.max(longer.min(most));
         self.set_lead_in();
     }
 

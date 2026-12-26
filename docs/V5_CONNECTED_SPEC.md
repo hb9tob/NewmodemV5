@@ -213,7 +213,7 @@ full are ignored. Packets from bursts and from slices add up.
   caller waits for a free channel first.
 - Only the caller waits for answers with a timer: the turnaround of the peer
   plus the lead-in (600 ms, more if a longer one was heard, 200 ms more for
-  each try without an answer, 1.5 s at most) and an S frame. The turnaround is the longest of the last 8
+  each try without an answer but the first, 1.5 s at most) and an S frame. The turnaround is the longest of the last 8
   measured, 2.5 s [P] before the first one, plus 0.3 s.
 - No answer: the caller repeats its LINK with POLL, the same tx_seq, the same
   DESCRIPTOR and without FOLLOWS. It never repeats a burst blindly. After 8
@@ -309,16 +309,18 @@ full are ignored. Packets from bursts and from slices add up.
     burst while slices are wanted: the limit goes up just enough for one more
     profile to be wanted. The count doubles at each new failure, up to 32
     bursts, and starts over when the limit was lifted by the MER.
-- Lead-in: 600 ms until the peer has reported on an immediate answer, one
-  that began within 100 ms of the end of what it answers. Only there does the
+- Lead-in: 600 ms at least until the peer has reported on 3 [P] immediate
+  answers, an immediate answer being one that began within 100 ms of the end of what it answers. Only there does the
   part not heard include the time the radio of the peer takes to receive
   again after its own transmission; after a pause it is ready, and what it
   reports then does not count. From there on, the longest part not heard of
-  an immediate answer so far, plus 50 ms [P], at least 60 ms.
+  an immediate answer so far, plus 150 ms [P]: what is lost may change from
+  one transmission to the next, a repeater above all.
   - A shorter lead-in was not enough if the transmission got no answer, if
     only its elements were heard, or, for the called station, if the caller
     repeats a tx_seq already answered. The next ones have 200 ms [P] more
-    than that one at least, 1.5 s [P] at most, to the end of the session. The
+    than that one at least, 600 ms at most after one not heard, 1.5 s [P] at
+    most after two in a row, to the end of the session. The
     next immediate answer measured takes what exceeds both 600 ms and its
     own need back.
   - It is 600 ms at least for CONNECT, ACCEPT and a transmission repeated

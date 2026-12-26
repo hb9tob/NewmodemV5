@@ -292,9 +292,9 @@ fn session_through_a_repeater_with_a_dropout() {
     // A dropout does not end in slices.
     let slow = |l: &String| l.starts_with('A') && l.contains(" L;");
     assert!(!lossy.log.iter().any(slow));
-    // The lead-in shrank to the part lost plus 50 ms.
+    // The lead-in shrank to the part lost plus 150 ms.
     let last = clean.leads[clean.leads.len() - 3];
-    assert!((0.24..=0.29).contains(&last), "{last}");
+    assert!((0.34..=0.39).contains(&last), "{last}");
 }
 
 /// A radio that clips far below the starting level of both stations: a second
