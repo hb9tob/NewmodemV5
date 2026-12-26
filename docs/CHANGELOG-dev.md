@@ -3033,3 +3033,16 @@ on its first launches. To see where:
 - `v5-host`: the two TCP ports stayed open to the end of the program. In the
   window, the TNC could not start again after `Save`, `Stop` or a PTT test
   (os error 10048). Seen while setting up the first two radios.
+
+## 2026-12-26: lead-in measured on immediate answers (branch feat/winlink-tnc)
+
+- First session between two radios (FT-991A calling, FTX-1): 31 to 35 dB both
+  ways, but the answers of the caller with a lead-in of 60 ms were lost, the
+  FTX-1 not receiving again yet. The repeats, after a pause, were heard whole,
+  so the lead-in stayed at 60 ms and the session went round for ever.
+- `v5-arq`: the lead-in stays at 600 ms until it was measured on an immediate
+  answer, each way on its own, and grows when it proved too short.
+- A transfer that does not advance ends the session after 10 reports.
+- Simulation: radios slow to receive again or to transmit, at one end or both.
+  948 of 1000 sessions with heavy losses end normally (937 before); a clean
+  session is 0.3 s longer.

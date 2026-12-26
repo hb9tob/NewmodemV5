@@ -49,6 +49,10 @@ struct Path {
     cut: Time,
     /// End of reception to PTT (ms), both stations.
     reaction: [Time; 2],
+    /// End of its own transmission to receiving again (ms), each station.
+    recovery: [Time; 2],
+    /// PTT to a signal on the air, besides `cut` (ms), each station.
+    keying: [Time; 2],
     /// MER of a 2000 Bd profile at the starting level (dB).
     mer_db: [f64; 2],
     /// How much louder than that the audio of each radio is (dB).
@@ -66,6 +70,8 @@ const SIMPLEX: Path = Path {
     delay: 60,
     cut: 190,
     reaction: [350, 420],
+    recovery: [0, 0],
+    keying: [0, 0],
     mer_db: [22.0, 19.0],
     loud: [0.0, 0.0],
     lost_s: 0.0,
@@ -423,6 +429,9 @@ impl Sim {
         self.at(end, who, Event::Input(Input::Sent));
         let p = self.path;
         let a = now + p.delay;
+        let last = self.air.iter().rev().find(|x| x.from == other);
+        let deaf_until = last.map_or(0, |x| x.end + p.recovery[other]);
+        let cut = (p.cut + p.keying[who]).max(deaf_until.saturating_sub(a));
         let mut heard = false;
         let burst = matches!(t.elements, Elements::Burst { .. });
         let lost = burst && std::mem::take(&mut self.lose_head_of_burst);
@@ -431,14 +440,14 @@ impl Sim {
         let lead = (t.lead_in_s * 1000.0) as Time;
         for (i, h) in t.heads.iter().enumerate() {
             let done = a + lead + (s * (i + 1) as f64) as Time + 40;
-            if lost || p.cut > lead + 20 || self.rng.chance(p.lost_s) {
+            if lost || cut > lead + 20 || self.rng.chance(p.lost_s) {
                 continue;
             }
             heard = i + 1 == t.heads.len();
             let input = Input::Head {
                 bytes: h.encode(),
                 mer_db: self.mer_of(who, 24, t.level_dbfs) + 1.0,
-                lead_in: (i == 0).then_some(((lead.saturating_sub(p.cut)) / 10) as u8),
+                lead_in: (i == 0).then_some(((lead.saturating_sub(cut)) / 10) as u8),
             };
             // Lost if the other one transmits meanwhile: seen when it is
             // over, the event is then dropped.
@@ -456,6 +465,9 @@ impl Sim {
                     continue;
                 }
                 let start = end + p.delay - (l * (f.len() - i) as f64) as Time;
+                if start < deaf_until {
+                    continue;
+                }
                 let bytes = frame.encode();
                 let e = Event::Frame(Input::Frame { bytes, mer_db }, start);
                 self.at(start + l as Time + 60, other, e);
@@ -1135,4 +1147,81 @@ fn progress_of_a_transfer() {
     // Nothing is left on the display after the session.
     assert_eq!(a.last(), Some(&Progress::default()));
     assert_eq!(b.last(), Some(&Progress::default()));
+}
+
+/// A radio slow to receive again after its own transmissions, as seen on the
+/// first two radios (2026-12-26): the lead-in is measured on the answers, and
+/// hardly anything has to be repeated.
+#[test]
+fn a_radio_slow_to_receive_again() {
+    every_seed(300, |seed| {
+        let mut r = Rng::new(seed + 9);
+        let who = seed as usize % 2;
+        let mut path = Path {
+            cut: 40,
+            reaction: [30, 30],
+            ..FAST
+        };
+        path.recovery[who] = r.range(150.0, 550.0) as Time;
+        if r.chance(0.3) {
+            path.recovery[1 - who] = r.range(0.0, 550.0) as Time;
+        }
+        let s = session(path, seed);
+        s.check_complete();
+        assert!(normal(&s), "{s}");
+        let polls = s.air.iter().filter(|a| a.what.contains("0.60 s lead-in"));
+        assert!(polls.count() <= 12, "{s}");
+    });
+}
+
+/// A radio slow to transmit, at one end only: that station takes the longer
+/// lead-in, the other one keeps a short one.
+#[test]
+fn a_radio_slow_to_transmit() {
+    every_seed(200, |seed| {
+        let who = seed as usize % 2;
+        let mut path = Path {
+            cut: 40,
+            reaction: [30, 30],
+            mer_db: [40.0, 40.0],
+            ..FAST
+        };
+        path.keying[who] = Rng::new(seed + 3).range(150.0, 450.0) as Time;
+        let mut s = Sim::new(path, seed);
+        s.script = [(1, 60), (0, 150), (1, 9), (0, 5000), (1, 900), (0, 3)]
+            .map(|(who, n)| (who, n, 0))
+            .into();
+        s.host(0, 0, call(0, 9));
+        s.run();
+        s.check_complete();
+        assert!(normal(&s), "{s}");
+        // The last one in the session, before the end of it.
+        let lead_in = |i: usize| -> f64 {
+            let mut links = s.air.iter().filter(|a| a.from == i);
+            let last = links.rfind(|a| a.what.contains("LINK")).unwrap();
+            last.what.split(' ').next().unwrap().parse().unwrap()
+        };
+        let needed = (40 + path.keying[who]) as f64 / 1e3;
+        assert!((needed..needed + 0.1).contains(&lead_in(who)), "{s}");
+        assert!(lead_in(1 - who) < 0.15, "{s}");
+    });
+}
+
+/// Short frames pass and nothing else: the session does not go on for ever.
+#[test]
+fn a_transfer_that_does_not_advance_ends() {
+    let path = Path {
+        lost_l: 1.0,
+        ..FAST
+    };
+    let mut s = Sim::new(path, 2);
+    s.host(0, 0, call(0, 9));
+    s.host(12_000, 0, Input::Send(vec![1; 60]));
+    s.run();
+    let failed = End::Disconnected(Reason::LinkFailure);
+    assert!(
+        s.ended.iter().all(|e| e.is_some_and(|e| e.1 == failed)),
+        "{s}"
+    );
+    assert!(s.ended[0].unwrap().0 < 60_000, "{s}");
 }

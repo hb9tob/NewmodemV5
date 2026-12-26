@@ -73,6 +73,16 @@ const LEAD_IN_LONG: u8 = 60;
 /// Shortest lead-in, and what is added to the part not heard (10 ms).
 const LEAD_IN_MIN: u8 = 6;
 const LEAD_IN_EXTRA: u8 = 5;
+/// Added to a lead-in that was too short for its transmission to be heard
+/// (10 ms, provisional).
+const LEAD_IN_STEP: u8 = 20;
+/// A transmission is an immediate answer up to this long after the end of what
+/// it answers. Only there does the part not heard tell how long the radio of
+/// the peer takes to receive again.
+const IMMEDIATE_MS: Time = 100;
+/// Transmissions of an object in a row that bring the peer nothing before the
+/// link is given up (provisional).
+const STALLED_MAX: u32 = 10;
 /// Time to find an element once enough of it was received.
 const FIND_MS: Time = 300;
 /// Allowance over the announced length for a reception to be handed over.
@@ -435,6 +445,14 @@ struct Session {
     lead_in_sent: u8,
     lead_in: u8,
     lead_in_heard: Option<u8>,
+    /// Longest part not heard of an immediate answer, once one was measured.
+    lead_in_lost: Option<u8>,
+    /// Shorter ones were not enough.
+    lead_in_least: u8,
+    /// End of what was last heard of the peer.
+    heard_at: Option<Time>,
+    /// The last transmission was an immediate answer.
+    immediate: bool,
     turnarounds: VecDeque<Time>,
     last_ident: Time,
     level_dbfs: f32,
@@ -447,6 +465,8 @@ struct Session {
     outgoing: Option<Outgoing>,
     /// What the peer still wants of `outgoing`.
     need: u16,
+    /// Reports in a row that say it got nothing more.
+    stalled: u32,
     next_object: u8,
     incoming: Incoming,
     /// The peer has more to send.
@@ -520,6 +540,10 @@ impl Session {
             lead_in_sent: LEAD_IN_LONG,
             lead_in: LEAD_IN_LONG,
             lead_in_heard: None,
+            lead_in_lost: None,
+            lead_in_least: LEAD_IN_MIN,
+            heard_at: None,
+            immediate: false,
             turnarounds: VecDeque::new(),
             last_ident: now,
             level_dbfs: config.level_dbfs,
@@ -529,6 +553,7 @@ impl Session {
             level_asked: 0.0,
             outgoing: None,
             need: NEED_UNKNOWN,
+            stalled: 0,
             next_object: 0,
             incoming: Incoming::default(),
             peer_goes_on: false,
@@ -639,6 +664,7 @@ impl Session {
         if !up || matches!(self.turn, Turn::Sending { .. } | Turn::Receiving { .. }) {
             return false;
         }
+        self.heard_at = Some(now);
         self.tries = 0;
         self.idle_polls = 0;
         if let Turn::Free(since) = &mut self.turn {
@@ -660,6 +686,7 @@ impl Session {
                 }
             }
         }
+        self.heard_at = Some(now);
         self.lead_in_heard = lead_in;
         self.tries = 0;
     }
@@ -679,7 +706,8 @@ impl Session {
             profile: w.carrier.code(),
             mer_db: w.mer_db,
             level_db: w.level_db,
-            lead_in: self.lead_in_heard,
+            // That of an earlier transmission if the last S frame was lost.
+            lead_in: self.lead_in_heard.filter(|_| self.headless.is_none()),
         }
     }
 
@@ -692,10 +720,27 @@ impl Session {
         self.mer_db = r.mer_db;
         let (lowest, highest) = LEVEL_RANGE_DBFS;
         self.level_dbfs = (self.level_dbfs + r.level_db).clamp(lowest, highest);
-        if let Some(heard) = r.lead_in {
+        if let Some(heard) = r.lead_in.filter(|_| self.immediate) {
             let lost = self.lead_in_sent.saturating_sub(heard);
-            self.lead_in = (lost + LEAD_IN_EXTRA).clamp(LEAD_IN_MIN, LEAD_IN_LONG);
+            self.lead_in_lost = self.lead_in_lost.max(Some(lost));
+            self.set_lead_in();
         }
+    }
+
+    /// The long one until an immediate answer was measured.
+    fn set_lead_in(&mut self) {
+        self.lead_in = self
+            .lead_in_lost
+            .map_or(LEAD_IN_LONG, |l| l.saturating_add(LEAD_IN_EXTRA))
+            .clamp(self.lead_in_least, LEAD_IN_LONG);
+    }
+
+    /// The last transmission, or its beginning, was not heard: maybe for its
+    /// lead-in.
+    fn not_heard(&mut self) {
+        let longer = self.lead_in_sent.saturating_add(LEAD_IN_STEP);
+        self.lead_in_least = self.lead_in_least.max(longer.min(LEAD_IN_LONG));
+        self.set_lead_in();
     }
 }
 
@@ -1037,6 +1082,7 @@ impl Station {
         }
         heads.push(SFrame { tag: s.tag, body });
         s.lead_in_sent = lead_in;
+        s.immediate = s.heard_at.is_some_and(|t| now <= t + IMMEDIATE_MS);
         s.turn = Turn::Sending { answer };
         out.push(Action::Transmit(Transmission {
             lead_in_s: lead_in as f64 / 100.0,
@@ -1128,6 +1174,7 @@ impl Station {
                 s.outgoing = Some(Outgoing::new(s.next_object, bytes));
                 s.next_object = s.next_object.wrapping_add(1);
                 s.need = NEED_UNKNOWN;
+                s.stalled = 0;
             }
         }
         let heads = 1 + usize::from(now >= s.last_ident + IDENT_MS);
@@ -1183,6 +1230,9 @@ impl Station {
     fn no_answer(&mut self, now: Time, out: &mut Vec<Action>) {
         let s = self.session.as_mut().expect("in a session");
         s.tries += 1;
+        if s.headless.is_none() {
+            s.not_heard();
+        }
         match s.phase {
             Phase::Calling if s.weak && s.tries >= WEAK_TRIES => {
                 s.tries = 0;
@@ -1376,6 +1426,7 @@ impl Station {
         };
         let head = head.clone();
         s.turn = Turn::Free(now);
+        s.heard_at = Some(now);
         match head {
             SBody::Connect {
                 call,
@@ -1469,10 +1520,17 @@ impl Station {
                 if new && (answers || held) {
                     s.follow(&link.report);
                 }
+                // The S frame of the last transmission was not, or the answer
+                // to this one.
+                if !new || held && !answers {
+                    s.not_heard();
+                }
                 if new {
                     s.unreported = 0;
                     if let Some(o) = &s.outgoing {
                         if link.report.object == o.id() {
+                            let nothing = answers && link.report.need == s.need;
+                            s.stalled = if nothing { s.stalled + 1 } else { 0 };
                             s.need = link.report.need;
                         }
                         if s.need == 0 {
@@ -1481,6 +1539,10 @@ impl Station {
                             }
                             out.push(Action::Confirmed(o.len()));
                             s.outgoing = None;
+                        } else if s.stalled >= STALLED_MAX {
+                            s.outgoing = None;
+                            s.phase = Phase::Closing(Reason::LinkFailure);
+                            self.queue.clear();
                         }
                     }
                 }

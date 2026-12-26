@@ -123,7 +123,7 @@ REPORT:
 | 3    | profile wanted: profile_index, or 0xF1 for slices |
 | 4    | MER expected in the band of the profile wanted, from the last signals measured, 0.25 dB steps, 0xFF = none |
 | 5    | level change wanted, signed, 0.5 dB steps |
-| 6    | lead-in heard, 10 ms steps, 0xFF = not measured |
+| 6    | lead-in heard ahead of the last S frame, 10 ms steps, 0xFF = not measured, or only elements were heard since |
 
 DESCRIPTOR: byte 13 is the kind.
 
@@ -237,6 +237,8 @@ full are ignored. Packets from bursts and from slices add up.
   - The sender of the burst takes a number of packets held from what the
     object needs. If nothing is missing, it sends the DESCRIPTOR alone.
   - The timer of the caller leaves time to find a first element.
+- A sender told 10 times in a row [P] that nothing more of its object arrived
+  ends the session, reason link failure.
 - A LINK whose tx_seq was already received is answered again, and its data
   are not delivered twice.
 - A station never keys while it hears a frame addressed to its session.
@@ -296,10 +298,20 @@ full are ignored. Packets from bursts and from slices add up.
     burst while slices are wanted: the limit goes up just enough for one more
     profile to be wanted. The count doubles at each new failure, up to 32
     bursts, and starts over when the limit was lifted by the MER.
-- Lead-in: 600 ms in CONNECT and ACCEPT, then the part the peer did not hear
-  plus 50 ms [P], at least 60 ms. It returns to 600 ms for a transmission
-  repeated without an answer and for a DISC_ACK. This covers the radio, the
-  squelch and a repeater alike.
+- Lead-in: 600 ms until the peer has reported on an immediate answer, one
+  that began within 100 ms of the end of what it answers. Only there does the
+  part not heard include the time the radio of the peer takes to receive
+  again after its own transmission; after a pause it is ready, and what it
+  reports then does not count. From there on, the longest part not heard of
+  an immediate answer so far, plus 50 ms [P], at least 60 ms.
+  - A shorter lead-in was not enough if the transmission got no answer, if
+    only its elements were heard, or, for the called station, if the caller
+    repeats a tx_seq already answered. The next ones have 200 ms [P] more
+    than that one at least, 600 ms at most, to the end of the session.
+  - It is 600 ms for a transmission repeated without an answer and for a
+    DISC_ACK.
+  - Each station has its own: the two directions may differ. This covers the
+    radios, the squelch and a repeater alike.
 
 ## 9. Host interface
 TCP, control port 8300 and data port 8301 by default, with the published
