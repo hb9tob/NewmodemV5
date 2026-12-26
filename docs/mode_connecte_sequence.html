@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mode connecté : de l'appel au transfert, et le choix de la vitesse</title>
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f7f7f5,#15171a);--card:light-dark(#fff,#1e2126);--ink:light-dark(#1d1f23,#e8e9eb);--muted:light-dark(#62666d,#9aa0a8);
+--line:light-dark(#e3e3df,#2f343b);
+--ok:light-dark(#1f8a4c,#5fd08f);--part:light-dark(#c77700,#f0b040);--bad:light-dark(#c62828,#ff7070);
+--ok-bg:light-dark(#e3f4ea,#1d3527);--part-bg:light-dark(#fff1d6,#3a2f18);--bad-bg:light-dark(#fde4e4,#3b1f21);--warn-bg:light-dark(#fff4e5,#3a2c1a)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:0 auto;padding:36px max(16px,3vw) 72px}
+h1{font-size:clamp(26px,3.6vw,38px);line-height:1.1;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lead{margin:0;color:var(--muted);max-width:80ch}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:22px clamp(16px,2.5vw,26px);margin-top:24px}
+h2{font-size:20px;margin:0 0 6px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:15px;margin:14px 0 6px}
+.sub{color:var(--muted);margin:0 0 14px;font-size:14px;max-width:92ch}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin-top:22px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.kpi .v{font-size:clamp(26px,3vw,32px);font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .l{color:var(--muted);font-size:13.5px}
+.kpi.hot{background:var(--warn-bg);border-color:transparent}
+ol,ul{padding-left:22px;margin:8px 0}li{margin:6px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.c{white-space:nowrap;font-variant-numeric:tabular-nums}
+td.m{text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;border-left:2px solid var(--card)}
+td.m small{display:block;font-size:11.5px;color:var(--muted)}
+td.ok{background:var(--ok-bg)}td.part{background:var(--part-bg)}td.bad{background:var(--bad-bg)}td.na{color:var(--muted)}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:999px;background:var(--line);color:var(--ink);white-space:nowrap}
+.note{background:var(--warn-bg);border-radius:8px;padding:10px 14px;margin:12px 0 0;font-size:14.5px}
+code{font:13px ui-monospace,SFMono-Regular,Consolas,monospace}
+footer{color:var(--muted);font-size:13px;margin-top:28px}
+:root{--sk:light-dark(#2f6fb0,#81b8f0);--lk:light-dark(#8a4fb5,#c89bea);--bk:light-dark(#1f8a4c,#5fd08f)}
+.key{display:flex;flex-wrap:wrap;gap:6px 20px;font-size:14px;color:var(--muted);margin:0 0 10px}
+.key i{display:inline-block;width:26px;height:0;border-top:3px solid;vertical-align:middle;margin-right:7px}
+.rate{width:110px;height:8px;background:var(--line);border-radius:4px;overflow:hidden}.rate i{display:block;height:100%;background:var(--bk)}
+.strip{display:flex;gap:3px;margin:12px 0;font-size:13px;overflow-x:auto}.strip span{padding:9px 10px;border-radius:5px;background:var(--line);white-space:nowrap}
+.strip+p{margin-top:0}td:first-child b{white-space:nowrap}.trace{margin:8px 0;line-height:2}.tag.ok{background:var(--ok-bg)}.tag.bad{background:var(--bad-bg)}.tag.part{background:var(--part-bg)}
+section>p{max-width:88ch}
+</style>
+</head>
+<body><main>
+<h1>Mode connecté : de l'appel au transfert, et le choix de la vitesse</h1>
+<p class="lead">Oui, le changement de vitesse est prévu, dans les deux sens. Après chaque rafale, la station qui reçoit demande le mode
+et le niveau de la suivante. Une rafale ratée fait descendre d'un cran ou plus ; une bonne mesure fait remonter, parfois de plusieurs crans.
+Quatre points restent à améliorer, voir <a href="#limites">les limites</a>. État du code au 26 décembre 2026, branche feat/winlink-tnc.</p>
+
+<section><h2>1. Une session complète</h2>
+<p class="sub">Session réelle du 26 décembre entre deux Pat sur câbles virtuels : 120 ko de A vers B, puis 103 ko de B vers A, en 197 s. L'échelle du temps n'est pas respectée.</p>
+<div class="key"><span><i style="color:var(--sk)"></i>trame S seule, ou avec sonde</span><span><i style="color:var(--lk)"></i>avec trame L</span><span><i style="color:var(--bk);border-top-width:6px"></i>rafale haut débit</span></div>
+<div class="scroll"><svg viewBox="0 0 1000 698" role="img" aria-label="Échanges entre A et B, dans l'ordre du temps" style="width:100%;min-width:760px;font:13px system-ui,sans-serif"><defs><marker id="h" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 8 4 0 8z" fill="var(--muted)"/></marker></defs><text x="110" y="22" text-anchor="middle" font-weight="650" fill="var(--ink)">A, appelant</text><text x="560" y="22" text-anchor="middle" font-weight="650" fill="var(--ink)">B, appelé</text><path d="M110 32V692M560 32V692" stroke="var(--line)" stroke-width="2"/><text x="70" y="72" text-anchor="end" fill="var(--muted)">0,0 s</text><line x1="118" y1="68" x2="552" y2="68" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="60" text-anchor="middle" fill="var(--ink)" font-weight="600">→ CONNECT + sonde</text><text x="585" y="72" fill="var(--muted)" font-size="12.5">indicatifs, débit et durée d'émission maximaux</text><text x="70" y="118" text-anchor="end" fill="var(--muted)">1,7 s</text><line x1="552" y1="114" x2="118" y2="114" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="106" text-anchor="middle" fill="var(--ink)" font-weight="600">← ACCEPT + sonde</text><text x="585" y="118" fill="var(--muted)" font-size="12.5">B a mesuré la sonde de A : il lui rend le niveau voulu</text><text x="70" y="164" text-anchor="end" fill="var(--muted)">3,4 s</text><line x1="118" y1="160" x2="552" y2="160" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="152" text-anchor="middle" fill="var(--ink)" font-weight="600">→ LINK 1, demande de réponse</text><text x="585" y="164" fill="var(--muted)" font-size="12.5">A est connecté. A demande INSANE++ et rend compte de la sonde de B</text><text x="70" y="210" text-anchor="end" fill="var(--muted)">4,0 s</text><line x1="552" y1="206" x2="118" y2="206" stroke="var(--lk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="198" text-anchor="middle" fill="var(--ink)" font-weight="600">← LINK 1 + 1 trame L</text><text x="585" y="210" fill="var(--muted)" font-size="12.5">B est connecté. B demande INSANE++ ; le texte vient de son Pat</text><text x="70" y="256" text-anchor="end" fill="var(--muted)">5,5 s</text><line x1="118" y1="252" x2="552" y2="252" stroke="var(--lk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="244" text-anchor="middle" fill="var(--ink)" font-weight="600">→ LINK 2 + 1 trame L</text><text x="585" y="256" fill="var(--muted)" font-size="12.5">petit texte de Pat (annonce des messages)</text><text x="70" y="302" text-anchor="end" fill="var(--muted)">6,9 s</text><line x1="552" y1="298" x2="118" y2="298" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="290" text-anchor="middle" fill="var(--ink)" font-weight="600">← LINK 2</text><text x="585" y="302" fill="var(--muted)" font-size="12.5">reçu ; feu vert de Pat</text><text x="70" y="348" text-anchor="end" fill="var(--muted)">7,5 s</text><line x1="118" y1="344" x2="552" y2="344" stroke="var(--bk)" stroke-width="6" /><text x="335" y="336" text-anchor="middle" fill="var(--ink)" font-weight="600">→ LINK 3 + 180 CW en INSANE++</text><text x="585" y="348" fill="var(--muted)" font-size="12.5">30 s : première partie de l'objet</text><text x="70" y="394" text-anchor="end" fill="var(--muted)">37,5 s</text><line x1="552" y1="390" x2="118" y2="390" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="382" text-anchor="middle" fill="var(--ink)" font-weight="600">← LINK 3</text><text x="585" y="394" fill="var(--muted)" font-size="12.5">bilan : ce qui manque, mode voulu, niveau +3 dB</text><text x="70" y="440" text-anchor="end" fill="var(--muted)">37,9 s</text><line x1="118" y1="436" x2="552" y2="436" stroke="var(--bk)" stroke-width="6" /><text x="335" y="428" text-anchor="middle" fill="var(--ink)" font-weight="600">→ LINK 4 + 131 CW en INSANE++</text><text x="585" y="440" fill="var(--muted)" font-size="12.5">la suite, avec les CW de réparation</text><text x="70" y="486" text-anchor="end" fill="var(--muted)">59,9 s</text><line x1="552" y1="482" x2="118" y2="482" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="474" text-anchor="middle" fill="var(--ink)" font-weight="600">← LINK 4</text><text x="585" y="486" fill="var(--muted)" font-size="12.5">objet complet</text><text x="70" y="532" text-anchor="end" fill="var(--muted)">60,4 s</text><line x1="118" y1="528" x2="552" y2="528" stroke="var(--bk)" stroke-width="6" /><text x="335" y="520" text-anchor="middle" fill="var(--ink)" font-weight="600">→ LINK 5 et 6 : 180 + 90 CW</text><text x="585" y="532" fill="var(--muted)" font-size="12.5">deuxième objet, même principe</text><text x="70" y="578" text-anchor="end" fill="var(--muted)">108,2 s</text><line x1="552" y1="574" x2="118" y2="574" stroke="var(--bk)" stroke-width="6" /><text x="335" y="566" text-anchor="middle" fill="var(--ink)" font-weight="600">← LINK 7 à 10 : 498 CW en INSANE++</text><text x="585" y="578" fill="var(--muted)" font-size="12.5">B envoie ses messages, A rend compte entre les rafales</text><text x="70" y="624" text-anchor="end" fill="var(--muted)">195,2 s</text><line x1="118" y1="620" x2="552" y2="620" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="612" text-anchor="middle" fill="var(--ink)" font-weight="600">→ DISC</text><text x="585" y="624" fill="var(--muted)" font-size="12.5">plus rien à transmettre</text><text x="70" y="670" text-anchor="end" fill="var(--muted)">195,6 s</text><line x1="552" y1="666" x2="118" y2="666" stroke="var(--sk)" stroke-width="2" marker-end="url(#h)"/><text x="335" y="658" text-anchor="middle" fill="var(--ink)" font-weight="600">← DISC_ACK</text><text x="585" y="670" fill="var(--muted)" font-size="12.5">fin confirmée</text></svg></div>
+<p>L'appelant mène la liaison : lui seul relance et surveille les délais. La station appelée ne fait que répondre, et joint ses propres données à sa réponse.</p>
+</section>
+
+<section><h2>2. Ce que contient une émission</h2>
+<div class="strip"><span>Amorce<br>0,06 à 0,6 s</span><span style="background:var(--sk);color:var(--card)">Trame S<br>0,25 s</span><span>Silence<br>20 ms</span><span style="background:var(--bk);color:var(--card);flex:1">Rien, une sonde, des trames L, ou une rafale</span></div>
+<p>La trame S annonce toujours ce qui suit. L'amorce laisse le temps à la radio, au squelch et au relais de s'ouvrir. Elle dure 0,6 s à l'appel, puis se réduit à la partie que l'autre station n'a pas entendue, plus 50 ms.</p>
+<div class="scroll"><table>
+<tr><th>Élément</th><th>Modulation</th><th class="n">Durée</th><th class="n">Contenu</th><th>Usage</th></tr>
+<tr><td><b>Trame S</b></td><td>QPSK, LDPC 1/2, 1500 Bd</td><td class="n">0,25 s</td><td class="n">36 octets</td><td>appel, réponse, bilan, annonce, fin ; jusqu'à 18 octets de données</td></tr>
+<tr><td><b>Trame L</b></td><td>QPSK, LDPC 1/2, 1500 Bd</td><td class="n">0,86 s</td><td class="n">144 octets</td><td>petits textes, ou « tranches » : un demi-paquet RaptorQ quand aucun mode rapide ne passe (environ 1000 bit/s)</td></tr>
+<tr><td><b>Sonde</b></td><td>QPSK connue, 2667 Bd</td><td class="n">0,75 s</td><td class="n">aucun</td><td>5 paliers de niveau : -9, -6, -3, 0 et +3 dB</td></tr>
+<tr><td><b>Rafale</b></td><td>un des 13 modes ci-dessous</td><td class="n">30 s au plus</td><td class="n">216 octets par CW</td><td>les gros objets</td></tr>
+</table></div>
+<p>Pour chaque objet, l'émetteur prend la forme la plus courte à transmettre. Les trames courtes ne changent jamais de modulation.</p>
+</section>
+
+<section><h2>3. Le choix du premier mode rapide</h2>
+<ol>
+<li><b>Mesurer.</b> Chaque station mesure la sonde de l'autre : le MER à chaque palier, dans la bande de chacun des trois débits (2000, 2400 et 2667 Bd).</li>
+<li><b>Régler le niveau.</b> Un palier plus haut ou plus bas n'est demandé que s'il apporte au moins 1 dB de MER. La hausse est limitée à 3 dB par bilan. Si tout est distordu, la sonde est refaite plus bas, jusqu'à -25 dBFS.</li>
+<li><b>Choisir le mode.</b> C'est le plus rapide dont le MER dépasse le seuil d'au moins 1 dB.</li>
+<li><b>Le demander.</b> Le mode et le niveau voulus partent dans la trame S. Chaque sens a son propre mode.</li>
+</ol>
+<div class="scroll"><table>
+<tr><th>Mode</th><th>Constellation</th><th class="n">Bd</th><th class="n">bit/s net</th><th></th><th class="n">Seuil (dB)</th><th class="n">Demandé dès (dB)</th><th class="n">Réparation 5 % dès (dB)</th></tr>
+<tr><td><b>INSANE++</b></td><td>64APSK</td><td class="n">2667</td><td class="n">10537</td><td><div class="rate"><i style="width:100%"></i></div></td><td class="n">17</td><td class="n">18</td><td class="n">19</td></tr><tr><td><b>TURBO++</b></td><td>64APSK</td><td class="n">2400</td><td class="n">9466</td><td><div class="rate"><i style="width:90%"></i></div></td><td class="n">17</td><td class="n">18</td><td class="n">19</td></tr><tr><td><b>INSANE+</b></td><td>32APSK</td><td class="n">2667</td><td class="n">8923</td><td><div class="rate"><i style="width:85%"></i></div></td><td class="n">14,5</td><td class="n">15,5</td><td class="n">16,5</td></tr><tr><td><b>TURBO+</b></td><td>32APSK</td><td class="n">2400</td><td class="n">8020</td><td><div class="rate"><i style="width:76%"></i></div></td><td class="n">14,5</td><td class="n">15,5</td><td class="n">16,5</td></tr><tr><td><b>HIGH++</b></td><td>64APSK</td><td class="n">2000</td><td class="n">7870</td><td><div class="rate"><i style="width:75%"></i></div></td><td class="n">17</td><td class="n">18</td><td class="n">19</td></tr><tr><td><b>HIGH+</b></td><td>32APSK</td><td class="n">2000</td><td class="n">6665</td><td><div class="rate"><i style="width:63%"></i></div></td><td class="n">14,5</td><td class="n">15,5</td><td class="n">16,5</td></tr><tr><td><b>INSANE8</b></td><td>8PSK</td><td class="n">2667</td><td class="n">5574</td><td><div class="rate"><i style="width:53%"></i></div></td><td class="n">10</td><td class="n">11</td><td class="n">12</td></tr><tr><td><b>HIGH</b></td><td>16APSK</td><td class="n">2000</td><td class="n">5550</td><td><div class="rate"><i style="width:53%"></i></div></td><td class="n">11,5</td><td class="n">12,5</td><td class="n">13,5</td></tr><tr><td><b>TURBO8</b></td><td>8PSK</td><td class="n">2400</td><td class="n">5011</td><td><div class="rate"><i style="width:48%"></i></div></td><td class="n">10</td><td class="n">11</td><td class="n">12</td></tr><tr><td><b>HIGH8</b></td><td>8PSK</td><td class="n">2000</td><td class="n">4163</td><td><div class="rate"><i style="width:40%"></i></div></td><td class="n">10</td><td class="n">11</td><td class="n">12</td></tr><tr><td><b>INSANE4</b></td><td>QPSK</td><td class="n">2667</td><td class="n">3716</td><td><div class="rate"><i style="width:35%"></i></div></td><td class="n">7</td><td class="n">8</td><td class="n">9</td></tr><tr><td><b>TURBO4</b></td><td>QPSK</td><td class="n">2400</td><td class="n">3338</td><td><div class="rate"><i style="width:32%"></i></div></td><td class="n">7</td><td class="n">8</td><td class="n">9</td></tr><tr><td><b>HIGH4</b></td><td>QPSK</td><td class="n">2000</td><td class="n">2775</td><td><div class="rate"><i style="width:26%"></i></div></td><td class="n">7</td><td class="n">8</td><td class="n">9</td></tr>
+<tr><td><b>Tranches</b></td><td>QPSK (trames L)</td><td class="n">1500</td><td class="n">1006</td><td><div class="rate"><i style="width:10%"></i></div></td><td class="n" colspan="3">sinon</td></tr>
+</table></div>
+<p class="note">Ces seuils sont provisoires : ils attendent le nouveau simulateur et les enregistrements radio. Un seuil faux donne justement les mauvais choix décrits plus bas.</p>
+</section>
+
+<section><h2>4. Pendant le transfert : une décision par rafale</h2>
+<p>L'objet est découpé en paquets RaptorQ de 216 octets, un par CW. L'émetteur envoie les K paquets nécessaires, plus 5 % de réparation si la marge est bonne (2 dB ou plus), sinon 10 %, et toujours au moins 2.</p>
+<p>À la fin, le récepteur répond par une trame S : combien de paquets manquent, quel mode il veut, quel changement de niveau. L'émetteur applique tout cela à la rafale suivante.</p>
+<ul>
+<li>N'importe quels paquets font l'affaire : ceux reçus dans un mode comptent encore après un changement de mode.</li>
+<li>Seul ce qui manque est complété, avec des paquets nouveaux. Une rafale n'est jamais répétée telle quelle.</li>
+<li>Le mode ne change pas au milieu d'une rafale : une erreur de choix coûte donc au plus une rafale, 30 s.</li>
+</ul>
+</section>
+
+<section><h2>5. Et si le mode est mal choisi ?</h2>
+<h3>Trop rapide</h3>
+<div class="scroll"><table>
+<tr><th>Ce qui arrive</th><th>Ce que fait le modem</th></tr>
+<tr><td>Quelques CW perdus, moins que la réparation</td><td>Rien à renvoyer, l'objet est complet.</td></tr>
+<tr><td>Plus de pertes, mais au moins la moitié des CW décodés</td><td>Une rafale courte complète ce qui manque. Le mode ne baisse que si le MER mesuré a baissé.</td></tr>
+<tr><td>Moins de la moitié décodés</td><td>Le mode est déclaré en échec, quel que soit le MER. Le suivant doit être plus lent, avec un seuil égal ou plus bas. Si le MER mesuré a chuté, la descente peut sauter plusieurs crans ; une seule rafale ratée ne compte que pour 3 dB au plus.</td></tr>
+<tr><td>Même HIGH4 échoue</td><td>Passage aux tranches en trames L, environ 1000 bit/s.</td></tr>
+<tr><td>Trame S de la rafale perdue</td><td>Le récepteur retrouve quand même les supertrames, garde leurs paquets et indique combien il en a.</td></tr>
+<tr><td>Pas de réponse du tout</td><td>L'appelant relance avec une trame S seule, sans renvoyer la rafale. Après 8 relances, la liaison est déclarée perdue.</td></tr>
+</table></div>
+<p>Descente calculée avec le code actuel. Départ à 20 dB, puis des rafales où 20 CW sur 150 passent, à 10 dB mesurés :</p>
+<p class="trace"><span class="tag bad">INSANE++</span> <span aria-hidden="true">→</span> <span class="tag bad">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag bad">INSANE+</span> <span aria-hidden="true">→</span> <span class="tag bad">INSANE8</span> <span aria-hidden="true">→</span> <span class="tag ">HIGH8</span></p>
+<h3>Trop prudent</h3>
+<p>Chaque rafale reçue met à jour le MER. Dès que la marge suffit pour un mode plus rapide, il est demandé pour la rafale suivante, sans passer par les crans intermédiaires. Avec 15, puis 19, puis 25 dB mesurés :</p>
+<p class="trace"><span class="tag ok">INSANE8</span> <span aria-hidden="true">→</span> <span class="tag ok">HIGH+</span> <span aria-hidden="true">→</span> <span class="tag ok">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag ok">INSANE++</span></p>
+<p>Il n'y a pas de rafale d'essai : la montée vient de la mesure, jamais d'une tentative au hasard.</p>
+</section>
+
+<section id="limites"><h2>6. Les limites actuelles</h2>
+<p class="sub">Constatées en faisant tourner le code de choix du mode sur ces cas. Rien n'est encore corrigé.</p>
+<h3>Aller-retour entre deux modes</h3>
+<p>Un échec est oublié dès qu'une rafale passe entièrement. Si le MER reste bon mais que le mode rapide ne passe pas (seuil trop optimiste, évanouissements), une rafale sur deux est perdue :</p>
+<p class="trace"><span class="tag bad">INSANE++</span> <span aria-hidden="true">→</span> <span class="tag ok">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag bad">INSANE++</span> <span aria-hidden="true">→</span> <span class="tag ok">TURBO++</span> <span aria-hidden="true">→</span> <span class="tag ">…</span></p>
+<p><b>Proposition :</b> retenir l'échec, et ne réessayer ce mode que si le MER a monté d'environ 2 dB, ou après plusieurs rafales réussies.</p>
+<h3>Bloqué en tranches</h3>
+<p>Après un échec de HIGH4, la liaison reste en trames L jusqu'à la fin de la session, même si le signal redevient excellent (essayé avec 35 dB) : seule une rafale réussie efface l'échec, et il n'y en a plus.</p>
+<p><b>Proposition :</b> effacer l'échec quand les trames courtes montrent une marge nette.</p>
+<h3>Pertes moyennes répétées</h3>
+<p>Avec 60 % des CW décodés à chaque fois et un MER qui reste bon, le mode ne descend jamais. Le transfert avance, mais 40 % du temps d'antenne est perdu, ce qui peut être pire que le mode du dessous.</p>
+<p><b>Proposition :</b> comparer le débit réellement obtenu avec celui du mode inférieur, et descendre si celui-ci ferait mieux.</p>
+<h3>Niveau qui monte sans besoin</h3>
+<p>Sur câble, à 49 dB de MER, chaque station a quand même demandé +3 dB, car un palier plus haut améliorait encore la mesure. Le niveau trouvé est gardé, donc il monte à chaque session, jusqu'à 0 dBFS.</p>
+<p><b>Proposition :</b> ne plus demander de hausse quand le mode le plus rapide a déjà sa marge.</p>
+</section>
+<footer>Sources : docs/V5_CONNECTED_SPEC.md (sections 3 à 8), crates/v5-arq/src/adapt.rs, station.rs et outgoing.rs, journaux de la session du 26 décembre 2026.</footer>
+</main></body></html>
