@@ -41,6 +41,8 @@ const GOOD_MARGIN_DB: f64 = 2.0;
 const ENOUGH_MARGIN_DB: f64 = 4.0;
 /// Largest rise of the level within a probe (dB).
 const LEVEL_RISE_MAX_DB: f64 = 3.0;
+/// Most the level is lowered at once after a failed burst (dB).
+const LEVEL_FALL_MAX_DB: f64 = 3.0;
 /// Gain of MER worth a change of level (dB).
 const LEVEL_GAIN_MIN_DB: f64 = 1.0;
 /// Asked beyond the lowest segment of a probe that is too loud everywhere, or
@@ -183,9 +185,17 @@ pub struct Adapt {
     failed: Option<Failed>,
     /// Failures since the path was last seen to get better.
     failures: u32,
-    /// The last burst did not fail. What it says of other levels is only an
-    /// estimate, not worth a change if there is margin enough.
-    burst_ok: bool,
+    /// What was received since the last probe, if anything: it went well.
+    /// What it says of other levels is only an estimate.
+    last_ok: Option<bool>,
+    /// How far the MER of the last burst was from the one kept of it (dB).
+    apart_db: f64,
+    /// Lowered after a failed burst: level before, MER there in each band.
+    lowered: Option<(usize, Vec<f64>)>,
+    /// That was no better: the level to go back to.
+    back: Option<usize>,
+    /// Nor is a lower level tried again before a probe.
+    lowering_failed: bool,
     /// The last probe is distorted down to its lowest segment.
     too_loud: bool,
     /// The last probe is too weak up to its highest segment.
@@ -216,7 +226,11 @@ impl Adapt {
             present: 0,
             failed: None,
             failures: 0,
-            burst_ok: false,
+            last_ok: None,
+            apart_db: 0.0,
+            lowered: None,
+            back: None,
+            lowering_failed: false,
             too_loud: false,
             too_weak: false,
         }
@@ -233,7 +247,10 @@ impl Adapt {
         };
         self.levels = segments.iter().map(|s| s.level_db as f64).collect();
         self.present = present;
-        self.burst_ok = false;
+        self.last_ok = None;
+        self.lowered = None;
+        self.back = None;
+        self.lowering_failed = false;
         self.bands = (0..first.bands.len())
             .map(|b| {
                 let nsr: Vec<f64> = segments.iter().map(|s| ratio(-s.bands[b].mer_db)).collect();
@@ -282,6 +299,7 @@ impl Adapt {
             let b = &self.bands[self.slowest()];
             let same_power = mer_db - 10.0 * (SAMPLE_RATE / b.sps as f64 / rs).log10();
             self.measured(self.slowest(), same_power);
+            self.last_ok = Some(true);
             self.passed(1);
         }
     }
@@ -300,6 +318,14 @@ impl Adapt {
         if let (Some(m), Some(b)) = (mer_db, self.band(profile)) {
             let least = self.mer_db(b, self.present) - FAILED_DROP_MAX_DB;
             self.measured(b, if most_lost { m.max(least) } else { m });
+            self.apart_db = m - self.mer_db(b, self.present);
+        }
+        if let Some((level, before)) = self.lowered.take() {
+            let now = mer_db.zip(self.band(profile));
+            if now.is_none_or(|(m, b)| m <= before[b]) {
+                self.back = Some(level);
+                self.lowering_failed = true;
+            }
         }
         // Or the next profile down would have carried more in the same time.
         let slower = self
@@ -309,8 +335,9 @@ impl Adapt {
             .map(|p| p.net_bit_rate())
             .fold(0.0, f64::max);
         let carried = profile.net_bit_rate() * decoded as f64 / sent.max(1) as f64;
-        self.burst_ok = !(most_lost || lost >= LOST_MIN && carried < slower);
-        if !self.burst_ok {
+        let failed = most_lost || lost >= LOST_MIN && carried < slower;
+        self.last_ok = Some(!failed);
+        if failed {
             self.failures += 1;
             self.fail(profile);
         } else {
@@ -360,6 +387,11 @@ impl Adapt {
     pub fn level_changed(&mut self, change_db: f32) {
         self.too_loud = false;
         self.too_weak = false;
+        self.back = None;
+        self.lowered = (change_db < 0.0 && self.last_ok == Some(false)).then(|| {
+            let mer = |b| self.mer_db(b, self.present) + self.apart_db;
+            (self.present, (0..self.bands.len()).map(mer).collect())
+        });
         let now = self.levels[self.present] + change_db as f64;
         self.present = (0..self.levels.len())
             .min_by(|&a, &b| {
@@ -425,20 +457,29 @@ impl Adapt {
     }
 
     /// Present level, unless another one within reach is clearly better; the
-    /// lowest of those that are as good. Never higher than needed, and no
-    /// change after a burst with margin enough.
+    /// lowest of those that are as good. Never higher than needed. Only a
+    /// probe lowers it by more than a step, and nothing received well does.
     fn best_level(&self) -> usize {
-        if self.bands.is_empty() || self.burst_ok && self.enough(self.present) {
+        if self.bands.is_empty() {
             return self.present;
+        }
+        if let Some(level) = self.back {
+            return level;
         }
         let rise = if self.enough(self.present) {
             0.0
         } else {
             LEVEL_RISE_MAX_DB
         };
+        let fall = match self.last_ok {
+            None => f64::INFINITY,
+            Some(false) if !self.lowering_failed => LEVEL_FALL_MAX_DB,
+            Some(_) => 0.0,
+        };
         let limit = self.levels[self.present] + rise + 1e-6;
+        let floor = self.levels[self.present] - fall - 1e-6;
         let reach: Vec<usize> = (0..self.levels.len())
-            .filter(|&i| self.levels[i] <= limit)
+            .filter(|&i| (floor..=limit).contains(&self.levels[i]))
             .collect();
         let best = reach
             .iter()
@@ -599,27 +640,45 @@ mod tests {
     /// Better than the probe let expect, as between the first two radios
     /// (2026-12-26): what lower levels would give is only an estimate.
     #[test]
-    fn a_burst_with_margin_enough_keeps_the_level() {
+    fn a_burst_received_well_never_lowers_the_level() {
         let mut a = after(25.0, 3.0, MaxRate::Bd2667);
         assert_eq!(a.wanted().level_db, 0.0);
         let fastest = a.ladder[0];
         a.burst(fastest, Some(30.2), 180, 180);
         assert_eq!(a.wanted().level_db, 0.0);
+        // Less margin, as through the repeater HB9MM.
+        a.burst(fastest, Some(22.9), 179, 180);
+        assert!(a.wanted().level_db >= 0.0);
         assert_eq!(a.wanted().carrier, Carrier::Burst(fastest));
         // A probe measures the lower levels: they count again.
         a.probe(&probe(40.0, -3.0));
         assert!(a.wanted().level_db < 0.0);
     }
 
-    /// Too loud, and not margin enough: turned down after a burst too.
+    /// A burst that fails by distortion lowers the level by a step, taken back if the next
+    /// one is no better.
     #[test]
-    fn a_burst_without_margin_may_lower_the_level() {
-        let mut a = after(22.0, 0.0, MaxRate::Bd2667);
-        assert_eq!(a.wanted().level_db, 0.0);
-        // The path got better, the distortion is what is left.
-        a.burst(a.ladder[0], Some(20.0), 180, 180);
-        assert!(!a.enough(a.present));
-        assert!(a.wanted().level_db < 0.0, "{:?}", a.wanted());
+    fn a_failed_burst_lowers_the_level_by_one_step() {
+        let failed = || {
+            let mut a = after(22.0, 0.0, MaxRate::Bd2667);
+            assert_eq!(a.wanted().level_db, 0.0);
+            a.burst(a.ladder[0], Some(20.0), 40, 180);
+            assert_eq!(a.wanted().level_db, -3.0);
+            a.level_changed(-3.0);
+            a
+        };
+        for worse in [Some(14.0), None] {
+            let mut a = failed();
+            a.burst(a.ladder[0], worse, 20, 180);
+            assert_eq!(a.wanted().level_db, 3.0);
+            a.level_changed(3.0);
+            // Not tried again.
+            a.burst(a.ladder[0], Some(20.0), 40, 180);
+            assert!(a.wanted().level_db >= 0.0);
+        }
+        let mut better = failed();
+        better.burst(better.ladder[0], Some(26.0), 180, 180);
+        assert_eq!(better.wanted().level_db, 0.0);
     }
 
     #[test]

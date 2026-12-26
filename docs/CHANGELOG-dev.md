@@ -3053,3 +3053,13 @@ on its first launches. To see where:
   9.5 kbit/s. After a burst at 30.2 dB, better than the probe let expect, the
   receiver asked for 9 dB less, and the next one was at 24.9 dB.
 - `v5-arq`: such a burst no longer changes the level. A probe still does.
+
+## 2026-12-26: no lower level on an estimate (branch feat/winlink-tnc)
+
+- 50 kB each way through the repeater HB9MM, exact, 111 s in all. After 179
+  codewords out of 180 at 22.9 dB the receiver asked for 9 dB less: the next
+  burst was at 16.1 dB and lost 27 codewords out of 62. The margin of 4 dB
+  asked for by the previous rule was not there.
+- `v5-arq`: nothing received well lowers the level any more. A failed burst
+  lowers it by 3 dB at most, taken back if the next one is no better. Only a
+  probe asks for more. Replaces the rule of the previous entry.
