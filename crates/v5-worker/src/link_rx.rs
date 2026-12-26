@@ -11,6 +11,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use v5_arq::frame::{LFrame, SFrame};
 use v5_arq::station::{Expect, Received, Search as Wanted, Superframe};
 use v5_phy::ctrl::FLAG_LAST_SF;
 use v5_phy::rx::connected::{BurstDecoder, FoundSf, Place, SuperframeSearch};
@@ -269,7 +270,7 @@ impl LinkReceiver {
         let Some(head) = self.found.pop_front() else {
             return self.headless(ring);
         };
-        self.scope = Some(short_scope(&head));
+        self.scope = short_scope(&head).or(self.scope.take());
         let length = ShortKind::S.duration_s() * FS;
         let follows = self
             .last
@@ -294,7 +295,7 @@ impl LinkReceiver {
                     self.strays.extend(new.filter(|f| f.bytes.is_some()));
                 }
                 let f = self.strays.pop_front()?;
-                self.scope = Some(short_scope(&f));
+                self.scope = short_scope(&f).or(self.scope.take());
                 let busy = f.start + 2.0 * ShortKind::L.duration_s() * FS + FIND;
                 Some(Heard::Frame(f.bytes?, f.mer_db, busy as u64))
             }
@@ -363,9 +364,7 @@ impl LinkReceiver {
             }
             Under::Frames { last, got } => {
                 for f in self.l.step(ring) {
-                    if f.bytes.is_some() {
-                        self.scope = Some(short_scope(&f));
-                    }
+                    self.scope = short_scope(&f).or(self.scope.take());
                     got.extend(f.bytes.map(|b| (b, f.mer_db)));
                 }
                 // A clock offset moves the last one by a few milliseconds.
@@ -416,12 +415,18 @@ fn scope(sf: &SfResult) -> Option<Scope> {
     })
 }
 
-fn short_scope(f: &ShortFrame) -> Scope {
-    Scope {
+/// `None` unless its CRC is right: noise passes the parity checks at times.
+fn short_scope(f: &ShortFrame) -> Option<Scope> {
+    let bytes = f.bytes.as_ref()?;
+    let valid = match f.kind {
+        ShortKind::S => SFrame::decode(bytes).is_ok(),
+        ShortKind::L => LFrame::decode(bytes).is_ok(),
+    };
+    valid.then(|| Scope {
         profile: None,
         mer_db: f.mer_db,
         symbols: f.symbols.clone(),
-    }
+    })
 }
 
 /// (ESI, bytes) of the codewords of `sf`.
