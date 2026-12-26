@@ -3027,3 +3027,9 @@ on its first launches. To see where:
 - Simulation: 937 of 1000 sessions with heavy losses end normally (947
   before), clean sessions last as long. The simulated probe is now limited to
   0 dBFS, as the real one. `V5_CONNECTED_SPEC.md` section 8 updated.
+
+## 2026-12-26: ports of the TNC freed when it stops (branch feat/winlink-tnc)
+
+- `v5-host`: the two TCP ports stayed open to the end of the program. In the
+  window, the TNC could not start again after `Save`, `Stop` or a PTT test
+  (os error 10048). Seen while setting up the first two radios.
