@@ -2996,3 +2996,15 @@ on its first launches. To see where:
   clipping input. One window per radio. French and English.
 - Two windows with two Pat on the cables: 20 kB and 3 kB exchanged, exact; the
   TNC stops cleanly when the window is closed. Not tried yet: PTT test, radios.
+
+## 2026-12-26: transfer shown in the TNC window (branch feat/winlink-tnc)
+
+- `v5-arq`: `Station::progress()`, RaptorQ packets confirmed, sent and to
+  send, received and to receive. The receiver knows the size of the object
+  announced and that others follow, not their size. No change on the air.
+- `v5-worker`: `LinkEvent::Progress`, codeword by codeword while a burst is
+  sent (from the airtime) and by superframe while one is received. The
+  constellation of short frames is given too.
+- `v5-tnc-gui`: one bar each way with the codewords done and left; the
+  constellation shows short frames, and is erased 3 s after the last
+  reception.

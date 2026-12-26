@@ -9,8 +9,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use v5_arq::frame::{Callsign, Descriptor, MaxRate, Reason, SBody, SFrame};
 use v5_arq::outgoing::Elements;
 use v5_arq::station::{
-    announced, Action, Config, End, Expect, Input, Received, Search, Station, Superframe, Time,
-    Transmission,
+    announced, Action, Config, End, Expect, Input, Progress, Received, Search, Station, Superframe,
+    Time, Transmission,
 };
 use v5_dsp::profile_types::ConstellationType as C;
 use v5_phy::connected::BurstPlan;
@@ -160,6 +160,8 @@ struct Sim {
     connected: [Option<Time>; 2],
     ended: [Option<(Time, End)>; 2],
     now: Time,
+    /// What each operator was shown, at each change.
+    progress: [Vec<Progress>; 2],
     /// Dialogue of the hosts: (who, bytes, time to prepare it in ms).
     script: std::collections::VecDeque<(usize, usize, Time)>,
 }
@@ -207,6 +209,7 @@ impl Sim {
             connected: [None, None],
             ended: [None, None],
             now: 0,
+            progress: Default::default(),
             script: Default::default(),
         }
     }
@@ -344,11 +347,21 @@ impl Sim {
                 }
             };
             let actions = self.stations[who].handle(self.now, input);
+            self.show(who);
             for a in actions {
                 self.act(who, a);
             }
         }
         panic!("the session never ends: {self}");
+    }
+
+    fn show(&mut self, who: usize) {
+        let p = self.stations[who].progress();
+        assert!(p.confirmed <= p.sent && p.sent <= p.to_send, "{p:?}");
+        assert!(p.to_receive.is_none_or(|n| p.received <= n), "{p:?}");
+        if self.progress[who].last() != Some(&p) {
+            self.progress[who].push(p);
+        }
     }
 
     fn act(&mut self, who: usize, a: Action) {
@@ -1064,4 +1077,39 @@ fn a_burst_whose_head_is_lost() {
             assert_eq!(bursts, 1 + usize::from(seed % 2 == 0), "{sim}");
         }
     }
+}
+
+/// Two objects one way, then one back: what the operators are shown.
+#[test]
+fn progress_of_a_transfer() {
+    let (first, second, back) = (65_535usize.div_ceil(216), 160, 30_000usize.div_ceil(216));
+    let mut sim = Sim::new(SIMPLEX, 4);
+    sim.host(0, 0, call(0, 9));
+    sim.host(12_000, 0, Input::Send(vec![1; 65_535 + 34_465]));
+    sim.host(105_000, 1, Input::Send(vec![2; 30_000]));
+    sim.host(150_000, 0, Input::Disconnect);
+    sim.run();
+    sim.check_complete();
+    let [a, b] = &sim.progress;
+    let all = first + second;
+    // Everything is counted from the start, and each packet once.
+    assert!(a.iter().any(|p| p.confirmed == 0 && p.to_send == all));
+    assert!(a.iter().any(|p| p.confirmed == 0 && p.sent > 0));
+    assert!(a.iter().any(|p| p.confirmed == all && p.to_send == all));
+    // The peer learns of the objects one after the other.
+    let received = |received, k, more| {
+        b.iter()
+            .any(|p| (p.received, p.to_receive, p.more) == (received, Some(k), more))
+    };
+    assert!(received(0, first, true), "{b:?}");
+    assert!(received(first, all, false), "{b:?}");
+    assert!(received(all, all, false), "{b:?}");
+    // The next transfer counts from 0.
+    assert!(b.iter().any(|p| p.confirmed == back && p.to_send == back));
+    assert!(a
+        .iter()
+        .any(|p| p.received == back && p.to_receive == Some(back)));
+    // Nothing is left on the display after the session.
+    assert_eq!(a.last(), Some(&Progress::default()));
+    assert_eq!(b.last(), Some(&Progress::default()));
 }

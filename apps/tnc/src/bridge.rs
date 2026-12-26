@@ -168,6 +168,7 @@ impl Bridge {
             }
             LinkEvent::Log(_)
             | LinkEvent::Status(_)
+            | LinkEvent::Progress(_)
             | LinkEvent::Scope(_)
             | LinkEvent::InputPeak(_) => {}
         }

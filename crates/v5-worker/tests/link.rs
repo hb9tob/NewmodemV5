@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use v5_arq::frame::{Callsign, MaxRate, Reason};
-use v5_arq::station::{Config, Doing, End};
+use v5_arq::station::{Config, Doing, End, Progress};
 use v5_phy::pn::Xorshift64Star;
 use v5_worker::link_worker::LINK_RING;
 use v5_worker::{spawn_link_worker, Air, AudioRing, LinkEvent, LinkRequest};
@@ -132,6 +132,7 @@ impl Side {
                     | LinkEvent::Ptt(_)
                     | LinkEvent::Busy(_)
                     | LinkEvent::Status(_)
+                    | LinkEvent::Progress(_)
                     | LinkEvent::Scope(_)
                     | LinkEvent::InputPeak(_)
             ) {
@@ -174,7 +175,8 @@ fn session(noise: f32) {
     }
     // The 6000 bytes at least went in superframes.
     let shown = shown.into_inner();
-    assert!(!shown.is_empty());
+    assert!(shown.iter().any(|s| s.profile.is_some()));
+    assert!(shown.iter().any(|s| s.profile.is_none()));
     assert!(shown
         .iter()
         .all(|s| s.mer_db > 10.0 && s.symbols.len() > 100));
@@ -207,9 +209,44 @@ fn no_answer() {
     assert_eq!(got, [LinkEvent::Ended(End::NoAnswer)]);
     assert!(b.events.try_iter().all(|e| match e {
         LinkEvent::Status(s) => s.doing == Doing::Idle,
+        LinkEvent::Scope(s) => s.profile.is_none(),
         LinkEvent::Log(_) | LinkEvent::Busy(_) | LinkEvent::InputPeak(_) => true,
         _ => false,
     }));
+}
+
+/// Both operators see a burst go by, codeword after codeword.
+#[test]
+fn progress_during_a_burst() {
+    let c: [Callsign; 2] = ["HB9TOB".parse().unwrap(), "HB9TOB-2".parse().unwrap()];
+    let [a, b] = pair(0.02, [None, None]);
+    b.ask(LinkRequest::Listen(vec![c[1]]));
+    a.ask(LinkRequest::Connect {
+        from: c[0],
+        to: c[1],
+    });
+    a.until(|e| matches!(e, LinkEvent::Connected { .. }));
+    let object: Vec<u8> = (0..12_000u32).map(|i| ((i * i) >> 3) as u8).collect();
+    let k = object.len().div_ceil(216);
+    a.ask(LinkRequest::Send(object.clone()));
+    let watch = |side: &Side, last: LinkEvent| {
+        let seen: RefCell<Vec<Progress>> = RefCell::default();
+        side.until(|e| {
+            if let LinkEvent::Progress(p) = e {
+                seen.borrow_mut().push(*p);
+            }
+            *e == last
+        });
+        seen.into_inner()
+    };
+    let sent = watch(&a, LinkEvent::Confirmed(object.len()));
+    let got = watch(&b, LinkEvent::Deliver(object));
+    let steps: Vec<usize> = sent.iter().map(|p| p.sent).collect();
+    assert!(steps.is_sorted() && steps.len() > 20, "{steps:?}");
+    assert!(sent.iter().all(|p| p.to_send == k && p.confirmed == 0));
+    // One superframe at least before the end of the burst.
+    let part = |p: &Progress| p.received > 0 && p.received < k && p.to_receive == Some(k);
+    assert!(got.iter().any(part), "{got:?}");
 }
 
 #[test]

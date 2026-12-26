@@ -33,12 +33,34 @@ pub struct Incoming {
     open: Option<Body>,
     /// (object, need) of the REPORT.
     report: Option<(u8, u16)>,
+    /// Packets of the coded objects delivered.
+    delivered_packets: usize,
 }
 
 impl Incoming {
     /// (object, need) to report: about the object announced last.
     pub fn report(&self) -> (u8, u16) {
         self.report.unwrap_or((self.expected, NEED_UNKNOWN))
+    }
+
+    /// Packets of all the coded objects delivered so far (their K).
+    pub fn delivered_packets(&self) -> usize {
+        self.delivered_packets
+    }
+
+    /// Object to be delivered next.
+    pub fn expected(&self) -> u8 {
+        self.expected
+    }
+
+    /// Packets held of the object being received, and its K once announced.
+    /// `None` if there is none, or not in packets.
+    pub fn packets(&self) -> Option<(usize, Option<usize>)> {
+        match self.open.as_ref()? {
+            Body::Texts(_) => None,
+            Body::Held { packets, .. } => Some((packets.len(), None)),
+            Body::Coded { rx, .. } => Some((rx.received(), Some(rx.info().k()))),
+        }
     }
 
     fn delivered(&mut self, bytes: Vec<u8>) -> Vec<u8> {
@@ -226,7 +248,10 @@ impl Incoming {
             }
             Some(Body::Coded { rx, halves }) => match rx.state() {
                 ObjectState::Needs(n) => (n as u16, None),
-                ObjectState::Complete(b) => (0, Some(b)),
+                ObjectState::Complete(b) => {
+                    self.delivered_packets += rx.info().k();
+                    (0, Some(b))
+                }
                 ObjectState::Corrupt => {
                     halves.clear();
                     (NEED_UNKNOWN, None)

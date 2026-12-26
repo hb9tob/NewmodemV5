@@ -118,10 +118,11 @@ enum Under {
     },
 }
 
-/// Constellation of a superframe, for display.
+/// Constellation of a superframe or of a short frame, for display.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scope {
-    pub profile: &'static Profile,
+    /// `None`: a short frame.
+    pub profile: Option<&'static Profile>,
     pub mer_db: f64,
     /// Equalised data symbols (re, im), some of them.
     pub symbols: Vec<[f32; 2]>,
@@ -142,7 +143,7 @@ pub struct LinkReceiver {
     strays: VecDeque<ShortFrame>,
     /// Elements without an S frame start after this position.
     from: f64,
-    /// Of the last superframe demodulated, until taken.
+    /// Of the last superframe or short frame decoded, until taken.
     scope: Option<Scope>,
 }
 
@@ -169,9 +170,18 @@ impl LinkReceiver {
         }
     }
 
-    /// The last superframe demodulated since the previous call.
+    /// The last superframe or short frame decoded since the previous call.
     pub fn take_scope(&mut self) -> Option<Scope> {
         self.scope.take()
+    }
+
+    /// Packets decoded in the elements being received.
+    pub fn packets(&self) -> usize {
+        match &self.under {
+            Some(Under::Burst { codewords, .. }) => codewords.len(),
+            Some(Under::Frames { got, .. }) => got.len() / 2,
+            Some(Under::Probe(_)) | None => 0,
+        }
     }
 
     /// Elements to look for from now on while none are expected.
@@ -259,6 +269,7 @@ impl LinkReceiver {
         let Some(head) = self.found.pop_front() else {
             return self.headless(ring);
         };
+        self.scope = Some(short_scope(&head));
         let length = ShortKind::S.duration_s() * FS;
         let follows = self
             .last
@@ -283,6 +294,7 @@ impl LinkReceiver {
                     self.strays.extend(new.filter(|f| f.bytes.is_some()));
                 }
                 let f = self.strays.pop_front()?;
+                self.scope = Some(short_scope(&f));
                 let busy = f.start + 2.0 * ShortKind::L.duration_s() * FS + FIND;
                 Some(Heard::Frame(f.bytes?, f.mer_db, busy as u64))
             }
@@ -350,8 +362,12 @@ impl LinkReceiver {
                 Ok(Received::Probe(self.probe.measure(&samples, t0, head)))
             }
             Under::Frames { last, got } => {
-                let new = self.l.step(ring).into_iter();
-                got.extend(new.filter_map(|f| Some((f.bytes?, f.mer_db))));
+                for f in self.l.step(ring) {
+                    if f.bytes.is_some() {
+                        self.scope = Some(short_scope(&f));
+                    }
+                    got.extend(f.bytes.map(|b| (b, f.mer_db)));
+                }
                 // A clock offset moves the last one by a few milliseconds.
                 if (self.l.done as f64) < *last + 0.02 * FS {
                     return Err(under);
@@ -394,10 +410,18 @@ impl LinkReceiver {
 
 fn scope(sf: &SfResult) -> Option<Scope> {
     sf.scope.as_ref().map(|s| Scope {
-        profile: sf.profile,
+        profile: Some(sf.profile),
         mer_db: -sf.evm_db,
         symbols: s.symbols.clone(),
     })
+}
+
+fn short_scope(f: &ShortFrame) -> Scope {
+    Scope {
+        profile: None,
+        mer_db: f.mer_db,
+        symbols: f.symbols.clone(),
+    }
 }
 
 /// (ESI, bytes) of the codewords of `sf`.

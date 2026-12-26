@@ -30,7 +30,7 @@ use crate::frame::{
     NEED_HELD, NEED_UNKNOWN,
 };
 use crate::incoming::Incoming;
-use crate::outgoing::{Elements, Outgoing, Terms, OBJECT_MAX};
+use crate::outgoing::{packets_of, Elements, Outgoing, Terms, OBJECT_MAX};
 
 /// Milliseconds, from any origin, never going back.
 pub type Time = u64;
@@ -341,6 +341,43 @@ pub struct Status {
     pub receives: Option<(Carrier, Option<f32>)>,
 }
 
+/// Data on their way, for the operator, in RaptorQ packets (one per
+/// codeword). Counted from the time there was nothing left to transfer; what
+/// goes as text or in an S frame does not count, nor do repair packets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// The peer has them.
+    pub confirmed: usize,
+    /// Those, and the ones sent since its last report.
+    pub sent: usize,
+    pub to_send: usize,
+    pub received: usize,
+    /// Of the objects announced so far. `None`: the announcement was lost.
+    pub to_receive: Option<usize>,
+    /// The peer has more objects to announce.
+    pub more: bool,
+}
+
+/// Packets of the objects finished since a transfer began.
+#[derive(Clone, Copy, Debug, Default)]
+struct Finished {
+    packets: usize,
+    /// Nothing is left: the next transfer counts from 0.
+    over: bool,
+}
+
+impl Finished {
+    /// `under_way`: packets are being transferred now. `goes_on`: others
+    /// follow.
+    fn update(&mut self, under_way: bool, goes_on: bool) {
+        if under_way && self.over {
+            *self = Self::default();
+        } else if !under_way && !goes_on {
+            self.over = true;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
     /// Caller: no ACCEPT yet.
@@ -406,6 +443,12 @@ struct Session {
     incoming: Incoming,
     /// The peer has more to send.
     peer_goes_on: bool,
+    /// Objects other than the one announced last.
+    peer_more: bool,
+    /// Packets sent since the last report of the peer.
+    unreported: usize,
+    tx_finished: Finished,
+    rx_finished: Finished,
     /// Caller: polls since the last data, either way.
     idle_polls: usize,
     /// Elements heard since the last S frame of the peer, not answered.
@@ -480,6 +523,10 @@ impl Session {
             next_object: 0,
             incoming: Incoming::default(),
             peer_goes_on: false,
+            peer_more: false,
+            unreported: 0,
+            tx_finished: Finished::default(),
+            rx_finished: Finished::default(),
             idle_polls: 0,
             headless: None,
         }
@@ -490,6 +537,41 @@ impl Session {
         self.max_rate = self.max_rate.min(call.max_rate);
         self.keydown_s = self.keydown_s.min(call.max_keydown_s).max(KEYDOWN_MIN_S);
         self.adapt = Adapt::new(self.max_rate);
+    }
+
+    /// Packets the peer holds of the object being sent, and its K.
+    fn sending(&self) -> Option<(usize, usize)> {
+        let o = self.outgoing.as_ref().filter(|o| o.is_coded())?;
+        let held = match self.need {
+            NEED_UNKNOWN => 0,
+            n if n & NEED_HELD != 0 => (n & !NEED_HELD) as usize,
+            n => o.k().saturating_sub(n as usize),
+        };
+        Some((held.min(o.k()), o.k()))
+    }
+
+    /// Packets held of the object being received, and its K if known.
+    fn receiving(&self) -> Option<(usize, Option<usize>)> {
+        let held = self.incoming.packets();
+        let announced = match &self.turn {
+            Turn::Receiving {
+                head: SBody::Link(l),
+                ..
+            } => match l.descriptor {
+                Descriptor::Burst { object, info, .. }
+                | Descriptor::Slices { object, info, .. }
+                    if object == self.incoming.expected() =>
+                {
+                    Some(info.k())
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match announced {
+            Some(k) => Some((held.map_or(0, |h| h.0).min(k), Some(k))),
+            None => held.map(|(n, k)| (k.map_or(n, |k| n.min(k)), k)),
+        }
     }
 
     /// How long to wait for the S frame of an answer.
@@ -691,6 +773,35 @@ impl Station {
         }
     }
 
+    /// How far the data of the session are, both ways.
+    pub fn progress(&self) -> Progress {
+        let Some(s) = &self.session else {
+            return Progress::default();
+        };
+        let (held, k) = s.sending().unwrap_or_default();
+        let confirmed = s.tx_finished.packets + held;
+        let (got, wanted) = s.receiving().unwrap_or((0, Some(0)));
+        let before = s.rx_finished.packets;
+        Progress {
+            confirmed,
+            sent: confirmed + s.unreported.min(k - held),
+            to_send: s.tx_finished.packets + k + self.queued_packets(),
+            received: before + got,
+            to_receive: wanted.map(|k| before + k),
+            more: match &s.turn {
+                Turn::Receiving {
+                    head: SBody::Link(l),
+                    ..
+                } => l.more,
+                _ => s.peer_more,
+            },
+        }
+    }
+
+    fn queued_packets(&self) -> usize {
+        self.queue.iter().map(|b| packets_of(b)).sum()
+    }
+
     /// What to look for while nothing is expected.
     pub fn search(&self) -> Option<Search> {
         let s = self.session.as_ref()?;
@@ -703,6 +814,8 @@ impl Station {
 
     pub fn handle(&mut self, now: Time, input: Input) -> Vec<Action> {
         let mut out = Vec::new();
+        let delivered = |s: &Station| Some(s.session.as_ref()?.incoming.delivered_packets());
+        let before = delivered(self);
         match input {
             Input::Listen(calls) => self.listen = calls,
             Input::Connect { from, to, tag } => {
@@ -747,6 +860,16 @@ impl Station {
         self.step(now, &mut out);
         if let Some(s) = self.session.as_ref().filter(|s| s.phase == Phase::Up) {
             self.config.level_dbfs = s.level_dbfs;
+        }
+        let queued = self.queued_packets();
+        if let Some(s) = &mut self.session {
+            // Of the same session, or of one that has just begun.
+            let new = s.incoming.delivered_packets();
+            s.rx_finished.packets += new.saturating_sub(before.unwrap_or(0));
+            let receiving = s.receiving().is_some();
+            s.rx_finished.update(receiving, s.peer_goes_on);
+            let sending = s.sending().is_some() || queued > 0;
+            s.tx_finished.update(sending, false);
         }
         out
     }
@@ -1002,6 +1125,13 @@ impl Station {
             Some(o) => o.next(s.need, &terms),
             None => (Descriptor::None, Elements::None),
         };
+        if s.outgoing.as_ref().is_some_and(Outgoing::is_coded) {
+            s.unreported = match &elements {
+                Elements::Burst { packets, .. } => packets.len(),
+                Elements::Frames(f) => f.len() / 2,
+                Elements::None | Elements::Probe => 0,
+            };
+        }
         s.tx_seq = s.tx_seq.wrapping_add(1);
         let link = Link {
             tx_seq: s.tx_seq,
@@ -1309,11 +1439,15 @@ impl Station {
                     s.follow(&link.report);
                 }
                 if new {
+                    s.unreported = 0;
                     if let Some(o) = &s.outgoing {
                         if link.report.object == o.id() {
                             s.need = link.report.need;
                         }
                         if s.need == 0 {
+                            if o.is_coded() {
+                                s.tx_finished.packets += o.k();
+                            }
                             out.push(Action::Confirmed(o.len()));
                             s.outgoing = None;
                         }
@@ -1356,6 +1490,7 @@ impl Station {
 
         // Whose turn it is.
         let unfinished = link.descriptor != Descriptor::None && s.incoming.report().1 != 0;
+        s.peer_more = link.more;
         s.peer_goes_on = link.more || unfinished;
         let data = link.descriptor != Descriptor::None;
         let idle = s.outgoing.is_none() && self.queue.is_empty();

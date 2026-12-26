@@ -65,6 +65,8 @@ pub struct ShortFrame {
     /// Modulation error ratio (dB) of the data symbols, against the
     /// re-encoded codeword if it decoded, else on the known symbols.
     pub mer_db: f64,
+    /// Equalised data symbols (re, im), in constellation units.
+    pub symbols: Vec<[f32; 2]>,
 }
 
 /// Decoder of one kind of short frame: immutable precomputed tables only.
@@ -282,6 +284,7 @@ impl ShortDecoder {
             bytes: a.payload,
             llr_stats: a.stats,
             mer_db,
+            symbols: y.iter().map(|v| [v.re as f32, v.im as f32]).collect(),
         })
     }
 

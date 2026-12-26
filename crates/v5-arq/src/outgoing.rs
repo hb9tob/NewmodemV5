@@ -1,7 +1,8 @@
 //! The object being sent (`docs/V5_CONNECTED_SPEC.md` section 6): its form,
 //! and what the next transmission carries of it.
 
-use v5_link::object::{object_packets, ObjectInfo};
+use v5_framing::raptorq_codec::k_from_payload;
+use v5_link::object::{object_packets, ObjectInfo, OBJECT_T_BYTES};
 use v5_phy::connected::{BurstPlan, N_MIN};
 use v5_phy::probe::probe_duration_s;
 use v5_phy::short::GAP_S;
@@ -85,6 +86,15 @@ pub struct Outgoing {
     next_esi: u32,
 }
 
+/// Packets an object not sent yet needs for sure: 0 if it may go as text.
+pub fn packets_of(bytes: &[u8]) -> usize {
+    if bytes.len() > TEXT_FRAMES_MAX * TEXT_MAX {
+        k_from_payload(bytes.len(), OBJECT_T_BYTES)
+    } else {
+        0
+    }
+}
+
 /// Packets to send so that `need` arrive.
 fn with_repair(need: usize, terms: &Terms) -> usize {
     let share = terms.carrier.repair_share(terms.mer_db);
@@ -119,6 +129,11 @@ impl Outgoing {
     /// Never: an object holds at least one byte.
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
+    }
+
+    /// K: packets the receiver needs, if it is sent as packets.
+    pub fn k(&self) -> usize {
+        self.info.k()
     }
 
     fn texts(&self) -> usize {

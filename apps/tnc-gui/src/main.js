@@ -7,13 +7,17 @@ const $ = (id) => document.getElementById(id);
 const LOG_LINES = 400;
 const CLIPPING = 0.99;
 const CLIPPING_SHOWN_MS = 10_000;
+const SCOPE_SHOWN_MS = 3000;
 
 let station = null; // from `load`
 let running = false;
 let status = null;
 let ended = null;
 let error = null;
+let progress = null;
 let scope = null;
+let scopeTimer = 0;
+let busy = false; // something is being received
 let clippedAt = -Infinity;
 
 // ---- State ----
@@ -95,6 +99,25 @@ function render() {
   warnings();
 }
 
+function transfer() {
+  const p = progress;
+  const share = (id, n, all) => {
+    $(id).style.width = `${all ? (100 * n) / all : 0}%`;
+  };
+  share("confirmed-bar", p?.confirmed, p?.to_send);
+  share("sent-bar", p?.sent - p?.confirmed, p?.to_send);
+  share("received-bar", p?.received, p?.to_receive);
+  $("send-count").textContent = p?.to_send
+    ? t("cw.sent", { n: p.sent, all: p.to_send, left: p.to_send - p.sent, ok: p.confirmed })
+    : "-";
+  let received = "-";
+  if (p?.to_receive) {
+    const left = p.to_receive - p.received;
+    received = t("cw.received", { n: p.received, all: p.to_receive, left });
+  } else if (p?.received) received = t("cw.received_unknown", { n: p.received });
+  $("receive-count").textContent = received + (p?.more ? t("cw.more") : "");
+}
+
 function peak(v) {
   const level = 20 * Math.log10(Math.max(v, 1e-5));
   $("peak").textContent = level < -90 ? t("set.none") : `${db(level)} dBFS`;
@@ -115,6 +138,16 @@ function log(line) {
 
 // ---- Constellation ----
 
+// Erased after a while without anything received.
+function expire() {
+  clearTimeout(scopeTimer);
+  if (!scope || busy) return;
+  scopeTimer = setTimeout(() => {
+    scope = null;
+    draw();
+  }, SCOPE_SHOWN_MS);
+}
+
 function draw() {
   const canvas = $("constellation");
   const ratio = window.devicePixelRatio || 1;
@@ -130,7 +163,9 @@ function draw() {
   ctx.moveTo(0, h / 2);
   ctx.lineTo(w, h / 2);
   ctx.stroke();
-  $("scope-label").textContent = scope ? `${scope.profile}, ${scope.mer_db.toFixed(1)} dB` : "";
+  $("scope-label").textContent = scope
+    ? `${scope.profile ?? t("scope.short")}, ${scope.mer_db.toFixed(1)} dB`
+    : "";
   if (!scope?.symbols.length) return;
   // Scale on the outer ring, a few stray points aside.
   const radii = scope.symbols.map(([x, y]) => Math.hypot(x, y)).sort((a, b) => a - b);
@@ -248,7 +283,10 @@ function update({ payload: u }) {
       break;
     case "stopped":
       running = false;
-      status = null;
+      status = progress = null;
+      busy = false;
+      expire();
+      transfer();
       $("lamp-host").classList.remove("on");
       if (u.error) error = t("err.stopped", { why: u.error });
       break;
@@ -266,8 +304,15 @@ function update({ payload: u }) {
       return log(u.line);
     case "peak":
       return peak(u.peak);
+    case "progress":
+      progress = u;
+      return transfer();
+    case "busy":
+      busy = u.on;
+      return expire();
     case "scope":
       scope = u;
+      expire();
       return draw();
   }
   render();
@@ -279,6 +324,8 @@ async function main() {
   $("lang").onchange = async () => {
     await setLang($("lang").value);
     render();
+    transfer();
+    draw();
   };
   $("btn-run").onclick = run;
   $("btn-abort").onclick = () => invoke("abort");
@@ -300,6 +347,7 @@ async function main() {
   $("name").textContent = station.name;
   ({ running, status } = station);
   render();
+  transfer();
   draw();
   if (!station.settings.input || !station.settings.output) openSettings();
   else if (!running) run();

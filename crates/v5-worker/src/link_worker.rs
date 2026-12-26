@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use io_audio::HeldOutput;
 use v5_arq::frame::{Callsign, SFrame};
-use v5_arq::station::{announced, Action, Config, End, Input, Received, Station, Status};
+use v5_arq::station::{announced, Action, Config, End, Input, Progress, Received, Station, Status};
 use v5_dsp::types::AUDIO_RATE;
 use v5_phy::ShortKind;
 use v5_worker_base::ptt::{self, SharedPtt};
@@ -66,7 +66,10 @@ pub enum LinkEvent {
     Log(String),
     /// The state machine changed, to begin with its first state.
     Status(Status),
-    /// A superframe was demodulated.
+    /// How far the data are, at each change; follows the codewords as they
+    /// are sent and decoded.
+    Progress(Progress),
+    /// A superframe or a short frame was decoded.
     Scope(Scope),
     /// Peak of the audio received over the last 200 ms, 1.0 = full scale. Not
     /// while transmitting.
@@ -167,6 +170,8 @@ pub fn spawn_link_worker<A: Air>(
                     sending: false,
                     busy_until: None,
                     status: None,
+                    progress: Progress::default(),
+                    elements: None,
                     measured: ring.written(),
                     measure_at: Instant::now(),
                 }
@@ -197,6 +202,9 @@ struct Worker<'a, A> {
     busy_until: Option<u64>,
     /// Last one told.
     status: Option<Status>,
+    progress: Progress,
+    /// When the elements on the air began, and their duration (s).
+    elements: Option<(Instant, f64)>,
     /// Stream position up to which the input level was measured, and when to
     /// go on.
     measured: u64,
@@ -219,6 +227,7 @@ impl<A: Air> Worker<'_, A> {
             }
             if self.sending && self.air.is_over()? {
                 self.sending = false;
+                self.elements = None;
                 self.receiver.restart(self.ring.written());
                 (self.events)(LinkEvent::Ptt(false));
                 self.give(Input::Sent);
@@ -248,6 +257,11 @@ impl<A: Air> Worker<'_, A> {
             self.status = Some(status);
             (self.events)(LinkEvent::Status(status));
         }
+        let progress = self.progress();
+        if self.progress != progress {
+            self.progress = progress;
+            (self.events)(LinkEvent::Progress(progress));
+        }
         if let Some(s) = self.receiver.take_scope() {
             (self.events)(LinkEvent::Scope(s));
         }
@@ -262,6 +276,25 @@ impl<A: Air> Worker<'_, A> {
                 (self.events)(LinkEvent::InputPeak(peak));
             }
         }
+    }
+
+    /// That of the station, which counts whole transmissions, down to the
+    /// codeword.
+    fn progress(&self) -> Progress {
+        let mut p = self.station.progress();
+        if let Some((start, duration)) = self.elements {
+            let part = Instant::now()
+                .saturating_duration_since(start)
+                .as_secs_f64()
+                / duration;
+            let on_the_air = (p.sent - p.confirmed) as f64 * part.min(1.0);
+            p.sent = p.confirmed + on_the_air as usize;
+        }
+        // Text frames are not packets: nothing is to be received then.
+        if let Some(all) = p.to_receive {
+            p.received = (p.received + self.receiver.packets()).min(all);
+        }
+        p
     }
 
     fn now(&self) -> u64 {
@@ -372,6 +405,9 @@ impl<A: Air> Worker<'_, A> {
                 }
                 self.set_busy(None);
                 self.sending = true;
+                let duration = t.elements.duration_s();
+                let head = Duration::from_secs_f64(t.duration_s() - duration);
+                self.elements = (duration > 0.0).then(|| (Instant::now() + head, duration));
                 (self.events)(LinkEvent::Ptt(true));
                 self.air.send(samples);
                 LinkEvent::Log(format!("TX {t}"))

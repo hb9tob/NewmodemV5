@@ -113,10 +113,20 @@ fn tell(app: &AppHandle, u: &Update) {
             }
             LinkEvent::Scope(s) => json!({
                 "kind": "scope",
-                "profile": s.profile.name,
+                "profile": s.profile.map(|p| p.name),
                 "mer_db": s.mer_db,
                 "symbols": s.symbols,
             }),
+            LinkEvent::Progress(p) => json!({
+                "kind": "progress",
+                "confirmed": p.confirmed,
+                "sent": p.sent,
+                "to_send": p.to_send,
+                "received": p.received,
+                "to_receive": p.to_receive,
+                "more": p.more,
+            }),
+            LinkEvent::Busy(on) => json!({ "kind": "busy", "on": on }),
             LinkEvent::InputPeak(p) => json!({ "kind": "peak", "peak": p }),
             LinkEvent::Ended(e) => json!({ "kind": "ended", "why": ended(e) }),
             _ => return,
