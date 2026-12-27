@@ -1,0 +1,62 @@
+# Flatpak of the V5 TNC window, built from source (the Flathub way: offline,
+# crates vendored from cargo-sources.json, shared with the modem manifest).
+# This copy builds the local checkout.
+# Local build: scripts/build_flatpak.sh <out.flatpak> io.github.hb9tob.NewModemV5.TNC
+app-id: io.github.hb9tob.NewModemV5.TNC
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: v5-tnc-gui
+finish-args:
+  - --share=ipc
+  # The TNC window forces GDK_BACKEND=x11 (WebKitGTK repaints), so X11/XWayland.
+  - --socket=x11
+  # Same reason as the modem: the runtime WebKitGTK renders in software
+  # without the DMA-BUF renderer.
+  - --env=WEBKIT_DISABLE_DMABUF_RENDERER=0
+  # Sound card (cpal/ALSA through the PulseAudio/PipeWire socket).
+  - --socket=pulseaudio
+  # Serial and CM108 PTT.
+  - --device=all
+  # TCP host ports (8300 by default) for Pat and other Winlink programs.
+  - --share=network
+modules:
+  - name: newmodem-v5-tnc
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/newmodem-v5-tnc/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      # custom-protocol: serve the embedded front-end (what tauri-cli adds).
+      - cargo --offline build --release -j "$FLATPAK_BUILDER_N_JOBS" -p v5-tnc-gui
+        --features tauri/custom-protocol
+      - install -Dm755 target/release/v5-tnc-gui /app/bin/v5-tnc-gui
+      - |
+        for size in 32 128 256 512; do
+          case $size in
+            32) src=32x32.png ;;
+            128) src=128x128.png ;;
+            256) src=128x128@2x.png ;;
+            512) src=icon.png ;;
+          esac
+          install -Dm644 "apps/gui/src-tauri/icons/$src" \
+            "/app/share/icons/hicolor/${size}x${size}/apps/io.github.hb9tob.NewModemV5.TNC.png"
+        done
+      - install -Dm644 packaging/flatpak/io.github.hb9tob.NewModemV5.TNC.desktop
+        /app/share/applications/io.github.hb9tob.NewModemV5.TNC.desktop
+      - install -Dm644 packaging/flatpak/io.github.hb9tob.NewModemV5.TNC.metainfo.xml
+        /app/share/metainfo/io.github.hb9tob.NewModemV5.TNC.metainfo.xml
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - results
+          - study
+          - .flatpak-builder
+      - cargo-sources.json

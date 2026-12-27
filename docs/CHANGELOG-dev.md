@@ -3111,3 +3111,8 @@ on its first launches. To see where:
   Its Flatpak therefore gets the X11 socket only.
 - TNC window: combos styled as in the modem settings (no native GTK look),
   larger default window (1200 x 880) and settings dialog (820 px).
+- `packaging/flatpak/io.github.hb9tob.NewModemV5.TNC.*`: manifest, desktop
+  entry and metainfo of the TNC window, app id
+  `io.github.hb9tob.NewModemV5.TNC`, built from source like the modem
+  (same `cargo-sources.json`). No librtlsdr, no home folder access.
+  `scripts/build_flatpak.sh` takes the app id as an optional second argument.

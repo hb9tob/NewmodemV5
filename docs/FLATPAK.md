@@ -3,6 +3,19 @@
 The Flatpak of the GUI is built from source, offline, the way Flathub builds
 it. App id: `io.github.hb9tob.NewModemV5`.
 
+The TNC window has its own Flatpak, app id `io.github.hb9tob.NewModemV5.TNC`,
+with the same files under that name (`packaging/flatpak/io.github.hb9tob.NewModemV5.TNC.*`)
+and the same `cargo-sources.json`. Build it with the app id as second argument:
+
+```bash
+scripts/build_flatpak.sh dist/<ver>/NewModemV5-TNC_<ver>_x86_64.flatpak io.github.hb9tob.NewModemV5.TNC
+```
+
+It gives X11 (the TNC forces `GDK_BACKEND=x11`, like the modem),
+sound, devices (serial and CM108 PTT) and the network (TCP port 8300 for Pat);
+no librtlsdr, no home folder. Its settings live in
+`~/.var/app/io.github.hb9tob.NewModemV5.TNC/config/newmodem-v5-tnc/`.
+
 Files:
 
 | File | Role |

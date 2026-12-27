@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the Flatpak bundle of the GUI from source (the local checkout).
-#   scripts/build_flatpak.sh <out.flatpak>
+# Build a Flatpak bundle from source (the local checkout): the modem GUI by
+# default, or the TNC window with app id io.github.hb9tob.NewModemV5.TNC.
+#   scripts/build_flatpak.sh <out.flatpak> [app-id]
 # Full procedure (setup, test, lint, Flathub): docs/FLATPAK.md
 # Needs, in the user installation (org.flatpak.Builder is the flatpak-builder
 # Flathub uses; the distro one may be too old for the current SDKs):
@@ -13,14 +14,14 @@
 # fat LTO, memory-hungry).
 set -euo pipefail
 
-if [ $# -ne 1 ]; then
-    echo "usage: $0 <out.flatpak>" >&2
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+    echo "usage: $0 <out.flatpak> [app-id]" >&2
     exit 1
 fi
 out=$(realpath -m "$1")
 root=$(cd "$(dirname "$0")/.." && pwd)
 work="$root/target/flatpak"
-app_id=io.github.hb9tob.NewModemV5
+app_id=${2:-io.github.hb9tob.NewModemV5}
 
 mkdir -p "$work" "$(dirname "$out")"
 flatpak run org.flatpak.Builder --user --force-clean --disable-rofiles-fuse \

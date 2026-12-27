@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NewModem V5 TNC
+Comment=Winlink over amateur FM, for Pat and Winlink Express
+Comment[fr]=Winlink en FM radioamateur, pour Pat et Winlink Express
+Exec=v5-tnc-gui
+Icon=io.github.hb9tob.NewModemV5.TNC
+StartupWMClass=v5-tnc-gui
+Categories=HamRadio;Network;
+Keywords=modem;radio;ham;winlink;tnc;pat;
+Terminal=false

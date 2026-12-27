@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.hb9tob.NewModemV5.TNC</id>
+  <name>NewModem V5 TNC</name>
+  <summary>Winlink over amateur FM</summary>
+  <summary xml:lang="fr">Winlink en FM radioamateur</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.hb9tob">
+    <name>HB9TOB</name>
+  </developer>
+  <description>
+    <p>
+      NewModem V5 TNC is a connected-mode modem for Winlink programs (Pat,
+      Winlink Express) over a narrow-band FM transceiver, direct or through
+      a repeater. The programs drive it like a VARA FM modem, on TCP port
+      8300. On the air it talks only to another NewModem V5 TNC.
+    </p>
+    <ul>
+      <li>Mode, audio level and lead-in chosen automatically for each direction</li>
+      <li>Only what was lost is sent again</li>
+      <li>State of the link, transfers, levels and constellation</li>
+    </ul>
+    <p xml:lang="fr">
+      NewModem V5 TNC est un modem en mode connecté pour les programmes
+      Winlink (Pat, Winlink Express) par un émetteur-récepteur FM à bande
+      étroite, en direct ou par un relais. Les programmes le pilotent comme
+      un modem VARA FM, sur le port TCP 8300. Sur l'air, il ne parle qu'à un
+      autre NewModem V5 TNC.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.hb9tob.NewModemV5.TNC.desktop</launchable>
+  <url type="homepage">https://github.com/hb9tob/NewmodemV5</url>
+  <url type="bugtracker">https://github.com/hb9tob/NewmodemV5/issues</url>
+  <url type="vcs-browser">https://github.com/hb9tob/NewmodemV5</url>
+  <categories>
+    <category>HamRadio</category>
+    <category>Network</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="5.9.0" date="2026-12-26">
+      <description>
+        <p>First release: connected mode for Pat and Winlink Express over FM.</p>
+      </description>
+    </release>
+  </releases>
+</component>
