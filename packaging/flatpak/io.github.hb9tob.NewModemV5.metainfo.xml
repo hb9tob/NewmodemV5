@@ -52,6 +52,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.9.1" date="2026-12-27">
+      <description>
+        <p>Sound card list: a card in use by another program is still listed (Linux).</p>
+      </description>
+    </release>
     <release version="5.9.0" date="2026-12-26">
       <description>
         <p>New separate program for Winlink over FM (NewModem V5 TNC, not in this package). The file modem itself does not change on the air.</p>

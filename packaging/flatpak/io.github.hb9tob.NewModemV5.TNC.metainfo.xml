@@ -46,6 +46,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.9.1" date="2026-12-27">
+      <description>
+        <p>Linux: sound cards named as in the modem, a card in use still listed, window repainted reliably, combos restyled, larger window.</p>
+      </description>
+    </release>
     <release version="5.9.0" date="2026-12-26">
       <description>
         <p>First release: connected mode for Pat and Winlink Express over FM.</p>

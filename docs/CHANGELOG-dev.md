@@ -3116,3 +3116,8 @@ on its first launches. To see where:
   `io.github.hb9tob.NewModemV5.TNC`, built from source like the modem
   (same `cargo-sources.json`). No librtlsdr, no home folder access.
   `scripts/build_flatpak.sh` takes the app id as an optional second argument.
+
+## Release 5.9.1 (2026-12-27)
+- Linux fixes of the TNC window found on its first use under Linux (sound
+  card names, card in use, repaint, combos, window size) and its Flatpak.
+  Nothing changes on the air.
