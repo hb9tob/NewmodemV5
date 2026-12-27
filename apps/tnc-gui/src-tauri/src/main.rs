@@ -276,6 +276,20 @@ fn settings_path(arg: Option<String>) -> PathBuf {
 }
 
 fn main() {
+    // WebKitGTK, as in the modem window: with the DMA-BUF renderer or native
+    // Wayland the page is not always repainted (constellation, progress bars
+    // left behind). A value already set by the environment wins: the Flatpak
+    // runtime renders in software without the DMA-BUF renderer and sets
+    // WEBKIT_DISABLE_DMABUF_RENDERER=0.
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        }
+        if std::env::var_os("GDK_BACKEND").is_none() {
+            std::env::set_var("GDK_BACKEND", "x11");
+        }
+    }
     let path = settings_path(std::env::args().nth(1));
     let title = format!(
         "NewModem V5 TNC - {}",

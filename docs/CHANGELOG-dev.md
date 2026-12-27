@@ -3106,3 +3106,6 @@ on its first launches. To see where:
   when absent, marked busy.
 - TNC window: sound cards named as in the modem window (card description,
   sound server), the saved device name unchanged.
+- TNC window: WebKitGTK settings of the modem window (no DMA-BUF renderer,
+  X11): the constellation and the progress bars were not always repainted.
+  Its Flatpak therefore gets the X11 socket only.
