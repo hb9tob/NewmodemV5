@@ -3109,3 +3109,5 @@ on its first launches. To see where:
 - TNC window: WebKitGTK settings of the modem window (no DMA-BUF renderer,
   X11): the constellation and the progress bars were not always repainted.
   Its Flatpak therefore gets the X11 socket only.
+- TNC window: combos styled as in the modem settings (no native GTK look),
+  larger default window (1200 x 880) and settings dialog (820 px).

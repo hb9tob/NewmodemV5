@@ -11,8 +11,8 @@
     "windows": [
       {
         "title": "NewModem V5 TNC",
-        "width": 920,
-        "height": 780,
+        "width": 1200,
+        "height": 880,
         "resizable": true
       }
     ],
