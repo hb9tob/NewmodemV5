@@ -190,7 +190,13 @@ fn load(app: State<'_, App>) -> Result<Value, String> {
 
 #[tauri::command(async)]
 fn list_devices() -> Result<Value, String> {
-    let names = |l: Vec<DeviceInfo>| -> Vec<String> { l.into_iter().map(|d| d.name).collect() };
+    // Same labels as the modem window: the card description for an ALSA
+    // card, the name of the sound server for the virtual devices.
+    let names = |l: Vec<DeviceInfo>| -> Vec<Value> {
+        l.into_iter()
+            .map(|d| json!({ "name": d.name, "label": d.friendly_name }))
+            .collect()
+    };
     Ok(json!({
         "inputs": names(devices::list_input_devices().map_err(|e| e.to_string())?),
         "outputs": names(devices::list_output_devices().map_err(|e| e.to_string())?),

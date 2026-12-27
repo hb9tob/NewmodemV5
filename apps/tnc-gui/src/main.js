@@ -181,12 +181,12 @@ function draw() {
 
 // ---- Settings ----
 
-function options(id, names, chosen, none) {
-  const all = names.includes(chosen) || !chosen ? names : [...names, chosen];
-  $(id).replaceChildren(
-    new Option(none, ""),
-    ...all.map((n) => new Option(names.includes(n) ? n : t("set.absent", { name: n }), n)),
-  );
+// `items`: [{ name, label }]; a chosen name no longer listed is kept, marked absent.
+function options(id, items, chosen, none) {
+  const all = items.some((d) => d.name === chosen) || !chosen
+    ? items
+    : [...items, { name: chosen, label: t("set.absent", { name: chosen }) }];
+  $(id).replaceChildren(new Option(none, ""), ...all.map((d) => new Option(d.label, d.name)));
   $(id).value = chosen;
 }
 
@@ -194,7 +194,7 @@ async function lists(input, output, port) {
   const d = await invoke("list_devices");
   options("input", d.inputs, input, t("set.choose"));
   options("output", d.outputs, output, t("set.choose"));
-  options("ptt-port", d.ports, port, t("set.none"));
+  options("ptt-port", d.ports.map((p) => ({ name: p, label: p })), port, t("set.none"));
 }
 
 function formError(e) {

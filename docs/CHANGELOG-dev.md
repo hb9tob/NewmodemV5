@@ -3104,3 +3104,5 @@ on its first launches. To see where:
   the TNC itself) was left out and the saved choice looked missing. On
   Linux the direct-hardware entry of each card of `/proc/asound` is added
   when absent, marked busy.
+- TNC window: sound cards named as in the modem window (card description,
+  sound server), the saved device name unchanged.
