@@ -3098,3 +3098,9 @@ on its first launches. To see where:
   of the modem and have an installer of their own, `newmodem-v5-tnc`.
 - Last radio test before it: 50 kB each way through La Praz, INSANE++ both
   ways, no transmission repeated, no codeword lost, 115 s.
+
+## 2026-12-27: TNC on Linux, Flatpak of the TNC
+- `io-audio`: cpal lists only the PCMs it can open, so a card in use (by
+  the TNC itself) was left out and the saved choice looked missing. On
+  Linux the direct-hardware entry of each card of `/proc/asound` is added
+  when absent, marked busy.

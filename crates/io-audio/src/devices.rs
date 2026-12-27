@@ -35,29 +35,68 @@ pub struct DeviceInfo {
     pub error: Option<String>,
 }
 
-/// Parse `/proc/asound/cards` → map ALSA card-id (e.g. "CODEC") to its
-/// human description (e.g. "USB Audio CODEC").
-fn alsa_card_descriptions() -> std::collections::HashMap<String, String> {
-    let mut map = std::collections::HashMap::new();
-    let Ok(text) = std::fs::read_to_string("/proc/asound/cards") else {
-        return map;
-    };
+/// Parse the text of `/proc/asound/cards` into (card number, ALSA card-id,
+/// human description), e.g. (1, "CODEC", "USB Audio CODEC").
+fn parse_alsa_cards(text: &str) -> Vec<(u32, String, String)> {
+    let mut cards = Vec::new();
     // Line format: " 0 [CODEC          ]: USB-Audio - USB Audio CODEC"
     for line in text.lines() {
-        if let Some(open) = line.find('[') {
-            if let Some(close) = line[open..].find(']') {
-                let card_id = line[open + 1..open + close].trim().to_string();
-                if let Some(dash) = line[open + close..].find(" - ") {
-                    let desc = line[open + close + dash + 3..].trim().to_string();
-                    if !card_id.is_empty() && !desc.is_empty() {
-                        map.insert(card_id, desc);
-                    }
-                }
-            }
+        let Some(open) = line.find('[') else { continue };
+        let Ok(index) = line[..open].trim().parse::<u32>() else { continue };
+        let Some(close) = line[open..].find(']') else { continue };
+        let card_id = line[open + 1..open + close].trim().to_string();
+        let Some(dash) = line[open + close..].find(" - ") else { continue };
+        let desc = line[open + close + dash + 3..].trim().to_string();
+        if !card_id.is_empty() && !desc.is_empty() {
+            cards.push((index, card_id, desc));
         }
     }
-    map
+    cards
 }
+
+fn alsa_cards() -> Vec<(u32, String, String)> {
+    std::fs::read_to_string("/proc/asound/cards")
+        .map(|text| parse_alsa_cards(&text))
+        .unwrap_or_default()
+}
+
+/// Map ALSA card-id (e.g. "CODEC") to its human description.
+fn alsa_card_descriptions() -> std::collections::HashMap<String, String> {
+    alsa_cards()
+        .into_iter()
+        .map(|(_, id, desc)| (id, desc))
+        .collect()
+}
+
+/// cpal lists only the PCMs it can open, so a card already in use (often by
+/// this very program, or by the other V5 window) is left out and a saved
+/// choice looks missing. Add the direct-hardware entry of every card that has
+/// a PCM 0 in this direction and is not listed, marked busy.
+#[cfg(target_os = "linux")]
+fn add_busy_cards(out: &mut Vec<DeviceInfo>, capture: bool) {
+    let cards = alsa_card_descriptions();
+    for (index, id, _) in alsa_cards() {
+        let name = format!("hw:CARD={id},DEV=0");
+        let pcm = format!("/proc/asound/card{index}/pcm0{}", if capture { 'c' } else { 'p' });
+        if out.iter().any(|d| d.name == name) || !std::path::Path::new(&pcm).exists() {
+            continue;
+        }
+        let friendly_name = friendly(&name, &cards);
+        out.push(DeviceInfo {
+            name,
+            friendly_name,
+            default_sample_rate: 0,
+            min_sample_rate: 0,
+            max_sample_rate: 0,
+            supports_48k: false,
+            is_default: false,
+            error: Some("busy".into()),
+        });
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn add_busy_cards(_out: &mut [DeviceInfo], _capture: bool) {}
 
 fn friendly(name: &str, cards: &std::collections::HashMap<String, String>) -> String {
     // Direct-hardware PCMs (`hw:CARD=…,DEV=0`) are the ones the ALSA-direct
@@ -168,6 +207,7 @@ pub fn list_input_devices() -> Result<Vec<DeviceInfo>, Box<dyn std::error::Error
             error,
         });
     }
+    add_busy_cards(&mut out, true);
     Ok(out)
 }
 
@@ -228,6 +268,7 @@ pub fn list_output_devices() -> Result<Vec<DeviceInfo>, Box<dyn std::error::Erro
             error,
         });
     }
+    add_busy_cards(&mut out, false);
     Ok(out)
 }
 
@@ -247,4 +288,30 @@ pub fn check_device_48k(name: &str) -> Result<u32, Box<dyn std::error::Error>> {
         }
     }
     Ok(device.default_input_config()?.sample_rate().0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alsa_cards_are_parsed() {
+        let text = " 0 [PCH            ]: HDA-Intel - HDA Intel PCH\n                      HDA Intel PCH at 0x6002130000 irq 176\n 1 [Device         ]: USB-Audio - USB Audio Device\n                      C-Media Electronics Inc. USB Audio Device\n";
+        assert_eq!(
+            parse_alsa_cards(text),
+            vec![
+                (0, "PCH".to_string(), "HDA Intel PCH".to_string()),
+                (1, "Device".to_string(), "USB Audio Device".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn busy_card_is_named_like_a_free_one() {
+        let cards = [("Device".to_string(), "USB Audio Device".to_string())].into();
+        assert_eq!(
+            friendly("hw:CARD=Device,DEV=0", &cards),
+            "USB Audio Device (Device) · ALSA direct (hw:)"
+        );
+    }
 }
