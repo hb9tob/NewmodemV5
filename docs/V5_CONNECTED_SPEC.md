@@ -260,13 +260,14 @@ full are ignored. Packets from bursts and from slices add up.
   -3, 0, +3 dB, limited to 0 dBFS peak.
 - The receiver measures, per segment, the MER in the band of each symbol
   rate. The best segment gives the level change, the MERs there give the
-  first profile. A change of level is asked for if it gains 1 dB of MER or
-  more, a rise only while the fastest profile the two stations can use has
-  less than 4 dB [P] over its threshold. Within a probe a rise is at most
-  +3 dB.
-- The level of a station stays within -25 and 0 dBFS. A session starts at the
-  level the last one settled on; the station setting is only for the first
-  one. From -12 dBFS down the operator is told to lower the audio into the
+  first profile. A change of level, up or down, is asked for if it gains 1 dB
+  of MER or more. A MER more than 8 dB [P] over the threshold of the fastest
+  profile the two stations can use counts as 8 dB: beyond, nothing is gained.
+  Among levels as good, within 0.5 dB, the nearest to the present one is
+  asked for. Within a probe a rise is at most +3 dB.
+- The level of a station stays within -25 and 0 dBFS. Every session starts at
+  the station setting: the level found by the last one says nothing of
+  another path, such as a repeater after a direct link. From -12 dBFS down the operator is told to lower the audio into the
   radio.
 - Too loud down to the lowest segment: the MER there is under 19 dB [P] and
   within 1 dB of the best segment (noise would make it the worst one). The

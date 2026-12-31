@@ -807,8 +807,8 @@ fn a_station_that_vanishes_ends_the_session() {
     });
 }
 
-/// A radio whose audio is set too high: the level comes down before any data,
-/// and the next session starts there.
+/// A radio whose audio is set too high: the level comes down before any data.
+/// The next session, maybe over another path, starts at the setting again.
 #[test]
 fn a_loud_station_is_turned_down() {
     every_seed(300, |seed| {
@@ -848,11 +848,18 @@ fn a_loud_station_is_turned_down() {
             };
             let before = calls(&s);
             assert!((1..=3).contains(&before), "{s}");
+            for t in &s.stations {
+                assert_eq!(t.status().level_dbfs, -8.0, "{s}");
+            }
             (s.connected, s.ended) = ([None, None], [None, None]);
             s.host(s.now + 5000, 0, call(0, 4242));
             s.host(s.now + 30_000, 0, Input::Disconnect);
             s.run();
-            assert_eq!(calls(&s), before + 1, "{s}");
+            assert!((1..=3).contains(&(calls(&s) - before)), "{s}");
+            for i in (0..2).filter(|&i| path.loud[i] > 0.0) {
+                let level = s.stations[i].level_dbfs() as f64;
+                assert!(level < -8.0 + 7.0 - path.loud[i], "{level}: {s}");
+            }
         }
     });
 }

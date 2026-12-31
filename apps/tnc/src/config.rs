@@ -22,8 +22,8 @@ pub struct Settings {
     /// Sound card names, as `v5-tnc devices` gives them.
     pub input: String,
     pub output: String,
-    /// Peak level of the first session (dBFS). The peer adjusts it, and the
-    /// next sessions start where it was left.
+    /// Peak level at the start of every session (dBFS). The peer adjusts it
+    /// for the session.
     #[serde(default = "level")]
     pub level_dbfs: f32,
     /// Longest transmission (s).

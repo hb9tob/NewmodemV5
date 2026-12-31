@@ -3121,3 +3121,12 @@ on its first launches. To see where:
 - Linux fixes of the TNC window found on its first use under Linux (sound
   card names, card in use, repaint, combos, window size) and its Flatpak.
   Nothing changes on the air.
+
+## Connected mode: level at the start of a session (2026-12-27)
+- Found by the user: the level found on a direct link was low, was kept for
+  the next session, and did not come up again through a repeater.
+- Every session starts at the station setting. The file `station.level` of
+  the TNC is gone.
+- The level moves, up or down, only for a gain that counts: a MER up to 8 dB
+  [P] over the threshold of the fastest profile, instead of the lowest level
+  as good as the best one, and no rise from 4 dB of margin on.

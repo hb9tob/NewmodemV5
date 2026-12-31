@@ -76,7 +76,7 @@ Chaque station règle aussi <a href="#niveau">son niveau</a> à la demande de l'
 <section><h2>3. Le choix du premier mode rapide</h2>
 <ol>
 <li><b>Mesurer.</b> Chaque station mesure la sonde de l'autre : le MER à chaque palier, dans la bande de chacun des trois débits (2000, 2400 et 2667 Bd).</li>
-<li><b>Régler le niveau.</b> Un palier plus haut ou plus bas n'est demandé que s'il apporte au moins 1 dB de MER, et une hausse seulement si le mode le plus rapide n'a pas 4 dB de marge. Après une rafale réussie, aucune baisse n'est demandée ; après une rafale ratée, 3 dB au plus, repris si la suivante n'est pas meilleure. Voir la partie 6.</li>
+<li><b>Régler le niveau.</b> Un palier plus haut ou plus bas n'est demandé que s'il apporte au moins 1 dB de MER, compté jusqu'à 8 dB de marge pour le mode le plus rapide : au-delà, rien n'est à gagner. Après une rafale réussie, aucune baisse n'est demandée ; après une rafale ratée, 3 dB au plus, repris si la suivante n'est pas meilleure. Voir la partie 6.</li>
 <li><b>Choisir le mode.</b> C'est le plus rapide dont le MER dépasse le seuil d'au moins 1 dB.</li>
 <li><b>Le demander.</b> Le mode et le niveau voulus partent dans la trame S. Chaque sens a son propre mode.</li>
 </ol>
@@ -127,13 +127,13 @@ Chaque station règle aussi <a href="#niveau">son niveau</a> à la demande de l'
 <p>Chaque station émet sa sonde, à l'appel ou dans la réponse. C'est celle qui reçoit qui mesure et qui demande la correction : l'appelé est donc réglé comme l'appelant.</p>
 <div class="scroll"><table>
 <tr><th>Ce que montre la sonde</th><th>Ce qui se passe</th></tr>
-<tr><td>Le mode le plus rapide a déjà 4 dB de marge</td><td>Aucune hausse demandée.</td></tr>
+<tr><td>Le mode le plus rapide a déjà 8 dB de marge</td><td>Aucun changement demandé.</td></tr>
 <tr><td>Un peu trop fort ou trop faible</td><td>Correction immédiate, de -9 à +3 dB.</td></tr>
 <tr><td>Distordue à tous les paliers</td><td>-12 dB et nouvelle sonde, jusqu'à -25 dBFS. Si c'est encore trop fort, l'appel s'arrête et chaque opérateur sait quelle radio est en cause.</td></tr>
 <tr><td>Trop faible à tous les paliers</td><td>+6 dB et nouvelle sonde, jusqu'à 0 dBFS. Si cette sonde reste sans réponse, la liaison s'établit quand même avec les mesures déjà faites.</td></tr>
 <tr><td>Station pas décodée du tout</td><td>Aucun réglage possible. L'appelant essaie 5 fois, puis annonce « pas de réponse ».</td></tr>
 </table></div>
-<p>Il y a 4 nouvelles sondes au plus par appel. Le niveau trouvé est gardé pour la session suivante.</p>
+<p>Il y a 4 nouvelles sondes au plus par appel. Le niveau trouvé ne sert que pour cette liaison : la suivante repart du réglage de la station, car elle peut passer par un autre chemin.</p>
 <p class="note">Les valeurs de ces règles (marges, nombre de rafales, pas de niveau) sont provisoires et n'ont été essayées qu'en simulation et sur câbles. Les enregistrements radio diront si elles conviennent.</p>
 </section>
 <footer>Sources : docs/V5_CONNECTED_SPEC.md (sections 3 à 8), crates/v5-arq/src/adapt.rs, station.rs et outgoing.rs, journaux de la session du 26 décembre 2026.</footer>

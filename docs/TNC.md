@@ -20,7 +20,7 @@ times in UTC.
 |---|---|---|
 | `address`, `port` | 127.0.0.1, 8300 | control port; data on `port + 1` |
 | `input`, `output` | | sound cards, exact names |
-| `level_dbfs` | -8 | peak level of the first session, -25 to 0; the peer adjusts it |
+| `level_dbfs` | -8 | peak level at the start of every session, -25 to 0; the peer adjusts it for that session |
 | `max_keydown_s` | 30 | longest transmission |
 | `opening_s` | 0 | for a repeater that stays open only after a transmission of this length: the caller makes its first one that long |
 | `max_rate` | 2667 | highest symbol rate received: 2000, 2400, 2667 |
@@ -30,9 +30,8 @@ times in UTC.
 | `[ptt] active_low` | false | TX is the low level |
 | `[ptt] guard_ms` | 50 | between PTT and audio, at both ends |
 
-The level found by a session is kept in a file beside the settings
-(`station.level`), and the next session starts there. Changing `level_dbfs` or
-`output` drops it.
+The level found by a session is not kept: the next one may go through another
+path, direct or through a repeater.
 
 - `level ... lower the audio into the radio`: the level is -12 dBFS or less.
   The link works, but the audio gain (sound card volume, input gain of the

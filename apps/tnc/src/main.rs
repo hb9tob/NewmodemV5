@@ -62,7 +62,7 @@ fn list_devices() -> Result<(), String> {
 }
 
 fn run(config: &Path, record: Option<PathBuf>) -> Result<(), String> {
-    let (tnc, handle) = Tnc::new(Settings::read(config)?, config, record);
+    let (tnc, handle) = Tnc::new(Settings::read(config)?, record);
     ctrlc::set_handler(move || handle.stop()).map_err(|e| e.to_string())?;
     tnc.run(|u| {
         if let Update::Log(line) = u {

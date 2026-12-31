@@ -73,7 +73,7 @@ impl App {
         if settings.input.is_empty() || settings.output.is_empty() {
             return Err("err.no_cards".into());
         }
-        let (tnc, handle) = Tnc::new(settings, &self.path, None);
+        let (tnc, handle) = Tnc::new(settings, None);
         let app = app.clone();
         let thread = std::thread::spawn(move || {
             let result = tnc.run(|u| tell(&app, &u));

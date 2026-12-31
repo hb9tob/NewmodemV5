@@ -3,11 +3,10 @@
 
 mod bridge;
 pub mod config;
-mod level;
 
 use std::fs::File;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -23,7 +22,6 @@ use v5_worker_base::{SharedWavSink, WavSink};
 
 use bridge::{Bridge, Out};
 use config::Settings;
-use level::LevelMemory;
 
 /// Input peak from which the sound card clips.
 const CLIPPING: f32 = 0.99;
@@ -52,7 +50,6 @@ enum Event {
 /// A TNC not started yet.
 pub struct Tnc {
     settings: Settings,
-    level: LevelMemory,
     record: Option<PathBuf>,
     tx: Sender<Event>,
     events: Receiver<Event>,
@@ -96,15 +93,12 @@ impl Log<'_> {
 }
 
 impl Tnc {
-    /// `path`: file the settings come from; the level found by the last
-    /// session is kept beside it. `record`: WAV file for the audio received.
-    pub fn new(settings: Settings, path: &Path, record: Option<PathBuf>) -> (Self, Handle) {
+    /// `record`: WAV file for the audio received.
+    pub fn new(settings: Settings, record: Option<PathBuf>) -> (Self, Handle) {
         let (tx, events) = mpsc::channel();
         let handle = Handle(tx.clone());
-        let level = LevelMemory::open(path, &settings);
         let tnc = Self {
             settings,
-            level,
             record,
             tx,
             events,
@@ -113,7 +107,7 @@ impl Tnc {
     }
 
     /// Runs until stopped, or until the sound fails.
-    pub fn run(mut self, mut tell: impl FnMut(Update)) -> Result<(), String> {
+    pub fn run(self, mut tell: impl FnMut(Update)) -> Result<(), String> {
         let s = &self.settings;
         let open = |p: &PathBuf| File::create(p).map_err(|e| format!("{}: {e}", p.display()));
         let mut log = Log(s.log.as_ref().map(open).transpose()?, &mut tell);
@@ -139,7 +133,7 @@ impl Tnc {
         let station = Config {
             max_rate: s.rate()?,
             max_keydown_s: s.max_keydown_s,
-            level_dbfs: self.level.start(),
+            level_dbfs: s.level_dbfs,
             opening_s: s.opening_s,
         };
         let (requests, r) = mpsc::channel();
@@ -204,9 +198,6 @@ impl Tnc {
                             }
                         }
                         LinkEvent::Status(s) if s.up || s.doing == Doing::Idle => {
-                            if let Err(e) = self.level.keep(s.level_dbfs) {
-                                log.line(&e);
-                            }
                             let low = s.level_dbfs <= LEVEL_WARNING_DBFS;
                             if low && !warned_low {
                                 log.line(&format!(

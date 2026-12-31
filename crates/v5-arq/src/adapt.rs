@@ -36,9 +36,12 @@ fn threshold_db(c: ConstellationType) -> f64 {
 const MARGIN_DB: f64 = 1.0;
 /// Margin over the threshold from which 5 % of repair is enough (dB).
 const GOOD_MARGIN_DB: f64 = 2.0;
-/// Margin of the fastest profile from which no higher level is asked for (dB,
-/// provisional): it survives a fade of 3 dB.
+/// Margin of the fastest profile from which a weak probe is not done again
+/// at a higher level (dB, provisional): it survives a fade of 3 dB.
 const ENOUGH_MARGIN_DB: f64 = 4.0;
+/// Margin of the fastest profile beyond which a better MER is worth nothing
+/// (dB, provisional): no change of level is asked for it.
+const COMFORT_MARGIN_DB: f64 = 8.0;
 /// Largest rise of the level within a probe (dB).
 const LEVEL_RISE_MAX_DB: f64 = 3.0;
 /// Most the level is lowered at once after a failed burst (dB).
@@ -456,9 +459,15 @@ impl Adapt {
         self.has_margin(self.ladder[0], level, ENOUGH_MARGIN_DB)
     }
 
+    /// What a level is worth: its MER, up to a comfortable one.
+    fn worth_db(&self, level: usize) -> f64 {
+        let comfort = threshold_db(self.ladder[0].constellation) + COMFORT_MARGIN_DB;
+        self.mean_mer_db(level).min(comfort)
+    }
+
     /// Present level, unless another one within reach is clearly better; the
-    /// lowest of those that are as good. Never higher than needed. Only a
-    /// probe lowers it by more than a step, and nothing received well does.
+    /// nearest of those that are as good. Only a probe lowers it by more than
+    /// a step, and nothing received well does.
     fn best_level(&self) -> usize {
         if self.bands.is_empty() {
             return self.present;
@@ -466,31 +475,27 @@ impl Adapt {
         if let Some(level) = self.back {
             return level;
         }
-        let rise = if self.enough(self.present) {
-            0.0
-        } else {
-            LEVEL_RISE_MAX_DB
-        };
         let fall = match self.last_ok {
             None => f64::INFINITY,
             Some(false) if !self.lowering_failed => LEVEL_FALL_MAX_DB,
             Some(_) => 0.0,
         };
-        let limit = self.levels[self.present] + rise + 1e-6;
+        let limit = self.levels[self.present] + LEVEL_RISE_MAX_DB + 1e-6;
         let floor = self.levels[self.present] - fall - 1e-6;
         let reach: Vec<usize> = (0..self.levels.len())
             .filter(|&i| (floor..=limit).contains(&self.levels[i]))
             .collect();
         let best = reach
             .iter()
-            .map(|&i| self.mean_mer_db(i))
+            .map(|&i| self.worth_db(i))
             .fold(f64::NEG_INFINITY, f64::max);
-        if self.mean_mer_db(self.present) > best - LEVEL_GAIN_MIN_DB {
+        if self.worth_db(self.present) > best - LEVEL_GAIN_MIN_DB {
             return self.present;
         }
         reach
             .into_iter()
-            .find(|&i| self.mean_mer_db(i) > best - LEVEL_GAIN_MIN_DB / 2.0)
+            .filter(|&i| self.worth_db(i) > best - LEVEL_GAIN_MIN_DB / 2.0)
+            .min_by_key(|&i| i.abs_diff(self.present))
             .expect("the best level is within reach")
     }
 
@@ -653,6 +658,22 @@ mod tests {
         // A probe measures the lower levels: they count again.
         a.probe(&probe(40.0, -3.0));
         assert!(a.wanted().level_db < 0.0);
+    }
+
+    /// Direct, loud and clear: a lower level would gain nothing that counts.
+    /// Through a repeater the same level may be short of margin.
+    #[test]
+    fn the_level_moves_only_for_a_gain_that_counts() {
+        let direct = after(40.0, 2.0, MaxRate::Bd2667);
+        let best = (0..5).map(|i| direct.mean_mer_db(i)).fold(0.0, f64::max);
+        assert!(best > direct.mean_mer_db(3) + LEVEL_GAIN_MIN_DB);
+        assert_eq!(direct.wanted().level_db, 0.0);
+        // No further down than needed.
+        assert_eq!(after(40.0, -3.0, MaxRate::Bd2667).wanted().level_db, -6.0);
+        // 5 dB of margin, and more to be had.
+        let repeater = after(23.0, 30.0, MaxRate::Bd2667);
+        assert!(repeater.enough(3));
+        assert_eq!(repeater.wanted().level_db, 3.0);
     }
 
     /// A burst that fails by distortion lowers the level by a step, taken back if the next

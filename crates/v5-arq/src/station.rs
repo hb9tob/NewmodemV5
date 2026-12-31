@@ -113,8 +113,9 @@ pub struct Config {
     pub max_rate: MaxRate,
     /// Longest transmission (s), [`KEYDOWN_MIN_S`] at least.
     pub max_keydown_s: u8,
-    /// TX peak level at the start of the first session (dBFS), within
-    /// [`LEVEL_RANGE_DBFS`]. The next ones start where the last one ended.
+    /// TX peak level at the start of every session (dBFS), within
+    /// [`LEVEL_RANGE_DBFS`]. What one session found says nothing of the path
+    /// of the next one.
     pub level_dbfs: f32,
     /// Shortest transmission (s) that opens the repeater for good, 0 without
     /// one. The caller makes its first transmission that long.
@@ -538,6 +539,8 @@ pub struct Station {
     /// The last session, whose DISC may be repeated, and whether an answer to
     /// it is on the air.
     closed: Option<(u16, Callsign)>,
+    /// TX peak level the last session settled on (dBFS).
+    settled_dbfs: f32,
     parting: bool,
 }
 
@@ -859,6 +862,7 @@ impl Station {
             busy: false,
             busy_changed: 0,
             closed: None,
+            settled_dbfs: config.level_dbfs,
             parting: false,
         }
     }
@@ -871,7 +875,7 @@ impl Station {
     /// TX peak level the last session settled on (dBFS), or the one it began
     /// with.
     pub fn level_dbfs(&self) -> f32 {
-        self.config.level_dbfs
+        self.settled_dbfs
     }
 
     pub fn status(&self) -> Status {
@@ -1008,7 +1012,7 @@ impl Station {
         }
         self.step(now, &mut out);
         if let Some(s) = self.session.as_ref().filter(|s| s.phase == Phase::Up) {
-            self.config.level_dbfs = s.level_dbfs;
+            self.settled_dbfs = s.level_dbfs;
         }
         let queued = self.queued_packets();
         if let Some(s) = &mut self.session {
@@ -1502,7 +1506,7 @@ impl Station {
             (&frame.body, self.closed, self.parting)
         {
             if tag == frame.tag {
-                self.farewell(tag, me, self.config.level_dbfs, out);
+                self.farewell(tag, me, self.settled_dbfs, out);
             }
         }
     }
