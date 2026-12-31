@@ -129,6 +129,8 @@ pub enum RadioTelemetry {
     AudioLevel { peak: f32, rms: f32, seq: u64 },
     /// I/Q for the beacon lock, as asked by [`RadioCommand::SetBeaconTap`].
     BeaconIq(BeaconIq),
+    /// I/Q for dish pointing, as asked by [`RadioCommand::SetPointingTap`].
+    PointingIq(BeaconIq),
 }
 
 /// Commands the worker sends down to the capture thread to retune /
@@ -157,6 +159,9 @@ pub enum RadioCommand {
     SetOperatorRit(f64),
     /// Select the I/Q sent for the beacon lock.
     SetBeaconTap(BeaconTap),
+    /// Send the I/Q around a receiver frequency (Hz, the RIT comes on top)
+    /// for dish pointing; `None` stops it.
+    SetPointingTap(Option<f64>),
     /// Apply a new gain setting live.
     SetGain(GainSetting),
     /// Select a new antenna (by capability `id`). No-op on single-port

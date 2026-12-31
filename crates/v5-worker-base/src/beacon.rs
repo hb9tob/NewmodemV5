@@ -15,6 +15,9 @@
 //! - RIT past [`RIT_TRACK_MAX_HZ`] with the station idle: the LNB LO takes
 //!   it over and the RIT returns to zero.
 //!
+//! While the operator points the dish, the search never ends, and an LNB error
+//! is corrected without a restart: the beacon comes and goes with the dish.
+//!
 //! While locked, the text messages of the beacon are read from the same I/Q.
 //!
 //! Time is counted in samples, so the logic has no clock and no IO.
@@ -158,6 +161,8 @@ pub struct BeaconLock {
     misses: u32,
     quality_db: Option<f32>,
     status_s: f64,
+    /// The operator points the dish.
+    pointing: bool,
 }
 
 impl BeaconLock {
@@ -179,6 +184,7 @@ impl BeaconLock {
             misses: 0,
             quality_db: None,
             status_s: 0.0,
+            pointing: false,
         }
     }
 
@@ -202,6 +208,17 @@ impl BeaconLock {
         self.cfg.lnb_lo_hz = lnb_lo_hz;
         self.rit_hz = 0.0;
         self.start()
+    }
+
+    /// Dish pointing starts or ends. The receiver LO is moved by the caller.
+    pub fn set_pointing(&mut self, on: bool) -> Vec<BeaconAction> {
+        let mut out = Vec::new();
+        self.pointing = on;
+        self.searched_s = 0.0;
+        if on && self.state == BeaconState::NotFound {
+            self.enter(BeaconState::Searching, &mut out);
+        }
+        out
     }
 
     /// Where the beacon comes out of the LNB when its LO is right (Hz).
@@ -292,8 +309,13 @@ impl BeaconLock {
                 self.search(block.lo_hz, activity, &mut out);
             }
         }
-        if self.state == BeaconState::Searching && self.searched_s >= SEARCH_S {
-            self.enter(BeaconState::NotFound, &mut out);
+        if self.searched_s >= SEARCH_S {
+            match (self.state, self.pointing) {
+                (BeaconState::Searching, false) => self.enter(BeaconState::NotFound, &mut out),
+                // The LNB drifted meanwhile: search everywhere again.
+                (BeaconState::Lost, true) => self.enter(BeaconState::Searching, &mut out),
+                _ => {}
+            }
         }
         out
     }
@@ -321,8 +343,14 @@ impl BeaconLock {
             }
             self.rit_hz = 0.0;
             out.push(BeaconAction::Rit(0.0));
-            self.correct_lnb(error.round() as i64, true, out);
-            self.enter(BeaconState::Correcting, out);
+            let restart = !self.pointing;
+            self.correct_lnb(error.round() as i64, restart, out);
+            let next = if restart {
+                BeaconState::Correcting
+            } else {
+                BeaconState::Searching
+            };
+            self.enter(next, out);
             return;
         }
         // Back after a loss: no jump under a burst, wait for its end.
@@ -440,6 +468,8 @@ pub enum BeaconInput {
     Iq(BeaconIq),
     /// New LNB LO from the operator.
     Realign(u64),
+    /// Dish pointing starts or ends.
+    Pointing(bool),
 }
 
 /// Asked before each step: what the station is doing now.
@@ -463,6 +493,7 @@ pub fn run(
         pending = match input.recv() {
             Ok(BeaconInput::Iq(block)) => lock.on_iq(&block, activity()),
             Ok(BeaconInput::Realign(lnb)) => lock.realign(lnb),
+            Ok(BeaconInput::Pointing(on)) => lock.set_pointing(on),
             Err(_) => return,
         };
     }
@@ -793,6 +824,43 @@ mod tests {
         r.run(4.5, |_| 250_400.0, IDLE);
         assert_eq!(r.lock.state(), BeaconState::Locked);
         assert!((r.rit - 400.0).abs() < 3.0, "{}", r.rit);
+    }
+
+    /// Pointing the dish: found whenever it comes, the LNB corrected live, and
+    /// found again far from its last place after a long loss.
+    #[test]
+    fn pointing_searches_until_the_beacon_comes() {
+        let mut r = Rig::new(0.0);
+        r.beacon_on = false;
+        r.run(31.0, |_| 0.0, IDLE);
+        assert_eq!(r.lock.state(), BeaconState::NotFound);
+        let a = r.lock.set_pointing(true);
+        r.apply(a);
+        r.run(35.0, |_| 0.0, IDLE);
+        assert_eq!(r.lock.state(), BeaconState::Searching);
+        r.beacon_on = true;
+        // The rig keeps the beacon at SKY - LNB + error, whatever the LO.
+        r.run(8.0, |_| 60_000.0, IDLE);
+        assert_eq!(r.lock.state(), BeaconState::Locked);
+        let done = r.lnb_actions();
+        assert_eq!(done.len(), 1, "{done:?}");
+        assert!(!done[0].1, "live");
+        assert!((done[0].0 as f64 - (LNB as f64 - 60_000.0)).abs() < 3.0);
+        r.beacon_on = false;
+        r.run(36.0, |_| 60_000.0, IDLE);
+        assert_eq!(r.lock.state(), BeaconState::Searching);
+        r.beacon_on = true;
+        r.run(8.0, |_| 80_000.0, IDLE);
+        assert_eq!(r.lock.state(), BeaconState::Locked);
+        // Over: the next search ends as usual.
+        let a = r.lock.realign(LNB);
+        r.apply(a);
+        r.lo = SKY - LNB;
+        r.beacon_on = false;
+        let a = r.lock.set_pointing(false);
+        r.apply(a);
+        r.run(31.5, |_| 0.0, IDLE);
+        assert_eq!(r.lock.state(), BeaconState::NotFound);
     }
 
     /// The texts of the beacon come out of the lock, the LNB drifting.

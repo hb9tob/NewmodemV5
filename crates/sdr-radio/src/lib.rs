@@ -43,6 +43,7 @@ use sdr_core::telemetry::{
 };
 use sdr_dsp::beacon::{beacon_ddc, BEACON_RATE_HZ};
 use sdr_dsp::freq_xlating::FreqXlatingFir;
+use sdr_dsp::pointing::{pointing_ddc, POINTING_RATE_HZ};
 use sdr_dsp::{NbfmRxChainConfig, RxChain, SpectrumAnalyzer, SsbRxChainConfig, AUDIO_RATE};
 
 /// FFT size for the wideband RF spectrum / waterfall. 8192 bins over a
@@ -70,6 +71,8 @@ const EXCURSION_PERIOD: Duration = Duration::from_millis(50);
 /// output (50 ms).
 const BEACON_WIDE_BLOCK: usize = 32_768;
 const BEACON_NARROW_BLOCK: usize = BEACON_RATE_HZ as usize / 20;
+/// Samples per pointing I/Q block (50 ms).
+const POINTING_BLOCK: usize = POINTING_RATE_HZ as usize / 20;
 
 /// Backend-specific live hardware writes the runtime delegates to. Calls
 /// are best-effort: implementations log their own failures and return,
@@ -155,6 +158,9 @@ pub struct RadioRuntime {
     beacon_nco: Option<FreqXlatingFir>,
     /// Beacon I/Q not sent yet.
     beacon_iq: Vec<[f32; 2]>,
+    /// Frequency sent for dish pointing (Hz), its NCO and I/Q not sent yet.
+    pointing: Option<(f64, FreqXlatingFir)>,
+    pointing_iq: Vec<[f32; 2]>,
 
     rf_seq: u64,
     audio_seq: u64,
@@ -198,6 +204,8 @@ impl RadioRuntime {
             beacon_tap: BeaconTap::Off,
             beacon_nco: None,
             beacon_iq: Vec::new(),
+            pointing: None,
+            pointing_iq: Vec::new(),
             rf_seq: 0,
             audio_seq: 0,
             smeter_seq: 0,
@@ -237,12 +245,21 @@ impl RadioRuntime {
         }
     }
 
-    /// Move both NCOs after a change of offset, LO or RIT.
+    /// NCO of the pointing I/Q for a receiver frequency, from the LO (Hz).
+    fn pointing_nco_hz(&self, hz: f64) -> f64 {
+        hz - self.lo_hz as f64 + self.rit_hz
+    }
+
+    /// Move every NCO after a change of offset, LO or RIT.
     fn place_ncos(&mut self, chain: &mut RxChain) {
         chain.set_channel_freq(self.channel_nco_hz());
         let hz = self.beacon_nco_hz() as f32;
         if let Some(nco) = self.beacon_nco.as_mut() {
             nco.set_center_freq(hz, self.input_rate_hz as f32);
+        }
+        if let Some((hz, mut nco)) = self.pointing.take() {
+            nco.set_center_freq(self.pointing_nco_hz(hz) as f32, self.input_rate_hz as f32);
+            self.pointing = Some((hz, nco));
         }
     }
 
@@ -261,6 +278,31 @@ impl RadioRuntime {
             lo_hz: self.lo_hz,
             center_hz: self.lo_hz as f64 + self.beacon_nco_hz(),
         }));
+    }
+
+    /// Send the pointing I/Q gathered so far, as [`Self::flush_beacon_iq`].
+    fn flush_pointing_iq(&mut self) {
+        let Some((hz, _)) = self.pointing else { return };
+        if self.pointing_iq.is_empty() {
+            return;
+        }
+        let _ = self.telemetry_tx.send(RadioTelemetry::PointingIq(BeaconIq {
+            iq: std::mem::take(&mut self.pointing_iq),
+            rate_hz: f64::from(POINTING_RATE_HZ),
+            lo_hz: self.lo_hz,
+            center_hz: self.lo_hz as f64 + self.pointing_nco_hz(hz),
+        }));
+    }
+
+    fn tap_pointing(&mut self, iq: &[Complex32]) {
+        let Some((_, nco)) = self.pointing.as_mut() else {
+            return;
+        };
+        let z = nco.process(iq);
+        self.pointing_iq.extend(z.iter().map(|c| [c.re, c.im]));
+        if self.pointing_iq.len() >= POINTING_BLOCK {
+            self.flush_pointing_iq();
+        }
     }
 
     fn tap_beacon(&mut self, iq: &[Complex32]) {
@@ -325,6 +367,7 @@ impl RadioRuntime {
                 // chain state (FIR history, NCO phase, IIR) is now stale;
                 // reset before re-applying the offset.
                 self.flush_beacon_iq();
+                self.flush_pointing_iq();
                 chain.reset();
                 self.lo_hz = lo_hz;
                 self.digital_offset_hz = new_digital_offset_hz as f64;
@@ -333,6 +376,7 @@ impl RadioRuntime {
             }
             RadioCommand::SetRit(hz) => {
                 self.flush_beacon_iq();
+                self.flush_pointing_iq();
                 self.rit_hz = hz;
                 self.place_ncos(chain);
             }
@@ -346,6 +390,13 @@ impl RadioRuntime {
                 let center = self.beacon_nco_hz() as f32;
                 self.beacon_nco = matches!(tap, BeaconTap::Narrow { .. })
                     .then(|| beacon_ddc(self.input_rate_hz, center));
+            }
+            RadioCommand::SetPointingTap(hz) => {
+                self.pointing_iq.clear();
+                self.pointing = hz.map(|hz| {
+                    let center = self.pointing_nco_hz(hz) as f32;
+                    (hz, pointing_ddc(self.input_rate_hz, center))
+                });
             }
             // Hardware-only — handled by `run_hardware`, no DSP state change.
             RadioCommand::SetGain(_) | RadioCommand::SetAntenna(_) => {}
@@ -409,6 +460,7 @@ impl RadioRuntime {
     /// centred on the LO.
     pub fn on_iq(&mut self, iq: &[Complex32]) {
         self.tap_beacon(iq);
+        self.tap_pointing(iq);
         // Keep a ring of the most recent RF_FFT_SIZE raw samples so the RF
         // spectrum works whatever the per-callback chunk size.
         self.rf_accum.extend_from_slice(iq);

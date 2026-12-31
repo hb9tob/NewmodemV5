@@ -35,6 +35,7 @@ use crate::beacon::{
     self, ActivityProbe, BeaconAction, BeaconConfig, BeaconInput, BeaconLock, BeaconState,
 };
 use crate::event_sink::{EventSink, EventSinkExt};
+use crate::pointing::{Pointing, LOWER_BEACON_SKY_HZ, LO_BELOW_BEACON_HZ};
 
 /// Audio sample rate of the monitored stream.
 const MONITOR_SAMPLE_RATE: u32 = v5_dsp::types::AUDIO_RATE;
@@ -198,6 +199,11 @@ pub enum RadioUiCommand {
     SetLnb(u64),
     /// Operator RIT (Hz), added to the beacon correction on the channel.
     SetOperatorRit(f64),
+    /// Dish pointing on the lower beacon, on or off. Ignored without a
+    /// beacon lock.
+    SetPointing(bool),
+    /// Tell the pointing by a tone in place of the listening.
+    SetPointingTone(bool),
 }
 
 /// Receiver settings the listening audio depends on.
@@ -217,6 +223,7 @@ struct Listener {
     muted: bool,
     /// cpal `Stream` is `!Send`: built and owned by the session thread.
     monitor: Option<AudioMonitor>,
+    pointing: Option<Pointing>,
 }
 
 impl Listener {
@@ -227,6 +234,7 @@ impl Listener {
             noise_reduction: None,
             muted: false,
             monitor: None,
+            pointing: None,
         };
         l.rebuild();
         l
@@ -252,6 +260,10 @@ impl Listener {
 
     fn push(&mut self, chunk: &[f32]) {
         if let Some(m) = self.monitor.as_ref() {
+            if let Some(tone) = self.pointing.as_mut().and_then(|p| p.audio(chunk.len())) {
+                m.push(&tone);
+                return;
+            }
             let mut audio = match self.ssb.as_mut() {
                 Some(ssb) => ssb.process(chunk),
                 None => chunk.to_vec(),
@@ -300,6 +312,8 @@ struct BeaconLink {
     lnb_lo_hz: u64,
     rit_hz: f64,
     state: BeaconState,
+    /// Dish pointing: the receiver LO is between the beacons.
+    pointing: bool,
 }
 
 impl BeaconLink {
@@ -318,8 +332,43 @@ impl BeaconLink {
             lnb_lo_hz: config.lnb_lo_hz,
             rit_hz: config.rit_hz,
             state: BeaconState::Searching,
+            pointing: false,
             setup,
         }
+    }
+
+    /// Receiver LO for the LNB LO in force (Hz).
+    fn rx_lo_hz(&self) -> u64 {
+        if self.pointing {
+            let beacon = self.setup.config.beacon_sky_hz;
+            beacon.saturating_sub(self.lnb_lo_hz + LO_BELOW_BEACON_HZ)
+        } else {
+            self.setup.rx_lo_hz(self.lnb_lo_hz)
+        }
+    }
+
+    /// Dish pointing starts or ends: the dial stays, the receiver LO moves.
+    fn set_pointing(
+        &mut self,
+        on: bool,
+        tuner: &mut RadioTuner,
+        control: &Sender<RadioCommand>,
+        listener: &mut Listener,
+    ) {
+        if on == self.pointing {
+            return;
+        }
+        self.pointing = on;
+        listener.pointing = on.then(Pointing::default);
+        let _ = control.send(tuner.place(self.rx_lo_hz(), tuner.displayed_rf_hz()));
+        self.tap_pointing(control);
+        let _ = self.input.send(BeaconInput::Pointing(on));
+    }
+
+    /// Put the pointing NCO on the lower beacon, or stop it.
+    fn tap_pointing(&self, control: &Sender<RadioCommand>) {
+        let hz = LOWER_BEACON_SKY_HZ as f64 - self.lnb_lo_hz as f64;
+        let _ = control.send(RadioCommand::SetPointingTap(self.pointing.then_some(hz)));
     }
 
     /// Carry out what the lock asked for since the last call.
@@ -365,12 +414,15 @@ impl BeaconLink {
         let correction = LnbCorrection {
             lnb_lo_hz,
             rx_freq_hz: sky_hz.saturating_sub(lnb_lo_hz),
-            rx_lo_hz: self.setup.rx_lo_hz(lnb_lo_hz),
+            rx_lo_hz: self.rx_lo_hz(),
             restart,
         };
         sink.emit("radio_lnb_corrected", correction);
         if !restart {
             let _ = control.send(tuner.place(correction.rx_lo_hz, correction.rx_freq_hz));
+            if self.pointing {
+                self.tap_pointing(control);
+            }
         }
     }
 
@@ -466,6 +518,15 @@ pub fn spawn_session(
                     (RadioTelemetry::BeaconIq(block), Some(b)) => {
                         let _ = b.input.send(BeaconInput::Iq(block));
                     }
+                    (RadioTelemetry::PointingIq(block), Some(b)) => {
+                        let level = listener
+                            .pointing
+                            .as_mut()
+                            .and_then(|p| p.on_iq(&block, b.state));
+                        if let Some(level) = level {
+                            sink.emit("radio_pointing", level);
+                        }
+                    }
                     (t, _) => forward_telemetry(sink.as_ref(), t),
                 }
             }
@@ -492,8 +553,10 @@ pub fn spawn_session(
                     // channel's. Else the operator may be looking for it
                     // anywhere, and the LO goes to the dial.
                     (RadioUiCommand::Recenter, Some(b)) if b.state == BeaconState::Locked => {
-                        let lo = b.setup.rx_lo_hz(b.lnb_lo_hz);
-                        let _ = control.send(tuner.place(lo, tuner.displayed_rf_hz()));
+                        let _ = control.send(tuner.place(b.rx_lo_hz(), tuner.displayed_rf_hz()));
+                    }
+                    (RadioUiCommand::SetPointing(on), Some(b)) => {
+                        b.set_pointing(on, &mut tuner, &control, &mut listener);
                     }
                     (cmd, _) => apply_ui_command(cmd, &mut tuner, &control, &mut listener),
                 }
@@ -543,7 +606,7 @@ fn forward_telemetry(sink: &dyn EventSink, t: RadioTelemetry) {
                 "seq": seq,
             }),
         ),
-        RadioTelemetry::BeaconIq(_) => {}
+        RadioTelemetry::BeaconIq(_) | RadioTelemetry::PointingIq(_) => {}
     }
 }
 
@@ -555,7 +618,14 @@ fn apply_ui_command(
 ) {
     match cmd {
         // Only with a beacon lock, which takes them before.
-        RadioUiCommand::CalibrateBeacon | RadioUiCommand::SetLnb(_) => {}
+        RadioUiCommand::CalibrateBeacon
+        | RadioUiCommand::SetLnb(_)
+        | RadioUiCommand::SetPointing(_) => {}
+        RadioUiCommand::SetPointingTone(on) => {
+            if let Some(p) = listener.pointing.as_mut() {
+                p.set_tone(on);
+            }
+        }
         RadioUiCommand::SetFreq(hz) => {
             let _ = control.send(tuner.tune_to(hz));
         }

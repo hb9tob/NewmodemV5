@@ -8,6 +8,7 @@
 
 pub mod beacon;
 pub mod event_sink;
+pub mod pointing;
 pub mod ptt;
 pub mod radio;
 pub mod tx_runtime;

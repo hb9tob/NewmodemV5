@@ -59,6 +59,7 @@ pub mod nbfm_rx_chain;
 pub mod nco;
 pub mod noise_reduction;
 pub mod pm_mod;
+pub mod pointing;
 pub mod rx_chain;
 pub mod spectrum;
 pub mod speech;
