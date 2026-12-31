@@ -3140,3 +3140,13 @@ on its first launches. To see where:
   the Plutos missing from the list, one that answers at a known address left
   out.
 - The search itself has not changed: 192.168.2.1 and `pluto.local`.
+
+## GUI: levels of each Pluto (2026-12-31)
+- Each Pluto keeps its own levels, in FM and in QO-100: highest TX power, TX
+  power of the modem and of the voice, RX gain / AGC, squelch, S-meter trim and
+  spectrum window. The frequencies, the LNB and the filters stay common.
+- The levels shared until now go to the Plutos in use, to those of the list and
+  to the two addresses of the discovery. Any other one starts at -30 dB with a
+  limit of -20 dB, never at the power of another Pluto.
+- With one Pluto receiving and another transmitting, the TX power of the Radio
+  tab and Tune act on the one that transmits; they acted on the receiver.

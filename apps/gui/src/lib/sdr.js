@@ -179,6 +179,41 @@ export function ensureBackendConfig(backendId) {
   return entry.configs[family];
 }
 
+/// Composite name of the SDR selected for "rx" or "tx"; null for a sound card.
+export function selectedSdr(direction) {
+  const id = `${direction}-device-select`;
+  const name = document.getElementById(id)?.value || "";
+  return name.startsWith("pluto:") || getSelectedBackendId(id) ? name : null;
+}
+
+/// The SDR whose TX power the Radio tab sets: the Pluto that transmits, else
+/// the receiver.
+export function txPowerSdr() {
+  const tx = selectedSdr("tx");
+  return tx && tx.startsWith("pluto:") ? tx : selectedSdr("rx");
+}
+
+/// The levels of `device` for the station's channel family: RX gain, TX power
+/// limit, TX attenuations. Each Pluto has its own (settings.rs, PlutoLevels),
+/// with the squelch, S-meter trim and spectrum window in `radio`; the
+/// other SDRs have those of their backend config.
+export function levelConfig(device) {
+  if (!device) return null;
+  if (!device.startsWith("pluto:")) return ensureBackendConfig(device.split(":")[0]);
+  const uri = device.slice("pluto:".length);
+  const sdr = currentSettings.sdr_settings ||= { backends: {} };
+  const plutos = sdr.plutos ||= { auto_discovery: true, devices: [] };
+  const byFamily = (plutos.levels ||= {})[uri] ||= {};
+  return byFamily[currentSettings.channel_family || "fm"] ||= {
+    gain: { kind: "agc_mode", id: "slow_attack" },
+    backend_extras: { tx_power_max_db: DEFAULT_TX_POWER_MAX_DB, tx_attenuation_db: 30.0 },
+    radio: {
+      squelch_enabled: false, squelch_dbfs: -80, smeter_cal_trim_db: 0,
+      level_min_dbfs: -120, level_max_dbfs: -20,
+    },
+  };
+}
+
 export function ensureBackendEntry(backendId) {
   ensureBackendConfig(backendId);
   return currentSettings.sdr_settings.backends[backendId];
@@ -225,7 +260,7 @@ function makeDefaultFmSdrConfig(backendId) {
       // Radio tab (sky = displayed_rf + lnb_lo; TX = sky + shift). 9750 MHz =
       // standard universal LNB; off by default → terrestrial behaviour unchanged.
       backend_extras: {
-        tx_attenuation_db: 30.0, tx_power_max_db: DEFAULT_TX_POWER_MAX_DB, prefer_low_rate: true,
+        prefer_low_rate: true,
         lnb_lo_hz: 9_750_000_000, lnb_enabled: false, tx_rx_shift_hz: 0,
       },
     };
@@ -320,6 +355,7 @@ export function renderSdrPanel(direction) {
   panel.hidden = false;
   panel.dataset.backend = backendId;
   const cfg = ensureBackendConfig(backendId);
+  const levels = levelConfig(selectedSdr(direction));
   rowsEl.innerHTML = "";
   // TX frequency is derived from the Radio tab (TX = RX + shift), so the TX
   // panel has no standalone frequency field — only RX shows one here.
@@ -327,9 +363,9 @@ export function renderSdrPanel(direction) {
     rowsEl.appendChild(buildFreqRow(direction, backendId, caps, cfg));
   }
   if (caps.agc_modes && caps.agc_modes.length > 0) {
-    rowsEl.appendChild(buildAgcRow(direction, backendId, caps, cfg));
+    rowsEl.appendChild(buildAgcRow(direction, backendId, caps, levels));
   }
-  rowsEl.appendChild(buildGainRow(direction, backendId, caps, cfg));
+  rowsEl.appendChild(buildGainRow(direction, backendId, caps, levels));
   if (direction === "rx" && caps.antennas && caps.antennas.length > 0) {
     rowsEl.appendChild(buildAntennaRow(backendId, caps, cfg));
   }
@@ -341,11 +377,11 @@ export function renderSdrPanel(direction) {
     rowsEl.appendChild(buildCtcssRow(backendId, cfg));
   }
   if (direction === "tx") {
-    rowsEl.appendChild(buildTxPowerMaxRow(backendId, cfg));
-    rowsEl.appendChild(buildTxAttenuationRow(backendId, cfg));
+    rowsEl.appendChild(buildTxPowerMaxRow(backendId, levels));
+    rowsEl.appendChild(buildTxAttenuationRow(backendId, levels));
   }
   rowsEl.appendChild(buildBackendExtrasRow(direction, backendId, caps, cfg));
-  if (hintEl) hintEl.textContent = "";
+  if (hintEl) hintEl.textContent = backendId === "pluto" ? t("settings.pluto_levels_hint") : "";
 }
 
 export function refreshSdrPanels() {
@@ -577,6 +613,9 @@ export function buildGainRow(direction, backendId, caps, cfg) {
     label.appendChild(sel);
     row.appendChild(label);
   }
+  for (const el of row.querySelectorAll("[data-sdr-field]")) {
+    el.dataset.levelsOf = selectedSdr(direction) || "";
+  }
   return row;
 }
 
@@ -766,6 +805,7 @@ export function buildTxAttenuationRow(backendId, cfg) {
   input.value = String(limitTxAttenuationDb(cfg, cur));
   input.dataset.sdrField = "backend_extras.tx_attenuation_db";
   input.dataset.sdrTransform = "extras_float";
+  input.dataset.levelsOf = selectedSdr("tx") || "";
   input.dataset.backend = backendId;
   input.addEventListener("change", onSdrFieldChange);
   label.appendChild(input);
@@ -816,7 +856,8 @@ export function onSdrFieldChange(evt) {
   const el = evt.currentTarget;
   const backendId = el.dataset.backend;
   if (!backendId) return;
-  const cfg = ensureBackendConfig(backendId);
+  // `levelsOf`: the field is a level of that device.
+  const cfg = levelConfig(el.dataset.levelsOf) || ensureBackendConfig(backendId);
   applySdrFieldUpdate(cfg, el.dataset.sdrField, el.dataset.sdrTransform, el);
   emit("settings:persist");
 }

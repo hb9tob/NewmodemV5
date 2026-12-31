@@ -3,6 +3,7 @@
 
 use crate::overlay::{default_overlay_slots, Overlay};
 use sdr_core::{DemodMode, GainSetting, ManualGainValue, SdrConfig};
+use sdr_pluto::backend as pluto;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -379,13 +380,129 @@ pub struct SdrSettings {
 }
 
 /// How the Plutos offered as devices are found.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlutoList {
     /// Search the network each time the devices are listed.
     pub auto_discovery: bool,
     /// Plutos always offered, without asking the network.
     pub devices: Vec<PlutoEntry>,
+    /// Levels of each Pluto, by URI, for each channel family. `None` in the
+    /// files written before the split; [`load`] fills it.
+    pub levels: Option<HashMap<String, HashMap<FamilyId, PlutoLevels>>>,
+}
+
+/// Levels of one Pluto: each has its own antenna, preamplifier and power
+/// amplifier. The names are those of [`SdrConfig`], whose values
+/// they replace (see [`Settings::sdr_config_for`]).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlutoLevels {
+    pub gain: GainSetting,
+    pub backend_extras: PlutoTxLevels,
+    pub radio: ReceptionLevels,
+}
+
+impl Default for PlutoLevels {
+    fn default() -> Self {
+        PlutoLevels {
+            // The AD9361 driver's own default: smooth tracking for ham-band
+            // receive.
+            gain: GainSetting::AgcMode {
+                id: "slow_attack".into(),
+                lna_state: None,
+            },
+            backend_extras: PlutoTxLevels::default(),
+            radio: ReceptionLevels::default(),
+        }
+    }
+}
+
+/// TX levels of a Pluto. The defaults keep a Pluto used for the first time
+/// far below full power.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlutoTxLevels {
+    /// Highest TX power allowed, dB re full output.
+    pub tx_power_max_db: f64,
+    pub tx_attenuation_db: f64,
+    /// SSB phone; `None` until set (it then follows the modem).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_tx_attenuation_db: Option<f64>,
+}
+
+impl Default for PlutoTxLevels {
+    fn default() -> Self {
+        PlutoTxLevels {
+            tx_power_max_db: pluto::DEFAULT_TX_POWER_MAX_DB,
+            tx_attenuation_db: 30.0,
+            voice_tx_attenuation_db: None,
+        }
+    }
+}
+
+/// Levels of the Radio tab that depend on the receiver; same meaning as in
+/// [`RadioUiSettings`], which holds those of the other receivers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReceptionLevels {
+    pub squelch_enabled: bool,
+    pub squelch_dbfs: f32,
+    pub smeter_cal_trim_db: f32,
+    pub level_min_dbfs: f32,
+    pub level_max_dbfs: f32,
+}
+
+impl Default for ReceptionLevels {
+    fn default() -> Self {
+        Self::from(&RadioUiSettings::default())
+    }
+}
+
+impl From<&RadioUiSettings> for ReceptionLevels {
+    fn from(r: &RadioUiSettings) -> Self {
+        ReceptionLevels {
+            squelch_enabled: r.squelch_enabled,
+            squelch_dbfs: r.squelch_dbfs,
+            smeter_cal_trim_db: r.smeter_cal_trim_db,
+            level_min_dbfs: r.level_min_dbfs,
+            level_max_dbfs: r.level_max_dbfs,
+        }
+    }
+}
+
+impl PlutoLevels {
+    /// Put these levels in the config a Pluto is opened with.
+    fn apply_to(&self, cfg: &mut SdrConfig) {
+        let tx = &self.backend_extras;
+        cfg.gain = self.gain.clone();
+        for (key, value) in [
+            (pluto::TX_POWER_MAX_KEY, Some(tx.tx_power_max_db)),
+            (pluto::TX_ATTENUATION_KEY, Some(tx.tx_attenuation_db)),
+            (pluto::VOICE_TX_ATTENUATION_KEY, tx.voice_tx_attenuation_db),
+        ] {
+            match value {
+                Some(v) => cfg.backend_extras.insert(key.into(), v.into()),
+                None => cfg.backend_extras.remove(key),
+            };
+        }
+    }
+
+    /// Take the levels out of a config shared by all the Plutos.
+    fn take_from(cfg: &mut SdrConfig, radio: ReceptionLevels) -> Self {
+        let mut take = |key: &str| cfg.backend_extras.remove(key).and_then(|v| v.as_f64());
+        let new = PlutoTxLevels::default();
+        let backend_extras = PlutoTxLevels {
+            tx_power_max_db: take(pluto::TX_POWER_MAX_KEY).unwrap_or(new.tx_power_max_db),
+            tx_attenuation_db: take(pluto::TX_ATTENUATION_KEY).unwrap_or(new.tx_attenuation_db),
+            voice_tx_attenuation_db: take(pluto::VOICE_TX_ATTENUATION_KEY),
+        };
+        PlutoLevels {
+            gain: cfg.gain.clone(),
+            backend_extras,
+            radio,
+        }
+    }
 }
 
 impl Default for PlutoList {
@@ -393,6 +510,7 @@ impl Default for PlutoList {
         PlutoList {
             auto_discovery: true,
             devices: Vec::new(),
+            levels: None,
         }
     }
 }
@@ -453,7 +571,8 @@ impl Settings {
     /// Build the [`SdrConfig`] to hand to a particular backend: the stored
     /// config of `backend_id` for the station's channel family if any, else
     /// [`default_sdr_config_for`]; the `device_id` is overwritten with the
-    /// live composite parse. The demodulator follows the family.
+    /// live composite parse. The demodulator follows the family, and a Pluto
+    /// brings its own levels.
     pub fn sdr_config_for(&self, backend_id: &str, device_id: &str) -> SdrConfig {
         let family = self.channel_family;
         let mut cfg = self
@@ -465,6 +584,14 @@ impl Settings {
         cfg.backend_id = backend_id.to_string();
         cfg.device_id = device_id.to_string();
         cfg.rx_demod_mode = demod_mode_of(family);
+        if backend_id == pluto::BACKEND_ID {
+            let levels = self.sdr_settings.plutos.levels.as_ref();
+            levels
+                .and_then(|l| l.get(device_id)?.get(&family))
+                .cloned()
+                .unwrap_or_default()
+                .apply_to(&mut cfg);
+        }
         cfg
     }
 
@@ -492,6 +619,47 @@ impl Settings {
                 bs.configs.entry(family).or_insert(cfg);
             }
         }
+    }
+
+    /// Give the levels all the Plutos shared in an older settings file to
+    /// each of those it could reach or name; one met later starts with the
+    /// defaults.
+    fn split_levels_by_pluto(&mut self) {
+        if self.sdr_settings.plutos.levels.is_some() {
+            return;
+        }
+        let mut uris = pluto::discovery_uris();
+        uris.extend(
+            self.sdr_settings
+                .plutos
+                .devices
+                .iter()
+                .map(|p| p.uri.clone()),
+        );
+        for channel in self.other_channels.values().chain([&self.channel]) {
+            for device in [&channel.rx_device, &channel.tx_device] {
+                uris.extend(device.strip_prefix("pluto:").map(str::to_string));
+            }
+        }
+        let mut levels: HashMap<String, HashMap<FamilyId, PlutoLevels>> = HashMap::new();
+        if let Some(bs) = self.sdr_settings.backends.get_mut(pluto::BACKEND_ID) {
+            for (&family, cfg) in &mut bs.configs {
+                let channel = if family == self.channel_family {
+                    Some(&self.channel)
+                } else {
+                    self.other_channels.get(&family)
+                };
+                let radio = channel.map(|c| (&c.radio).into()).unwrap_or_default();
+                let shared = PlutoLevels::take_from(cfg, radio);
+                for uri in &uris {
+                    levels
+                        .entry(uri.clone())
+                        .or_default()
+                        .insert(family, shared.clone());
+                }
+            }
+        }
+        self.sdr_settings.plutos.levels = Some(levels);
     }
 
     /// TX level of the current station (callsign, TX rig, relay), or the
@@ -590,24 +758,12 @@ fn default_fm_sdr_config_for(backend_id: &str) -> SdrConfig {
                 device_id: String::new(),
                 rx_freq_hz: 145_500_000,
                 tx_freq_hz: 145_500_000,
-                // The AD9361 driver's own default — smooth tracking
-                // for ham-band receive. The user picks "Manual"
-                // explicitly when running level-calibrated lab work.
-                gain: GainSetting::AgcMode {
-                    id: "slow_attack".into(),
-                    lna_state: None,
-                },
                 max_deviation_hz: 5_000.0,
                 tx_deviation_hz: 5_000.0,
                 rf_bandwidth_hz: Some(200_000),
                 ..SdrConfig::default()
             };
-            cfg.backend_extras
-                .insert("tx_attenuation_db".into(), serde_json::json!(30.0));
-            cfg.backend_extras.insert(
-                sdr_pluto::backend::TX_POWER_MAX_KEY.into(),
-                serde_json::json!(sdr_pluto::backend::DEFAULT_TX_POWER_MAX_DB),
-            );
+            PlutoLevels::default().apply_to(&mut cfg);
             cfg.backend_extras
                 .insert("prefer_low_rate".into(), serde_json::json!(true));
             cfg
@@ -698,6 +854,7 @@ pub fn load() -> Settings {
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
     s.split_sdr_configs_by_family();
+    s.split_levels_by_pluto();
     s.channel.check_resize();
     s.channel.check_relay(s.channel_family);
     for (family, channel) in &mut s.other_channels {
@@ -772,8 +929,73 @@ mod tests {
     #[test]
     fn plutos_are_searched_until_the_operator_says_otherwise() {
         let s: Settings = serde_json::from_str(r#"{"sdr_settings": {"backends": {}}}"#).unwrap();
-        assert_eq!(s.sdr_settings.plutos, PlutoList::default());
+        assert!(s.sdr_settings.plutos.devices.is_empty());
         assert!(s.sdr_settings.plutos.auto_discovery);
+    }
+
+    /// (max power, modem, voice) as the backend gets them.
+    fn tx_levels(s: &Settings, uri: &str) -> (f64, f64, Option<f64>) {
+        let cfg = s.sdr_config_for("pluto", uri);
+        let level = |key: &str| cfg.backend_extras.get(key).and_then(|v| v.as_f64());
+        (
+            level(pluto::TX_POWER_MAX_KEY).unwrap(),
+            level(pluto::TX_ATTENUATION_KEY).unwrap(),
+            level(pluto::VOICE_TX_ATTENUATION_KEY),
+        )
+    }
+
+    #[test]
+    fn each_pluto_has_its_own_levels_in_each_family() {
+        let mut s = Settings::default();
+        let own = PlutoLevels {
+            gain: GainSetting::Manual(ManualGainValue::Db { db: 12 }),
+            backend_extras: PlutoTxLevels {
+                tx_power_max_db: -3.0,
+                tx_attenuation_db: 5.0,
+                voice_tx_attenuation_db: Some(8.0),
+            },
+            radio: ReceptionLevels::default(),
+        };
+        s.sdr_settings.plutos.levels = Some(HashMap::from([(
+            "ip:10.0.0.2".to_string(),
+            HashMap::from([(FamilyId::Qo100, own)]),
+        )]));
+        let new = (-20.0, 30.0, None);
+        assert_eq!(tx_levels(&s, "ip:10.0.0.2"), new);
+        s.channel_family = FamilyId::Qo100;
+        s = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(tx_levels(&s, "ip:10.0.0.2"), (-3.0, 5.0, Some(8.0)));
+        assert!(matches!(
+            s.sdr_config_for("pluto", "ip:10.0.0.2").gain,
+            GainSetting::Manual(ManualGainValue::Db { db: 12 })
+        ));
+        // Never the power of another one.
+        assert_eq!(tx_levels(&s, "ip:10.0.0.3"), new);
+    }
+
+    #[test]
+    fn shared_levels_go_once_to_the_plutos_known() {
+        let mut s: Settings = serde_json::from_str(
+            r#"{"tx_device": "pluto:ip:10.0.0.2", "radio": {"squelch_dbfs": -91.0},
+                "sdr_settings": {"backends": {"pluto": {"configs": {"fm": {
+                  "gain": {"kind": "agc_mode", "id": "hybrid"},
+                  "backend_extras": {"tx_power_max_db": -6.0, "tx_attenuation_db": 9.0,
+                                     "voice_tx_attenuation_db": 14.0}}}}}}}"#,
+        )
+        .unwrap();
+        s.split_levels_by_pluto();
+        for uri in ["ip:10.0.0.2", "ip:pluto.local", "ip:192.168.2.1"] {
+            assert_eq!(tx_levels(&s, uri), (-6.0, 9.0, Some(14.0)), "{uri}");
+            let levels = &s.sdr_settings.plutos.levels.as_ref().unwrap()[uri][&FamilyId::Fm];
+            assert_eq!(levels.radio.squelch_dbfs, -91.0);
+            assert!(matches!(&levels.gain, GainSetting::AgcMode { id, .. } if id == "hybrid"));
+        }
+        // One selected later does not inherit them, even after a restart.
+        s.channel.tx_device = "pluto:ip:10.0.0.3".into();
+        s = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        s.split_levels_by_pluto();
+        assert_eq!(tx_levels(&s, "ip:10.0.0.3"), (-20.0, 30.0, None));
+        assert_eq!(tx_levels(&s, "ip:10.0.0.2"), (-6.0, 9.0, Some(14.0)));
     }
 
     #[test]

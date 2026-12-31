@@ -216,11 +216,15 @@ fn probe_iiod(uri: &str) -> Option<IpAddr> {
 /// that answers at the address of a known one, or under a second name, is
 /// the same Pluto and is left out.
 pub fn discover_missing(known: &[String]) -> Vec<String> {
-    let hosts: Vec<String> = DISCOVERY_HOSTS
+    missing(&discovery_uris(), known, probe_iiod)
+}
+
+/// URIs the discovery tries.
+pub fn discovery_uris() -> Vec<String> {
+    DISCOVERY_HOSTS
         .iter()
         .map(|(host, _)| format!("ip:{host}"))
-        .collect();
-    missing(&hosts, known, probe_iiod)
+        .collect()
 }
 
 fn missing(
@@ -308,6 +312,11 @@ const DEFAULT_TX_ATTENUATION_DB: f64 = 10.0;
 /// Attenuation added for voice while its own power was never set (dB).
 const VOICE_TX_BACKOFF_DB: f64 = 6.0;
 
+/// `backend_extras` key of the TX attenuation of the modem, dB.
+pub const TX_ATTENUATION_KEY: &str = "tx_attenuation_db";
+/// `backend_extras` key of the TX attenuation of SSB phone, dB.
+pub const VOICE_TX_ATTENUATION_KEY: &str = "voice_tx_attenuation_db";
+
 /// `backend_extras` key of the highest TX power allowed, dB re full output.
 pub const TX_POWER_MAX_KEY: &str = "tx_power_max_db";
 /// Default of [`TX_POWER_MAX_KEY`]: 20 dB below full output.
@@ -335,8 +344,8 @@ pub fn limit_tx_attenuation_db(cfg: &SdrConfig, atten_db: f64) -> f64 {
 /// TX attenuation (dB) of SSB phone, within the power limit of `cfg`.
 fn voice_tx_attenuation_db(cfg: &SdrConfig) -> f64 {
     let extra = |key: &str| cfg.backend_extras.get(key).and_then(|v| v.as_f64());
-    let own = extra("voice_tx_attenuation_db").unwrap_or_else(|| {
-        extra("tx_attenuation_db").unwrap_or(DEFAULT_TX_ATTENUATION_DB) + VOICE_TX_BACKOFF_DB
+    let own = extra(VOICE_TX_ATTENUATION_KEY).unwrap_or_else(|| {
+        extra(TX_ATTENUATION_KEY).unwrap_or(DEFAULT_TX_ATTENUATION_DB) + VOICE_TX_BACKOFF_DB
     });
     limit_tx_attenuation_db(cfg, own)
 }
@@ -383,7 +392,7 @@ pub fn build_pluto_config(
     let tx_attenuation_db = limit_tx_attenuation_db(
         cfg,
         cfg.backend_extras
-            .get("tx_attenuation_db")
+            .get(TX_ATTENUATION_KEY)
             .and_then(|v| v.as_f64())
             .unwrap_or(DEFAULT_TX_ATTENUATION_DB),
     );
@@ -438,7 +447,7 @@ mod tests {
         };
         assert_eq!(missing(&hosts, &[], network), hosts);
         // The name leads to a Pluto already known by its address.
-        assert_eq!(missing(&hosts, &[lan], network), [usb.clone()]);
+        assert_eq!(missing(&hosts, &[lan], network), [usb.as_str()]);
         assert!(missing(&hosts, &hosts, network).is_empty());
         // One Pluto on USB answers at both.
         let one = |_: &str| -> Option<IpAddr> { "192.168.2.1".parse().ok() };

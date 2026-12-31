@@ -253,6 +253,7 @@
   "settings.pluto_remove_in_use": "This Pluto is selected as the RX or TX device. Remove it from the list anyway?",
   "settings.pluto_bad_address": "Not a valid address. Example: 192.168.1.50",
   "settings.pluto_already_listed": "This Pluto is already in the list.",
+  "settings.pluto_levels_hint": "The power, the gain and the levels of the Radio tab belong to this Pluto and to the channel family.",
   "settings.pluto_searching": "Searching…",
   "settings.pluto_added": "Plutos added: {count}",
   "settings.pluto_none_missing": "No new Pluto found.",

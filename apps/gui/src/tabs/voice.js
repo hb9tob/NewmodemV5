@@ -8,7 +8,7 @@ import { currentSettings, txBand, voiceTx } from "../lib/state.js";
 import { showToast } from "../lib/dom.js";
 import { logEvent } from "../lib/log.js";
 import { on, emit } from "../lib/bus.js";
-import { ensureBackendConfig, limitTxAttenuationDb, txPowerMaxDb } from "../lib/sdr.js";
+import { levelConfig, limitTxAttenuationDb, txPowerMaxDb, txPowerSdr } from "../lib/sdr.js";
 import { ensureRadioSettings, invokeRadio, isCapturing, isQo100, saveSettingsNow } from "./radio.js";
 
 const VU_FLOOR_DB = -60;
@@ -115,8 +115,8 @@ function readControls() {
 
 /// Attenuation (dB) of the Pluto for voice, within the power limit.
 function voiceAttenuation() {
-  const cfg = ensureBackendConfig("pluto");
-  const ex = cfg.backend_extras || {};
+  const cfg = levelConfig(txPowerSdr());
+  const ex = cfg?.backend_extras || {};
   const modem = Number.isFinite(ex.tx_attenuation_db) ? ex.tx_attenuation_db : 30;
   const own = ex.voice_tx_attenuation_db;
   return limitTxAttenuationDb(cfg, Number.isFinite(own) ? own : modem + POWER_BACKOFF_DB);
@@ -124,23 +124,24 @@ function voiceAttenuation() {
 
 function showPower(attenDb) {
   const slider = el("voice-tx-att");
-  slider.min = String(-txPowerMaxDb(ensureBackendConfig("pluto")));
+  slider.min = String(-txPowerMaxDb(levelConfig(txPowerSdr())));
   slider.value = String(attenDb);
   el("voice-tx-att-label").textContent = `${attenDb > 0 ? "-" : ""}${attenDb} dB`;
 }
 
 /// Power of the voice, live while talking; `commit` saves it.
 function setPower(attenDb, commit) {
-  const cfg = ensureBackendConfig("pluto");
+  const deviceName = txPowerSdr();
+  const cfg = levelConfig(deviceName);
   const v = limitTxAttenuationDb(cfg, attenDb);
   showPower(v);
   const now = performance.now();
   // Each call opens a connection to the Pluto: throttled while dragging.
   if (voiceTx.active && (commit || now - lastPowerSend >= 120)) {
     lastPowerSend = now;
-    invoke("set_tx_power", { deviceName: currentSettings.tx_device, attenDb: v }).catch(report);
+    invoke("set_tx_power", { deviceName, attenDb: v }).catch(report);
   }
-  if (commit) {
+  if (commit && cfg) {
     cfg.backend_extras = cfg.backend_extras || {};
     cfg.backend_extras.voice_tx_attenuation_db = v;
     emit("settings:persist");

@@ -165,6 +165,7 @@ mod tests {
                             name: "Mine".into(),
                         })
                         .collect(),
+                    levels: None,
                 },
                 ..SdrSettings::default()
             };

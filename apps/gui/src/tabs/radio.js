@@ -9,7 +9,7 @@ import { currentSettings, txBand, voiceTx } from "../lib/state.js";
 import { getSelectedBackendId, showToast } from "../lib/dom.js";
 import { escapeHtml } from "../lib/format.js";
 import { on, emit } from "../lib/bus.js";
-import { sdrBackends, getCapsForSelected, ensureBackendConfig, QO100_BEACON_HZ, QO100_LNB_LO_HZ, txPowerMaxDb, limitTxAttenuationDb, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
+import { sdrBackends, getCapsForSelected, ensureBackendConfig, QO100_BEACON_HZ, QO100_LNB_LO_HZ, txPowerMaxDb, limitTxAttenuationDb, levelConfig, selectedSdr, txPowerSdr, buildAgcRow, buildGainRow, buildAntennaRow, buildFeatureRow, buildBackendExtrasRow, hasFeatureToggles } from "../lib/sdr.js";
 import { startCapture, stopCapture } from "../lib/capture.js";
 
 export function ensureRadioSettings() {
@@ -25,6 +25,13 @@ export function ensureRadioSettings() {
   if (!Number.isFinite(r.level_min_dbfs)) r.level_min_dbfs = -120;
   if (!Number.isFinite(r.level_max_dbfs)) r.level_max_dbfs = -20;
   return r;
+}
+
+/// Squelch, S-meter trim and spectrum window: those of the Pluto that
+/// receives, else those of the station.
+function receptionLevels() {
+  const rx = selectedSdr("rx");
+  return rx && rx.startsWith("pluto:") ? levelConfig(rx).radio : ensureRadioSettings();
 }
 
 export const radioState = {
@@ -218,9 +225,7 @@ export const SMETER_S9_DBM = -93;
 export const SMETER_DB_PER_UNIT = 6;
 
 export function radioGainDb() {
-  const backendId = getSelectedBackendId("rx-device-select");
-  const cfg = backendId ? ensureBackendConfig(backendId) : null;
-  const g = cfg && cfg.gain;
+  const g = levelConfig(selectedSdr("rx"))?.gain;
   if (g && g.kind === "manual") {
     if (g.shape === "db" && Number.isFinite(g.db)) return g.db;
     if (g.shape === "lna_plus_if" && Number.isFinite(g.if_grdb)) {
@@ -378,7 +383,9 @@ export async function setupRadioTab() {
     // Without an SDR receiver the dial is unknown here (the backend still
     // checks an SDR TX).
     if (getSelectedBackendId("rx-device-select") === null) refreshTxBand(NaN);
+    showDeviceLevels();
   });
+  on("tx-device:changed", showDeviceLevels);
   // QO-100 band plan for the overlay (single source: qo100_band.rs).
   invoke("qo100_band_plan")
     .then((plan) => { radioState.bandPlan = plan || []; })
@@ -481,7 +488,7 @@ export async function setupRadioTab() {
     });
   });
   // The Settings TX power limit moved: re-seed the slider range and value.
-  on("sdr:tx-power-limit", () => seedSatControls(activeRadioCfg()));
+  on("sdr:tx-power-limit", seedTxPower);
 
   // Calibrate the LNB LO on the BPSK beacon by hand, then search it again.
   document.getElementById("radio-beacon-cal")?.addEventListener("click", () => {
@@ -556,7 +563,7 @@ export async function setupRadioTab() {
   const persistLevels = () => {
     const lmin = document.getElementById("radio-level-min");
     const lmax = document.getElementById("radio-level-max");
-    const r = ensureRadioSettings();
+    const r = receptionLevels();
     if (lmin) r.level_min_dbfs = Number(lmin.value);
     if (lmax) r.level_max_dbfs = Number(lmax.value);
     emit("settings:persist");
@@ -622,7 +629,7 @@ export async function setupRadioTab() {
       dbfs: Number(sqDb.value),
       enabled: !!sqOn.checked,
     });
-    const r = ensureRadioSettings();
+    const r = receptionLevels();
     r.squelch_enabled = !!sqOn.checked;
     r.squelch_dbfs = Number(sqDb.value);
     emit("settings:persist");
@@ -645,7 +652,7 @@ export async function setupRadioTab() {
   };
   calTrim?.addEventListener("input", fmtTrim);
   calTrim?.addEventListener("change", () => {
-    ensureRadioSettings().smeter_cal_trim_db = Number(calTrim.value);
+    receptionLevels().smeter_cal_trim_db = Number(calTrim.value);
     emit("settings:persist");
   });
   fmtTrim();
@@ -720,20 +727,27 @@ export async function setupRadioTab() {
   restoreRadioControls();
 }
 
+/// Another receiver or transmitter: the controls show its levels.
+function showDeviceLevels() {
+  restoreRadioControls();
+  seedTxPower();
+}
+
 export function restoreRadioControls() {
   const r = ensureRadioSettings();
+  const levels = receptionLevels();
   const sqOn = document.getElementById("radio-squelch-on");
   const sqDb = document.getElementById("radio-squelch-db");
   const sqLabel = document.getElementById("radio-squelch-label");
-  if (sqOn) sqOn.checked = !!r.squelch_enabled;
-  if (sqDb) sqDb.value = String(r.squelch_dbfs);
-  if (sqLabel) sqLabel.textContent = `${r.squelch_dbfs} dB`;
+  if (sqOn) sqOn.checked = !!levels.squelch_enabled;
+  if (sqDb) sqDb.value = String(levels.squelch_dbfs);
+  if (sqLabel) sqLabel.textContent = `${levels.squelch_dbfs} dB`;
 
   const calTrim = document.getElementById("radio-cal-trim");
   const calLabel = document.getElementById("radio-cal-trim-label");
-  if (calTrim) calTrim.value = String(r.smeter_cal_trim_db);
+  if (calTrim) calTrim.value = String(levels.smeter_cal_trim_db);
   if (calLabel) {
-    const v = Number(r.smeter_cal_trim_db);
+    const v = Number(levels.smeter_cal_trim_db);
     calLabel.textContent = `${v > 0 ? "+" : ""}${v} dB`;
   }
 
@@ -763,14 +777,15 @@ export function restoreRadioControls() {
   if (decay) decay.value = String(r.decay_db_s);
   const lmin = document.getElementById("radio-level-min");
   const lmax = document.getElementById("radio-level-max");
-  if (lmin) lmin.value = String(r.level_min_dbfs);
-  if (lmax) lmax.value = String(r.level_max_dbfs);
+  if (lmin) lmin.value = String(levels.level_min_dbfs);
+  if (lmax) lmax.value = String(levels.level_max_dbfs);
   emit("radio:controls-restored");
 }
 
 export function pushRadioControlsLive() {
   const r = ensureRadioSettings();
-  invokeRadio("set_squelch", { dbfs: r.squelch_dbfs, enabled: !!r.squelch_enabled });
+  const levels = receptionLevels();
+  invokeRadio("set_squelch", { dbfs: levels.squelch_dbfs, enabled: !!levels.squelch_enabled });
   if (r.monitor_device) {
     invokeRadio("set_monitor_output", { device: r.monitor_device });
     invokeRadio("set_monitor_volume", { gain: r.monitor_volume });
@@ -787,7 +802,7 @@ export function renderRadioGain() {
   const info = backendId ? sdrBackends.get(backendId) : null;
   if (!info) return;
   const caps = getCapsForSelected("rx-device-select") || info.capabilities;
-  const cfg = ensureBackendConfig(backendId);
+  const cfg = levelConfig(selectedSdr("rx"));
   if (caps.agc_modes && caps.agc_modes.length > 0) {
     host.appendChild(buildAgcRow("rx", backendId, caps, cfg));
   }
@@ -795,9 +810,7 @@ export function renderRadioGain() {
 }
 
 export function sendRadioGainLive() {
-  const backendId = getSelectedBackendId("rx-device-select");
-  if (!backendId) return;
-  const cfg = ensureBackendConfig(backendId);
+  const cfg = levelConfig(selectedSdr("rx"));
   if (cfg && cfg.gain) invokeRadio("set_radio_gain", { gain: cfg.gain });
 }
 
@@ -1007,13 +1020,7 @@ export function seedSatControls(cfg) {
     const v = Number.isFinite(Number(ex.tx_rx_shift_hz)) ? Number(ex.tx_rx_shift_hz) : 0;
     sh.value = (v / 1e6).toFixed(3);
   }
-  const att = document.getElementById("radio-tx-att");
-  if (att) {
-    // The slider never goes past the Settings TX power limit.
-    att.min = String(-txPowerMaxDb(cfg));
-    const v = Number.isFinite(Number(ex.tx_attenuation_db)) ? Number(ex.tx_attenuation_db) : 30;
-    showTxAttenuation(limitTxAttenuationDb(cfg, v));
-  }
+  seedTxPower();
   // RF bandwidth is a Pluto knob (SDRplay/RTL lock it) — show the row only there.
   const rfbwWrap = document.getElementById("radio-rfbw-wrap");
   const rfbw = document.getElementById("radio-rfbw");
@@ -1024,6 +1031,17 @@ export function seedSatControls(cfg) {
     rfbw.value = String(Math.round(Number(cfg.rf_bandwidth_hz) / 1000));
   }
   updateTxFreqDisplay(currentRadioHz(), cfg);
+}
+
+/// Show the saved TX power of the SDR that transmits.
+function seedTxPower() {
+  const att = document.getElementById("radio-tx-att");
+  if (!att) return;
+  const cfg = levelConfig(txPowerSdr());
+  // The slider never goes past the Settings TX power limit.
+  att.min = String(-txPowerMaxDb(cfg));
+  const v = Number(cfg?.backend_extras?.tx_attenuation_db ?? 30);
+  showTxAttenuation(limitTxAttenuationDb(cfg, Number.isFinite(v) ? v : 30));
 }
 
 /// Re-show the dialed sky frequency after the LNB offset changes (the hardware
@@ -1428,7 +1446,8 @@ export function showTxAttenuation(attenDb) {
 /// (throttled while dragging: each call opens a brief control connection).
 /// `commit` saves it as the power of the next TX.
 export function setTxAttenuation(attenDb, commit) {
-  const cfg = activeRadioCfg();
+  const deviceName = txPowerSdr();
+  const cfg = levelConfig(deviceName);
   if (!cfg || !Number.isFinite(attenDb)) return;
   const v = limitTxAttenuationDb(cfg, attenDb);
   showTxAttenuation(v);
@@ -1439,8 +1458,7 @@ export function setTxAttenuation(attenDb, commit) {
     // Voice has its own power (tabs/voice.js).
     if (!voiceTx.active && (commit || now - (radioState.lastTxPowerSend || 0) >= 120)) {
       radioState.lastTxPowerSend = now;
-      const deviceName = document.getElementById("rx-device-select")?.value;
-      if (deviceName) invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
+      invoke("set_tx_power", { deviceName, attenDb: v }).catch(() => {});
     }
   }
   if (commit) {
@@ -1483,10 +1501,12 @@ export function setTuneBtnState(on) {
 /// Start the CW tune carrier (TX). Pluto only, full-duplex; auto-stops after
 /// 30 s on both sides. Power follows the live "Puiss. TX" slider.
 export function startTuneTx() {
-  const deviceName = document.getElementById("rx-device-select")?.value;
-  if (!deviceName) return;
+  // With a Pluto receiving, the carrier comes from the one that transmits.
+  const rx = selectedSdr("rx");
+  if (!rx) return;
+  const deviceName = rx.startsWith("pluto:") ? txPowerSdr() : rx;
   const v = Number(document.getElementById("radio-tx-att")?.value);
-  const attenDb = limitTxAttenuationDb(activeRadioCfg(), Number.isFinite(v) ? v : 30);
+  const attenDb = limitTxAttenuationDb(levelConfig(deviceName), Number.isFinite(v) ? v : 30);
   invoke("start_tune", { deviceName, attenDb })
     .then(() => {
       radioState.tuning = true;
@@ -2057,7 +2077,7 @@ export function autoFitLevels() {
   const clampTo = (el, v) => Math.max(Number(el.min), Math.min(Number(el.max), v));
   if (lmin) lmin.value = String(Math.round(clampTo(lmin, floor - 3)));
   if (lmax) lmax.value = String(Math.round(clampTo(lmax, floor + 37)));
-  const r = ensureRadioSettings();
+  const r = receptionLevels();
   if (lmin) r.level_min_dbfs = Number(lmin.value);
   if (lmax) r.level_max_dbfs = Number(lmax.value);
   emit("settings:persist");

@@ -3,7 +3,7 @@
 // settings-form save. loadSettings
 // and setupLangSelect stay in main.js (cross-tab orchestration). Subscribes to
 // settings:persist / sdr:reload-devices / capture:* on the bus; emits
-// rx-device:changed for the Radio tab.
+// rx-device:changed and tx-device:changed for the Radio tab.
 import { invoke } from "../lib/ipc.js";
 import { t } from "../i18n.js";
 import { currentSettings, modemProfiles, setModemProfiles, setSettings } from "../lib/state.js";
@@ -645,6 +645,7 @@ export function setupSettingsTab() {
   }
   if (txSel) {
     txSel.addEventListener("change", async () => {
+      emit("tx-device:changed");
       refreshSdrPanels();
       await prefetchCapsForSelected("tx-device-select");
       refreshSdrPanels();
