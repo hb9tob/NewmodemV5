@@ -42,10 +42,16 @@ fn parse_alsa_cards(text: &str) -> Vec<(u32, String, String)> {
     // Line format: " 0 [CODEC          ]: USB-Audio - USB Audio CODEC"
     for line in text.lines() {
         let Some(open) = line.find('[') else { continue };
-        let Ok(index) = line[..open].trim().parse::<u32>() else { continue };
-        let Some(close) = line[open..].find(']') else { continue };
+        let Ok(index) = line[..open].trim().parse::<u32>() else {
+            continue;
+        };
+        let Some(close) = line[open..].find(']') else {
+            continue;
+        };
         let card_id = line[open + 1..open + close].trim().to_string();
-        let Some(dash) = line[open + close..].find(" - ") else { continue };
+        let Some(dash) = line[open + close..].find(" - ") else {
+            continue;
+        };
         let desc = line[open + close + dash + 3..].trim().to_string();
         if !card_id.is_empty() && !desc.is_empty() {
             cards.push((index, card_id, desc));
@@ -77,7 +83,10 @@ fn add_busy_cards(out: &mut Vec<DeviceInfo>, capture: bool) {
     let cards = alsa_card_descriptions();
     for (index, id, _) in alsa_cards() {
         let name = format!("hw:CARD={id},DEV=0");
-        let pcm = format!("/proc/asound/card{index}/pcm0{}", if capture { 'c' } else { 'p' });
+        let pcm = format!(
+            "/proc/asound/card{index}/pcm0{}",
+            if capture { 'c' } else { 'p' }
+        );
         if out.iter().any(|d| d.name == name) || !std::path::Path::new(&pcm).exists() {
             continue;
         }
