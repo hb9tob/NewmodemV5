@@ -50,6 +50,8 @@ export let currentSettings = {
   /// Show the Beacon tab (QO-100, SDR receiver). Mirror of the Rust-side
   /// `beacon_messages`.
   beacon_messages: false,
+  /// QO-100 frequency memories of the operator, [{name, freq_hz}] (sky).
+  qo100_memories: [],
   overlays: [],
   active_overlay: 0,
   // Radio-tab monitoring controls (mirror of the Rust RadioUiSettings).

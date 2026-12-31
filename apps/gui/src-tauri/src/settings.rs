@@ -212,6 +212,14 @@ impl ChannelSettings {
     }
 }
 
+/// A frequency kept by the operator under a short name.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FreqMemory {
+    pub name: String,
+    /// Sky frequency.
+    pub freq_hz: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -241,6 +249,9 @@ pub struct Settings {
     pub channel_family: FamilyId,
     /// Show the messages of the QO-100 beacon in their own tab.
     pub beacon_messages: bool,
+    /// Frequency memories of the Radio tab in QO-100, after the fixed one
+    /// ([`QO100_CALL_HZ`]).
+    pub qo100_memories: Vec<FreqMemory>,
     pub overlays: Vec<Overlay>,
     pub active_overlay: u32,
     pub overlay_default_seeded: bool,
@@ -273,6 +284,7 @@ impl Default for Settings {
             tx_history_max: 100,
             channel_family: FamilyId::Fm,
             beacon_messages: false,
+            qo100_memories: Vec::new(),
             overlays: default_overlay_slots(),
             active_overlay: 0,
             overlay_default_seeded: false,
@@ -720,11 +732,14 @@ pub fn demod_mode_of(family: FamilyId) -> DemodMode {
 /// QO-100 narrowband transponder: middle BPSK beacon (sky), universal LNB
 /// LO and uplink shift (TX = sky + shift).
 pub const QO100_BEACON_HZ: u64 = 10_489_750_000;
+/// Calling frequency of the modem (sky): first memory of the Radio tab, and
+/// dial of a new station.
+pub const QO100_CALL_HZ: u64 = 10_489_934_000;
 pub const QO100_LNB_LO_HZ: u64 = 9_750_000_000;
 pub const QO100_SHIFT_HZ: i64 = -8_089_500_000;
 
 /// Default config of a backend for a channel family. QO-100 starts on the
-/// middle beacon with the LNB, the uplink shift, the 7 kHz SSB filter
+/// calling frequency, the LO on the middle beacon, with the LNB, the uplink shift, the 7 kHz SSB filter
 /// (so the 2200 Hz RX audio shift, spec section 1), and on a Pluto an RF
 /// filter that passes the whole transponder.
 pub fn default_sdr_config_for(backend_id: &str, family: FamilyId) -> SdrConfig {
@@ -732,8 +747,8 @@ pub fn default_sdr_config_for(backend_id: &str, family: FamilyId) -> SdrConfig {
     cfg.rx_demod_mode = demod_mode_of(family);
     if family == FamilyId::Qo100 {
         let if_hz = QO100_BEACON_HZ - QO100_LNB_LO_HZ;
-        cfg.rx_freq_hz = if_hz;
-        cfg.tx_freq_hz = (QO100_BEACON_HZ as i64 + QO100_SHIFT_HZ) as u64;
+        cfg.rx_freq_hz = QO100_CALL_HZ - QO100_LNB_LO_HZ;
+        cfg.tx_freq_hz = (QO100_CALL_HZ as i64 + QO100_SHIFT_HZ) as u64;
         cfg.ssb_bandwidth_hz = 7_000.0;
         if backend_id == "pluto" {
             cfg.rf_bandwidth_hz = Some(540_000);
@@ -1071,10 +1086,16 @@ mod tests {
     }
 
     #[test]
-    fn qo100_default_sits_on_the_beacon_with_lnb_and_shift() {
+    fn qo100_default_sits_on_the_calling_frequency_with_lnb_and_shift() {
         let cfg = default_sdr_config_for("pluto", FamilyId::Qo100);
-        assert_eq!(cfg.rx_freq_hz + QO100_LNB_LO_HZ, QO100_BEACON_HZ);
-        assert_eq!(cfg.tx_freq_hz, 2_400_250_000);
+        assert_eq!(cfg.rx_freq_hz + QO100_LNB_LO_HZ, 10_489_934_000);
+        assert_eq!(cfg.tx_freq_hz, 2_400_434_000);
+        assert_eq!(
+            cfg.backend_extras["rx_lo_hz"],
+            serde_json::json!(QO100_BEACON_HZ - QO100_LNB_LO_HZ)
+        );
+        use crate::qo100_band::{tx_refusal, TxUse};
+        assert!(tx_refusal(QO100_CALL_HZ, TxUse::Modem).is_none());
         assert_eq!(cfg.rx_demod_mode, DemodMode::SsbUsb);
         assert_eq!(cfg.rf_bandwidth_hz, Some(540_000));
         assert_eq!(cfg.backend_extras["lnb_enabled"], serde_json::json!(true));

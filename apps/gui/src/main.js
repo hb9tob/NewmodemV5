@@ -17,6 +17,7 @@ import { upsertSession, renderSessionsTable, tagOf } from "./tabs/sessions.js";
 import { setupChannelTab } from "./tabs/channel.js";
 import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
 import { ensureRadioSettings, noteBeacon, noteLnbCorrected, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, rememberRadioLo, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
+import { setupMemories } from "./tabs/memories.js";
 import { setupVoice } from "./tabs/voice.js";
 import { noteBeaconMessage, noteBeaconStatus, refreshBeaconTabVisibility, setupBeaconTab } from "./tabs/beacon.js";
 import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyChannelSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
@@ -606,6 +607,7 @@ async function init() {
   await step("loadDevices (audio and SDR enumeration)", loadDevices);
   step("setupRadioTab", setupRadioTab);
   step("setupRadioSdrModal", setupRadioSdrModal);
+  step("setupMemories", setupMemories);
   step("setupVoice", setupVoice);
   step("setupRxAudio", setupRxAudio);
   step("refreshRadioTabVisibility", refreshRadioTabVisibility);

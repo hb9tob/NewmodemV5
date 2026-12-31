@@ -2802,6 +2802,38 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   padding: 0.12rem 0.25rem;
   font-size: 0.68rem;
 }
+.radio-memories {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+.radio-memory-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  min-width: 0;
+}
+.radio-memory,
+.radio-memory-tool {
+  padding: 0.12rem 0.35rem;
+  font-size: 0.68rem;
+}
+.radio-memory {
+  flex: 1 1 auto;
+}
+.radio-memory.fixed {
+  font-weight: 700;
+}
+.radio-memories.editing .radio-memory:not(.fixed),
+.radio-memory-tool.active {
+  outline: 1px solid #e6a700;
+}
+#radio-memory-form input {
+  flex: 1 1 0;
+  min-width: 0;
+  font-size: 0.68rem;
+}
 .radio-tune-info {
   font-size: 0.62rem;
   color: #8a909a;
@@ -3094,6 +3126,8 @@ body.kiosk-mode .kiosk-only { display: inline-flex; }
   .radio-step-row, .radio-band-presets { gap: 0.15rem; }
   .radio-step, .radio-band { padding: 1px 2px; font-size: 8.5px; }
   #radio-recenter { font-size: 8.5px; }
+  .radio-memories, .radio-memory-list { gap: 0.15rem; }
+  .radio-memory, .radio-memory-tool, #radio-memory-form input { padding: 1px 3px; font-size: 8.5px; }
   /* Minor tuning-info line — drop it on the tiny panel to save a row. */
   .radio-tune-info { display: none; }
   .radio-sat { margin-top: 0.1rem; padding-top: 0.1rem; gap: 0.1rem; }

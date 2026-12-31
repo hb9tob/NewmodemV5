@@ -3150,3 +3150,9 @@ on its first launches. To see where:
   limit of -20 dB, never at the power of another Pluto.
 - With one Pluto receiving and another transmitting, the TX power of the Radio
   tab and Tune act on the one that transmits; they acted on the receiver.
+
+## GUI: QO-100 frequency memories (2026-12-31)
+- Radio tab in QO-100: memory buttons with a short name, added from the tuned
+  frequency, changed or deleted. The first, `NM CQ` (10489.934 MHz), is fixed.
+- A new station starts QO-100 on `NM CQ` instead of the middle beacon.
+- "Recenter LO" is no longer shown in QO-100, where the beacon places the LO.

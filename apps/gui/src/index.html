@@ -1001,6 +1001,29 @@
                     data-i18n-title="radio.recenter_tip"
                     title="Recentrer l'oscillateur local">Recentrer OL</button>
           </div>
+          <!-- QO-100 frequency memories (tabs/memories.js); the form takes
+               the place of the buttons. -->
+          <div id="radio-memory-panel" hidden>
+            <div id="radio-memories" class="radio-memories">
+              <div id="radio-memory-list" class="radio-memory-list"></div>
+              <button type="button" id="radio-memory-add" class="radio-memory-tool"
+                      data-i18n-title="radio.memory_add_tip" title="Mémoriser la fréquence accordée">+</button>
+              <button type="button" id="radio-memory-edit" class="radio-memory-tool"
+                      data-i18n-title="radio.memory_edit_tip" title="Modifier une mémoire : cliquer ici, puis sur la mémoire">✎</button>
+            </div>
+            <div id="radio-memory-form" class="radio-memories" hidden>
+              <input type="text" id="radio-memory-name" maxlength="8" size="8"
+                     data-i18n-placeholder="radio.memory_name" placeholder="Nom court">
+              <input type="number" id="radio-memory-freq" step="0.0001" min="10489.5" max="10490"
+                     data-i18n-title="radio.memory_freq_tip" title="Fréquence du satellite en MHz">
+              <button type="button" id="radio-memory-save" class="radio-memory-tool"
+                      data-i18n-title="radio.memory_save" title="Enregistrer">✓</button>
+              <button type="button" id="radio-memory-delete" class="radio-memory-tool"
+                      data-i18n-title="radio.memory_delete" title="Supprimer cette mémoire">🗑</button>
+              <button type="button" id="radio-memory-cancel" class="radio-memory-tool"
+                      data-i18n-title="radio.memory_cancel" title="Annuler">✕</button>
+            </div>
+          </div>
           <div id="radio-tune-info" class="radio-tune-info">—</div>
           <!-- Derived TX (uplink) frequency readout = dialed sky + TX shift.
                The LNB LO, TX shift and RF bandwidth inputs live in the SDR popover. -->

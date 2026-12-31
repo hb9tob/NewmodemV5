@@ -944,6 +944,8 @@ export function applyFamilyUi() {
   radioState.demodMode = mode;
   const ssb = mode === "ssb_usb";
   for (const b of document.querySelectorAll(".radio-band")) b.hidden = ssb;
+  document.getElementById("radio-recenter").hidden = ssb; // the beacon places the LO
+  document.getElementById("radio-memory-panel").hidden = !ssb;
   labelFreqSteps();
   const devWrap = document.getElementById("radio-deviation-wrap");
   const bwWrap = document.getElementById("radio-ssb-bw-wrap");

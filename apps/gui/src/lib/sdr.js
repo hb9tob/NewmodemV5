@@ -222,19 +222,21 @@ export function ensureBackendEntry(backendId) {
 // QO-100 narrowband transponder: middle BPSK beacon (sky), universal LNB LO
 // and uplink shift (TX = sky + shift). Mirrors settings.rs.
 export const QO100_BEACON_HZ = 10_489_750_000;
+// Calling frequency of the modem: first memory, and dial of a new station.
+export const QO100_CALL_HZ = 10_489_934_000;
 export const QO100_LNB_LO_HZ = 9_750_000_000;
 export const QO100_SHIFT_HZ = -8_089_500_000;
 
 /// Default config of a backend for a channel family. Mirrors
-/// `default_sdr_config_for` in settings.rs: QO-100 starts on the middle
-/// beacon, SSB USB, LNB on, uplink shift, 7 kHz filter (so the 2200 Hz RX
+/// `default_sdr_config_for` in settings.rs: QO-100 starts on the
+/// calling frequency with the LO on the middle beacon, SSB USB, LNB on, uplink shift, 7 kHz filter (so the 2200 Hz RX
 /// audio shift), and a Pluto RF filter passing the whole transponder.
 export function makeDefaultSdrConfig(backendId, family) {
   const cfg = makeDefaultFmSdrConfig(backendId);
   if (family !== "qo100") return cfg;
   const ifHz = QO100_BEACON_HZ - QO100_LNB_LO_HZ;
-  cfg.rx_freq_hz = ifHz;
-  cfg.tx_freq_hz = QO100_BEACON_HZ + QO100_SHIFT_HZ;
+  cfg.rx_freq_hz = QO100_CALL_HZ - QO100_LNB_LO_HZ;
+  cfg.tx_freq_hz = QO100_CALL_HZ + QO100_SHIFT_HZ;
   cfg.rx_demod_mode = "ssb_usb";
   cfg.ssb_bandwidth_hz = 7000.0;
   if (backendId === "pluto") cfg.rf_bandwidth_hz = 540_000;
