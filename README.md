@@ -12,6 +12,12 @@ and Winlink Express — [docs/TNC.md](docs/TNC.md).
 **Installation: [INSTALL.md](INSTALL.md)** — step-by-step guide, in French /
 guide pas à pas pour débutants.
 
+**New in 5.9.2:** list of Plutos with a name and their own levels, QO-100
+frequency memories; in the TNC, every session starts at the level of the
+settings. — **Nouveau en 5.9.2 :** liste des Pluto avec un nom et leurs propres
+niveaux, mémoires de fréquences QO-100 ; dans le TNC, chaque liaison repart du
+niveau des réglages.
+
 ![An image received / une image reçue](docs/rx.png)
 
 [English](#english) — [Français](#français)
@@ -115,8 +121,15 @@ repeaters, choose *FM (NBFM repeater)* again.
 - **The power limit of the Pluto** (*Max TX power*, -20 dB by default)
   protects the amplifier: nothing ever goes over it. On the downlink, stay
   below the level of the beacon.
+- **Several Plutos**: add each one by its IP address in the Settings (SDR
+  backends), with a name, or let *Search for Plutos* find those at the usual
+  addresses. The automatic search can be turned off. Each Pluto keeps its own
+  max TX power, TX powers, RX gain, squelch and S-meter settings, in each mode.
 
 **Radio tab**
+- **Frequency memories**: *NM CQ* tunes to 10489.934 MHz, the calling
+  frequency. **+** keeps the present frequency under a short name; **✎**, then
+  a memory, changes or deletes it.
 - **Beacon lock**: with the LNB enabled, the receiver locks on the middle
   beacon (10489.750 MHz) and follows the drift of the LNB.
 - **Tuning**: with an SDR receiver, a station up to 2 kHz off the tuning is
@@ -453,8 +466,16 @@ les relais, choisir de nouveau *FM (relais NBFM)*.
 - **La limite de puissance du Pluto** (*Puissance TX max*, -20 dB par défaut)
   protège l'amplificateur : rien ne la dépasse jamais. Sur la descente, rester
   sous le niveau de la balise.
+- **Plusieurs Pluto** : ajouter chacun par son adresse IP dans les Paramètres
+  (backends SDR), avec un nom, ou laisser *Rechercher les Pluto* trouver ceux aux
+  adresses habituelles. La recherche automatique peut être désactivée. Chaque
+  Pluto garde sa puissance TX max, ses puissances d'émission, son gain RX, son
+  squelch et ses réglages de S-mètre, dans chaque mode.
 
 **Onglet Radio**
+- **Mémoires de fréquences** : *NM CQ* accorde sur 10489,934 MHz, la fréquence
+  d'appel. **+** garde la fréquence en cours sous un nom court ; **✎**, puis une
+  mémoire, la modifie ou la supprime.
 - **Verrouillage sur la balise** : LNB activé, le récepteur s'accroche à la
   balise du milieu (10489,750 MHz) et suit la dérive du LNB.
 - **Accord** : avec un récepteur SDR, une station jusqu'à 2 kHz de l'accord

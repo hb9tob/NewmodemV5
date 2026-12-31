@@ -3156,3 +3156,8 @@ on its first launches. To see where:
   frequency, changed or deleted. The first, `NM CQ` (10489.934 MHz), is fixed.
 - A new station starts QO-100 on `NM CQ` instead of the middle beacon.
 - "Recenter LO" is no longer shown in QO-100, where the beacon places the LO.
+
+## Release 5.9.2 (2026-12-31)
+- List of Plutos, levels of each Pluto, QO-100 frequency memories; connected
+  mode: every session starts at the station level. Nothing changes in the
+  signal on the air.

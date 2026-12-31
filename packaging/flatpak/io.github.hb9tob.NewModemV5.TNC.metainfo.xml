@@ -46,6 +46,11 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.9.2" date="2026-12-31">
+      <description>
+        <p>Every session starts at the audio level of the settings; the level is changed only when it helps.</p>
+      </description>
+    </release>
     <release version="5.9.1" date="2026-12-27">
       <description>
         <p>Linux: sound cards named as in the modem, a card in use still listed, window repainted reliably, combos restyled, larger window.</p>
