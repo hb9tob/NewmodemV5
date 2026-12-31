@@ -232,7 +232,7 @@ function spaceTalks(ev) {
   if (ev.code !== "Space" || ev.ctrlKey || ev.altKey || ev.metaKey) return false;
   if (!el("tab-radio").classList.contains("active")) return false;
   if (el("voice-row").hidden || el("voice-ptt").disabled) return false;
-  if (document.querySelector("#radio-sdr-modal:not([hidden]), #image-lightbox:not([hidden])")) {
+  if (document.querySelector("#radio-sdr-modal:not([hidden]), #image-lightbox:not([hidden]), #pointing:not([hidden])")) {
     return false;
   }
   const f = ev.target;

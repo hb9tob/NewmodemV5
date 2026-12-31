@@ -1054,6 +1054,10 @@
                       title="Le point accordé est la balise BPSK (10489.750) : corrige l'OL LNB, recentre et relance la recherche. Inactif si la balise est verrouillée.">⌖ Caler sur balise</button>
               <!-- QO-100 beacon lock: searching / locked + RIT / lost. -->
               <div id="radio-beacon-status" class="radio-beacon-status" hidden></div>
+              <!-- Dish pointing, there with the beacon lock (tabs/pointing.js). -->
+              <button id="radio-pointing" class="radio-beacon-cal" hidden
+                      data-i18n="pointing.open" data-i18n-title="pointing.open_tip"
+                      title="Niveau de la balise basse (10489.500) en plein écran, pour pointer la parabole">📡 Pointage</button>
             </div>
           </div>
           <div class="radio-monitor-row">
@@ -1292,6 +1296,19 @@
   -->
   <div id="tx-duplex-bar" class="tx-duplex-bar" hidden>
     <div id="tx-duplex-fill" class="tx-duplex-fill"></div>
+  </div>
+  <!-- Dish pointing: SNR of the QO-100 lower beacon, readable from afar. -->
+  <div id="pointing" class="pointing" tabindex="-1" hidden>
+    <div id="pointing-state" class="pointing-state"></div>
+    <div class="pointing-value"><span id="pointing-snr">– –</span><small>dB</small></div>
+    <div class="pointing-bar"><div id="pointing-fill"></div><div id="pointing-mark" hidden></div></div>
+    <div id="pointing-best" class="pointing-best"></div>
+    <div class="pointing-actions">
+      <button type="button" id="pointing-tone" data-i18n="pointing.tone">🔊 Tonalité</button>
+      <select id="pointing-out" data-i18n-title="radio.monitor_out" title="Sortie monitoring"></select>
+      <button type="button" id="pointing-reset" data-i18n="pointing.reset">Remettre le max à zéro</button>
+      <button type="button" id="pointing-close" data-i18n="pointing.close">✕ Fermer</button>
+    </div>
   </div>
   <!-- Image lightbox: fullscreen + zoom up to 1:1. -->
   <div id="image-lightbox" class="image-lightbox" tabindex="-1" hidden>

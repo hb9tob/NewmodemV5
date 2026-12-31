@@ -722,6 +722,20 @@ fn calibrate_beacon(state: State<'_, AppState>) -> Result<(), String> {
     send_radio_cmd(&state, RadioUiCommand::CalibrateBeacon)
 }
 
+/// Dish pointing on the QO-100 lower beacon, on or off: its level comes as
+/// `radio_pointing`. Needs the beacon lock (QO-100 behind an LNB).
+#[tauri::command]
+fn set_pointing(on: bool, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetPointing(on))
+}
+
+/// Tell the pointing by a tone on the monitor output, in place of the
+/// listening.
+#[tauri::command]
+fn set_pointing_tone(on: bool, state: State<'_, AppState>) -> Result<(), String> {
+    send_radio_cmd(&state, RadioUiCommand::SetPointingTone(on))
+}
+
 /// LNB LO (Hz) typed by the operator: the receiver moves, the dial stays.
 #[tauri::command]
 fn set_lnb_lo(hz: u64, state: State<'_, AppState>) -> Result<(), String> {
@@ -1265,6 +1279,8 @@ fn main() {
             overlays_logos_dir,
             set_radio_freq,
             calibrate_beacon,
+            set_pointing,
+            set_pointing_tone,
             set_lnb_lo,
             recenter_lo,
             rx_audio_plan,

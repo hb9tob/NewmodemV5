@@ -19,6 +19,7 @@ import { setupSounderTab, onSounderTxDone } from "./tabs/sounder.js";
 import { ensureRadioSettings, noteBeacon, noteLnbCorrected, radioState, refreshRadioTabVisibility, updateRadioTuneDisplay, rememberRadioLo, tuneRadioTo, setupRadioTab, setupRadioSdrModal, startRadioRender, stopRadioRender } from "./tabs/radio.js";
 import { setupMemories } from "./tabs/memories.js";
 import { setupVoice } from "./tabs/voice.js";
+import { notePointing, notePointingLock, setupPointing } from "./tabs/pointing.js";
 import { noteBeaconMessage, noteBeaconStatus, refreshBeaconTabVisibility, setupBeaconTab } from "./tabs/beacon.js";
 import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyChannelSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
@@ -452,8 +453,10 @@ function wireEvents() {
   listen("radio_beacon", (event) => {
     noteBeacon(event.payload);
     noteBeaconStatus(event.payload);
+    notePointingLock();
   });
   listen("radio_beacon_message", (event) => noteBeaconMessage(event.payload));
+  listen("radio_pointing", (event) => notePointing(event.payload));
   listen("radio_lnb_corrected", (event) => {
     logEvent("radio_lnb_corrected", event.payload);
     noteLnbCorrected(event.payload).catch((e) => console.error("[radio] lnb", e));
@@ -612,6 +615,7 @@ async function init() {
   step("setupRxAudio", setupRxAudio);
   step("refreshRadioTabVisibility", refreshRadioTabVisibility);
   step("setupBeaconTab", setupBeaconTab);
+  step("setupPointing", setupPointing);
   step("refreshBeaconTabVisibility", refreshBeaconTabVisibility);
   await step("loadSerialPorts", loadSerialPorts);
   await step("loadSaveDir", loadSaveDir);

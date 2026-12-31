@@ -3161,3 +3161,21 @@ on its first launches. To see where:
 - List of Plutos, levels of each Pluto, QO-100 frequency memories; connected
   mode: every session starts at the station level. Nothing changes in the
   signal on the air.
+
+## Dish pointing on the QO-100 lower beacon (2026-12-31, branch feat/dish-pointing)
+- Radio tab, QO-100 with an SDR receiver behind an LNB: "Pointing" shows the
+  SNR of the lower beacon (10489.500 MHz) in full screen, black on white, with
+  the best value reached. Optional tone on the monitor output in place of the
+  listening: an octave up every 10 dB, from 300 Hz at -12 dB; short low beeps
+  while nothing is heard.
+- `sdr-dsp::pointing`: SNR in 2.7 kHz over the noise 5 to 13 kHz under the
+  beacon, averaged over 0.5 s. The beacon is F1A: its two tones, 400 Hz apart,
+  are added up, so the level does not follow the Morse code. Down to about
+  -10 dB.
+- The BPSK beacon still tells the LNB error. While pointing, its search does
+  not stop after 30 s, and an LNB error is corrected without an RX restart.
+- The receiver LO sits 75 kHz under the BPSK beacon meanwhile, so both beacons
+  are in the 576 kHz of every tuner. The dial does not move, but the top of
+  the transponder (from about 10489.957 MHz) is out of view until the end.
+- Simulation only (LNB off by -150 to +180 kHz): SNR within 0.3 dB, nothing
+  shown without the satellite. Not tried on air yet.
