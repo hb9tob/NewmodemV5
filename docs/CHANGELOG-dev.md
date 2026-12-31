@@ -3130,3 +3130,13 @@ on its first launches. To see where:
 - The level moves, up or down, only for a gain that counts: a MER up to 8 dB
   [P] over the threshold of the fastest profile, instead of the lowest level
   as good as the best one, and no rise from 4 dB of margin on.
+
+## GUI: list of Plutos (2026-12-31)
+- Settings, SDR backends: the Plutos of the station are kept in a list, each
+  with its address and a name shown in the RX and TX device lists. They are
+  offered without a search, reachable or not.
+- The automatic discovery can be turned off (on by default, as before); the
+  Plutos in use then join the list. A button runs the search once and adds
+  the Plutos missing from the list, one that answers at a known address left
+  out.
+- The search itself has not changed: 192.168.2.1 and `pluto.local`.

@@ -201,8 +201,8 @@ fn list_sdr_backends() -> Vec<SdrBackendInfo> {
 /// settings (no library load as a side effect) or nothing is plugged in.
 #[tauri::command]
 fn list_sdr_devices(backend_id: String) -> Result<Vec<DeviceDescriptor>, String> {
-    let enabled = settings::load()
-        .sdr_settings
+    let sdr_settings = settings::load().sdr_settings;
+    let enabled = sdr_settings
         .backends
         .get(&backend_id)
         .is_some_and(|b| b.enabled);
@@ -211,7 +211,7 @@ fn list_sdr_devices(backend_id: String) -> Result<Vec<DeviceDescriptor>, String>
     }
     let backend = sdr_registry::backend_by_id(&backend_id).map_err(|e| e.to_string())?;
     let devices = app_log::step("sdr", &format!("enumerating {backend_id} devices"), || {
-        backend.list_devices().map_err(|e| e.to_string())
+        sdr_registry::list_devices(backend.as_ref(), &sdr_settings).map_err(|e| e.to_string())
     })?;
     let ids: Vec<&str> = devices.iter().map(|d| d.id.as_str()).collect();
     app_log::log(
@@ -219,6 +219,23 @@ fn list_sdr_devices(backend_id: String) -> Result<Vec<DeviceDescriptor>, String>
         format!("{backend_id}: {} devices {ids:?}", ids.len()),
     );
     Ok(devices)
+}
+
+/// The URI under which a Pluto address typed by the operator is kept.
+#[tauri::command]
+fn pluto_uri(address: String) -> Result<String, String> {
+    sdr_pluto::iiod::canonical_uri(&address).map_err(|e| e.to_string())
+}
+
+/// URIs of the reachable Plutos that are not among `known`.
+#[tauri::command(async)]
+fn discover_plutos(known: Vec<String>) -> Vec<String> {
+    let found = app_log::step("sdr", "searching for Plutos", || {
+        Ok::<_, String>(sdr_pluto::backend::discover_missing(&known))
+    })
+    .unwrap_or_default();
+    app_log::log("sdr", format!("Plutos not in the list: {found:?}"));
+    found
 }
 
 #[derive(serde::Serialize)]
@@ -268,7 +285,8 @@ fn get_sdr_device_capabilities(
     let (backend, device_id) = sdr_registry::parse_composite_name(&composite_name)
         .ok_or_else(|| format!("nom de périphérique invalide : {composite_name}"))?;
     let descriptor = app_log::step("sdr", &format!("capabilities of {composite_name}"), || {
-        backend.list_devices().map_err(|e| e.to_string())
+        sdr_registry::list_devices(backend.as_ref(), &settings::load().sdr_settings)
+            .map_err(|e| e.to_string())
     })?
     .into_iter()
     .find(|d| d.id == device_id)
@@ -1187,6 +1205,8 @@ fn main() {
             tx_device_has_mixer,
             list_sdr_backends,
             list_sdr_devices,
+            pluto_uri,
+            discover_plutos,
             get_backend_library_status,
             get_sdr_device_capabilities,
             list_modem_profiles,

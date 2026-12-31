@@ -62,4 +62,4 @@ mod client;
 pub(crate) use address::connect as connect_stream;
 pub use client::{ChanDir, IiodClient, ServerVersion};
 pub use error::IiodError;
-pub use target::{parse_pluto_target, IIOD_DEFAULT_PORT};
+pub use target::{canonical_uri, parse_pluto_target, IIOD_DEFAULT_PORT};

@@ -374,6 +374,47 @@ impl Default for RadioUiSettings {
 pub struct SdrSettings {
     #[serde(default)]
     pub backends: HashMap<String, BackendSettings>,
+    #[serde(default)]
+    pub plutos: PlutoList,
+}
+
+/// How the Plutos offered as devices are found.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlutoList {
+    /// Search the network each time the devices are listed.
+    pub auto_discovery: bool,
+    /// Plutos always offered, without asking the network.
+    pub devices: Vec<PlutoEntry>,
+}
+
+impl Default for PlutoList {
+    fn default() -> Self {
+        PlutoList {
+            auto_discovery: true,
+            devices: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlutoEntry {
+    /// `ip:<address>`, as `sdr_pluto::iiod::canonical_uri` writes it.
+    pub uri: String,
+    /// Name shown in the device lists; may be empty.
+    pub name: String,
+}
+
+impl PlutoEntry {
+    /// Row of the device lists.
+    pub fn label(&self) -> String {
+        let address = self.uri.strip_prefix("ip:").unwrap_or(&self.uri);
+        match self.name.trim() {
+            "" => format!("Pluto SDR — {address}"),
+            name => format!("{name} ({address})"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -726,6 +767,24 @@ mod tests {
         ] {
             assert!(!is_former_collector_url(url), "{url}");
         }
+    }
+
+    #[test]
+    fn plutos_are_searched_until_the_operator_says_otherwise() {
+        let s: Settings = serde_json::from_str(r#"{"sdr_settings": {"backends": {}}}"#).unwrap();
+        assert_eq!(s.sdr_settings.plutos, PlutoList::default());
+        assert!(s.sdr_settings.plutos.auto_discovery);
+    }
+
+    #[test]
+    fn a_pluto_shows_its_name() {
+        let mut p = PlutoEntry {
+            uri: "ip:192.168.1.50".into(),
+            name: " Shack ".into(),
+        };
+        assert_eq!(p.label(), "Shack (192.168.1.50)");
+        p.name.clear();
+        assert_eq!(p.label(), "Pluto SDR — 192.168.1.50");
     }
 
     #[test]

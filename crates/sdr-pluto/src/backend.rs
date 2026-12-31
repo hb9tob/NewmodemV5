@@ -22,7 +22,8 @@
 //!   reachable Pluto regardless of its USB-NCM IP.
 //!
 //! For everything else (custom IP, remote LAN, multiple Plutos), the
-//! GUI / CLI passes the URI directly via `SdrConfig.device_uri` —
+//! GUI keeps a list of its own, completed by [`discover_missing`], and
+//! passes the URI directly via `SdrConfig.device_uri` —
 //! that gets stored in `DeviceDescriptor.id` and reaches `device::open`
 //! intact. See `crate::iiod::target::parse_pluto_target` for the full
 //! list of accepted spellings.
@@ -42,6 +43,7 @@
 //!
 //! Unknown keys are silently ignored.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -53,7 +55,7 @@ use sdr_core::{
 };
 
 use crate::device::{PlutoConfig, RxGainMode, DEFAULT_TX_CHAIN_DELAY_MS};
-use crate::iiod::{connect_stream, IIOD_DEFAULT_PORT};
+use crate::iiod::{connect_stream, parse_pluto_target};
 use crate::rx;
 use crate::tx::PlutoSink;
 
@@ -63,8 +65,7 @@ use crate::tx::PlutoSink;
 pub const BACKEND_ID: &str = "pluto";
 const DISPLAY_NAME: &str = "PlutoSDR (ADALM-PLUTO)";
 
-/// Hosts probed when listing devices. First match wins; the user can
-/// always type a custom URI to bypass.
+/// Hosts probed when searching for devices.
 const DISCOVERY_HOSTS: &[(&str, &str)] = &[
     // (host, friendly suffix)
     ("192.168.2.1", "USB-NCM"),
@@ -170,8 +171,8 @@ impl SdrBackend for PlutoBackend {
         // group when no Pluto is plugged in or reachable.
         let mut out = Vec::new();
         for &(host, suffix) in DISCOVERY_HOSTS {
-            if probe_iiod(host) {
-                let uri = format!("ip:{host}");
+            let uri = format!("ip:{host}");
+            if probe_iiod(&uri).is_some() {
                 let friendly = format!("Pluto SDR — {host} ({suffix})");
                 out.push(DeviceDescriptor::new(BACKEND_ID, uri, friendly));
             }
@@ -200,14 +201,42 @@ impl SdrBackend for PlutoBackend {
     }
 }
 
-/// TCP-probe an iiod endpoint to decide whether to surface it in the
-/// device list. Returns `true` iff the connect succeeds inside
-/// [`DISCOVERY_PROBE_TIMEOUT`]. We don't bother with the VERSION
+/// TCP-probe the iiod endpoint of `uri` to decide whether to surface it in
+/// the device list. Returns the address that answered, `None` when none did
+/// inside [`DISCOVERY_PROBE_TIMEOUT`]. We don't bother with the VERSION
 /// handshake: anything listening on port 30431 is iiod by convention,
 /// and the full handshake happens later in `device::open`.
-fn probe_iiod(host: &str) -> bool {
-    let host_port = format!("{host}:{IIOD_DEFAULT_PORT}");
-    connect_stream(&host_port, DISCOVERY_PROBE_TIMEOUT).is_ok()
+fn probe_iiod(uri: &str) -> Option<IpAddr> {
+    let target = parse_pluto_target(uri).ok()?;
+    let stream = connect_stream(&target.socket_addr_str(), DISCOVERY_PROBE_TIMEOUT).ok()?;
+    Some(stream.peer_addr().ok()?.ip())
+}
+
+/// URIs of the reachable Plutos that are not among `known` (URIs). A Pluto
+/// that answers at the address of a known one, or under a second name, is
+/// the same Pluto and is left out.
+pub fn discover_missing(known: &[String]) -> Vec<String> {
+    let hosts: Vec<String> = DISCOVERY_HOSTS
+        .iter()
+        .map(|(host, _)| format!("ip:{host}"))
+        .collect();
+    missing(&hosts, known, probe_iiod)
+}
+
+fn missing(
+    candidates: &[String],
+    known: &[String],
+    probe: impl Fn(&str) -> Option<IpAddr>,
+) -> Vec<String> {
+    let mut seen: Vec<IpAddr> = known.iter().filter_map(|uri| probe(uri)).collect();
+    let mut found = Vec::new();
+    for uri in candidates.iter().filter(|uri| !known.contains(uri)) {
+        if let Some(addr) = probe(uri).filter(|addr| !seen.contains(addr)) {
+            seen.push(addr);
+            found.push(uri.clone());
+        }
+    }
+    found
 }
 
 /// Open Pluto — owns its [`PlutoConfig`] until dropped.
@@ -393,6 +422,31 @@ pub fn build_pluto_config(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_missing_plutos_are_found() {
+        let usb = "ip:192.168.2.1".to_string();
+        let mdns = "ip:pluto.local".to_string();
+        let lan = "ip:192.168.1.50".to_string();
+        let hosts = [usb.clone(), mdns.clone()];
+        let network = |uri: &str| -> Option<IpAddr> {
+            match uri {
+                "ip:192.168.2.1" => "192.168.2.1".parse().ok(),
+                "ip:pluto.local" | "ip:192.168.1.50" => "192.168.1.50".parse().ok(),
+                _ => None,
+            }
+        };
+        assert_eq!(missing(&hosts, &[], network), hosts);
+        // The name leads to a Pluto already known by its address.
+        assert_eq!(missing(&hosts, &[lan], network), [usb.clone()]);
+        assert!(missing(&hosts, &hosts, network).is_empty());
+        // One Pluto on USB answers at both.
+        let one = |_: &str| -> Option<IpAddr> { "192.168.2.1".parse().ok() };
+        assert_eq!(missing(&hosts, &[], one), [usb]);
+        // A known one that is off is not added again.
+        assert!(missing(&hosts, &hosts, |_| None).is_empty());
+        assert!(missing(&hosts, &[], |_| None).is_empty());
+    }
 
     #[test]
     fn voice_has_its_own_power_under_the_same_limit() {

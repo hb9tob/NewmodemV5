@@ -1282,6 +1282,38 @@ body.compressing-lock .journal-modal {
 .pluto-subgroup .pluto-row:first-child {
   margin-top: 0;
 }
+/* Plutos of the station: name, address, button. */
+.pluto-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.pluto-list-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.5rem;
+}
+.settings-form .pluto-list-row input[type="text"] {
+  text-transform: none;
+  font-family: inherit;
+  letter-spacing: normal;
+}
+.pluto-list-add {
+  margin: 0.6rem 0;
+}
+.pluto-list-address {
+  overflow-wrap: anywhere;
+  font-size: 0.85rem;
+  color: #c0c0c0;
+}
+.pluto-status {
+  font-size: 0.8rem;
+  color: #888;
+}
+.pluto-status.warn {
+  color: #e6a700;
+}
 .ptt-status {
   font-size: 0.8rem;
   margin-top: 0.4rem;

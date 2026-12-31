@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use sdr_core::{SdrBackend, SdrConfig, SdrDevice, SdrError};
+use sdr_core::{DeviceDescriptor, SdrBackend, SdrConfig, SdrDevice, SdrError};
 
 use crate::qo100_band::TxUse;
 
@@ -29,6 +29,32 @@ pub fn backend_by_id(id: &str) -> Result<Arc<dyn SdrBackend>, SdrError> {
         .into_iter()
         .find(|b| b.id() == id)
         .ok_or_else(|| SdrError::UnknownBackend(id.to_string()))
+}
+
+/// Devices of `backend` to offer. The Plutos of the settings come first,
+/// reachable or not; the network is searched only if the operator left the
+/// automatic discovery on.
+pub fn list_devices(
+    backend: &dyn SdrBackend,
+    cfg: &crate::settings::SdrSettings,
+) -> Result<Vec<DeviceDescriptor>, SdrError> {
+    if backend.id() != sdr_pluto::backend::BACKEND_ID {
+        return backend.list_devices();
+    }
+    let mut devices: Vec<DeviceDescriptor> = cfg
+        .plutos
+        .devices
+        .iter()
+        .map(|p| DeviceDescriptor::new(sdr_pluto::backend::BACKEND_ID, p.uri.as_str(), p.label()))
+        .collect();
+    if cfg.plutos.auto_discovery {
+        for found in backend.list_devices()? {
+            if devices.iter().all(|d| d.id != found.id) {
+                devices.push(found);
+            }
+        }
+    }
+    Ok(devices)
 }
 
 /// Parse a composite device name `"<backend_id>:<device_id>"` back
@@ -90,5 +116,65 @@ pub fn resolve_tx_sink(
             device_name,
             cfg.audio_sound_server_fallback,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::{PlutoEntry, PlutoList, SdrSettings};
+
+    struct OnePluto;
+
+    impl SdrBackend for OnePluto {
+        fn id(&self) -> &'static str {
+            "pluto"
+        }
+        fn display_name(&self) -> &'static str {
+            "test"
+        }
+        fn capabilities(&self) -> &sdr_core::BackendCapabilities {
+            unimplemented!()
+        }
+        fn list_devices(&self) -> Result<Vec<DeviceDescriptor>, SdrError> {
+            Ok(vec![DeviceDescriptor::new(
+                "pluto",
+                "ip:192.168.2.1",
+                "found",
+            )])
+        }
+        fn open(
+            &self,
+            _: &DeviceDescriptor,
+            _: &SdrConfig,
+        ) -> Result<Box<dyn SdrDevice>, SdrError> {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn plutos_of_the_list_then_those_found() {
+        let names = |auto_discovery, uris: &[&str]| -> Vec<String> {
+            let cfg = SdrSettings {
+                plutos: PlutoList {
+                    auto_discovery,
+                    devices: uris
+                        .iter()
+                        .map(|uri| PlutoEntry {
+                            uri: uri.to_string(),
+                            name: "Mine".into(),
+                        })
+                        .collect(),
+                },
+                ..SdrSettings::default()
+            };
+            let list = list_devices(&OnePluto, &cfg).unwrap();
+            list.into_iter().map(|d| d.friendly_name).collect()
+        };
+        assert_eq!(names(true, &[]), ["found"]);
+        assert!(names(false, &[]).is_empty());
+        assert_eq!(names(false, &["ip:10.0.0.2"]), ["Mine (10.0.0.2)"]);
+        assert_eq!(names(true, &["ip:10.0.0.2"]), ["Mine (10.0.0.2)", "found"]);
+        assert_eq!(names(true, &["ip:192.168.2.1"]), ["Mine (192.168.2.1)"]);
     }
 }

@@ -408,6 +408,29 @@
           <div id="sdr-backends-list" class="sdr-backends-list">
             <span class="tx-hint" data-i18n="settings.loading">Chargement…</span>
           </div>
+          <!-- The Plutos of the station (tabs/plutos.js), shown while the
+               Pluto backend is enabled. -->
+          <fieldset id="pluto-panel" class="pluto-subgroup" hidden>
+            <legend data-i18n="settings.pluto_legend">Pluto</legend>
+            <label class="ptt-row">
+              <input type="checkbox" id="pluto-auto-discovery">
+              <span data-i18n="settings.pluto_auto">Recherche automatique des Pluto</span>
+            </label>
+            <p class="tx-hint" style="margin: 0.2rem 0 0.6rem;" data-i18n="settings.pluto_auto_hint">
+              Cherche les Pluto à chaque lecture de la liste des périphériques.
+              Décochée, seuls les Pluto de la liste ci-dessous sont proposés.
+            </p>
+            <div id="pluto-list" class="pluto-list"></div>
+            <div class="pluto-list-row pluto-list-add">
+              <input type="text" id="pluto-add-name" maxlength="40" data-i18n-placeholder="settings.pluto_name" placeholder="Nom (facultatif)">
+              <input type="text" id="pluto-add-address" spellcheck="false" data-i18n-placeholder="settings.pluto_address" placeholder="Adresse IP">
+              <button type="button" id="pluto-add-btn" data-i18n="settings.pluto_add">Ajouter</button>
+            </div>
+            <div class="pluto-row">
+              <button type="button" id="pluto-discover-btn" data-i18n="settings.pluto_discover" data-i18n-title="settings.pluto_discover_tip">Rechercher les Pluto</button>
+              <span id="pluto-status" class="pluto-status" role="status"></span>
+            </div>
+          </fieldset>
         </fieldset>
         <fieldset>
           <legend data-i18n="settings.legend_rx_device">Périphérique réception (RX)</legend>

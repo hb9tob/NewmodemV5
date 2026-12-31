@@ -21,6 +21,7 @@ import { setupVoice } from "./tabs/voice.js";
 import { noteBeaconMessage, noteBeaconStatus, refreshBeaconTabVisibility, setupBeaconTab } from "./tabs/beacon.js";
 import { refreshSettingsRxWarn, loadDevices, loadModemProfiles, applyChannelFamilyToUI, applyRxProfilesToUI, applyChannelSettingsToUI, loadSerialPorts, renderPttStatus, persistSettings, setupSettingsTab, loadSaveDir } from "./tabs/settings.js";
 import { makeDefaultOverlays, ensureOverlaySlots, getActiveOverlayPayload, setupOverlaysTab, applyOverlaysToUI } from "./tabs/overlays.js";
+import { renderPlutoPanel, setupPlutoPanel } from "./tabs/plutos.js";
 import { setupHistoryTab, refreshHistory } from "./tabs/history.js";
 import { showCurrentFile, revealReceivedFile, refreshRxDeviceLabel, refreshStartButtonFromRx, refreshRawRecordingState, toggleRawRecording, submitPendingCapture, dismissCapturePrompt, updateLevel, noteRxStats, noteRxBacklog, noteRxRealtimeReset, noteSignalDetected, noteBurstEnd, setRxState, resetRxVisuals, noteCwDecoded, noteSessionRestored, noteMetaRecovered, noteProgress, noteFileComplete, noteScope, redrawAll } from "./tabs/rx.js";
 import { setupRxAudio, noteRxAudioSpectrum, noteTxMode, drawRxAudio } from "./tabs/rx_audio.js";
@@ -581,6 +582,7 @@ async function init() {
   step("setupOnAir", setupOnAir);
   step("setupTxTab", setupTxTab);
   step("setupSettingsTab", setupSettingsTab);
+  step("setupPlutoPanel", setupPlutoPanel);
   step("setupOverlaysTab", setupOverlaysTab);
   step("setupCaptureSubmitPanel", setupCaptureSubmitPanel);
   step("setupHistoryTab", setupHistoryTab);
@@ -597,6 +599,7 @@ async function init() {
   offerCrashedJournal();
   await step("loadSdrBackends", loadSdrBackends);
   await step("renderSdrBackendsList (SDR libraries)", renderSdrBackendsList);
+  step("renderPlutoPanel", renderPlutoPanel);
   step("applyOverlaysToUI", applyOverlaysToUI);
   step("setupChannelTab", setupChannelTab);
   step("setupSounderTab", setupSounderTab);

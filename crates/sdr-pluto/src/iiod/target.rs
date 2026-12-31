@@ -25,6 +25,8 @@
 //! to replace them with `ip:192.168.2.1` (which is in fact what Pluto
 //! over USB exposes, via the USB-NCM virtual NIC).
 
+use std::net::{Ipv4Addr, Ipv6Addr};
+
 use crate::iiod::error::IiodError;
 
 /// Default TCP port the libiio iiod daemon listens on.
@@ -52,6 +54,37 @@ impl PlutoTarget {
             format!("{}:{}", self.host, self.port)
         }
     }
+
+    /// The one spelling of this target used as a device ID:
+    /// `ip:<host>`, with the port only when it is not the default.
+    pub fn uri(&self) -> String {
+        match self.port {
+            IIOD_DEFAULT_PORT if self.host.contains(':') => format!("ip:[{}]", self.host),
+            IIOD_DEFAULT_PORT => format!("ip:{}", self.host),
+            _ => format!("ip:{}", self.socket_addr_str()),
+        }
+    }
+}
+
+/// Canonical URI of an address typed by the operator. Stricter than
+/// [`parse_pluto_target`]: what cannot be an address is refused at entry
+/// instead of failing at the first connection.
+pub fn canonical_uri(s: &str) -> Result<String, IiodError> {
+    let mut target = parse_pluto_target(s)?;
+    target.host.make_ascii_lowercase();
+    let host = target.host.as_str();
+    let valid = if host.contains(':') {
+        host.parse::<Ipv6Addr>().is_ok()
+    } else if host.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        host.parse::<Ipv4Addr>().is_ok()
+    } else {
+        host.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    };
+    if !valid || target.port == 0 {
+        return Err(IiodError::BadTarget(format!("not an address: {s:?}")));
+    }
+    Ok(target.uri())
 }
 
 /// Parse a Pluto / iiod target string. See module docs for the
@@ -222,6 +255,33 @@ mod tests {
                 msg.contains("ip:"),
                 "error message for {uri:?} should hint at ip: form, got {msg:?}"
             );
+        }
+    }
+
+    #[test]
+    fn one_uri_per_target() {
+        for (input, uri) in [
+            (" 192.168.2.1 ", "ip:192.168.2.1"),
+            ("ip:192.168.2.1:30431", "ip:192.168.2.1"),
+            ("192.168.1.50:31000", "ip:192.168.1.50:31000"),
+            ("Pluto.local", "ip:pluto.local"),
+            ("2001:db8::1", "ip:[2001:db8::1]"),
+            ("[2001:db8::1]:31000", "ip:[2001:db8::1]:31000"),
+        ] {
+            assert_eq!(canonical_uri(input).unwrap(), uri);
+            assert_eq!(canonical_uri(uri).unwrap(), uri);
+        }
+        for bad in [
+            "",
+            "192.168.2",
+            "192.168.2.300",
+            "192.168.2.1:abc",
+            "192.168.2.1:0",
+            "my pluto",
+            "http://192.168.2.1",
+            "usb:1.6.5",
+        ] {
+            assert!(canonical_uri(bad).is_err(), "{bad}");
         }
     }
 
